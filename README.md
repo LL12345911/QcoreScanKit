@@ -1,6 +1,6 @@
 # QcoreScanKit
 
-纯 Objective-C 的二维码检测/解码引擎与标准 iOS 扫描页面，核心由 Go 版 qcore 等价迁移而来，依赖 Foundation、CoreGraphics、ImageIO 与 AVFoundation，无第三方依赖。
+纯 Objective-C 的二维码图片编解码引擎与标准 iOS 扫描页面：支持从图片解码二维码、按文本生成二维码图片，核心由 Go 版 qcore 等价迁移而来，依赖 Foundation、CoreGraphics、ImageIO 与 AVFoundation，无第三方依赖。
 
 ## Pod 库结构
 
@@ -19,12 +19,14 @@ QcoreScanKit/
 │   │   │   ├── ImageProc/
 │   │   │   ├── Decoder/
 │   │   │   ├── Detector/
-│   │   │   └── Public/                 # QCore.h / QCQR.h
+│   │   │   └── Public/                 # QCore.h / QCQR.h / QCQRCodec.h
 │   │   └── Scanner/                    # 标准扫描页面
 │   │       ├── QCScannerViewController.h/.m
 │   │       ├── QCScannerOverlayView.h/.m
-│   │       └── QCScannerResource.h/.m
+│   │       ├── QCScannerResource.h/.m
+│   │       └── UIImage+QCQRCode.h/.m   # UIImage 编解码便捷分类
 │   └── Assets/                         # Pod 图片资源（打进 QcoreScanKit.bundle）
+│       ├── scankit_back.png
 │       ├── light_off.png
 │       ├── light_on.png
 │       └── scankit_album.png
@@ -71,6 +73,26 @@ pod install
 > 宿主工程 `Info.plist` 必须配置相机权限说明：`NSCameraUsageDescription`，例如“用于扫描二维码”。
 > 相册选图使用 `PHPickerViewController`，无需配置相册权限。
 
+## 支持的码制与能力
+
+**当前支持的码制只有 QR Code（Model 2，ISO/IEC 18004）**。检测、解码与生成均只针对 QR Code，不支持一维条码或其他二维条码。
+
+| 能力 | 支持范围 |
+| --- | --- |
+| 支持码制 | QR Code（Model 2） |
+| QR 版本 | 版本 1–40（模块边长 21×21 至 177×177），生成时自动选择最小可容纳版本，也可显式指定 1–40 |
+| 纠错等级 | L（约 7%）、M（约 15%）、Q（约 25%）、H（约 30%） |
+| 解码内容模式 | Numeric、Alphanumeric、Byte、Kanji（Shift-JIS）、ECI（含 ECI 26 UTF-8 / ECI 20 Shift-JIS）、FNC1、结构化追加 |
+| 解码场景 | 单码 / 多码、旋转、镜像、透视 / 倾斜、模糊、小码、曲面、带 EXIF Orientation 的 JPEG |
+| 图片输入 | `CGImageRef`、内存图片数据 `NSData`（PNG / JPEG / GIF 等 ImageIO 支持格式）、文件路径、`QCGrayImage`、`UIImage` |
+| 生成内容模式 | Numeric、Alphanumeric、Byte（UTF-8；非 ASCII 文本自动写入 ECI 26）；Kanji 等其它文本按 UTF-8 Byte 段输出 |
+| 生成输出 | `CGImageRef`、PNG `NSData`、`UIImage`；支持指定纠错等级、版本、静区宽度与输出像素边长 |
+| 生成优化 | 自动选择最小版本；枚举 8 种掩码并按 ISO/IEC 18004 罚分规则选优；整数倍率最近邻放大，避免模块发虚 |
+| 容量上限 | 版本 40、L 级下最多约 7089 位数字 / 4296 位字母数字 / 2953 字节；具体容量随纠错等级降低 |
+| 不支持 | 一维条码（EAN / UPC / Code 128 / Code 39 等）、Data Matrix、Aztec、PDF417、Micro QR、汉信码 / 龙贝码等 |
+
+> 解码时输入可以是带条码的整体图片，但识别结果只包含 QR Code。生成 API 始终输出黑白 QR Code、默认四周 4 模块白色静区；静区设为 0 时由调用方自行保证周围留白。
+
 ## 示例 Demo
 
 `Example/` 提供示例工程 `QcoreScanKitDemo.xcodeproj`，包含两个 target：
@@ -83,7 +105,7 @@ pod install
 Demo 首页演示了：
 
 - 分别以模态方式与 `UINavigationController` push 方式打开 `QCScannerViewController` 标准扫描页（支持连续扫描开关）。
-- 调用 `QCQRDecode` 识别 CoreImage 生成的内置示例二维码。
+- 通过 `UIImage (QCQRCode)` 生成内置示例二维码图片，再调用图片解码 API 识别，验证生成与解码闭环。
 - 通过 `completion` 回调接收扫描结果，单次扫描结束后按进入方式自动 dismiss 或 pop。
 
 ## 扫描页面使用
@@ -146,7 +168,7 @@ scanner.modalPresentationStyle = UIModalPresentationFullScreen;
 - `accentColor`：取景框四角、扫描线与设置按钮强调色。
 - `startScanning` / `stopScanning` / `resumeScanning` / `closeScanner`：生命周期控制。
 
-顶部返回按钮、标题、取景框、提示文案、底部按钮、消息面板与 Toast 均基于 `view.safeAreaInsets` 进行 Frame 手动布局：自动避开刘海 / 灵动岛 / Home Indicator 与横屏左右安全区，底部按钮间距和按钮标题宽度会随可用宽度收缩。
+顶部返回按钮、标题、取景框、提示文案、底部按钮、消息面板与 Toast 均基于 `view.safeAreaInsets` 进行 Frame 手动布局；顶部标题始终相对整个视图宽度水平居中，并通过左右对称宽度避让返回按钮与安全区：自动避开刘海 / 灵动岛 / Home Indicator 与横屏左右安全区，底部按钮间距和按钮标题宽度会随可用宽度收缩。
 
 ## 资源与图片说明
 
@@ -160,12 +182,98 @@ scanner.modalPresentationStyle = UIModalPresentationFullScreen;
 
 ## 核心 API
 
-核心检测/解码入口位于 `QCore.h` / `QCQR.h`：
+公开头文件为 `QCore.h` / `QCQR.h` / `QCQRCodec.h`（`#import <QcoreScanKit/QcoreScanKit.h>` 会自动导入）。
+
+### 图片解码
 
 ```objc
 NSError *error = nil;
+
+// 1. CGImageRef 直接解码单个二维码
 QCQRResult *result = QCQRDecode(cgImage, NULL, &error);
-if (result) {
-    NSLog(@"%@", result.text);
+
+// 2. 内存图片数据（PNG / JPEG / GIF 等）解码，自动处理 JPEG EXIF Orientation
+NSData *imageData = [NSData dataWithContentsOfFile:imagePath];
+QCQRResult *one = QCQRDecodeData(imageData, NULL, &error);
+NSArray<QCQRResult *> *all = QCQRDecodeAllData(imageData, NULL, &error);
+
+// 3. UIImage 便捷分类
+UIImage *image = [UIImage imageWithData:imageData];
+QCQRResult *fromUIImage = [image qc_decodeQRCodeWithError:&error];
+NSArray<QCQRResult *> *allFromUIImage = [image qc_decodeQRCodeResultsWithError:&error];
+
+if (result.decoded) {
+    NSLog(@"text=%@ version=%d ec=%@", result.text, result.version, result.ecLevel);
 }
 ```
+
+- `QCQRDecode` / `QCQRDecodeData` 返回第一个成功解码的结果，未找到时返回 `QCoreErrorNotFound`。
+- `QCQRDecodeAll` / `QCQRDecodeAllData` 返回全部结果；未找到时为空数组，图片读取失败时返回 `nil` 并写入 `QCoreErrorImageRead`。
+- `QCQROptions.multi` 控制是否尝试多码，`maxResults` 限制返回数量；`QCQROptionsDefault()` 默认多码模式。
+
+### 生成二维码图片
+
+```objc
+NSError *error = nil;
+
+// 默认选项：M 级纠错、自动版本、4 模块静区、300×300 像素
+CGImageRef cgImage = QCQRCreateImage(@"https://example.com", NULL, &error);
+if (cgImage != NULL) {
+    // 调用方拥有所有权，使用完必须释放
+    CGImageRelease(cgImage);
+}
+
+// 自定义纠错等级、版本与尺寸
+QCQRGenerateOptions opts = QCQRGenerateOptionsDefault();
+opts.errorCorrectionLevel = QCQRErrorCorrectionLevelH;
+opts.version = 0;          // 0 = 自动选择最小版本；1..40 可强制指定
+opts.quietZone = 4;        // 四周白色静区模块数
+opts.pixelSize = 512;      // 目标输出边长（像素）
+CGImageRef customImage = QCQRCreateImage(@"订单 20261218", &opts, &error);
+
+// 直接生成 PNG 数据，便于保存或上传
+NSData *pngData = QCQRGeneratePNGData(@"订单 20261218", &opts, &error);
+
+// UIImage 便捷分类
+UIImage *qrImage = [UIImage qc_imageWithQRText:@"https://example.com" error:&error];
+UIImage *largeImage = [UIImage qc_imageWithQRText:@"https://example.com"
+                                  correctionLevel:QCQRErrorCorrectionLevelH
+                                             size:512.0
+                                            error:&error];
+```
+
+### 配置示例：设置图片大小并直接保存
+
+```objc
+NSError *error = nil;
+
+// 1. 配置生成选项：输出 600×600 像素、Q 级纠错、4 模块静区、自动版本
+QCQRGenerateOptions options = QCQRGenerateOptionsDefault();
+options.errorCorrectionLevel = QCQRErrorCorrectionLevelQ;
+options.version = 0;       // 0 = 自动选择最小版本；也可指定 1..40
+options.quietZone = 4;     // 四周白色静区模块数
+options.pixelSize = 600;   // 图片边长（像素），范围 1..8192
+
+// 2. 直接生成 PNG 并保存到文件（原子写入，目录需已存在）
+NSString *filePath = [NSTemporaryDirectory() stringByAppendingPathComponent:@"qrcode.png"];
+if (!QCQRWritePNGDataToFile(@"订单 20261218", filePath, &options, &error)) {
+    NSLog(@"生成或保存失败：%@", error.localizedDescription);
+}
+
+// 3. 先生成 UIImage，再设置大小后保存
+UIImage *qrImage = [UIImage qc_imageWithQRText:@"订单 20261218"
+                                       options:&options
+                                         error:&error];
+if (qrImage != nil) {
+    BOOL saved = [qrImage qc_writePNGToFile:filePath error:&error];
+    NSLog(@"saved=%@ size=%@", @(saved), NSStringFromCGSize(qrImage.size));
+}
+```
+
+- 图片大小通过 `QCQRGenerateOptions.pixelSize` 设置，输出为正方形 `pixelSize × pixelSize` 像素（最大 8192）。
+- 模块使用整数像素倍率放大并居中于白色画布，避免缩放发虚；当 `pixelSize` 小于 QR 模块总数时按每模块 1 像素输出，实际边长可能大于设定值。
+- 保存图片接口：`QCQRWritePNGDataToFile` 可直接从文本生成并写入文件；`-[UIImage qc_writePNGToFile:error:]` 可将已生成的 `UIImage` 写入文件。
+- 文本不能为空；超出 QR 版本 40 容量时返回 `QCoreErrorEncodeTooLong`。
+- 参数非法（版本、静区、尺寸、纠错等级越界或文件路径为空）返回 `QCoreErrorInvalidArgument`。
+- 文件写入失败返回 `QCoreErrorImageWrite`。
+- 非 ASCII 文本自动使用 UTF-8 Byte 段并写入 ECI 26，可被本库解码器及其他支持 ECI 的扫码器还原为原文本。
