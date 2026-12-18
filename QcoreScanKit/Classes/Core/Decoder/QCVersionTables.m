@@ -1,6 +1,6 @@
 // 自动从 Go 版 qcore/internal/decoder/version.go 的 ECBlocks 生成。
 // 数组索引：[version][ecLevel]，ecLevel 顺序 M(0)/L(1)/H(2)/Q(3)。
-#import "QCDecoderInternal.h"
+#import "QCVersionTables.h"
 
 const QCECBlockSpec QCECBlocks[41][4] = {
     [0] = { {0,0,{0,0},{0,0}}, {0,0,{0,0},{0,0}}, {0,0,{0,0},{0,0}}, {0,0,{0,0},{0,0}} },

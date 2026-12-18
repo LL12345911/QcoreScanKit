@@ -5,7 +5,7 @@
 //  QR 格式信息（15 位 BCH(15,5) + 掩码 0x5412）编解码。
 //
 
-#import "QCDecoderInternal.h"
+#import "QCFormat.h"
 
 static const uint16_t QCFormatMask = 0x5412;
 static const uint16_t QCFormatBCHPoly = 0x537;

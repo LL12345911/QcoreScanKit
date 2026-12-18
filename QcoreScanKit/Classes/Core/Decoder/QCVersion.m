@@ -6,7 +6,7 @@
 //  码字位坐标、数据掩码异或字节）与码字提取。
 //
 
-#import "QCDecoderInternal.h"
+#import "QCVersion.h"
 #import <dispatch/dispatch.h>
 
 static const uint32_t QCVERSION_GOLAY_POLY = 0x1F25;

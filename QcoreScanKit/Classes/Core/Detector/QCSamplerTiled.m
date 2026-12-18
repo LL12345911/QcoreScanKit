@@ -6,7 +6,7 @@
 //  由 Go 版 qcore/internal/detector/sampler.go（SampleTiled / sampleTiledWithAlign）等价迁移。
 //
 
-#import "QCSamplerInternal.h"
+#import "QCSamplerTiled.h"
 
 static QCDecodeResult *QCSampleTiledInternal(QCGrayImage *gray, QCBitMatrix *bm, QCIntegralImage *integ,
                                              QCFinderPatternSet set, int dim, QCTransform baseH,

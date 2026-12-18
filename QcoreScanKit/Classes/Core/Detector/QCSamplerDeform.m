@@ -6,7 +6,7 @@
 //  由 Go 版 qcore/internal/detector/sampler.go（SampleParametricDeform 等）等价迁移。
 //
 
-#import "QCSamplerInternal.h"
+#import "QCSamplerDeform.h"
 
 typedef QCPoint (^QCUnwarpFn)(QCPoint p);
 

@@ -6,7 +6,7 @@
 //  由 Go 版 qcore/internal/detector/alignment.go 等价迁移。
 //
 
-#import "QCDetectorInternal.h"
+#import "QCAlignment.h"
 
 #pragma mark - 最近基本方向
 

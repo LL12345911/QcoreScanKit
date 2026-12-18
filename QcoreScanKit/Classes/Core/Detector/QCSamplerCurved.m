@@ -6,7 +6,7 @@
 //  由 Go 版 qcore/internal/detector/sampler.go（SampleCurvedCoons / sampleCurvedCoonsWithRef）等价迁移。
 //
 
-#import "QCSamplerInternal.h"
+#import "QCSamplerCurved.h"
 
 static void QCTraceOuterBoundary(QCTransform refH, QCBitMatrix *bm, double d, double avgMS, double maxSag,
                                  double u0, double v0, double u1, double v1, double nu, double nv,

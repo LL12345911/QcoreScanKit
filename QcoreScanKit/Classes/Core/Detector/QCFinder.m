@@ -6,7 +6,7 @@
 //  由 Go 版 qcore/internal/detector/finder.go 等价迁移。
 //
 
-#import "QCDetectorInternal.h"
+#import "QCFinder.h"
 
 #pragma mark - 图案数组
 

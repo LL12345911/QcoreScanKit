@@ -6,7 +6,7 @@
 //  以及基于模块置信度的增量软擦除重试。所有工作缓冲区使用栈内存，失败路径零堆分配。
 //
 
-#import "QCDecoderInternal.h"
+#import "QCReedSolomon.h"
 
 typedef NS_ENUM(int, QCRSError) {
     QCRSErrorNone = 0,

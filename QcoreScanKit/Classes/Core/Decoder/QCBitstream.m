@@ -6,7 +6,7 @@
 //  以及 UTF-8 / Shift-JIS / Latin-1 字符集转换。
 //
 
-#import "QCDecoder.h"
+#import "QCBitstream.h"
 #import "QCShiftJISTable.h"
 
 static const int QCModeTerminator = 0x0;

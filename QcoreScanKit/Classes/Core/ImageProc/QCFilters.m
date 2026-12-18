@@ -2,7 +2,7 @@
 //  QCFilters.m
 //  QCore
 
-#import "QCImageProc.h"
+#import "QCFilters.h"
 #import <math.h>
 #import <stdlib.h>
 #import <string.h>

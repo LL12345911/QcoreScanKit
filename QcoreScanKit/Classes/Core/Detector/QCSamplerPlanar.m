@@ -7,7 +7,7 @@
 //  由 Go 版 qcore/internal/detector/sampler.go（SamplePlanar）等价迁移。
 //
 
-#import "QCSamplerInternal.h"
+#import "QCSamplerPlanar.h"
 
 typedef struct {
     QCGrayImage *gray;

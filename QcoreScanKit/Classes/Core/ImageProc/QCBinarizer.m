@@ -2,7 +2,7 @@
 //  QCBinarizer.m
 //  QCore
 
-#import "QCImageProc.h"
+#import "QCBinarizer.h"
 #import <math.h>
 #import <stdlib.h>
 #import <string.h>

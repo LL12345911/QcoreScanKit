@@ -6,7 +6,7 @@
 //  由 Go 版 qcore/internal/detector/sampler.go 相应函数等价迁移。
 //
 
-#import "QCSamplerInternal.h"
+#import "QCSamplerCommon.h"
 
 #pragma mark - 模块采样
 

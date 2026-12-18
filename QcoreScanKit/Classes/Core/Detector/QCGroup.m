@@ -7,7 +7,7 @@
 //  由 Go 版 qcore/internal/detector/group.go 等价迁移。
 //
 
-#import "QCDetectorInternal.h"
+#import "QCGroup.h"
 
 #pragma mark - 动态数组辅助
 

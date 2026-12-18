@@ -5,7 +5,7 @@
 //  GF(2^8) 有限域（本原多项式 0x11D）查表与多项式辅助函数。
 //
 
-#import "QCDecoderInternal.h"
+#import "QCGF256.h"
 
 static const int QCGFPrimitive = 0x11D; // x^8 + x^4 + x^3 + x^2 + 1
 
