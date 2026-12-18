@@ -16,7 +16,7 @@ typedef QCPoint (^QCProjection)(double u, double v);
 
 /// 动态图案数组（含去重合并语义，对应 addPatternDeduplicated）。
 typedef struct {
-    QCConcentricPattern *items;
+    QCConcentricPattern * _Nullable items;
     int count;
     int cap;
 } QCPatternBuffer;

@@ -446,4 +446,66 @@ static QCDetectorOptions QCDetectorTestDefaultOpts(void) {
     free(mat);
 }
 
+
+- (void)testDetectAndDecodeBlurSmallSkew {
+    NSString *payload = @"https://qore.dev/stress-v2";
+    NSData *payloadData = [payload dataUsingEncoding:NSUTF8StringEncoding];
+    int version = 2;
+    int dim = 17 + 4 * version;
+    bool *mat = QCEncodeTestQR(version, QCECLevelM, 2, ^(QCBitWriter *bw, int ver) {
+        QCWriteByteSegment(bw, ver, payloadData);
+    });
+
+    // 糊码：3x3 高斯模糊叠加三次。
+    double bms = 10.0, bpad = 4.0 * bms;
+    int bw = (int)((double)dim * bms + 2.0 * bpad);
+    QCGrayImage *blur = QCRenderQRToGray(bw, bw, 245, 15, mat, dim, ^QCPoint(double x, double y) {
+        return QCPointMake((x - bpad) / bms, (y - bpad) / bms);
+    });
+    blur = QCGaussianBlur3x3(blur);
+    blur = QCGaussianBlur3x3(blur);
+    blur = QCGaussianBlur3x3(blur);
+    NSArray<QCDetectorResult *> *resBlur = QCDetectAndDecodeGray(blur, QCDetectorOptionsDefault());
+    XCTAssertEqual(resBlur.count, (NSUInteger)1, @"blur count");
+    XCTAssertTrue(resBlur.firstObject.decoded, @"blur decoded");
+    XCTAssertEqualObjects(resBlur.firstObject.text, payload, @"blur text");
+
+    // 小码：模块尺寸 1.5px。
+    double sms = 1.5, spad = 3.5 * sms;
+    int sw = (int)ceil((double)(dim + 7) * sms);
+    QCGrayImage *small = QCRenderQRToGray(sw, sw, 245, 15, mat, dim, ^QCPoint(double x, double y) {
+        return QCPointMake((x - spad) / sms, (y - spad) / sms);
+    });
+    NSArray<QCDetectorResult *> *resSmall = QCDetectAndDecodeGray(small, QCDetectorOptionsDefault());
+    XCTAssertEqual(resSmall.count, (NSUInteger)1, @"small count");
+    XCTAssertTrue(resSmall.firstObject.decoded, @"small decoded");
+    XCTAssertEqualObjects(resSmall.firstObject.text, payload, @"small text");
+
+    // 斜码：37 度旋转。
+    double ang = 37.0 * M_PI / 180.0, ca = cos(ang), sa = sin(ang);
+    double cx = 220.0, cy = 220.0, rms = 7.0;
+    QCGrayImage *rot = QCRenderQRToGray(440, 440, 240, 20, mat, dim, ^QCPoint(double x, double y) {
+        double dx = x - cx, dy = y - cy;
+        return QCPointMake((dx * ca + dy * sa) / rms + (double)dim * 0.5,
+                           (-dx * sa + dy * ca) / rms + (double)dim * 0.5);
+    });
+    NSArray<QCDetectorResult *> *resRot = QCDetectAndDecodeGray(rot, QCDetectorOptionsDefault());
+    XCTAssertEqual(resRot.count, (NSUInteger)1, @"skew rotate count");
+    XCTAssertTrue(resRot.firstObject.decoded, @"skew rotate decoded");
+    XCTAssertEqualObjects(resRot.firstObject.text, payload, @"skew rotate text");
+
+    // 斜码：透视剪切（shear = 0.3）。
+    double sh = 0.3, scx = 250.0, scy = 250.0;
+    QCGrayImage *shear = QCRenderQRToGray(500, 500, 240, 20, mat, dim, ^QCPoint(double x, double y) {
+        double dx = x - scx, dy = y - scy;
+        return QCPointMake((dx - sh * dy) / rms + (double)dim * 0.5,
+                           dy / rms + (double)dim * 0.5);
+    });
+    NSArray<QCDetectorResult *> *resShear = QCDetectAndDecodeGray(shear, QCDetectorOptionsDefault());
+    XCTAssertEqual(resShear.count, (NSUInteger)1, @"skew shear count");
+    XCTAssertTrue(resShear.firstObject.decoded, @"skew shear decoded");
+    XCTAssertEqualObjects(resShear.firstObject.text, payload, @"skew shear text");
+    free(mat);
+}
+
 @end

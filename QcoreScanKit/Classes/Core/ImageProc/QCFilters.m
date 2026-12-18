@@ -108,7 +108,8 @@ QCGrayImage *QCCLAHE(QCGrayImage *g, int tileGrid, double clipLimit) {
             xMap[x].i0 = gx - 1; xMap[x].i1 = gx - 1; xMap[x].f = 0.0f;
         } else {
             int tx = 0;
-            while (tx + 1 < gx && cx[tx + 1] < fx) { tx++; }
+            int txMax = gx - 2;
+            while (tx < txMax && cx[tx + 1] < fx) { tx++; }
             double span = cx[tx + 1] - cx[tx];
             float alpha = 0.0f;
             if (span > 0.0) { alpha = (float)((fx - cx[tx]) / span); }

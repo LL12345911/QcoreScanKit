@@ -1,0 +1,11 @@
+//
+//  QcoreScanKit.h
+//  QcoreScanKit
+//
+//  公共伞形头：导入核心二维码 API 与标准扫描页面。
+//
+
+#import "QCore.h"
+#import "QCQR.h"
+#import "QCScannerViewController.h"
+#import "QCScannerOverlayView.h"

@@ -227,9 +227,9 @@ static uint8_t *QCDecodeRSBlocksFast(const bool *matrix, const uint8_t *conf, in
     const uint8_t (*bitCoords)[8][2] = (const uint8_t (*)[8][2])layout->bitCoords;
     const uint8_t *maskXor = layout->maskXor + (size_t)mask * (size_t)layout->totalCodewords;
 
-    uint8_t blkBuf[256];
-    uint8_t blkConf[256];
-    uint8_t corrBuf[256];
+    uint8_t blkBuf[256] = {0};
+    uint8_t blkConf[256] = {0};
+    uint8_t corrBuf[256] = {0};
 
     // 先解 Block 0：坏网格立即失败，避免提取剩余块。
     int b0Len = g1Data + ecPerBlock;

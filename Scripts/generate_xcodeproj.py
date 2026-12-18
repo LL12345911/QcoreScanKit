@@ -24,19 +24,38 @@ def uid(key: str) -> str:
     return h[:24]
 
 
+CLASSES_ROOT = os.path.join("QcoreScanKit", "Classes")
+CORE_ROOT = os.path.join(CLASSES_ROOT, "Core")
+SCANNER_ROOT = os.path.join(CLASSES_ROOT, "Scanner")
+ASSETS_ROOT = os.path.join("QcoreScanKit", "Assets")
+
+
 def compute_sources():
     qcore_sources = []
     qcore_headers = []
-    for sub in ("Geom", "ImageProc", "Decoder", "Detector", "Public", "Support"):
-        d = os.path.join(ROOT, "QCore", sub)
+    for sub in ("Geom", "ImageProc", "Decoder", "Detector", "Public"):
+        d = os.path.join(ROOT, CORE_ROOT, sub)
         if not os.path.isdir(d):
             continue
         for f in sorted(os.listdir(d)):
-            rel = os.path.join("QCore", sub, f)
+            rel = os.path.join(CORE_ROOT, sub, f)
             if f.endswith(".m"):
                 qcore_sources.append(rel)
             elif f.endswith(".h"):
                 qcore_headers.append(rel)
+    scanner_sources = []
+    scanner_headers = []
+    scanner_dir = os.path.join(ROOT, SCANNER_ROOT)
+    if os.path.isdir(scanner_dir):
+        for f in sorted(os.listdir(scanner_dir)):
+            rel = os.path.join(SCANNER_ROOT, f)
+            if f.endswith(".m"):
+                scanner_sources.append(rel)
+            elif f.endswith(".h"):
+                scanner_headers.append(rel)
+    umbrella_rel = os.path.join(CLASSES_ROOT, "QcoreScanKit.h")
+    if os.path.isfile(os.path.join(ROOT, umbrella_rel)):
+        scanner_headers.append(umbrella_rel)
     test_sources = []
     test_headers = []
     for f in sorted(os.listdir(os.path.join(ROOT, "Tests"))):
@@ -45,26 +64,33 @@ def compute_sources():
             test_sources.append(rel)
         elif f.endswith(".h"):
             test_headers.append(rel)
-    return qcore_sources, qcore_headers, test_sources, test_headers
+    return qcore_sources, qcore_headers, scanner_sources, scanner_headers, test_sources, test_headers
 
 
-QCI = "QCore/Geom QCore/ImageProc QCore/Decoder QCore/Detector QCore/Public QCore/Support"
 def _array(items):
     return "(\n" + "".join(f'\t\t\t\t\t"{x}",\n' for x in items) + "\t\t\t\t)"
 
+CORE_INCLUDE_DIRS = ["Geom", "ImageProc", "Decoder", "Detector", "Public"]
+
 HEADER_SEARCH_PATHS = _array([
-    "$(SRCROOT)/QCore/Geom", "$(SRCROOT)/QCore/ImageProc", "$(SRCROOT)/QCore/Decoder",
-    "$(SRCROOT)/QCore/Detector", "$(SRCROOT)/QCore/Public", "$(SRCROOT)/QCore/Support",
+    "$(SRCROOT)/QcoreScanKit/Classes/Core/" + d for d in CORE_INCLUDE_DIRS
 ])
 
 
 def main():
-    qcore_sources, qcore_headers, test_sources, test_headers = compute_sources()
+    qcore_sources, qcore_headers, scanner_sources, scanner_headers, test_sources, test_headers = compute_sources()
+    assets_dir = os.path.join(ROOT, ASSETS_ROOT)
+    asset_rels = []
+    if os.path.isdir(assets_dir):
+        for f in sorted(os.listdir(assets_dir)):
+            if f.endswith(".png"):
+                asset_rels.append(os.path.join(ASSETS_ROOT, f))
 
     # 产品文件引用
     products = {
         "libQCore.a": ("archive.ar", "QCore", "libQCore.a"),
         "QCore.framework": ("wrapper.framework", "QCoreKit", "QCore.framework"),
+        "QCoreScanner.framework": ("wrapper.framework", "QCoreScanner", "QCoreScanner.framework"),
         "qore": ("compiled.mach-o.executable", "qore", "qore"),
         "qore-bench": ("compiled.mach-o.executable", "qore-bench", "qore-bench"),
         "QCoreTests.xctest": ("wrapper.cfbundle", "QCoreTests", "QCoreTests.xctest"),
@@ -77,7 +103,8 @@ def main():
 
     # 目录分组
     dir_groups = {}
-    all_rels = qcore_sources + qcore_headers + test_sources + test_headers + ["CLI/main.m", "Bench/main.m"]
+    all_rels = (qcore_sources + qcore_headers + scanner_sources + scanner_headers +
+                test_sources + test_headers + asset_rels + ["CLI/main.m", "Bench/main.m"])
     for rel in all_rels:
         parts = rel.split(os.sep)
         if len(parts) == 2:
@@ -138,7 +165,7 @@ def main():
 
     # targets 定义
     def make_target(key, name, product_name, prod_type, prod_fid, sources, headers, header_public,
-                    settings, deps=()):
+                    settings, deps=(), resources=()):
         tid = uid("target:" + key)
         src_phase = uid("phase:src:" + key)
         hdr_phase = uid("phase:hdr:" + key) if headers is not None else None
@@ -162,6 +189,12 @@ def main():
                 build_files.append((bid, fref_ids[rel], os.path.basename(rel), f'settings = {{ATTRIBUTES = ({attr},); }};'))
                 hdr_build_ids.append(bid)
 
+        res_build_ids = []
+        for rel in resources:
+            bid = uid("bf:res:" + key + ":" + rel)
+            build_files.append((bid, fref_ids[rel], os.path.basename(rel), 'settings = {ATTRIBUTES = (); };'))
+            res_build_ids.append(bid)
+
         frm_build_ids = []
         targets.append({
             "id": tid, "key": key, "name": name, "product_name": product_name,
@@ -170,16 +203,23 @@ def main():
             "res_phase": res_phase, "cfg_list": cfg_list,
             "debug_cfg": debug_cfg, "release_cfg": release_cfg,
             "src_build_ids": src_build_ids, "hdr_build_ids": hdr_build_ids,
-            "frm_build_ids": frm_build_ids, "deps": list(deps),
+            "frm_build_ids": frm_build_ids, "res_build_ids": res_build_ids, "deps": list(deps),
             "settings": settings,
         })
         return tid
 
     public_headers = {
-        "QCore/Geom/QCGeom.h", "QCore/Geom/QCGeomCurve.h",
-        "QCore/ImageProc/QCImage.h", "QCore/ImageProc/QCImageProc.h",
-        "QCore/Decoder/QCDecoder.h", "QCore/Public/QCQR.h",
-        "QCore/Detector/QCDetector.h", "QCore/Public/QCore.h",
+        os.path.join(CORE_ROOT, "Geom", "QCGeom.h"),
+        os.path.join(CORE_ROOT, "Geom", "QCGeomCurve.h"),
+        os.path.join(CORE_ROOT, "ImageProc", "QCImage.h"),
+        os.path.join(CORE_ROOT, "ImageProc", "QCImageProc.h"),
+        os.path.join(CORE_ROOT, "Decoder", "QCDecoder.h"),
+        os.path.join(CORE_ROOT, "Public", "QCQR.h"),
+        os.path.join(CORE_ROOT, "Detector", "QCDetector.h"),
+        os.path.join(CORE_ROOT, "Public", "QCore.h"),
+        os.path.join(SCANNER_ROOT, "QCScannerViewController.h"),
+        os.path.join(SCANNER_ROOT, "QCScannerOverlayView.h"),
+        os.path.join(CLASSES_ROOT, "QcoreScanKit.h"),
     }
 
     qcore_target_id = make_target(
@@ -250,8 +290,11 @@ def main():
             "PRODUCT_NAME": "QCoreTests",
             "PRODUCT_BUNDLE_IDENTIFIER": "com.qorescankit.QCoreTests",
             "HEADER_SEARCH_PATHS": _array([
-                "$(SRCROOT)/QCore/Geom", "$(SRCROOT)/QCore/ImageProc", "$(SRCROOT)/QCore/Decoder",
-                "$(SRCROOT)/QCore/Detector", "$(SRCROOT)/QCore/Public", "$(SRCROOT)/QCore/Support",
+                "$(SRCROOT)/QcoreScanKit/Classes/Core/Geom",
+                "$(SRCROOT)/QcoreScanKit/Classes/Core/ImageProc",
+                "$(SRCROOT)/QcoreScanKit/Classes/Core/Decoder",
+                "$(SRCROOT)/QcoreScanKit/Classes/Core/Detector",
+                "$(SRCROOT)/QcoreScanKit/Classes/Core/Public",
                 "$(SRCROOT)/Tests", "$(PLATFORM_DIR)/Developer/Library/Frameworks",
             ]),
             "FRAMEWORK_SEARCH_PATHS": _array(["$(inherited)", "$(PLATFORM_DIR)/Developer/Library/Frameworks"]),
@@ -263,6 +306,38 @@ def main():
             "MACOSX_DEPLOYMENT_TARGET": "14.0",
         },
         deps=[qcore_target_id],
+    )
+
+    scanner_target_id = make_target(
+        "QCoreScanner", "QCoreScanner", "QCoreScanner", "com.apple.product-type.framework",
+        prod_fids["QCoreScanner.framework"], qcore_sources + scanner_sources,
+        qcore_headers + scanner_headers, public_headers,
+        {
+            "PRODUCT_NAME": "QCoreScanner",
+            "PRODUCT_MODULE_NAME": "QcoreScanKit",
+            "DEFINES_MODULE": "YES",
+            "SKIP_INSTALL": "YES",
+            "SUPPORTED_PLATFORMS": '"iphoneos iphonesimulator"',
+            "SDKROOT": "auto",
+            "IPHONEOS_DEPLOYMENT_TARGET": "15.0",
+            "TARGETED_DEVICE_FAMILY": '"1,2"',
+            "DYLIB_INSTALL_NAME_BASE": "@rpath",
+            "INSTALL_PATH": "$(LOCAL_LIBRARY_DIR)/Frameworks",
+            "HEADER_SEARCH_PATHS": _array([
+                "$(SRCROOT)/QcoreScanKit/Classes/Core/Geom",
+                "$(SRCROOT)/QcoreScanKit/Classes/Core/ImageProc",
+                "$(SRCROOT)/QcoreScanKit/Classes/Core/Decoder",
+                "$(SRCROOT)/QcoreScanKit/Classes/Core/Detector",
+                "$(SRCROOT)/QcoreScanKit/Classes/Core/Public",
+                "$(SRCROOT)/QcoreScanKit/Classes/Scanner",
+                "$(SRCROOT)/QcoreScanKit/Classes",
+            ]),
+            "OTHER_LDFLAGS": '"-framework Foundation -framework UIKit -framework AVFoundation -framework CoreMedia -framework CoreVideo -framework CoreGraphics -framework ImageIO -framework PhotosUI -framework QuartzCore"',
+            "WARNING_CFLAGS": '"-Wall -Wextra -Wno-unused-parameter"',
+            "CODE_SIGNING_ALLOWED": "NO",
+            "GENERATE_INFOPLIST_FILE": "YES",
+        },
+        resources=asset_rels,
     )
 
     # 依赖：tools / tests 链接 libQCore.a（加入 Frameworks build phase 与 target dependency）
@@ -346,6 +421,7 @@ def main():
     out.append("\t\t\tisa = PBXGroup;")
     out.append("\t\t\tchildren = (")
     for fid, name in [(static_lib_fid, "libQCore.a"), (prod_fids["QCore.framework"], "QCore.framework"),
+                      (prod_fids["QCoreScanner.framework"], "QCoreScanner.framework"),
                       (prod_fids["qore"], "qore"), (prod_fids["qore-bench"], "qore-bench"),
                       (prod_fids["QCoreTests.xctest"], "QCoreTests.xctest")]:
         out.append(f"\t\t\t\t{fid} /* {name} */,")
@@ -382,6 +458,7 @@ def main():
         if t["hdr_phase"] is not None:
             out.append(f"\t\t\t\t{t['hdr_phase']} /* Headers */,")
         out.append(f"\t\t\t\t{t['frm_phase']} /* Frameworks */,")
+        out.append(f"\t\t\t\t{t['res_phase']} /* Resources */,")
         out.append("\t\t\t);")
         out.append("\t\t\tbuildRules = (\n\t\t\t);")
         out.append("\t\t\tdependencies = (")
@@ -459,6 +536,20 @@ def main():
         "",
     ]
     out[project_section_idx:project_section_idx] = proj_lines
+
+    # PBXResourcesBuildPhase
+    out.append("\n/* Begin PBXResourcesBuildPhase section */")
+    for t in targets:
+        out.append(f"\t\t{t['res_phase']} /* Resources */ = {{")
+        out.append("\t\t\tisa = PBXResourcesBuildPhase;")
+        out.append("\t\t\tbuildActionMask = 2147483647;")
+        out.append("\t\t\tfiles = (")
+        for bid in t["res_build_ids"]:
+            out.append(f"\t\t\t\t{bid},")
+        out.append("\t\t\t);")
+        out.append("\t\t\trunOnlyForDeploymentPostprocessing = 0;")
+        out.append("\t\t};")
+    out.append("/* End PBXResourcesBuildPhase section */")
 
     # PBXSourcesBuildPhase
     out.append("\n/* Begin PBXSourcesBuildPhase section */")
@@ -722,6 +813,7 @@ def main():
 
     write_simple_scheme("QCore", "QCore", "libQCore.a")
     write_simple_scheme("QCoreKit", "QCoreKit", "QCore.framework")
+    write_simple_scheme("QCoreScanner", "QCoreScanner", "QCoreScanner.framework")
     write_simple_scheme("qore", "qore", "qore")
     write_simple_scheme("qore-bench", "qore-bench", "qore-bench")
     print("Generated", proj_dir)

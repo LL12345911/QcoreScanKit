@@ -340,7 +340,7 @@ static NSError *QCMakeError(NSString *message) {
 }
 
 NS_ASSUME_NONNULL_BEGIN
-static QCGrayImage *QCReadImageFile(NSString *path, QCChannelMode mode, BOOL applyOrientation, NSError **error) {
+static QCGrayImage * _Nullable QCReadImageFile(NSString *path, QCChannelMode mode, BOOL applyOrientation, NSError **error) {
     NSData *data = [NSData dataWithContentsOfFile:path];
     if (!data) {
         if (error) { *error = QCMakeError([NSString stringWithFormat:@"无法读取文件: %@", path]); }
