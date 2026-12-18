@@ -7,5 +7,7 @@
 
 #import "QCore.h"
 #import "QCQR.h"
+#import "QCQRCodec.h"
 #import "QCScannerViewController.h"
 #import "QCScannerOverlayView.h"
+#import "UIImage+QCQRCode.h"

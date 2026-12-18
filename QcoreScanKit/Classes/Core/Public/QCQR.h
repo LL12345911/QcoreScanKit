@@ -45,6 +45,12 @@ typedef NS_ENUM(NSInteger, QCoreErrorCode) {
     QCoreErrorNilImage = 2,
     /// 文件打开或图像解码失败，localizedDescription 为底层原因。
     QCoreErrorImageRead = 3,
+    /// 生成参数非法（空文本、非法版本、尺寸或静区超出范围等）。
+    QCoreErrorInvalidArgument = 4,
+    /// 文本内容超过所选/最高 QR 版本容量。
+    QCoreErrorEncodeTooLong = 5,
+    /// 生成的图片数据写出失败。
+    QCoreErrorImageWrite = 6,
 };
 
 #pragma mark - 结果

@@ -110,6 +110,13 @@ FOUNDATION_EXPORT QCGrayImage * _Nullable QCGrayImageReadFileWithOrientation(NSS
 /// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
 FOUNDATION_EXPORT QCGrayImage * _Nullable QCGrayImageReadFileRaw(NSString *path, QCChannelMode mode, NSError * _Nullable * _Nullable error);
 
+/// 从内存图片数据（PNG / JPEG / GIF 等 ImageIO 支持格式）读取图像，按 JPEG EXIF Orientation（1..8）
+/// 校正方向后提取亮度灰度图。
+/// @param data 内存中的图片文件数据；为 nil 或空数据时返回 nil。
+/// @param error 读取或解码失败时填充错误信息。
+/// @return 灰度图；成功返回非 nil 对象，失败返回 nil。
+FOUNDATION_EXPORT QCGrayImage * _Nullable QCGrayImageReadDataWithOrientation(NSData *data, NSError * _Nullable * _Nullable error);
+
 /// 解析 JPEG 数据中的 EXIF Orientation（0x0112）；未找到或非法返回 1。
 /// @param data 输入数据。
 /// @return 返回计算结果。

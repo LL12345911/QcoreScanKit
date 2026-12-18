@@ -1,0 +1,105 @@
+//
+//  QCQRCodec.h
+//  QcoreScanKit
+//
+//  二维码图片编解码公开 API：内存图片数据解码、CGImage/PNG 码图生成。
+//  当前支持的唯一码制为 QR Code（Model 2，ISO/IEC 18004）。
+//
+
+#import <Foundation/Foundation.h>
+#import <CoreGraphics/CoreGraphics.h>
+#import "QCQR.h"
+
+NS_ASSUME_NONNULL_BEGIN
+
+/// 生成二维码时使用的纠错等级，对应 ISO/IEC 18004 的 L/M/Q/H。
+typedef NS_ENUM(NSInteger, QCQRErrorCorrectionLevel) {
+    /// 约 7% 纠错能力。
+    QCQRErrorCorrectionLevelL = 0,
+    /// 约 15% 纠错能力（默认）。
+    QCQRErrorCorrectionLevelM = 1,
+    /// 约 25% 纠错能力。
+    QCQRErrorCorrectionLevelQ = 2,
+    /// 约 30% 纠错能力。
+    QCQRErrorCorrectionLevelH = 3,
+};
+
+/// 二维码图片生成选项。
+typedef struct {
+    /// 纠错等级，默认 M。
+    QCQRErrorCorrectionLevel errorCorrectionLevel;
+    /// 强制指定 QR 版本 1..40；为 0 时自动选择能容纳内容的最小版本（默认 0）。
+    int version;
+    /// 四周白色静区宽度（模块数），默认 4；允许范围 0..64。
+    int quietZone;
+    /// 目标输出边长（像素），默认 300；实际输出为正方形，允许范围 1..8192。
+    /// 每模块按整数像素放大，内容居中于白色画布；若边长小于模块总数则按每模块 1 像素输出。
+    int pixelSize;
+} QCQRGenerateOptions;
+
+/// 默认生成选项：纠错等级 M、版本自动、静区 4 模块、输出边长 300 像素。
+/// @return 返回初始化后的选项结构体。
+FOUNDATION_EXPORT QCQRGenerateOptions QCQRGenerateOptionsDefault(void);
+
+#pragma mark - 图片解码 API
+
+/// 从内存图片数据（PNG / JPEG / GIF 等 ImageIO 支持格式）检测并解码第一个可读二维码。
+/// 支持按 JPEG EXIF Orientation 自动校正方向。
+/// 当前唯一支持的码制为 QR Code；不返回一维条码或其他二维码。
+/// @param data 图片文件数据（如 PNG/JPEG 文件内容）。
+/// @param opts 检测与解码选项；可为 NULL，此时按单码模式并限制返回 1 个结果。
+/// @param error 解码失败时写入错误对象：图片无法读取时为 QCoreErrorImageRead，未找到二维码时为 QCoreErrorNotFound。
+/// @return 第一个成功解码的结果；失败返回 nil。
+FOUNDATION_EXPORT QCQRResult *_Nullable QCQRDecodeData(NSData *data,
+                                                       const QCQROptions *_Nullable opts,
+                                                       NSError *_Nullable *_Nullable error);
+
+/// 从内存图片数据检测并解码全部二维码。
+/// 支持按 JPEG EXIF Orientation 自动校正方向。
+/// 当前唯一支持的码制为 QR Code；不返回一维条码或其他二维码。
+/// @param data 图片文件数据（如 PNG/JPEG 文件内容）。
+/// @param opts 检测与解码选项；可为 NULL，此时使用默认多码选项。
+/// @param error 图片无法读取时写入 QCoreErrorImageRead；未找到时返回空数组且不写入错误。
+/// @return 解码结果数组；无结果时为空数组，图片读取失败时返回 nil。
+FOUNDATION_EXPORT NSArray<QCQRResult *> *_Nullable QCQRDecodeAllData(NSData *data,
+                                                                    const QCQROptions *_Nullable opts,
+                                                                    NSError *_Nullable *_Nullable error);
+
+#pragma mark - 码图生成 API
+
+/// 根据文本生成 QR Code 位图。
+/// 自动选择 Numeric / Alphanumeric / Byte 模式；非 ASCII 文本使用 UTF-8 字节段并写入 ECI 26。
+/// 自动选择最小可容纳版本与 8 种掩码中的最优掩码；当前唯一支持的码制为 QR Code。
+/// @param text 待编码文本，不能为 nil 或空字符串。
+/// @param opts 生成选项；可为 NULL 使用默认选项。
+/// @param error 失败时写入错误对象：空文本/非法参数为 QCoreErrorInvalidArgument，超出容量为 QCoreErrorEncodeTooLong。
+/// @return 新创建的 CGImageRef（所有权已转移给调用方，需 CGImageRelease）；失败返回 NULL。
+FOUNDATION_EXPORT CGImageRef _Nullable QCQRCreateImage(NSString *text,
+                                                       const QCQRGenerateOptions *_Nullable opts,
+                                                       NSError *_Nullable *_Nullable error) CF_RETURNS_RETAINED;
+
+/// 根据文本生成 QR Code 的 PNG 图片数据，便于保存或网络传输。
+/// 编码模式、版本与纠错能力规则同 QCQRCreateImage。
+/// @param text 待编码文本，不能为 nil 或空字符串。
+/// @param opts 生成选项；可为 NULL 使用默认选项。
+/// @param error 失败时写入错误对象：空文本/非法参数为 QCoreErrorInvalidArgument，超出容量为 QCoreErrorEncodeTooLong，
+///              PNG 写出失败为 QCoreErrorImageWrite。
+/// @return PNG 图片数据；失败返回 nil。
+FOUNDATION_EXPORT NSData *_Nullable QCQRGeneratePNGData(NSString *text,
+                                                        const QCQRGenerateOptions *_Nullable opts,
+                                                        NSError *_Nullable *_Nullable error);
+
+/// 根据文本直接生成 QR Code 图片并保存为 PNG 文件，图片大小由 opts.pixelSize 控制。
+/// 采用原子写入；目标目录必须已存在，已存在的同名文件会被覆盖。
+/// @param text 待编码文本，不能为 nil 或空字符串。
+/// @param filePath 输出 PNG 文件路径，不能为空。
+/// @param opts 生成选项；可为 NULL 使用默认选项。
+/// @param error 失败时写入错误对象：文本/参数非法为 QCoreErrorInvalidArgument，超出容量为 QCoreErrorEncodeTooLong，
+///              写文件失败为 QCoreErrorImageWrite。
+/// @return 保存成功返回 YES；失败返回 NO。
+FOUNDATION_EXPORT BOOL QCQRWritePNGDataToFile(NSString *text,
+                                              NSString *filePath,
+                                              const QCQRGenerateOptions *_Nullable opts,
+                                              NSError *_Nullable *_Nullable error);
+
+NS_ASSUME_NONNULL_END

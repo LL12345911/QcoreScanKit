@@ -14,3 +14,4 @@
 #import "QCDecoder.h"
 #import "QCDetector.h"
 #import "QCQR.h"
+#import "QCQRCodec.h"

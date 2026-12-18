@@ -215,10 +215,12 @@ def main():
         os.path.join(CORE_ROOT, "ImageProc", "QCImageProc.h"),
         os.path.join(CORE_ROOT, "Decoder", "QCDecoder.h"),
         os.path.join(CORE_ROOT, "Public", "QCQR.h"),
+        os.path.join(CORE_ROOT, "Public", "QCQRCodec.h"),
         os.path.join(CORE_ROOT, "Detector", "QCDetector.h"),
         os.path.join(CORE_ROOT, "Public", "QCore.h"),
         os.path.join(SCANNER_ROOT, "QCScannerViewController.h"),
         os.path.join(SCANNER_ROOT, "QCScannerOverlayView.h"),
+        os.path.join(SCANNER_ROOT, "UIImage+QCQRCode.h"),
         os.path.join(CLASSES_ROOT, "QcoreScanKit.h"),
     }
 

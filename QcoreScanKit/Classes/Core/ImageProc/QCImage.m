@@ -416,6 +416,14 @@ static NSError *QCMakeError(NSString *message) {
     return [NSError errorWithDomain:@"QCore" code:1 userInfo:@{NSLocalizedDescriptionKey: message}];
 }
 
+/// 从内存图片数据提取灰度图（内部通用实现，先声明供文件入口调用）。
+/// @param data 图片文件数据。
+/// @param mode 通道提取模式。
+/// @param applyOrientation 是否按 JPEG EXIF Orientation 校正方向。
+/// @param error 失败时写入错误对象。
+/// @return 灰度图；失败返回 nil。
+static QCGrayImage * _Nullable QCGrayImageReadDataWithOrientationInternal(NSData *data, QCChannelMode mode, BOOL applyOrientation, NSError **error);
+
 NS_ASSUME_NONNULL_BEGIN
 /// QCReadImageFile：图像处理与特征提取计算。
 /// @param path 文件路径。
@@ -427,6 +435,20 @@ static QCGrayImage * _Nullable QCReadImageFile(NSString *path, QCChannelMode mod
     NSData *data = [NSData dataWithContentsOfFile:path];
     if (!data) {
         if (error) { *error = QCMakeError([NSString stringWithFormat:@"无法读取文件: %@", path]); }
+        return nil;
+    }
+    return QCGrayImageReadDataWithOrientationInternal(data, mode, applyOrientation, error);
+}
+
+/// 从内存图片数据提取灰度图，供文件入口与内存数据入口复用。
+/// @param data 图片文件数据。
+/// @param mode 通道提取模式。
+/// @param applyOrientation 是否按 JPEG EXIF Orientation 校正方向。
+/// @param error 失败时写入错误对象。
+/// @return 灰度图；失败返回 nil。
+static QCGrayImage * _Nullable QCGrayImageReadDataWithOrientationInternal(NSData *data, QCChannelMode mode, BOOL applyOrientation, NSError **error) {
+    if (data.length == 0) {
+        if (error) { *error = QCMakeError(@"图片数据为空"); }
         return nil;
     }
     CGImageSourceRef source = CGImageSourceCreateWithData((__bridge CFDataRef)data, NULL);
@@ -467,6 +489,14 @@ NS_ASSUME_NONNULL_END
 /// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
 QCGrayImage *QCGrayImageReadFileWithOrientation(NSString *path, NSError **error) {
     return QCReadImageFile(path, QCChannelLuma, YES, error);
+}
+
+/// QCGrayImageReadDataWithOrientation：从内存图片数据读取亮度灰度图。
+/// @param data 图片文件数据。
+/// @param error 读取或解码失败时写入错误对象。
+/// @return 灰度图；成功返回非 nil，失败返回 nil。
+QCGrayImage *QCGrayImageReadDataWithOrientation(NSData *data, NSError **error) {
+    return QCGrayImageReadDataWithOrientationInternal(data, QCChannelLuma, YES, error);
 }
 
 /// QCGrayImageReadFileRaw：图像处理与特征提取计算。
