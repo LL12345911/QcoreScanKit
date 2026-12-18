@@ -179,6 +179,7 @@
 		17A071E36A8599994E5A09ED /* light_off.png in Sources */ = {isa = PBXBuildFile; fileRef = FD57DE96ACB1586EE0BCEB1C /* light_off.png */; settings = {ATTRIBUTES = (); }; };
 		947CEA37FA86E8CA781E25B5 /* light_on.png in Sources */ = {isa = PBXBuildFile; fileRef = 6F80C7378E8CAE8E6DDB3351 /* light_on.png */; settings = {ATTRIBUTES = (); }; };
 		F3B20667B19B9642914AA94A /* scankit_album.png in Sources */ = {isa = PBXBuildFile; fileRef = F8793D88CDD5DD0195D70F21 /* scankit_album.png */; settings = {ATTRIBUTES = (); }; };
+		B9259B0E1A634D5563F61658 /* scankit_back.png in Sources */ = {isa = PBXBuildFile; fileRef = 877D26ED737B30285A111C4F /* scankit_back.png */; settings = {ATTRIBUTES = (); }; };
 		A2B0885EE35EEDC0CBC0B1B6 /* libQCore.a in Sources */ = {isa = PBXBuildFile; fileRef = 8C2048E7053577F1FC9C050C /* libQCore.a */; settings = {ATTRIBUTES = (); }; };
 		BC02686319F88DC4F6771B61 /* libQCore.a in Sources */ = {isa = PBXBuildFile; fileRef = 8C2048E7053577F1FC9C050C /* libQCore.a */; settings = {ATTRIBUTES = (); }; };
 		08FF8A1E08AF987309F0602C /* libQCore.a in Sources */ = {isa = PBXBuildFile; fileRef = 8C2048E7053577F1FC9C050C /* libQCore.a */; settings = {ATTRIBUTES = (); }; };
@@ -197,6 +198,7 @@
 		FD57DE96ACB1586EE0BCEB1C /* light_off.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "light_off.png"; path = "QcoreScanKit/Assets/light_off.png"; sourceTree = SOURCE_ROOT; };
 		6F80C7378E8CAE8E6DDB3351 /* light_on.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "light_on.png"; path = "QcoreScanKit/Assets/light_on.png"; sourceTree = SOURCE_ROOT; };
 		F8793D88CDD5DD0195D70F21 /* scankit_album.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "scankit_album.png"; path = "QcoreScanKit/Assets/scankit_album.png"; sourceTree = SOURCE_ROOT; };
+		877D26ED737B30285A111C4F /* scankit_back.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "scankit_back.png"; path = "QcoreScanKit/Assets/scankit_back.png"; sourceTree = SOURCE_ROOT; };
 		71E4D1E1CF99111C023F6C26 /* QcoreScanKit.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = "QcoreScanKit.h"; path = "QcoreScanKit/Classes/QcoreScanKit.h"; sourceTree = SOURCE_ROOT; };
 		37ED5275761B581A3B87486A /* QCBitstream.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = "QCBitstream.h"; path = "QcoreScanKit/Classes/Core/Decoder/QCBitstream.h"; sourceTree = SOURCE_ROOT; };
 		B61189633B5970088C23DA49 /* QCBitstream.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = "QCBitstream.m"; path = "QcoreScanKit/Classes/Core/Decoder/QCBitstream.m"; sourceTree = SOURCE_ROOT; };
@@ -351,6 +353,7 @@
 				FD57DE96ACB1586EE0BCEB1C,
 				6F80C7378E8CAE8E6DDB3351,
 				F8793D88CDD5DD0195D70F21,
+				877D26ED737B30285A111C4F,
 			);
 			path = "QcoreScanKit/Assets";
 			sourceTree = "<group>";
@@ -826,6 +829,7 @@
 				17A071E36A8599994E5A09ED,
 				947CEA37FA86E8CA781E25B5,
 				F3B20667B19B9642914AA94A,
+				B9259B0E1A634D5563F61658,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

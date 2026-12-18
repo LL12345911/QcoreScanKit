@@ -136,7 +136,7 @@ scanner.modalPresentationStyle = UIModalPresentationFullScreen;
 
 - `continuousScan` / `continuousScanInterval`：连续扫描及结果间隔（默认 1.5 秒）。
 - `showsBackButton` / `showsTorchButton` / `showsAlbumButton`：控制返回、手电筒与相册入口。
-- `backButtonImage` / `backButtonTitle` / `backButtonAccessibilityLabel`：自定义返回按钮图标或标题；设置标题后按钮宽度自适应，标题为空时显示图标（默认系统 `xmark`）。
+- `backButtonImage` / `backButtonTitle` / `backButtonAccessibilityLabel`：自定义返回按钮图标与标题；默认使用资源包 `scankit_back` 返回箭头，设置标题后与图片组合显示，按钮宽度随内容自适应。
 - `backButtonTapHandler`：自定义返回按钮点击行为；设置后替换默认 `closeScanner`，需在回调中自行关闭页面。
 - `torchButtonImage` / `torchButtonOnImage` / `torchButtonTitle`、`albumButtonImage` / `albumButtonTitle`：自定义手电筒与相册按钮图标、下方标题（标题设为空字符串可隐藏）。
 - `buttonBackgroundColor` / `buttonTintColor`：统一设置顶部返回按钮与底部圆形按钮的背景色、图标与文字颜色。
@@ -150,11 +150,11 @@ scanner.modalPresentationStyle = UIModalPresentationFullScreen;
 
 ## 资源与图片说明
 
-- `QcoreScanKit/Assets` 下的 `light_off.png`、`light_on.png`、`scankit_album.png` 由 `QcoreScanKit.podspec` 的 `resource_bundles` 打包为独立资源包 `QcoreScanKit.bundle`，避免与宿主工程同名图片冲突。
+- `QcoreScanKit/Assets` 下的 `scankit_back.png`、`light_off.png`、`light_on.png`、`scankit_album.png` 由 `QcoreScanKit.podspec` 的 `resource_bundles` 打包为独立资源包 `QcoreScanKit.bundle`，避免与宿主工程同名图片冲突。
 - 图片加载已从 `QCScannerViewController` 抽离到 `QCScannerResource.h/.m`；通过 `NSBundle (QCScannerResource)` 分类定位资源包：`+[NSBundle bundleForClass:]` 查找 `QcoreScanKit.bundle`，找不到时兼容主 bundle。
 - 图标通过 `UIImage (QCScannerResource)` 分类读取：先按 `name@2x.png` / `name@3x.png` / `name.png` 在资源包内查找并用 `imageWithContentsOfFile:` 加载，找不到时再回退 `[UIImage imageNamed:name]` 兼容宿主同名图片覆盖；同时提供 `qc_scannerSymbolNamed:pointSize:` 与 `qc_scannerFittedImage:maxSize:`。
 - 资源包缺失或图片读取失败时自动回退系统 SF Symbols，不会出现空白按钮或崩溃。
-- 默认关闭按钮使用 SF Symbols（支持自定义图片或标题）；半透明遮罩、四角取景框、扫描线全部由 `CoreGraphics` / `CAShapeLayer` 绘制。
+- 返回按钮默认读取资源包 `scankit_back.png` 返回箭头（支持自定义图片与标题）；半透明遮罩、四角取景框、扫描线全部由 `CoreGraphics` / `CAShapeLayer` 绘制。
 - 页面采用 Frame 手动布局，不依赖 xib / storyboard。
 - 宿主如果没有相机或相机权限被拒绝，页面会展示权限引导，并保留相册选图入口。
 

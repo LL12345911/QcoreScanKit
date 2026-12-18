@@ -16,6 +16,11 @@
 static NSString *const kQCScannerSessionQueueName = @"com.qcorescankit.scanner.session";
 static NSString *const kQCScannerVideoQueueName = @"com.qcorescankit.scanner.video";
 
+static const CGFloat kQCScannerTopBarTopInset = 8.0;
+static const CGFloat kQCScannerTopBarHorizontalInset = 16.0;
+static const CGFloat kQCScannerTopBarHeight = 44.0;
+static const CGFloat kQCScannerTitleHeight = 26.0;
+
 static UIButton *QCScannerMakeCircleButton(NSString *accessibilityLabel, CGFloat diameter) {
     UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
     button.tintColor = [UIColor whiteColor];
@@ -215,6 +220,9 @@ static CGImageRef _Nullable QCScannerCreateNormalizedCGImage(UIImage *image) {
 
 - (void)viewDidAppear:(BOOL)animated {
     [super viewDidAppear:animated];
+    // 导航栏隐藏或转场完成后安全区可能延迟更新，此处再触发一次布局，避免部分机型按钮停留在旧位置
+    [self.view setNeedsLayout];
+    [self.view layoutIfNeeded];
     [self updateVideoOrientation];
     if (self.messageView.hidden) {
         [self.scanOverlayView startScanLineAnimation];
@@ -348,6 +356,11 @@ static CGImageRef _Nullable QCScannerCreateNormalizedCGImage(UIImage *image) {
     [CATransaction commit];
     self.scanOverlayView.frame = bounds;
 
+    // 顶部栏统一使用 44pt 高度，与系统导航栏的左右边距和垂直节奏保持一致
+    CGFloat topBarTop = safeTop + kQCScannerTopBarTopInset;
+    CGFloat topBarBottom = topBarTop + kQCScannerTopBarHeight;
+    CGFloat topBarCenterY = topBarTop + kQCScannerTopBarHeight * 0.5;
+
     // 取景框：始终位于左右安全区内
     CGFloat horizontalInset = MAX(0.0, self.scanAreaHorizontalInset);
     CGFloat availableWidth = MAX(0.0, safeWidth - horizontalInset * 2.0);
@@ -357,7 +370,7 @@ static CGImageRef _Nullable QCScannerCreateNormalizedCGImage(UIImage *image) {
     }
     side = floor(side);
     CGFloat scanTop = floor(safeTop + (safeHeight - side) * 0.40);
-    scanTop = MAX(scanTop, safeTop + 64.0);
+    scanTop = MAX(scanTop, topBarBottom + 12.0);
     CGFloat bottomLimit = height - safeBottom - 112.0 - side;
     if (bottomLimit > safeTop + 56.0 && scanTop > bottomLimit) {
         scanTop = floor(bottomLimit);
@@ -366,27 +379,38 @@ static CGImageRef _Nullable QCScannerCreateNormalizedCGImage(UIImage *image) {
     self.scanOverlayView.scanRect = scanRect;
 
     // 顶部返回按钮与标题：按钮宽度随标题自适应，并避开左右安全区
-    CGFloat closeSize = 44.0;
+    CGFloat closeSize = kQCScannerTopBarHeight;
     CGFloat closeWidth = closeSize;
     if (self.backButtonTitle.length > 0) {
         UIFont *font = [UIFont systemFontOfSize:15.0 weight:UIFontWeightMedium];
         CGSize textSize = [self.backButtonTitle sizeWithAttributes:@{NSFontAttributeName: font}];
         CGFloat reservedTitleWidth = (self.titleText.length > 0) ? 84.0 : 8.0;
-        CGFloat maxWidth = MAX(closeSize, safeWidth - 24.0 - 8.0 - reservedTitleWidth - 16.0);
-        closeWidth = MIN(MAX(closeSize, ceil(textSize.width) + 28.0), maxWidth);
+        CGFloat maxWidth = MAX(closeSize,
+                               safeWidth - kQCScannerTopBarHorizontalInset * 2.0 - 8.0 - reservedTitleWidth - 16.0);
+        // 图片 22pt + 间隔 4pt + 左右内边距 20pt
+        CGFloat contentWidth = ceil(textSize.width) + 22.0 + 4.0 + 20.0;
+        closeWidth = MIN(MAX(closeSize, contentWidth), maxWidth);
     }
     if (self.showsBackButton) {
         self.closeButton.hidden = NO;
-        self.closeButton.frame = CGRectMake(safeLeft + 12.0, safeTop + 4.0, closeWidth, closeSize);
+        self.closeButton.frame = CGRectMake(safeLeft + kQCScannerTopBarHorizontalInset,
+                                            round(topBarCenterY - closeSize * 0.5),
+                                            closeWidth,
+                                            closeSize);
         self.closeButton.layer.cornerRadius = closeSize * 0.5;
     } else {
         self.closeButton.hidden = YES;
         self.closeButton.frame = CGRectZero;
     }
-    CGFloat titleLeft = self.showsBackButton ? CGRectGetMaxX(self.closeButton.frame) + 8.0 : safeLeft + 16.0;
-    CGFloat titleRight = safeRight - 16.0;
+    CGFloat titleLeft = self.showsBackButton
+        ? CGRectGetMaxX(self.closeButton.frame) + 8.0
+        : safeLeft + kQCScannerTopBarHorizontalInset;
+    CGFloat titleRight = safeRight - kQCScannerTopBarHorizontalInset;
     CGFloat titleWidth = MAX(0.0, titleRight - titleLeft);
-    self.titleLabel.frame = CGRectMake(titleLeft, safeTop + 13.0, titleWidth, 26.0);
+    self.titleLabel.frame = CGRectMake(titleLeft,
+                                       round(topBarCenterY - kQCScannerTitleHeight * 0.5),
+                                       titleWidth,
+                                       kQCScannerTitleHeight);
     self.titleLabel.hidden = (self.titleText.length == 0) || (titleWidth < 1.0);
 
     // 底部功能按钮区域保持在安全区内
@@ -820,6 +844,23 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     }
 }
 
+- (UIImage *)resolvedBackButtonImage {
+    UIImage *image = self.backButtonImage;
+    if (!image) {
+        image = [UIImage qc_scannerImageNamed:@"scankit_back"];
+    }
+    if (!image) {
+        image = [UIImage qc_scannerSymbolNamed:@"chevron.left" pointSize:18.0];
+    }
+    if (!image) {
+        image = [UIImage qc_scannerSymbolNamed:@"arrow.left" pointSize:18.0];
+    }
+    if (!image) {
+        image = [UIImage qc_scannerSymbolNamed:@"xmark" pointSize:18.0];
+    }
+    return [UIImage qc_scannerFittedImage:image maxSize:CGSizeMake(22.0, 22.0)];
+}
+
 - (void)updateBackButtonAppearance {
     if (!self.isViewLoaded) {
         return;
@@ -828,21 +869,17 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     button.hidden = !self.showsBackButton;
     button.backgroundColor = self.buttonBackgroundColor;
     button.tintColor = self.buttonTintColor;
+    button.contentHorizontalAlignment = UIControlContentHorizontalAlignmentCenter;
     [button setImage:nil forState:UIControlStateNormal];
     [button setTitle:nil forState:UIControlStateNormal];
+    UIImage *image = [self resolvedBackButtonImage];
+    if (image) {
+        [button setImage:image forState:UIControlStateNormal];
+    }
     if (self.backButtonTitle.length > 0) {
         button.titleLabel.font = [UIFont systemFontOfSize:15.0 weight:UIFontWeightMedium];
         [button setTitle:self.backButtonTitle forState:UIControlStateNormal];
         [button setTitleColor:self.buttonTintColor forState:UIControlStateNormal];
-    } else {
-        UIImage *image = self.backButtonImage;
-        if (!image) {
-            image = [UIImage qc_scannerSymbolNamed:@"xmark" pointSize:18.0];
-        }
-        image = [UIImage qc_scannerFittedImage:image maxSize:CGSizeMake(22.0, 22.0)];
-        if (image) {
-            [button setImage:image forState:UIControlStateNormal];
-        }
     }
     NSString *accessibilityLabel = self.backButtonAccessibilityLabel;
     if (accessibilityLabel.length == 0) {

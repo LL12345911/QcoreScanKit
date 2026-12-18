@@ -60,10 +60,10 @@ typedef void (^QCScannerCompletion)(QCQRResult * _Nullable result);
 /// 是否显示顶部返回按钮；默认 YES。
 @property (nonatomic, assign) BOOL showsBackButton;
 
-/// 自定义返回按钮图片；nil 时使用系统 xmark。设置 backButtonTitle 后优先显示标题。
+/// 自定义返回按钮图片；nil 时使用资源包 scankit_back，失败回退 SF Symbols。图片按 22pt 适配。
 @property (nonatomic, strong, nullable) UIImage *backButtonImage;
 
-/// 自定义返回按钮标题；nil 或空字符串时仅显示图标。设置后按钮宽度随标题自适应。
+/// 返回按钮标题；nil 或空字符串时仅显示图片。设置后与图片组合显示，按钮宽度随内容自适应。
 @property (nonatomic, copy, nullable) NSString *backButtonTitle;
 
 /// 返回按钮无障碍文案；nil 时根据标题或默认“关闭”自动生成。
