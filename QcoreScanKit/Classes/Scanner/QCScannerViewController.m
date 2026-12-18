@@ -413,7 +413,8 @@ static CGImageRef _Nullable QCScannerCreateNormalizedCGImage(UIImage *image) {
     CGRect scanRect = CGRectMake(floor(safeLeft + (safeWidth - side) * 0.5), scanTop, side, side);
     self.scanOverlayView.scanRect = scanRect;
 
-    // 顶部返回按钮与标题：按钮宽度随标题自适应，并避开左右安全区
+    // 顶部返回按钮与标题：按钮宽度随标题自适应，并避开左右安全区；
+    // 标题始终以整个视图宽度中心为水平中心，左右以对称宽度避让返回按钮与安全区
     CGFloat closeSize = kQCScannerTopBarHeight;
     CGFloat closeWidth = closeSize;
     if (self.backButtonTitle.length > 0) {
@@ -437,12 +438,16 @@ static CGImageRef _Nullable QCScannerCreateNormalizedCGImage(UIImage *image) {
         self.closeButton.hidden = YES;
         self.closeButton.frame = CGRectZero;
     }
-    CGFloat titleLeft = self.showsBackButton
-        ? CGRectGetMaxX(self.closeButton.frame) + 8.0
-        : safeLeft + kQCScannerTopBarHorizontalInset;
-    CGFloat titleRight = safeRight - kQCScannerTopBarHorizontalInset;
-    CGFloat titleWidth = MAX(0.0, titleRight - titleLeft);
-    self.titleLabel.frame = CGRectMake(titleLeft,
+    CGFloat titleCenterX = width * 0.5;
+    CGFloat titleLeftLimit = safeLeft + kQCScannerTopBarHorizontalInset;
+    if (self.showsBackButton) {
+        titleLeftLimit = MAX(titleLeftLimit, CGRectGetMaxX(self.closeButton.frame) + 8.0);
+    }
+    CGFloat titleRightLimit = safeRight - kQCScannerTopBarHorizontalInset;
+    CGFloat titleHalfWidth = MIN(MAX(0.0, titleCenterX - titleLeftLimit),
+                                 MAX(0.0, titleRightLimit - titleCenterX));
+    CGFloat titleWidth = titleHalfWidth * 2.0;
+    self.titleLabel.frame = CGRectMake(titleCenterX - titleHalfWidth,
                                        round(topBarCenterY - kQCScannerTitleHeight * 0.5),
                                        titleWidth,
                                        kQCScannerTitleHeight);
