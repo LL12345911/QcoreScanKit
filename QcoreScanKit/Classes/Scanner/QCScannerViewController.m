@@ -2,7 +2,7 @@
 //  QCScannerViewController.m
 //  QcoreScanKit
 //
-//  标准二维码扫描页面实现。使用 Frame 手动布局，不依赖 Auto Layout 与图片资源。
+//  标准二维码扫描页面实现。使用 Frame 手动布局，不依赖 Auto Layout；图标优先读取资源包并支持 SF Symbols 回退。
 //
 
 #import "QCScannerViewController.h"
@@ -21,36 +21,58 @@ static UIImage * _Nullable QCScannerSymbol(NSString *name, CGFloat pointSize) {
     return [UIImage systemImageNamed:name withConfiguration:configuration];
 }
 
-/// 定位 Pod 资源 bundle（QcoreScanKit.bundle）：兼容静态库、动态 framework 与直接从工程资源加载。
-static NSBundle *QCScannerResourceBundle(void) {
-    static NSBundle *bundle = nil;
-    static dispatch_once_t onceToken;
-    dispatch_once(&onceToken, ^{
-        NSBundle *classBundle = [NSBundle bundleForClass:[QCScannerViewController class]];
-        NSURL *bundleURL = [classBundle URLForResource:@"QcoreScanKit" withExtension:@"bundle"];
-        if (!bundleURL) {
-            bundleURL = [[NSBundle mainBundle] URLForResource:@"QcoreScanKit" withExtension:@"bundle"];
-        }
-        bundle = bundleURL ? [NSBundle bundleWithURL:bundleURL] : classBundle;
-    });
+@interface NSBundle (QCScanKitResource)
++ (NSBundle *)qc_scannerResourceBundle;
+@end
+
+@implementation NSBundle (QCScanKitResource)
+
++ (NSBundle *)qc_scannerResourceBundle {
+#ifdef SWIFT_PACKAGE
+    NSBundle *bundle = SWIFTPM_MODULE_BUNDLE;
+#else
+    NSBundle *bundle = [NSBundle bundleForClass:[QCScannerViewController class]];
+#endif
+    NSURL *url = [bundle URLForResource:@"QcoreScanKit" withExtension:@"bundle"];
+    if (!url) {
+        // 动态 framework 场景下资源包也可能由宿主拷贝到主 bundle。
+        url = [[NSBundle mainBundle] URLForResource:@"QcoreScanKit" withExtension:@"bundle"];
+    }
+    if (url) {
+        bundle = [NSBundle bundleWithURL:url];
+    }
     return bundle;
 }
 
-/// 从独立资源 bundle 读取图片，避免与宿主工程图片同名冲突；缺失时返回 nil 由调用方回退 SF Symbols。
-static UIImage * _Nullable QCScannerImageNamed(NSString *name) {
+@end
+
+@interface UIImage (QCScanKitBundle)
++ (UIImage * _Nullable)qc_imageNamedFromScanBundle:(NSString *)name;
+@end
+
+@implementation UIImage (QCScanKitBundle)
+
++ (UIImage * _Nullable)qc_imageNamedFromScanBundle:(NSString *)name {
     if (name.length == 0) {
         return nil;
     }
-    NSBundle *resourceBundle = QCScannerResourceBundle();
-    UIImage *image = [UIImage imageNamed:name inBundle:resourceBundle compatibleWithTraitCollection:nil];
+    NSBundle *imageBundle = [NSBundle qc_scannerResourceBundle];
+    NSString *imagePath = [imageBundle pathForResource:[name stringByAppendingString:@"@2x"] ofType:@"png"];
+    if (!imagePath) {
+        imagePath = [imageBundle pathForResource:[name stringByAppendingString:@"@3x"] ofType:@"png"];
+    }
+    if (!imagePath) {
+        imagePath = [imageBundle pathForResource:name ofType:@"png"];
+    }
+    UIImage *image = imagePath ? [UIImage imageWithContentsOfFile:imagePath] : nil;
     if (!image) {
-        NSBundle *classBundle = [NSBundle bundleForClass:[QCScannerViewController class]];
-        if (classBundle != resourceBundle) {
-            image = [UIImage imageNamed:name inBundle:classBundle compatibleWithTraitCollection:nil];
-        }
+        // 兼容业务方自己设置图片的方式（宿主同名图片覆盖）。
+        image = [UIImage imageNamed:name];
     }
     return image;
 }
+
+@end
 
 /// 将资源图按比例缩放到按钮图标尺寸，避免 120px 原始图片撑破按钮。
 static UIImage * _Nullable QCScannerFittedImage(UIImage *image, CGSize maxSize) {
@@ -79,7 +101,7 @@ static UIButton *QCScannerMakeCircleButton(NSString *symbolName,
     button.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.45];
     button.layer.cornerRadius = diameter * 0.5;
     button.layer.masksToBounds = YES;
-    UIImage *image = assetName.length > 0 ? QCScannerImageNamed(assetName) : nil;
+    UIImage *image = assetName.length > 0 ? [UIImage qc_imageNamedFromScanBundle:assetName] : nil;
     if (!image && symbolName.length > 0) {
         image = QCScannerSymbol(symbolName, diameter * 0.42);
     }
@@ -784,7 +806,7 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
 }
 
 - (void)updateTorchButtonAppearance {
-    UIImage *image = QCScannerImageNamed(self.torchOn ? @"light_on" : @"light_off");
+    UIImage *image = [UIImage qc_imageNamedFromScanBundle:(self.torchOn ? @"light_on" : @"light_off")];
     if (!image) {
         NSString *symbolName = self.torchOn ? @"flashlight.on.fill" : @"flashlight.off.fill";
         image = QCScannerSymbol(symbolName, 22.0);

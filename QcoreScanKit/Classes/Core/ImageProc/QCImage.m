@@ -113,7 +113,7 @@ static uint8_t *QCCopyRGBAFromCGImage(CGImageRef image, int w, int h) {
     CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
     if (!cs) { cs = CGColorSpaceCreateDeviceRGB(); }
     CGContextRef ctx = CGBitmapContextCreate(buf, (size_t)w, (size_t)h, 8, bytesPerRow, cs,
-                                             kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+                                             ((CGBitmapInfo)kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big));
     CGColorSpaceRelease(cs);
     if (!ctx) { free(buf); return NULL; }
     CGContextSetBlendMode(ctx, kCGBlendModeCopy);

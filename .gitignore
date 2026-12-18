@@ -1,0 +1,8 @@
+.DS_Store
+build/
+DerivedData/
+xcuserdata/
+*.xcuserstate
+Example/Pods/
+Example/Podfile.lock
+Example/QcoreScanKitDemo.xcworkspace/

@@ -97,7 +97,7 @@ static QCPoint QCMapPointToOrig(QCPoint p, double scaleX, double scaleY, double 
 }
 
 static QCQuad QCMapQuadToOrig(QCQuad q, double scaleX, double scaleY, double padOffset) {
-    QCQuad out;
+    QCQuad out = {0};
     for (int i = 0; i < 4; i++) {
         out.p[i] = QCMapPointToOrig(q.p[i], scaleX, scaleY, padOffset);
     }

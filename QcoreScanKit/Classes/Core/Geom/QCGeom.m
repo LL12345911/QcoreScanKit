@@ -91,7 +91,7 @@ QCQuad QCQuadOrderCornersClockwise(const QCPoint pts[4]) {
             start = i;
         }
     }
-    QCQuad out;
+    QCQuad out = {0};
     for (int i = 0; i < 4; i++) {
         out.p[i] = items[(start + i) % 4].pt;
     }

@@ -5,7 +5,7 @@
 //  开箱即用的标准二维码扫描页面。
 //  宿主工程需在 Info.plist 中配置 NSCameraUsageDescription 相机权限说明；
 //  相册选择使用 PHPickerViewController，无需申请相册权限。
-//  页面不含任何图片资源，图标全部来自 SF Symbols，遮罩/取景框/扫描线均由代码绘制。
+//  扫描图标随 Pod 资源包 QcoreScanKit.bundle 分发，读取失败时回退 SF Symbols；遮罩/取景框/扫描线均由代码绘制。
 //
 
 #import <UIKit/UIKit.h>
