@@ -12,11 +12,17 @@
 
 NSErrorDomain const QCoreErrorDomain = @"QCoreErrorDomain";
 
+/// QCQROptionsDefault：二维码检测与解码公开接口。
+/// @return 返回计算结果结构体。
 QCQROptions QCQROptionsDefault(void) {
     QCQROptions o = { YES, NO, 0, NO };
     return o;
 }
 
+/// QCMakeError：二维码检测与解码公开接口。
+/// @param code 错误码。
+/// @param message 提示文本。
+/// @return 返回错误对象；无错误时返回 nil。
 static NSError *QCMakeError(QCoreErrorCode code, NSString *message) {
     return [NSError errorWithDomain:QCoreErrorDomain
                                code:code
@@ -25,6 +31,15 @@ static NSError *QCMakeError(QCoreErrorCode code, NSString *message) {
 
 @implementation QCQRResult
 
+/// 使用指定参数初始化对象实例。
+/// @param text 输入文本。
+/// @param rawBytes 原始字节数据。
+/// @param quad 二维码四角坐标。
+/// @param version 二维码版本号（1..40）。
+/// @param ecLevel 纠错等级。
+/// @param orientation 方向角（度）。
+/// @param decoded 是否已成功解码。
+/// @return 返回初始化后的对象实例；失败时返回 nil。
 - (instancetype)initWithText:(NSString *)text
                     rawBytes:(NSData *)rawBytes
                         quad:(QCQuad)quad
@@ -45,6 +60,9 @@ static NSError *QCMakeError(QCoreErrorCode code, NSString *message) {
     return self;
 }
 
+/// 执行 pointAtIndex: 对应的业务逻辑。
+/// @param index 索引值。
+/// @return 返回计算结果结构体。
 - (QCQRPoint)pointAtIndex:(NSInteger)index {
     if (index < 0 || index > 3) {
         return (QCQRPoint){ 0, 0 };
@@ -53,6 +71,8 @@ static NSError *QCMakeError(QCoreErrorCode code, NSString *message) {
     return (QCQRPoint){ p.x, p.y };
 }
 
+/// 执行 jsonDictionary 对应的业务逻辑。
+/// @return 返回结果字典；失败时返回 nil。
 - (NSDictionary<NSString *, id> *)jsonDictionary {
     NSMutableDictionary *d = [NSMutableDictionary dictionary];
     d[@"text"] = _text ?: @"";
@@ -80,6 +100,10 @@ static NSError *QCMakeError(QCoreErrorCode code, NSString *message) {
 
 #pragma mark - 转换
 
+/// QCQRToDetectorOptions：二维码检测与解码公开接口。
+/// @param opts 检测与解码选项；可为 NULL 使用默认值。
+/// @param multiDefault 参数 multiDefault，用于控制当前方法的处理逻辑。
+/// @return 返回计算结果结构体。
 static QCDetectorOptions QCQRToDetectorOptions(const QCQROptions *_Nullable opts, BOOL multiDefault) {
     QCDetectorOptions d = QCDetectorOptionsDefault();
     if (opts == NULL) {
@@ -93,6 +117,9 @@ static QCDetectorOptions QCQRToDetectorOptions(const QCQROptions *_Nullable opts
     return d;
 }
 
+/// QCQRConvert：二维码检测与解码公开接口。
+/// @param r 半径或行索引。
+/// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
 static QCQRResult *QCQRConvert(QCDetectorResult *r) {
     return [[QCQRResult alloc] initWithText:r.text
                                    rawBytes:r.rawBytes
@@ -103,6 +130,9 @@ static QCQRResult *QCQRConvert(QCDetectorResult *r) {
                                     decoded:r.decoded];
 }
 
+/// QCQRConvertAll：二维码检测与解码公开接口。
+/// @param in 输入数据。
+/// @return 返回结果数组；失败或为空时返回 nil。
 static NSArray<QCQRResult *> *QCQRConvertAll(NSArray<QCDetectorResult *> *in) {
     NSMutableArray<QCQRResult *> *out = [NSMutableArray arrayWithCapacity:in.count];
     for (QCDetectorResult *r in in) {
@@ -113,6 +143,11 @@ static NSArray<QCQRResult *> *QCQRConvertAll(NSArray<QCDetectorResult *> *in) {
 
 #pragma mark - 公开入口
 
+/// QCQRDecodeGray：二维码检测与解码公开接口。
+/// @param gray 预提取的灰度图像。
+/// @param opts 检测与解码选项；可为 NULL 使用默认值。
+/// @param error 错误输出指针；失败时写入错误对象。
+/// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
 QCQRResult *QCQRDecodeGray(QCGrayImage *gray, const QCQROptions *opts, NSError **error) {
     if (gray == nil) {
         if (error) { *error = QCMakeError(QCoreErrorNilImage, @"qore: nil image"); }
@@ -132,6 +167,11 @@ QCQRResult *QCQRDecodeGray(QCGrayImage *gray, const QCQROptions *opts, NSError *
     return nil;
 }
 
+/// QCQRDecodeAllGray：二维码检测与解码公开接口。
+/// @param gray 预提取的灰度图像。
+/// @param opts 检测与解码选项；可为 NULL 使用默认值。
+/// @param error 错误输出指针；失败时写入错误对象。
+/// @return 返回结果数组；失败或为空时返回 nil。
 NSArray<QCQRResult *> *QCQRDecodeAllGray(QCGrayImage *gray, const QCQROptions *opts, NSError **error) {
     if (gray == nil) {
         if (error) { *error = QCMakeError(QCoreErrorNilImage, @"qore: nil image"); }
@@ -141,6 +181,11 @@ NSArray<QCQRResult *> *QCQRDecodeAllGray(QCGrayImage *gray, const QCQROptions *o
     return QCQRConvertAll(QCDetectAndDecodeGray(gray, dOpts));
 }
 
+/// QCQRDecode：二维码检测与解码公开接口。
+/// @param image 输入图像。
+/// @param opts 检测与解码选项；可为 NULL 使用默认值。
+/// @param error 错误输出指针；失败时写入错误对象。
+/// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
 QCQRResult *QCQRDecode(CGImageRef image, const QCQROptions *opts, NSError **error) {
     if (image == NULL) {
         if (error) { *error = QCMakeError(QCoreErrorNilImage, @"qore: nil image"); }
@@ -150,6 +195,11 @@ QCQRResult *QCQRDecode(CGImageRef image, const QCQROptions *opts, NSError **erro
     return QCQRDecodeGray(gray, opts, error);
 }
 
+/// QCQRDecodeAll：二维码检测与解码公开接口。
+/// @param image 输入图像。
+/// @param opts 检测与解码选项；可为 NULL 使用默认值。
+/// @param error 错误输出指针；失败时写入错误对象。
+/// @return 返回结果数组；失败或为空时返回 nil。
 NSArray<QCQRResult *> *QCQRDecodeAll(CGImageRef image, const QCQROptions *opts, NSError **error) {
     if (image == NULL) {
         if (error) { *error = QCMakeError(QCoreErrorNilImage, @"qore: nil image"); }
@@ -159,6 +209,11 @@ NSArray<QCQRResult *> *QCQRDecodeAll(CGImageRef image, const QCQROptions *opts, 
     return QCQRDecodeAllGray(gray, opts, error);
 }
 
+/// QCQRDecodeFile：二维码检测与解码公开接口。
+/// @param path 文件路径。
+/// @param opts 检测与解码选项；可为 NULL 使用默认值。
+/// @param error 错误输出指针；失败时写入错误对象。
+/// @return 返回结果数组；失败或为空时返回 nil。
 NSArray<QCQRResult *> *QCQRDecodeFile(NSString *path, const QCQROptions *opts, NSError **error) {
     QCGrayImage *gray = QCGrayImageReadFileWithOrientation(path, error);
     if (gray == nil) {
@@ -167,6 +222,11 @@ NSArray<QCQRResult *> *QCQRDecodeFile(NSString *path, const QCQROptions *opts, N
     return QCQRDecodeAllGray(gray, opts, error);
 }
 
+/// QCQRDecodeRawFile：二维码检测与解码公开接口。
+/// @param path 文件路径。
+/// @param opts 检测与解码选项；可为 NULL 使用默认值。
+/// @param error 错误输出指针；失败时写入错误对象。
+/// @return 返回结果数组；失败或为空时返回 nil。
 NSArray<QCQRResult *> *QCQRDecodeRawFile(NSString *path, const QCQROptions *opts, NSError **error) {
     QCGrayImage *gray = QCGrayImageReadFileRaw(path, QCChannelLuma, error);
     if (gray == nil) {

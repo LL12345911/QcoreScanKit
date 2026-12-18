@@ -2,6 +2,8 @@
 //  ViewController.h
 //  QcoreScanKitDemo
 //
+//  示例 Demo 主页面声明，提供模态与 Push 打开扫描页入口。
+//
 
 #import <UIKit/UIKit.h>
 

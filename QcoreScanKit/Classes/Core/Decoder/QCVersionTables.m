@@ -1,4 +1,10 @@
-// 自动从 Go 版 qcore/internal/decoder/version.go 的 ECBlocks 生成。
+//
+//  QCVersionTables.m
+//  QcoreScanKit
+//
+//  二维码各版本纠错块规格表；数组索引为 [version][ecLevel]，顺序 M/L/H/Q。
+//
+
 // 数组索引：[version][ecLevel]，ecLevel 顺序 M(0)/L(1)/H(2)/Q(3)。
 #import "QCVersionTables.h"
 

@@ -22,6 +22,15 @@
 @end
 
 @implementation QCDetectorResult
+/// 使用指定参数初始化对象实例。
+/// @param text 输入文本。
+/// @param rawBytes 原始字节数据。
+/// @param quad 二维码四角坐标。
+/// @param version 二维码版本号（1..40）。
+/// @param ecLevel 纠错等级。
+/// @param orientation 方向角（度）。
+/// @param decoded 是否已成功解码。
+/// @return 返回初始化后的对象实例；失败时返回 nil。
 - (instancetype)initWithText:(NSString *)text
                     rawBytes:(NSData *)rawBytes
                         quad:(QCQuad)quad
@@ -44,17 +53,27 @@
 @end
 
 @implementation NSValue (QCDetector)
+/// 执行 qc_valueWithConcentricPattern: 对应的业务逻辑。
+/// @param pattern 同心图案数据。
+/// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
 + (NSValue *)qc_valueWithConcentricPattern:(QCConcentricPattern)pattern {
     return [NSValue valueWithBytes:&pattern objCType:@encode(QCConcentricPattern)];
 }
+/// 执行 qc_concentricPatternValue 对应的业务逻辑。
+/// @return 返回计算结果结构体。
 - (QCConcentricPattern)qc_concentricPatternValue {
     QCConcentricPattern p;
     [self getValue:&p size:sizeof(p)];
     return p;
 }
+/// 执行 qc_valueWithFinderPatternSet: 对应的业务逻辑。
+/// @param set 参数 set，用于控制当前方法的处理逻辑。
+/// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
 + (NSValue *)qc_valueWithFinderPatternSet:(QCFinderPatternSet)set {
     return [NSValue valueWithBytes:&set objCType:@encode(QCFinderPatternSet)];
 }
+/// 执行 qc_finderPatternSetValue 对应的业务逻辑。
+/// @return 返回计算结果结构体。
 - (QCFinderPatternSet)qc_finderPatternSetValue {
     QCFinderPatternSet s;
     [self getValue:&s size:sizeof(s)];
@@ -64,12 +83,18 @@
 
 #pragma mark - 基础辅助
 
+/// QCQuadOrientationDeg：二维码检测相关计算。
+/// @param q 四边形顶点数据。
+/// @return 返回计算结果。
 static double QCQuadOrientationDeg(QCQuad q) {
     double dx = q.p[1].x - q.p[0].x;
     double dy = q.p[1].y - q.p[0].y;
     return atan2(dy, dx) * 180.0 / M_PI;
 }
 
+/// QCHasDecoded：二维码检测相关计算。
+/// @param results 相册选择结果数组。
+/// @return YES 表示成功或条件成立，NO 表示失败或条件不成立。
 static BOOL QCHasDecoded(NSArray<QCDetectorResult *> *results) {
     for (QCDetectorResult *r in results) {
         if (r.decoded) { return YES; }
@@ -77,6 +102,9 @@ static BOOL QCHasDecoded(NSArray<QCDetectorResult *> *results) {
     return NO;
 }
 
+/// QCCountDecoded：二维码检测相关计算。
+/// @param results 相册选择结果数组。
+/// @return 返回计算结果。
 static int QCCountDecoded(NSArray<QCDetectorResult *> *results) {
     int n = 0;
     for (QCDetectorResult *r in results) {
@@ -85,6 +113,10 @@ static int QCCountDecoded(NSArray<QCDetectorResult *> *results) {
     return n;
 }
 
+/// QCTrimResults：二维码检测相关计算。
+/// @param results 相册选择结果数组。
+/// @param opts 检测与解码选项；可为 NULL 使用默认值。
+/// @return 返回结果数组；失败或为空时返回 nil。
 static NSArray<QCDetectorResult *> *QCTrimResults(NSArray<QCDetectorResult *> *results, QCDetectorOptions opts) {
     if (opts.maxResults > 0 && (int)results.count > opts.maxResults) {
         return [results subarrayWithRange:NSMakeRange(0, (NSUInteger)opts.maxResults)];
@@ -92,10 +124,22 @@ static NSArray<QCDetectorResult *> *QCTrimResults(NSArray<QCDetectorResult *> *r
     return results;
 }
 
+/// QCMapPointToOrig：二维码检测相关计算。
+/// @param p 输入点。
+/// @param scaleX 参数 scaleX，用于控制当前方法的处理逻辑。
+/// @param scaleY 参数 scaleY，用于控制当前方法的处理逻辑。
+/// @param padOffset 参数 padOffset，用于控制当前方法的处理逻辑。
+/// @return 返回计算结果结构体。
 static QCPoint QCMapPointToOrig(QCPoint p, double scaleX, double scaleY, double padOffset) {
     return QCPointMake(p.x / scaleX - padOffset, p.y / scaleY - padOffset);
 }
 
+/// QCMapQuadToOrig：二维码检测相关计算。
+/// @param q 四边形顶点数据。
+/// @param scaleX 参数 scaleX，用于控制当前方法的处理逻辑。
+/// @param scaleY 参数 scaleY，用于控制当前方法的处理逻辑。
+/// @param padOffset 参数 padOffset，用于控制当前方法的处理逻辑。
+/// @return 返回计算结果结构体。
 static QCQuad QCMapQuadToOrig(QCQuad q, double scaleX, double scaleY, double padOffset) {
     QCQuad out = {0};
     for (int i = 0; i < 4; i++) {
@@ -104,6 +148,10 @@ static QCQuad QCMapQuadToOrig(QCQuad q, double scaleX, double scaleY, double pad
     return out;
 }
 
+/// QCPointInsideAnyDecoded：二维码检测相关计算。
+/// @param p 输入点。
+/// @param results 相册选择结果数组。
+/// @return YES 表示成功或条件成立，NO 表示失败或条件不成立。
 static BOOL QCPointInsideAnyDecoded(QCPoint p, NSArray<QCDetectorResult *> *results) {
     if (results == nil) { return NO; }
     for (QCDetectorResult *r in results) {
@@ -112,6 +160,10 @@ static BOOL QCPointInsideAnyDecoded(QCPoint p, NSArray<QCDetectorResult *> *resu
     return NO;
 }
 
+/// QCOverlapsAnyDecoded：二维码检测相关计算。
+/// @param q 四边形顶点数据。
+/// @param results 相册选择结果数组。
+/// @return YES 表示成功或条件成立，NO 表示失败或条件不成立。
 static BOOL QCOverlapsAnyDecoded(QCQuad q, NSArray<QCDetectorResult *> *results) {
     QCPoint c = QCQuadCenter(q);
     if (results == nil) { return NO; }
@@ -125,6 +177,10 @@ static BOOL QCOverlapsAnyDecoded(QCQuad q, NSArray<QCDetectorResult *> *results)
     return NO;
 }
 
+/// QCMakeDecodedResult：二维码检测相关计算。
+/// @param dec 参数 dec，用于控制当前方法的处理逻辑。
+/// @param quad 二维码四角坐标。
+/// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
 static QCDetectorResult *QCMakeDecodedResult(QCDecodeResult *dec, QCQuad quad) {
     return [[QCDetectorResult alloc] initWithText:dec.text
                                          rawBytes:dec.rawBytes
@@ -135,6 +191,9 @@ static QCDetectorResult *QCMakeDecodedResult(QCDecodeResult *dec, QCQuad quad) {
                                           decoded:YES];
 }
 
+/// QCEstimateFinderSetQuad：二维码检测相关计算。
+/// @param set 参数 set，用于控制当前方法的处理逻辑。
+/// @return 返回计算结果结构体。
 static QCQuad QCEstimateFinderSetQuad(QCFinderPatternSet set) {
     QCPoint estBR = QCPointAdd(QCPointSub(set.tr.center, set.tl.center), set.bl.center);
     QCTransform h = QCTransformSquareToQuadrilateral(set.tl.center, set.tr.center, estBR, set.bl.center);
@@ -151,6 +210,10 @@ static QCQuad QCEstimateFinderSetQuad(QCFinderPatternSet set) {
                       QCTransformProject(h, 1 + pad, 1 + pad), QCTransformProject(h, -pad, 1 + pad));
 }
 
+/// QCMergeResults：二维码检测相关计算。
+/// @param dst 输出缓冲区或目标数组。
+/// @param incoming 参数 incoming，用于控制当前方法的处理逻辑。
+/// @param opts 检测与解码选项；可为 NULL 使用默认值。
 static void QCMergeResults(NSMutableArray<QCDetectorResult *> *dst,
                            NSArray<QCDetectorResult *> *incoming, QCDetectorOptions opts) {
     for (QCDetectorResult *cand in incoming) {
@@ -173,6 +236,10 @@ static void QCMergeResults(NSMutableArray<QCDetectorResult *> *dst,
     }
 }
 
+/// QCDedupUnreadable：二维码检测相关计算。
+/// @param in 输入数据。
+/// @param opts 检测与解码选项；可为 NULL 使用默认值。
+/// @return 返回结果数组；失败或为空时返回 nil。
 static NSArray<QCDetectorResult *> *QCDedupUnreadable(NSArray<QCDetectorResult *> *in, QCDetectorOptions opts) {
     NSMutableArray<QCDetectorResult *> *out = [NSMutableArray array];
     for (QCDetectorResult *cand in in) {
@@ -188,6 +255,10 @@ static NSArray<QCDetectorResult *> *QCDedupUnreadable(NSArray<QCDetectorResult *
     return QCTrimResults(out, opts);
 }
 
+/// QCQuadOverlapsAnyDecoded：二维码检测相关计算。
+/// @param q 四边形顶点数据。
+/// @param results 相册选择结果数组。
+/// @return YES 表示成功或条件成立，NO 表示失败或条件不成立。
 static BOOL QCQuadOverlapsAnyDecoded(QCQuad q, NSArray<QCDetectorResult *> *results) {
     if (results == nil) { return NO; }
     for (QCDetectorResult *r in results) {
@@ -205,6 +276,9 @@ typedef struct {
     int cap;
 } QCSets;
 
+/// QCSetsAppend：二维码检测相关计算。
+/// @param s 标量系数。
+/// @param v 参数 v，用于控制当前方法的处理逻辑。
 static void QCSetsAppend(QCSets *s, QCFinderPatternSet v) {
     if (s->count >= s->cap) {
         int nc = s->cap == 0 ? 32 : s->cap * 2;
@@ -216,6 +290,10 @@ static void QCSetsAppend(QCSets *s, QCFinderPatternSet v) {
     s->items[s->count++] = v;
 }
 
+/// QCSetsAppendDedup：二维码检测相关计算。
+/// @param base 参数 base，用于控制当前方法的处理逻辑。
+/// @param extra 参数 extra，用于控制当前方法的处理逻辑。
+/// @param n 元素数量或迭代次数。
 static void QCSetsAppendDedup(QCSets *base, const QCFinderPatternSet *extra, int n) {
     for (int i = 0; i < n; i++) {
         QCFinderPatternSet e = extra[i];
@@ -233,6 +311,13 @@ static void QCSetsAppendDedup(QCSets *base, const QCFinderPatternSet *extra, int
     }
 }
 
+/// QCFindPatternsEx：二维码检测相关计算。
+/// @param bm 二值位矩阵。
+/// @param tryHarder 是否启用更宽松的检测策略。
+/// @param allowTiny 是否允许极小的定位图案。
+/// @param openOuter 是否允许外圈开放。
+/// @param outCount 输出结果数量指针。
+/// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
 static QCConcentricPattern *QCFindPatternsEx(QCBitMatrix *bm, BOOL tryHarder, BOOL allowTiny, BOOL openOuter, int *outCount) {
     QCConcentricPattern *p = NULL;
     int n = 0;
@@ -241,10 +326,24 @@ static QCConcentricPattern *QCFindPatternsEx(QCBitMatrix *bm, BOOL tryHarder, BO
     return p;
 }
 
+/// QCFindPatterns：二维码检测相关计算。
+/// @param bm 二值位矩阵。
+/// @param tryHarder 是否启用更宽松的检测策略。
+/// @param allowTiny 是否允许极小的定位图案。
+/// @param outCount 输出结果数量指针。
+/// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
 static QCConcentricPattern *QCFindPatterns(QCBitMatrix *bm, BOOL tryHarder, BOOL allowTiny, int *outCount) {
     return QCFindPatternsEx(bm, tryHarder, allowTiny, NO, outCount);
 }
 
+/// QCHasPlausibleOutsidePair：二维码检测相关计算。
+/// @param pats 参数 pats，用于控制当前方法的处理逻辑。
+/// @param count 数量。
+/// @param scaleX 参数 scaleX，用于控制当前方法的处理逻辑。
+/// @param scaleY 参数 scaleY，用于控制当前方法的处理逻辑。
+/// @param padOffset 参数 padOffset，用于控制当前方法的处理逻辑。
+/// @param results 相册选择结果数组。
+/// @return YES 表示成功或条件成立，NO 表示失败或条件不成立。
 static BOOL QCHasPlausibleOutsidePair(const QCConcentricPattern *pats, int count, double scaleX, double scaleY,
                                       double padOffset, NSArray<QCDetectorResult *> *results) {
     if (count <= 0) { return NO; }
@@ -292,6 +391,8 @@ typedef struct {
     int remCount;
 } QCTaskOut;
 
+/// QCTaskOutEmpty：二维码检测相关计算。
+/// @return 返回计算结果结构体。
 static QCTaskOut QCTaskOutEmpty(void) {
     QCTaskOut o;
     o.decoded = @[];
@@ -307,6 +408,29 @@ static QCTaskOut QCTaskOutEmpty(void) {
 
 #pragma mark - 图案集处理（核心）
 
+/// QCProcessPatternsOnBitMatrixDetailed：二维码检测相关计算。
+/// @param gray 预提取的灰度图像。
+/// @param bm 二值位矩阵。
+/// @param integ 参数 integ，用于控制当前方法的处理逻辑。
+/// @param patterns 同心图案数组。
+/// @param patternCount 数量参数 patternCount。
+/// @param scaleX 参数 scaleX，用于控制当前方法的处理逻辑。
+/// @param scaleY 参数 scaleY，用于控制当前方法的处理逻辑。
+/// @param padOffset 参数 padOffset，用于控制当前方法的处理逻辑。
+/// @param opts 检测与解码选项；可为 NULL 使用默认值。
+/// @param existing 参数 existing，用于控制当前方法的处理逻辑。
+/// @param allowRelaxed 布尔开关 allowRelaxed，控制对应行为是否启用。
+/// @param allowTier4 布尔开关 allowTier4，控制对应行为是否启用。
+/// @param abort 参数 abort，用于控制当前方法的处理逻辑。
+/// @param parallelSets 参数 parallelSets，用于控制当前方法的处理逻辑。
+/// @param outDecoded 输出参数 outDecoded，用于接收处理结果。
+/// @param outUnreadable 输出参数 outUnreadable，用于接收处理结果。
+/// @param outRem 输出参数 outRem，用于接收处理结果。
+/// @param outTotal 输出参数 outTotal，用于接收处理结果。
+/// @param outMinMS 输出参数 outMinMS，用于接收处理结果。
+/// @param outMaxMS 输出参数 outMaxMS，用于接收处理结果。
+/// @param outRemOrig 输出参数 outRemOrig，用于接收处理结果。
+/// @param outRemCount 输出参数 outRemCount，用于接收处理结果。
 static void QCProcessPatternsOnBitMatrixDetailed(QCGrayImage *gray, QCBitMatrix *bm, QCIntegralImage *integ,
                                                  QCConcentricPattern *patterns, int patternCount,
                                                  double scaleX, double scaleY, double padOffset,
@@ -587,12 +711,18 @@ typedef struct {
     double decodedMinMS;
 } QCCascadeState;
 
+/// QCCascadeDone：二维码检测相关计算。
+/// @param st 参数 st，用于控制当前方法的处理逻辑。
+/// @return YES 表示成功或条件成立，NO 表示失败或条件不成立。
 static BOOL QCCascadeDone(QCCascadeState *st) {
     if (!st->opts.multi && QCHasDecoded(st->results)) { return YES; }
     if (st->opts.maxResults > 0 && QCCountDecoded(st->results) >= st->opts.maxResults) { return YES; }
     return NO;
 }
 
+/// QCRecordDecoded：二维码检测相关计算。
+/// @param st 参数 st，用于控制当前方法的处理逻辑。
+/// @param dec 参数 dec，用于控制当前方法的处理逻辑。
 static void QCRecordDecoded(QCCascadeState *st, NSArray<QCDetectorResult *> *dec) {
     for (QCDetectorResult *r in dec) {
         if (!r.decoded || r.version < 1) { continue; }
@@ -608,6 +738,21 @@ static void QCRecordDecoded(QCCascadeState *st, NSArray<QCDetectorResult *> *dec
 }
 
 /// processBitMatrixWithAbortDetail 封装：先找定位图案再处理。
+/// @param st 参数 st，用于控制当前方法的处理逻辑。
+/// @param g 参数 g，用于控制当前方法的处理逻辑。
+/// @param bm 二值位矩阵。
+/// @param ii 参数 ii，用于控制当前方法的处理逻辑。
+/// @param scaleX 参数 scaleX，用于控制当前方法的处理逻辑。
+/// @param scaleY 参数 scaleY，用于控制当前方法的处理逻辑。
+/// @param padOffset 参数 padOffset，用于控制当前方法的处理逻辑。
+/// @param existing 参数 existing，用于控制当前方法的处理逻辑。
+/// @param allowRelaxed 布尔开关 allowRelaxed，控制对应行为是否启用。
+/// @param allowTier4 布尔开关 allowTier4，控制对应行为是否启用。
+/// @param tryHarderScan 参数 tryHarderScan，用于控制当前方法的处理逻辑。
+/// @param allowTiny 是否允许极小的定位图案。
+/// @param abort 参数 abort，用于控制当前方法的处理逻辑。
+/// @param parallelSets 参数 parallelSets，用于控制当前方法的处理逻辑。
+/// @return 返回计算结果结构体。
 static QCTaskOut QCProcessBitMatrixWithAbortDetail(QCCascadeState *st, QCGrayImage *g, QCBitMatrix *bm,
                                                    QCIntegralImage *ii, double scaleX, double scaleY,
                                                    double padOffset, NSArray<QCDetectorResult *> *existing,
@@ -637,6 +782,18 @@ static QCTaskOut QCProcessBitMatrixWithAbortDetail(QCCascadeState *st, QCGrayIma
     return o;
 }
 
+/// QCTryPass：二维码检测相关计算。
+/// @param st 参数 st，用于控制当前方法的处理逻辑。
+/// @param g 参数 g，用于控制当前方法的处理逻辑。
+/// @param ii 参数 ii，用于控制当前方法的处理逻辑。
+/// @param bm 二值位矩阵。
+/// @param sx 参数 sx，用于控制当前方法的处理逻辑。
+/// @param sy 参数 sy，用于控制当前方法的处理逻辑。
+/// @param padOffset 参数 padOffset，用于控制当前方法的处理逻辑。
+/// @param allowRelaxed 布尔开关 allowRelaxed，控制对应行为是否启用。
+/// @param allowTier4 布尔开关 allowTier4，控制对应行为是否启用。
+/// @param tryHarderScan 参数 tryHarderScan，用于控制当前方法的处理逻辑。
+/// @return 返回计算结果。
 static int QCTryPass(QCCascadeState *st, QCGrayImage *g, QCIntegralImage *ii, QCBitMatrix *bm,
                      double sx, double sy, double padOffset,
                      BOOL allowRelaxed, BOOL allowTier4, BOOL tryHarderScan) {
@@ -662,6 +819,10 @@ static int QCTryPass(QCCascadeState *st, QCGrayImage *g, QCIntegralImage *ii, QC
     return rem;
 }
 
+/// QCPadWhiteBorder：二维码检测相关计算。
+/// @param g 参数 g，用于控制当前方法的处理逻辑。
+/// @param pad 参数 pad，用于控制当前方法的处理逻辑。
+/// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
 static QCGrayImage *QCPadWhiteBorder(QCGrayImage *g, int pad) {
     int nw = g.width + 2 * pad;
     int nh = g.height + 2 * pad;
@@ -677,6 +838,11 @@ static QCGrayImage *QCPadWhiteBorder(QCGrayImage *g, int pad) {
 
 #pragma mark - 级联主流程
 
+/// QCRunCascade：二维码检测相关计算。
+/// @param gray 预提取的灰度图像。
+/// @param opts 检测与解码选项；可为 NULL 使用默认值。
+/// @param padOffset 参数 padOffset，用于控制当前方法的处理逻辑。
+/// @return 返回结果数组；失败或为空时返回 nil。
 static NSArray<QCDetectorResult *> *QCRunCascade(QCGrayImage *gray, QCDetectorOptions opts, double padOffset) {
     int w = gray.width, h = gray.height;
     QCIntegralImage *integ = [[QCIntegralImage alloc] initWithGrayImage:gray];
@@ -946,6 +1112,10 @@ static NSArray<QCDetectorResult *> *QCRunCascade(QCGrayImage *gray, QCDetectorOp
 
 #pragma mark - 顶层入口
 
+/// QCDetectAndDecodeGray：二维码检测相关计算。
+/// @param gray 预提取的灰度图像。
+/// @param opts 检测与解码选项；可为 NULL 使用默认值。
+/// @return 返回结果数组；失败或为空时返回 nil。
 NSArray<QCDetectorResult *> *QCDetectAndDecodeGray(QCGrayImage *gray, QCDetectorOptions opts) {
     if (gray == nil || gray.width <= 0 || gray.height <= 0) { return @[]; }
 
@@ -1009,6 +1179,10 @@ NSArray<QCDetectorResult *> *QCDetectAndDecodeGray(QCGrayImage *gray, QCDetector
     return results;
 }
 
+/// QCDetectAndDecodeCGImage：二维码检测相关计算。
+/// @param image 输入图像。
+/// @param opts 检测与解码选项；可为 NULL 使用默认值。
+/// @return 返回结果数组；失败或为空时返回 nil。
 NSArray<QCDetectorResult *> *QCDetectAndDecodeCGImage(CGImageRef image, QCDetectorOptions opts) {
     if (image == NULL) { return @[]; }
     QCGrayImage *gray = [QCGrayImage imageFromCGImage:image mode:QCChannelLuma];

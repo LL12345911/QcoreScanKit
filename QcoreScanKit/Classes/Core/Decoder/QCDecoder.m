@@ -10,6 +10,9 @@
 
 NSErrorDomain const QCDecoderErrorDomain = @"QCoreDecoderErrorDomain";
 
+/// QCDecoderMakeError：二维码解码相关计算。
+/// @param message 提示文本。
+/// @return 返回错误对象；无错误时返回 nil。
 static NSError *QCDecoderMakeError(NSString *message) {
     return [NSError errorWithDomain:QCDecoderErrorDomain
                                code:1
@@ -27,6 +30,15 @@ static NSError *QCDecoderMakeError(NSString *message) {
 @end
 
 @implementation QCDecodeResult
+/// 使用指定参数初始化对象实例。
+/// @param text 输入文本。
+/// @param rawBytes 原始字节数据。
+/// @param version 二维码版本号（1..40）。
+/// @param ecLevel 纠错等级。
+/// @param mask 掩码编号。
+/// @param mirrored 参数 mirrored，用于控制当前方法的处理逻辑。
+/// @param bitErrors 错误输出参数 bitErrors；失败时写入错误信息。
+/// @return 返回初始化后的对象实例；失败时返回 nil。
 - (instancetype)initWithText:(NSString *)text rawBytes:(NSData *)rawBytes version:(int)version
                      ecLevel:(NSString *)ecLevel mask:(int)mask mirrored:(BOOL)mirrored bitErrors:(int)bitErrors {
     self = [super init];
@@ -43,9 +55,17 @@ static NSError *QCDecoderMakeError(NSString *message) {
 }
 @end
 
+/// QCBitCount8：二维码解码相关计算。
+/// @param v 参数 v，用于控制当前方法的处理逻辑。
+/// @return 返回计算结果。
 static int QCBitCount8(uint8_t v) { return (int)__builtin_popcount((unsigned)v); }
 
-// 读取两份 15 位格式信息副本；mirrored 时按转置取像素。
+/// 读取两份 15 位格式信息副本；mirrored 时按转置取像素。
+/// @param matrix 二维码模块矩阵数据。
+/// @param dim 二维码模块矩阵边长（模块数）。
+/// @param mirrored 参数 mirrored，用于控制当前方法的处理逻辑。
+/// @param outF1 输出参数 outF1，用于接收处理结果。
+/// @param outF2 输出参数 outF2，用于接收处理结果。
 static void QCReadFormatBitsOriented(const bool *matrix, int dim, BOOL mirrored, uint16_t *outF1, uint16_t *outF2) {
     #define QCGET(r, c) (mirrored ? matrix[(c) * dim + (r)] : matrix[(r) * dim + (c)])
     uint16_t f1 = 0;
@@ -78,6 +98,12 @@ static void QCReadFormatBitsOriented(const bool *matrix, int dim, BOOL mirrored,
     *outF2 = f2;
 }
 
+/// QCReadVersionBitsOriented：二维码解码相关计算。
+/// @param matrix 二维码模块矩阵数据。
+/// @param dim 二维码模块矩阵边长（模块数）。
+/// @param mirrored 参数 mirrored，用于控制当前方法的处理逻辑。
+/// @param outV1 输出参数 outV1，用于接收处理结果。
+/// @param outV2 输出参数 outV2，用于接收处理结果。
 static void QCReadVersionBitsOriented(const bool *matrix, int dim, BOOL mirrored, uint32_t *outV1, uint32_t *outV2) {
     uint32_t v1 = 0, v2 = 0;
     if (!mirrored) {
@@ -101,7 +127,12 @@ static void QCReadVersionBitsOriented(const bool *matrix, int dim, BOOL mirrored
     *outV2 = v2;
 }
 
-// 构建最多 4 个距离不超过 maxDist 的格式候选，主解码结果（若有效）置首。
+/// 构建最多 4 个距离不超过 maxDist 的格式候选，主解码结果（若有效）置首。
+/// @param f1 第一份格式信息比特值。
+/// @param f2 第二份格式信息比特值。
+/// @param maxDist 允许的最大距离阈值。
+/// @param dst 输出缓冲区或目标数组。
+/// @return 返回计算结果。
 static int QCBuildFormatCandidatesInto(uint16_t f1, uint16_t f2, int maxDist, QCFormatInfo *dst) {
     uint16_t b1 = (uint16_t)(f1 & 0x7FFF);
     uint16_t b2 = (uint16_t)(f2 & 0x7FFF);
@@ -163,6 +194,15 @@ static int QCBuildFormatCandidatesInto(uint16_t f1, uint16_t f2, int maxDist, QC
     return count;
 }
 
+/// QCExtractCodewordAt：二维码解码相关计算。
+/// @param matrix 二维码模块矩阵数据。
+/// @param conf 参数 conf，用于控制当前方法的处理逻辑。
+/// @param dim 二维码模块矩阵边长（模块数）。
+/// @param coords 每个模块在二维码矩阵中的坐标数组。
+/// @param maskByte 参数 maskByte，用于控制当前方法的处理逻辑。
+/// @param mirrored 参数 mirrored，用于控制当前方法的处理逻辑。
+/// @param outByte 输出参数 outByte，用于接收处理结果。
+/// @param outConf 输出参数 outConf，用于接收处理结果。
 static void QCExtractCodewordAt(const bool *matrix, const uint8_t *conf, int dim,
                                 const uint8_t coords[8][2], uint8_t maskByte, BOOL mirrored,
                                 uint8_t *outByte, uint8_t *outConf) {
@@ -211,6 +251,18 @@ static void QCExtractCodewordAt(const bool *matrix, const uint8_t *conf, int dim
     *outConf = minC;
 }
 
+/// QCDecodeRSBlocksFast：二维码解码相关计算。
+/// @param matrix 二维码模块矩阵数据。
+/// @param conf 参数 conf，用于控制当前方法的处理逻辑。
+/// @param dim 二维码模块矩阵边长（模块数）。
+/// @param layout 参数 layout，用于控制当前方法的处理逻辑。
+/// @param version 二维码版本号（1..40）。
+/// @param ecLevel 纠错等级。
+/// @param mask 掩码编号。
+/// @param mirrored 参数 mirrored，用于控制当前方法的处理逻辑。
+/// @param outBitErrors 输出参数 outBitErrors，用于接收处理结果。
+/// @param outError 错误输出指针；失败时写入错误对象。
+/// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
 static uint8_t *QCDecodeRSBlocksFast(const bool *matrix, const uint8_t *conf, int dim,
                                      const QCVersionLayout *layout, int version, int ecLevel, int mask,
                                      BOOL mirrored, int *outBitErrors, NSError **outError) {
@@ -302,6 +354,13 @@ static uint8_t *QCDecodeRSBlocksFast(const bool *matrix, const uint8_t *conf, in
     return dataBytes;
 }
 
+/// QCDecodeOrientation：二维码解码相关计算。
+/// @param matrix 二维码模块矩阵数据。
+/// @param conf 参数 conf，用于控制当前方法的处理逻辑。
+/// @param dim 二维码模块矩阵边长（模块数）。
+/// @param mirrored 参数 mirrored，用于控制当前方法的处理逻辑。
+/// @param outError 错误输出指针；失败时写入错误对象。
+/// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
 static QCDecodeResult *QCDecodeOrientation(const bool *matrix, const uint8_t *conf, int dim, BOOL mirrored,
                                            NSError **outError) {
     int version = (dim - 17) / 4;
@@ -375,6 +434,12 @@ static QCDecodeResult *QCDecodeOrientation(const bool *matrix, const uint8_t *co
     return nil;
 }
 
+/// QCDecodeMatrix：二维码解码相关计算。
+/// @param bits 输入比特流或位数据。
+/// @param conf 参数 conf，用于控制当前方法的处理逻辑。
+/// @param dim 二维码模块矩阵边长（模块数）。
+/// @param error 错误输出指针；失败时写入错误对象。
+/// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
 QCDecodeResult *QCDecodeMatrix(const bool *bits, const uint8_t *conf, int dim, NSError **error) {
     if (dim < 21 || dim > 177 || (dim - 17) % 4 != 0) {
         if (error) {

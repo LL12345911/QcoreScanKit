@@ -21,6 +21,10 @@ static const CGFloat kQCScannerTopBarHorizontalInset = 16.0;
 static const CGFloat kQCScannerTopBarHeight = 44.0;
 static const CGFloat kQCScannerTitleHeight = 26.0;
 
+/// QCScannerMakeCircleButton：扫描页面界面与交互处理。
+/// @param accessibilityLabel 无障碍朗读文案。
+/// @param diameter 控件直径（pt）。
+/// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
 static UIButton *QCScannerMakeCircleButton(NSString *accessibilityLabel, CGFloat diameter) {
     UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
     button.tintColor = [UIColor whiteColor];
@@ -32,6 +36,8 @@ static UIButton *QCScannerMakeCircleButton(NSString *accessibilityLabel, CGFloat
 }
 
 /// 将相机输出的 CVPixelBuffer 转为灰度图：优先直接拷贝 NV12 Y 平面，BGRA 回退为亮度投影。
+/// @param pixelBuffer 相机输出的像素缓冲区。
+/// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
 static QCGrayImage * _Nullable QCScannerGrayImageFromPixelBuffer(CVPixelBufferRef pixelBuffer) {
     if (!pixelBuffer) {
         return nil;
@@ -106,6 +112,8 @@ static QCGrayImage * _Nullable QCScannerGrayImageFromPixelBuffer(CVPixelBufferRe
 }
 
 /// 将 UIImage 按 imageOrientation 归一化为正方向 CGImage（返回对象由调用方 CGImageRelease）。
+/// @param image 输入图像。
+/// @return 返回 CGImageRef 图像对象；失败时返回 NULL，调用方负责释放。
 static CGImageRef _Nullable QCScannerCreateNormalizedCGImage(UIImage *image) {
     if (!image.CGImage) {
         return NULL;
@@ -176,6 +184,10 @@ static CGImageRef _Nullable QCScannerCreateNormalizedCGImage(UIImage *image) {
 
 #pragma mark - Life Cycle
 
+/// 使用 XIB 名称与 bundle 初始化视图控制器。
+/// @param nibNameOrNil Storyboard/XIB 名称；nil 表示使用编程方式加载视图。
+/// @param nibBundleOrNil 加载 XIB 所用的 bundle；nil 表示使用主 bundle。
+/// @return 返回初始化后的对象实例；失败时返回 nil。
 - (instancetype)initWithNibName:(NSString *)nibNameOrNil bundle:(NSBundle *)nibBundleOrNil {
     self = [super initWithNibName:nibNameOrNil bundle:nibBundleOrNil];
     if (self) {
@@ -184,6 +196,9 @@ static CGImageRef _Nullable QCScannerCreateNormalizedCGImage(UIImage *image) {
     return self;
 }
 
+/// 通过 NSCoder 解码初始化视图控制器。
+/// @param coder NSCoder 解码器对象。
+/// @return 返回初始化后的对象实例；失败时返回 nil。
 - (instancetype)initWithCoder:(NSCoder *)coder {
     self = [super initWithCoder:coder];
     if (self) {
@@ -192,10 +207,12 @@ static CGImageRef _Nullable QCScannerCreateNormalizedCGImage(UIImage *image) {
     return self;
 }
 
+/// 释放对象资源并清理通知监听。
 - (void)dealloc {
     [[NSNotificationCenter defaultCenter] removeObserver:self];
 }
 
+/// 初始化页面基础配置与界面元素。
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.view.backgroundColor = [UIColor blackColor];
@@ -210,6 +227,8 @@ static CGImageRef _Nullable QCScannerCreateNormalizedCGImage(UIImage *image) {
                                                object:nil];
 }
 
+/// 处理视图即将显示或消失时的回调。
+/// @param animated 是否使用动画。
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
     [self hideNavigationBarIfNeededForAnimated:animated];
@@ -218,6 +237,8 @@ static CGImageRef _Nullable QCScannerCreateNormalizedCGImage(UIImage *image) {
     [self beginCameraFlow];
 }
 
+/// 处理视图已经显示或完成转场后的回调。
+/// @param animated 是否使用动画。
 - (void)viewDidAppear:(BOOL)animated {
     [super viewDidAppear:animated];
     // 导航栏隐藏或转场完成后安全区可能延迟更新，此处再触发一次布局，避免部分机型按钮停留在旧位置
@@ -229,6 +250,8 @@ static CGImageRef _Nullable QCScannerCreateNormalizedCGImage(UIImage *image) {
     }
 }
 
+/// 处理视图即将显示或消失时的回调。
+/// @param animated 是否使用动画。
 - (void)viewWillDisappear:(BOOL)animated {
     [super viewWillDisappear:animated];
     [self restoreNavigationBarIfNeededForAnimated:animated];
@@ -239,22 +262,28 @@ static CGImageRef _Nullable QCScannerCreateNormalizedCGImage(UIImage *image) {
     [self setTorchOn:NO completion:nil];
 }
 
+/// 视图完成布局后同步更新子控件 Frame。
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
     [self layoutContentWithBoundsUpdate:YES];
 }
 
+/// 安全区发生变化时触发布局刷新。
 - (void)viewSafeAreaInsetsDidChange {
     [super viewSafeAreaInsetsDidChange];
     [self.view setNeedsLayout];
 }
 
+/// 返回当前页面偏好的系统界面样式。
+/// @return 返回计算结果。
 - (UIStatusBarStyle)preferredStatusBarStyle {
     return UIStatusBarStyleLightContent;
 }
 
 #pragma mark - Navigation Appearance
 
+/// 隐藏 hideNavigationBarIfNeededForAnimated: 对应的界面内容。
+/// @param animated 是否使用动画。
 - (void)hideNavigationBarIfNeededForAnimated:(BOOL)animated {
     UINavigationController *navigationController = self.navigationController;
     if (!navigationController) {
@@ -270,6 +299,8 @@ static CGImageRef _Nullable QCScannerCreateNormalizedCGImage(UIImage *image) {
     [navigationController setNavigationBarHidden:YES animated:animated];
 }
 
+/// 执行 restoreNavigationBarIfNeededForAnimated: 对应的业务逻辑。
+/// @param animated 是否使用动画。
 - (void)restoreNavigationBarIfNeededForAnimated:(BOOL)animated {
     if (!_didChangeNavigationBarVisibility) {
         return;
@@ -283,6 +314,7 @@ static CGImageRef _Nullable QCScannerCreateNormalizedCGImage(UIImage *image) {
 
 #pragma mark - Setup
 
+/// 初始化页面基础配置与界面元素。
 - (void)commonInit {
     _continuousScan = NO;
     _continuousScanInterval = 1.5;
@@ -309,6 +341,7 @@ static CGImageRef _Nullable QCScannerCreateNormalizedCGImage(UIImage *image) {
     self.hidesBottomBarWhenPushed = YES;
 }
 
+/// 配置并初始化 setupUI 所需的界面内容。
 - (void)setupUI {
     [self.view addSubview:self.previewContainer];
     [self.previewContainer.layer addSublayer:self.previewLayer];
@@ -334,6 +367,8 @@ static CGImageRef _Nullable QCScannerCreateNormalizedCGImage(UIImage *image) {
 
 #pragma mark - Layout
 
+/// 执行 layoutContentWithBoundsUpdate:，根据边界、内容与安全区更新控件布局。
+/// @param boundsUpdate 参数 boundsUpdate，用于控制当前方法的处理逻辑。
 - (void)layoutContentWithBoundsUpdate:(BOOL)boundsUpdate {
     CGRect bounds = self.view.bounds;
     if (CGRectIsEmpty(bounds)) {
@@ -460,6 +495,12 @@ static CGImageRef _Nullable QCScannerCreateNormalizedCGImage(UIImage *image) {
     }
 }
 
+/// 执行 layoutControlButton:label:centerX:top:labelWidth:，根据边界、内容与安全区更新控件布局。
+/// @param button 目标按钮控件。
+/// @param label 目标文本标签。
+/// @param centerX 目标水平中心坐标。
+/// @param top 顶部坐标或上边距。
+/// @param labelWidth 标题标签可用宽度。
 - (void)layoutControlButton:(UIButton *)button
                       label:(UILabel *)label
                     centerX:(CGFloat)centerX
@@ -470,6 +511,10 @@ static CGImageRef _Nullable QCScannerCreateNormalizedCGImage(UIImage *image) {
     label.frame = CGRectMake(round(centerX - labelWidth * 0.5), round(top + buttonSize + 6.0), labelWidth, 18.0);
 }
 
+/// 执行 layoutMessageViewWithBounds:scanRect:safeInsets:，根据边界、内容与安全区更新控件布局。
+/// @param bounds 视图边界区域。
+/// @param scanRect 取景框区域。
+/// @param safeInsets 当前视图的安全区边距。
 - (void)layoutMessageViewWithBounds:(CGRect)bounds scanRect:(CGRect)scanRect safeInsets:(UIEdgeInsets)safeInsets {
     if (self.messageView.hidden) {
         return;
@@ -515,6 +560,9 @@ static CGImageRef _Nullable QCScannerCreateNormalizedCGImage(UIImage *image) {
     }
 }
 
+/// 执行 layoutToastWithBounds:safeInsets:，根据边界、内容与安全区更新控件布局。
+/// @param bounds 视图边界区域。
+/// @param safeInsets 当前视图的安全区边距。
 - (void)layoutToastWithBounds:(CGRect)bounds safeInsets:(UIEdgeInsets)safeInsets {
     if (self.toastLabel.hidden || self.toastLabel.text.length == 0) {
         return;
@@ -538,6 +586,7 @@ static CGImageRef _Nullable QCScannerCreateNormalizedCGImage(UIImage *image) {
 
 #pragma mark - Camera Permission
 
+/// 开始 beginCameraFlow 相关流程。
 - (void)beginCameraFlow {
     if (!self.isViewLoaded) {
         [self loadViewIfNeeded];
@@ -578,6 +627,8 @@ static CGImageRef _Nullable QCScannerCreateNormalizedCGImage(UIImage *image) {
     }
 }
 
+/// 执行 ensureSessionConfiguredAndStart: 对应的业务逻辑。
+/// @param shouldStart 布尔开关 shouldStart，控制对应行为是否启用。
 - (void)ensureSessionConfiguredAndStart:(BOOL)shouldStart {
     self.pendingStart = shouldStart;
     if (self.sessionUnavailable) {
@@ -656,6 +707,7 @@ static CGImageRef _Nullable QCScannerCreateNormalizedCGImage(UIImage *image) {
     });
 }
 
+/// 启动 startSessionAndScanning 相关流程。
 - (void)startSessionAndScanning {
     if (!self.cameraAuthorized || !self.sessionConfigured || !self.viewVisible) {
         return;
@@ -671,6 +723,7 @@ static CGImageRef _Nullable QCScannerCreateNormalizedCGImage(UIImage *image) {
 
 #pragma mark - Scanning Control
 
+/// 启动 startScanning 相关流程。
 - (void)startScanning {
     if (!self.isViewLoaded) {
         [self loadViewIfNeeded];
@@ -678,6 +731,7 @@ static CGImageRef _Nullable QCScannerCreateNormalizedCGImage(UIImage *image) {
     [self beginCameraFlow];
 }
 
+/// 停止 stopScanning 相关流程。
 - (void)stopScanning {
     self.scanning = NO;
     dispatch_async(self.sessionQueue, ^{
@@ -688,10 +742,12 @@ static CGImageRef _Nullable QCScannerCreateNormalizedCGImage(UIImage *image) {
     });
 }
 
+/// 恢复之前暂停或中断的流程。
 - (void)resumeScanning {
     [self startScanning];
 }
 
+/// 关闭当前扫描页面并执行收尾处理。
 - (void)closeScanner {
     [self.scanOverlayView stopScanLineAnimation];
     [self stopScanning];
@@ -712,6 +768,10 @@ static CGImageRef _Nullable QCScannerCreateNormalizedCGImage(UIImage *image) {
 
 #pragma mark - AVCaptureVideoDataOutputSampleBufferDelegate
 
+/// 接收相机视频帧并执行二维码识别。
+/// @param output 捕获输出对象。
+/// @param sampleBuffer 相机输出的视频采样缓冲区。
+/// @param connection 捕获连接对象。
 - (void)captureOutput:(AVCaptureOutput *)output
 didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
        fromConnection:(AVCaptureConnection *)connection {
@@ -750,6 +810,8 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
 
 #pragma mark - Result
 
+/// 在主线程派发识别结果并触发对应回调。
+/// @param result 识别结果。
 - (void)deliverResult:(QCQRResult *)result {
     if (!self.continuousScan) {
         [self stopScanning];
@@ -769,6 +831,7 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     }
 }
 
+/// 执行 scheduleResumeAfterResult 对应的业务逻辑。
 - (void)scheduleResumeAfterResult {
     NSTimeInterval delay = self.continuousScanInterval;
     if (delay <= 0.0) {
@@ -792,10 +855,14 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
 
 #pragma mark - Torch
 
+/// 处理 handleTorchButtonTap 对应的交互、通知或业务事件。
 - (void)handleTorchButtonTap {
     [self setTorchOn:!self.torchOn completion:nil];
 }
 
+/// 设置 TorchOn:completion: 对应的属性值并刷新界面。
+/// @param on 目标开关状态。
+/// @param completion 处理完成后的回调块。
 - (void)setTorchOn:(BOOL)on completion:(void (^ _Nullable)(BOOL success))completion {
     AVCaptureDevice *device = self.videoInput.device;
     AVCaptureTorchMode targetMode = on ? AVCaptureTorchModeOn : AVCaptureTorchModeOff;
@@ -832,6 +899,7 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     });
 }
 
+/// 应用 applyButtonAppearance 对应的配置或样式。
 - (void)applyButtonAppearance {
     if (!self.isViewLoaded) {
         return;
@@ -844,6 +912,8 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     }
 }
 
+/// 解析并返回对应的图片资源。
+/// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
 - (UIImage *)resolvedBackButtonImage {
     UIImage *image = self.backButtonImage;
     if (!image) {
@@ -861,6 +931,7 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     return [UIImage qc_scannerFittedImage:image maxSize:CGSizeMake(22.0, 22.0)];
 }
 
+/// 执行 updateBackButtonAppearance，刷新相关状态或外观。
 - (void)updateBackButtonAppearance {
     if (!self.isViewLoaded) {
         return;
@@ -893,6 +964,7 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     [self.view setNeedsLayout];
 }
 
+/// 执行 updateTorchButtonAppearance，刷新相关状态或外观。
 - (void)updateTorchButtonAppearance {
     UIImage *image = self.torchOn ? self.torchButtonOnImage : self.torchButtonImage;
     if (!image) {
@@ -915,6 +987,7 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     self.torchButton.accessibilityLabel = self.torchOn ? @"关闭手电筒" : @"打开手电筒";
 }
 
+/// 执行 updateAlbumButtonAppearance，刷新相关状态或外观。
 - (void)updateAlbumButtonAppearance {
     UIImage *image = self.albumButtonImage;
     if (!image) {
@@ -934,6 +1007,7 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     self.albumButton.tintColor = self.buttonTintColor;
 }
 
+/// 执行 refreshTorchAvailability，刷新控件可用性与界面状态。
 - (void)refreshTorchAvailability {
     if (!self.isViewLoaded) {
         return;
@@ -946,6 +1020,7 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     [self.view setNeedsLayout];
 }
 
+/// 执行 refreshAlbumAvailability，刷新控件可用性与界面状态。
 - (void)refreshAlbumAvailability {
     if (!self.isViewLoaded) {
         return;
@@ -958,6 +1033,7 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
 
 #pragma mark - Album Picker
 
+/// 处理 handleAlbumButtonTap 对应的交互、通知或业务事件。
 - (void)handleAlbumButtonTap {
     [self stopScanning];
     PHPickerConfiguration *configuration = [[PHPickerConfiguration alloc] init];
@@ -968,6 +1044,9 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     [self presentViewController:picker animated:YES completion:nil];
 }
 
+/// 处理相册选择器完成选择后的结果。
+/// @param picker 相册选择器。
+/// @param results 相册选择结果数组。
 - (void)picker:(PHPickerViewController *)picker didFinishPicking:(NSArray<PHPickerResult *> *)results {
     if (results.count == 0) {
         [picker dismissViewControllerAnimated:YES completion:^{
@@ -1001,6 +1080,8 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     }];
 }
 
+/// 对输入图像执行二维码解码流程。
+/// @param image 输入图像。
 - (void)decodeAlbumImage:(UIImage *)image {
     QCQROptions options = self.qrOptions;
     __weak typeof(self) weakSelf = self;
@@ -1027,6 +1108,7 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     });
 }
 
+/// 恢复之前暂停或中断的流程。
 - (void)resumeAfterAlbumWithoutResult {
     if (self.viewVisible && self.cameraAuthorized && self.sessionConfigured) {
         [self startSessionAndScanning];
@@ -1035,6 +1117,8 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
 
 #pragma mark - Notifications
 
+/// 处理 handleAppWillResignActive: 对应的交互、通知或业务事件。
+/// @param notification 通知对象。
 - (void)handleAppWillResignActive:(NSNotification *)notification {
     (void)notification;
     [self.scanOverlayView stopScanLineAnimation];
@@ -1042,6 +1126,8 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     [self setTorchOn:NO completion:nil];
 }
 
+/// 处理 handleAppDidBecomeActive: 对应的交互、通知或业务事件。
+/// @param notification 通知对象。
 - (void)handleAppDidBecomeActive:(NSNotification *)notification {
     (void)notification;
     if (!self.viewVisible) {
@@ -1055,6 +1141,7 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
 
 #pragma mark - Video Orientation
 
+/// 执行 updateVideoOrientation，刷新相关状态或外观。
 - (void)updateVideoOrientation {
     NSMutableArray<AVCaptureConnection *> *connections = [NSMutableArray arrayWithCapacity:2];
     AVCaptureConnection *dataConnection = [self.videoOutput connectionWithMediaType:AVMediaTypeVideo];
@@ -1115,6 +1202,7 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
 
 #pragma mark - Message & Toast
 
+/// 展示 showPermissionDeniedMessage 对应的提示或界面内容。
 - (void)showPermissionDeniedMessage {
     [self showMessageWithTitle:@"需要相机权限"
                        message:@"请在系统设置中允许访问相机后继续扫描，也可以使用下方相册按钮选择二维码图片。"
@@ -1122,6 +1210,10 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     [self refreshTorchAvailability];
 }
 
+/// 展示 showMessageWithTitle:message:showsSettingsButton: 对应的提示或界面内容。
+/// @param title 标题文本。
+/// @param message 提示文本。
+/// @param showsSettingsButton 布尔开关 showsSettingsButton，控制对应内容是否显示。
 - (void)showMessageWithTitle:(NSString *)title
                      message:(NSString *)message
          showsSettingsButton:(BOOL)showsSettingsButton {
@@ -1138,6 +1230,7 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     [self.view setNeedsLayout];
 }
 
+/// 隐藏 hideMessageIfNeeded 对应的界面内容。
 - (void)hideMessageIfNeeded {
     if (!self.isViewLoaded || self.messageView.hidden) {
         return;
@@ -1151,6 +1244,8 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     [self.view setNeedsLayout];
 }
 
+/// 展示 showToast: 对应的提示或界面内容。
+/// @param text 输入文本。
 - (void)showToast:(NSString *)text {
     if (!self.isViewLoaded) {
         return;
@@ -1170,6 +1265,7 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     });
 }
 
+/// 处理 handleSettingsButtonTap 对应的交互、通知或业务事件。
 - (void)handleSettingsButtonTap {
     NSURL *url = [NSURL URLWithString:UIApplicationOpenSettingsURLString];
     UIApplication *application = [UIApplication sharedApplication];
@@ -1180,6 +1276,7 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
 
 #pragma mark - Event Response
 
+/// 处理 handleCloseButtonTap 对应的交互、通知或业务事件。
 - (void)handleCloseButtonTap {
     if (self.backButtonTapHandler) {
         self.backButtonTapHandler(self);
@@ -1190,20 +1287,28 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
 
 #pragma mark - Setters
 
+/// 设置 ContinuousScanInterval: 对应的属性值并刷新界面。
+/// @param continuousScanInterval 参数 continuousScanInterval，用于控制当前方法的处理逻辑。
 - (void)setContinuousScanInterval:(NSTimeInterval)continuousScanInterval {
     _continuousScanInterval = continuousScanInterval;
 }
 
+/// 设置 ShowsTorchButton: 对应的属性值并刷新界面。
+/// @param showsTorchButton 是否显示手电筒按钮。
 - (void)setShowsTorchButton:(BOOL)showsTorchButton {
     _showsTorchButton = showsTorchButton;
     [self refreshTorchAvailability];
 }
 
+/// 设置 ShowsAlbumButton: 对应的属性值并刷新界面。
+/// @param showsAlbumButton 是否显示相册按钮。
 - (void)setShowsAlbumButton:(BOOL)showsAlbumButton {
     _showsAlbumButton = showsAlbumButton;
     [self refreshAlbumAvailability];
 }
 
+/// 设置 ShowsBackButton: 对应的属性值并刷新界面。
+/// @param showsBackButton 是否显示返回按钮。
 - (void)setShowsBackButton:(BOOL)showsBackButton {
     _showsBackButton = showsBackButton;
     if (self.isViewLoaded) {
@@ -1211,6 +1316,8 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     }
 }
 
+/// 设置 BackButtonImage: 对应的属性值并刷新界面。
+/// @param backButtonImage 返回按钮自定义图片。
 - (void)setBackButtonImage:(UIImage *)backButtonImage {
     _backButtonImage = backButtonImage;
     if (self.isViewLoaded) {
@@ -1218,6 +1325,8 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     }
 }
 
+/// 设置 BackButtonTitle: 对应的属性值并刷新界面。
+/// @param backButtonTitle 返回按钮标题文本。
 - (void)setBackButtonTitle:(NSString *)backButtonTitle {
     _backButtonTitle = [backButtonTitle copy];
     if (self.isViewLoaded) {
@@ -1225,6 +1334,8 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     }
 }
 
+/// 设置 BackButtonAccessibilityLabel: 对应的属性值并刷新界面。
+/// @param backButtonAccessibilityLabel 返回按钮无障碍文案。
 - (void)setBackButtonAccessibilityLabel:(NSString *)backButtonAccessibilityLabel {
     _backButtonAccessibilityLabel = [backButtonAccessibilityLabel copy];
     if (self.isViewLoaded) {
@@ -1232,10 +1343,14 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     }
 }
 
+/// 设置 BackButtonTapHandler: 对应的属性值并刷新界面。
+/// @param backButtonTapHandler 回调参数 backButtonTapHandler。
 - (void)setBackButtonTapHandler:(void (^)(QCScannerViewController * _Nonnull))backButtonTapHandler {
     _backButtonTapHandler = [backButtonTapHandler copy];
 }
 
+/// 设置 TorchButtonImage: 对应的属性值并刷新界面。
+/// @param torchButtonImage 手电筒关闭状态图片。
 - (void)setTorchButtonImage:(UIImage *)torchButtonImage {
     _torchButtonImage = torchButtonImage;
     if (self.isViewLoaded) {
@@ -1243,6 +1358,8 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     }
 }
 
+/// 设置 TorchButtonOnImage: 对应的属性值并刷新界面。
+/// @param torchButtonOnImage 手电筒开启状态图片。
 - (void)setTorchButtonOnImage:(UIImage *)torchButtonOnImage {
     _torchButtonOnImage = torchButtonOnImage;
     if (self.isViewLoaded) {
@@ -1250,6 +1367,8 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     }
 }
 
+/// 设置 TorchButtonTitle: 对应的属性值并刷新界面。
+/// @param torchButtonTitle 手电筒按钮下方标题。
 - (void)setTorchButtonTitle:(NSString *)torchButtonTitle {
     _torchButtonTitle = [torchButtonTitle copy];
     if (self.isViewLoaded) {
@@ -1258,6 +1377,8 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     }
 }
 
+/// 设置 AlbumButtonImage: 对应的属性值并刷新界面。
+/// @param albumButtonImage 相册按钮自定义图片。
 - (void)setAlbumButtonImage:(UIImage *)albumButtonImage {
     _albumButtonImage = albumButtonImage;
     if (self.isViewLoaded) {
@@ -1265,6 +1386,8 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     }
 }
 
+/// 设置 AlbumButtonTitle: 对应的属性值并刷新界面。
+/// @param albumButtonTitle 相册按钮下方标题。
 - (void)setAlbumButtonTitle:(NSString *)albumButtonTitle {
     _albumButtonTitle = [albumButtonTitle copy];
     if (self.isViewLoaded) {
@@ -1273,6 +1396,8 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     }
 }
 
+/// 设置 ButtonBackgroundColor: 对应的属性值并刷新界面。
+/// @param buttonBackgroundColor 圆形按钮背景色。
 - (void)setButtonBackgroundColor:(UIColor *)buttonBackgroundColor {
     _buttonBackgroundColor = [buttonBackgroundColor copy] ?: [UIColor colorWithWhite:0.0 alpha:0.45];
     if (self.isViewLoaded) {
@@ -1280,6 +1405,8 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     }
 }
 
+/// 设置 ButtonTintColor: 对应的属性值并刷新界面。
+/// @param buttonTintColor 圆形按钮图标与文字颜色。
 - (void)setButtonTintColor:(UIColor *)buttonTintColor {
     _buttonTintColor = [buttonTintColor copy] ?: [UIColor whiteColor];
     if (self.isViewLoaded) {
@@ -1287,6 +1414,8 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     }
 }
 
+/// 设置 TitleText: 对应的属性值并刷新界面。
+/// @param titleText 顶部标题文案。
 - (void)setTitleText:(NSString *)titleText {
     _titleText = [titleText copy];
     if (self.isViewLoaded) {
@@ -1296,6 +1425,8 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     }
 }
 
+/// 设置 HintText: 对应的属性值并刷新界面。
+/// @param hintText 取景框下方提示文案。
 - (void)setHintText:(NSString *)hintText {
     _hintText = [hintText copy];
     if (self.isViewLoaded) {
@@ -1305,6 +1436,8 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     }
 }
 
+/// 设置 ScanAreaMaxSide: 对应的属性值并刷新界面。
+/// @param scanAreaMaxSide 取景框允许的最大边长。
 - (void)setScanAreaMaxSide:(CGFloat)scanAreaMaxSide {
     _scanAreaMaxSide = scanAreaMaxSide;
     if (self.isViewLoaded) {
@@ -1312,6 +1445,8 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     }
 }
 
+/// 设置 ScanAreaHorizontalInset: 对应的属性值并刷新界面。
+/// @param scanAreaHorizontalInset 取景框左右最小边距。
 - (void)setScanAreaHorizontalInset:(CGFloat)scanAreaHorizontalInset {
     _scanAreaHorizontalInset = scanAreaHorizontalInset;
     if (self.isViewLoaded) {
@@ -1319,6 +1454,8 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     }
 }
 
+/// 设置 AccentColor: 对应的属性值并刷新界面。
+/// @param accentColor 强调色。
 - (void)setAccentColor:(UIColor *)accentColor {
     _accentColor = [accentColor copy];
     if (self.isViewLoaded) {
@@ -1329,6 +1466,8 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
 
 #pragma mark - Lazy Load
 
+/// 执行 previewContainer 对应的业务逻辑。
+/// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
 - (UIView *)previewContainer {
     if (!_previewContainer) {
         _previewContainer = [[UIView alloc] initWithFrame:CGRectZero];
@@ -1338,6 +1477,8 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     return _previewContainer;
 }
 
+/// 执行 previewLayer 对应的业务逻辑。
+/// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
 - (AVCaptureVideoPreviewLayer *)previewLayer {
     if (!_previewLayer) {
         _previewLayer = [AVCaptureVideoPreviewLayer layerWithSession:[[AVCaptureSession alloc] init]];
@@ -1346,6 +1487,8 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     return _previewLayer;
 }
 
+/// 执行 scanOverlayView 对应的业务逻辑。
+/// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
 - (QCScannerOverlayView *)scanOverlayView {
     if (!_scanOverlayView) {
         _scanOverlayView = [[QCScannerOverlayView alloc] initWithFrame:CGRectZero];
@@ -1354,6 +1497,8 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     return _scanOverlayView;
 }
 
+/// 关闭当前扫描页面并执行收尾处理。
+/// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
 - (UIButton *)closeButton {
     if (!_closeButton) {
         _closeButton = QCScannerMakeCircleButton(@"关闭", 44.0);
@@ -1362,6 +1507,8 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     return _closeButton;
 }
 
+/// 执行 titleLabel 对应的业务逻辑。
+/// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
 - (UILabel *)titleLabel {
     if (!_titleLabel) {
         _titleLabel = [[UILabel alloc] initWithFrame:CGRectZero];
@@ -1375,6 +1522,8 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     return _titleLabel;
 }
 
+/// 执行 hintLabel 对应的业务逻辑。
+/// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
 - (UILabel *)hintLabel {
     if (!_hintLabel) {
         _hintLabel = [[UILabel alloc] initWithFrame:CGRectZero];
@@ -1389,6 +1538,8 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     return _hintLabel;
 }
 
+/// 执行 torchButton 对应的业务逻辑。
+/// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
 - (UIButton *)torchButton {
     if (!_torchButton) {
         _torchButton = QCScannerMakeCircleButton(@"打开手电筒", 52.0);
@@ -1397,6 +1548,8 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     return _torchButton;
 }
 
+/// 执行 torchLabel 对应的业务逻辑。
+/// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
 - (UILabel *)torchLabel {
     if (!_torchLabel) {
         _torchLabel = [[UILabel alloc] initWithFrame:CGRectZero];
@@ -1408,6 +1561,8 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     return _torchLabel;
 }
 
+/// 执行 albumButton 对应的业务逻辑。
+/// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
 - (UIButton *)albumButton {
     if (!_albumButton) {
         _albumButton = QCScannerMakeCircleButton(@"从相册选择", 52.0);
@@ -1416,6 +1571,8 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     return _albumButton;
 }
 
+/// 执行 albumLabel 对应的业务逻辑。
+/// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
 - (UILabel *)albumLabel {
     if (!_albumLabel) {
         _albumLabel = [[UILabel alloc] initWithFrame:CGRectZero];
@@ -1427,6 +1584,8 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     return _albumLabel;
 }
 
+/// 执行 messageView 对应的业务逻辑。
+/// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
 - (UIView *)messageView {
     if (!_messageView) {
         _messageView = [[UIView alloc] initWithFrame:CGRectZero];
@@ -1441,6 +1600,8 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     return _messageView;
 }
 
+/// 执行 messageTitleLabel 对应的业务逻辑。
+/// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
 - (UILabel *)messageTitleLabel {
     if (!_messageTitleLabel) {
         _messageTitleLabel = [[UILabel alloc] initWithFrame:CGRectZero];
@@ -1452,6 +1613,8 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     return _messageTitleLabel;
 }
 
+/// 执行 messageLabel 对应的业务逻辑。
+/// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
 - (UILabel *)messageLabel {
     if (!_messageLabel) {
         _messageLabel = [[UILabel alloc] initWithFrame:CGRectZero];
@@ -1463,6 +1626,8 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     return _messageLabel;
 }
 
+/// 执行 settingsButton 对应的业务逻辑。
+/// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
 - (UIButton *)settingsButton {
     if (!_settingsButton) {
         _settingsButton = [UIButton buttonWithType:UIButtonTypeCustom];
@@ -1477,6 +1642,8 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     return _settingsButton;
 }
 
+/// 执行 toastLabel 对应的业务逻辑。
+/// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
 - (UILabel *)toastLabel {
     if (!_toastLabel) {
         _toastLabel = [[UILabel alloc] initWithFrame:CGRectZero];

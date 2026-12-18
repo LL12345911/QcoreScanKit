@@ -8,6 +8,21 @@
 
 #import "QCSamplerCurved.h"
 
+/// QCTraceOuterBoundary：二维码检测相关计算。
+/// @param refH 参数 refH，用于控制当前方法的处理逻辑。
+/// @param bm 二值位矩阵。
+/// @param d 参数 d（几何点、图形或标量输入）。
+/// @param avgMS 参数 avgMS，用于控制当前方法的处理逻辑。
+/// @param maxSag 边界参数 maxSag。
+/// @param u0 参数 u0，用于控制当前方法的处理逻辑。
+/// @param v0 参数 v0，用于控制当前方法的处理逻辑。
+/// @param u1 参数 u1，用于控制当前方法的处理逻辑。
+/// @param v1 参数 v1，用于控制当前方法的处理逻辑。
+/// @param nu 参数 nu，用于控制当前方法的处理逻辑。
+/// @param nv 参数 nv，用于控制当前方法的处理逻辑。
+/// @param stations 参数 stations，用于控制当前方法的处理逻辑。
+/// @param poly 参数 poly，用于控制当前方法的处理逻辑。
+/// @param found 参数 found，用于控制当前方法的处理逻辑。
 static void QCTraceOuterBoundary(QCTransform refH, QCBitMatrix *bm, double d, double avgMS, double maxSag,
                                  double u0, double v0, double u1, double v1, double nu, double nv,
                                  int stations, QCPoint *poly, BOOL *found) {
@@ -108,6 +123,18 @@ static void QCTraceOuterBoundary(QCTransform refH, QCBitMatrix *bm, double d, do
     }
 }
 
+/// QCIntersectCorner：二维码检测相关计算。
+/// @param a1 参数 a1，用于控制当前方法的处理逻辑。
+/// @param a2 参数 a2，用于控制当前方法的处理逻辑。
+/// @param b1 参数 b1，用于控制当前方法的处理逻辑。
+/// @param b2 参数 b2，用于控制当前方法的处理逻辑。
+/// @param nom 参数 nom，用于控制当前方法的处理逻辑。
+/// @param okA1 参数 okA1，用于控制当前方法的处理逻辑。
+/// @param okA2 参数 okA2，用于控制当前方法的处理逻辑。
+/// @param okB1 参数 okB1，用于控制当前方法的处理逻辑。
+/// @param okB2 参数 okB2，用于控制当前方法的处理逻辑。
+/// @param maxSag 边界参数 maxSag。
+/// @return 返回计算结果结构体。
 static QCPoint QCIntersectCorner(QCPoint a1, QCPoint a2, QCPoint b1, QCPoint b2, QCPoint nom,
                                  BOOL okA1, BOOL okA2, BOOL okB1, BOOL okB2, double maxSag) {
     if (!okA1 || !okA2 || !okB1 || !okB2) { return nom; }
@@ -127,6 +154,10 @@ static QCPoint QCIntersectCorner(QCPoint a1, QCPoint a2, QCPoint b1, QCPoint b2,
     return inter;
 }
 
+/// QCSmoothPoly：二维码检测相关计算。
+/// @param poly 参数 poly，用于控制当前方法的处理逻辑。
+/// @param n 元素数量或迭代次数。
+/// @param out 输出结果指针。
 static void QCSmoothPoly(const QCPoint *poly, int n, QCPoint *out) {
     memcpy(out, poly, (size_t)n * sizeof(QCPoint));
     for (int i = 1; i < n - 1; i++) {
@@ -135,6 +166,15 @@ static void QCSmoothPoly(const QCPoint *poly, int n, QCPoint *out) {
     }
 }
 
+/// QCSampleCurvedCoonsWithRef：二维码检测相关计算。
+/// @param gray 预提取的灰度图像。
+/// @param bm 二值位矩阵。
+/// @param integ 参数 integ，用于控制当前方法的处理逻辑。
+/// @param set 参数 set，用于控制当前方法的处理逻辑。
+/// @param dim 二维码模块矩阵边长（模块数）。
+/// @param baseH 参数 baseH，用于控制当前方法的处理逻辑。
+/// @param outQuad 输出参数 outQuad，用于接收处理结果。
+/// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
 static QCDecodeResult *QCSampleCurvedCoonsWithRef(QCGrayImage *gray, QCBitMatrix *bm, QCIntegralImage *integ,
                                                   QCFinderPatternSet set, int dim, QCTransform baseH,
                                                   QCQuad *outQuad) {
@@ -228,6 +268,15 @@ static QCDecodeResult *QCSampleCurvedCoonsWithRef(QCGrayImage *gray, QCBitMatrix
     return QCSampleAndDecode(gray, bm, integ, dim, proj, outQuad);
 }
 
+/// QCSampleCurvedCoons：二维码检测相关计算。
+/// @param gray 预提取的灰度图像。
+/// @param bm 二值位矩阵。
+/// @param integ 参数 integ，用于控制当前方法的处理逻辑。
+/// @param set 参数 set，用于控制当前方法的处理逻辑。
+/// @param dim 二维码模块矩阵边长（模块数）。
+/// @param baseH 参数 baseH，用于控制当前方法的处理逻辑。
+/// @param outQuad 输出参数 outQuad，用于接收处理结果。
+/// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
 QCDecodeResult *QCSampleCurvedCoons(QCGrayImage *gray, QCBitMatrix *bm, QCIntegralImage *integ,
                                     QCFinderPatternSet set, int dim, QCTransform baseH, QCQuad *outQuad) {
     if (dim < 21 || bm == nil) { return nil; }

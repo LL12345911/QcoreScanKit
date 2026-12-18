@@ -12,6 +12,12 @@ typedef QCPoint (^QCUnwarpFn)(QCPoint p);
 
 #pragma mark - 反形变维度估计
 
+/// QCEstimateUnwarpedDims：二维码检测相关计算。
+/// @param unwarp 参数 unwarp，用于控制当前方法的处理逻辑。
+/// @param set 参数 set，用于控制当前方法的处理逻辑。
+/// @param fallbackDim 参数 fallbackDim，用于控制当前方法的处理逻辑。
+/// @param outDims 输出参数 outDims，用于接收处理结果。
+/// @param outCount 输出结果数量指针。
 static void QCEstimateUnwarpedDims(QCUnwarpFn unwarp, QCFinderPatternSet set, int fallbackDim,
                                    int *outDims, int *outCount) {
     double (^unwarpMS)(QCConcentricPattern) = ^double(QCConcentricPattern p) {
@@ -77,6 +83,15 @@ static void QCEstimateUnwarpedDims(QCUnwarpFn unwarp, QCFinderPatternSet set, in
 
 #pragma mark - 正弦波估计
 
+/// QCWaveCollectEdgeDevs：二维码检测相关计算。
+/// @param bm 二值位矩阵。
+/// @param horizontal 参数 horizontal，用于控制当前方法的处理逻辑。
+/// @param baseH 参数 baseH，用于控制当前方法的处理逻辑。
+/// @param ms 参数 ms，用于控制当前方法的处理逻辑。
+/// @param d 参数 d（几何点、图形或标量输入）。
+/// @param coords 参数 coords，用于控制当前方法的处理逻辑。
+/// @param devs 参数 devs，用于控制当前方法的处理逻辑。
+/// @return 返回计算结果。
 static int QCWaveCollectEdgeDevs(QCBitMatrix *bm, BOOL horizontal, QCTransform baseH, double ms, double d,
                                  double *coords, double *devs) {
     const int numSamples = 13;
@@ -123,6 +138,14 @@ static int QCWaveCollectEdgeDevs(QCBitMatrix *bm, BOOL horizontal, QCTransform b
     return n;
 }
 
+/// QCFitSinusoid：二维码检测相关计算。
+/// @param coords 参数 coords，用于控制当前方法的处理逻辑。
+/// @param devs 参数 devs，用于控制当前方法的处理逻辑。
+/// @param cnt 参数 cnt，用于控制当前方法的处理逻辑。
+/// @param span 参数 span，用于控制当前方法的处理逻辑。
+/// @param outAmp 输出参数 outAmp，用于接收处理结果。
+/// @param outFreq 输出参数 outFreq，用于接收处理结果。
+/// @param outPhase 输出参数 outPhase，用于接收处理结果。
 static void QCFitSinusoid(const double *coords, const double *devs, int cnt, double span,
                           double *outAmp, double *outFreq, double *outPhase) {
     *outAmp = 0; *outFreq = 0; *outPhase = 0;
@@ -193,6 +216,13 @@ static void QCFitSinusoid(const double *coords, const double *devs, int cnt, dou
     *outPhase = phase;
 }
 
+/// QCEstimateWaveTransform：二维码检测相关计算。
+/// @param bm 二值位矩阵。
+/// @param dim 二维码模块矩阵边长（模块数）。
+/// @param baseH 参数 baseH，用于控制当前方法的处理逻辑。
+/// @param ms 参数 ms，用于控制当前方法的处理逻辑。
+/// @param outOK 输出参数，用于标记计算是否有效。
+/// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
 static QCWaveTransform *_Nullable QCEstimateWaveTransform(QCBitMatrix *bm, int dim, QCTransform baseH, double ms, BOOL *outOK) {
     *outOK = NO;
     double d = (double)dim;
@@ -222,6 +252,16 @@ typedef struct {
     double cx, cy, tiltX;
 } QCCylAxis;
 
+/// QCSampleParametricDeform：二维码检测相关计算。
+/// @param gray 预提取的灰度图像。
+/// @param bm 二值位矩阵。
+/// @param integ 参数 integ，用于控制当前方法的处理逻辑。
+/// @param set 参数 set，用于控制当前方法的处理逻辑。
+/// @param dim 二维码模块矩阵边长（模块数）。
+/// @param baseH 参数 baseH，用于控制当前方法的处理逻辑。
+/// @param brAlignFound 参数 brAlignFound，用于控制当前方法的处理逻辑。
+/// @param outQuad 输出参数 outQuad，用于接收处理结果。
+/// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
 QCDecodeResult *QCSampleParametricDeform(QCGrayImage *gray, QCBitMatrix *bm, QCIntegralImage *integ,
                                          QCFinderPatternSet set, int dim, QCTransform baseH, BOOL brAlignFound,
                                          QCQuad *outQuad) {

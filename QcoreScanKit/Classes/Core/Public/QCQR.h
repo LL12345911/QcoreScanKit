@@ -31,6 +31,7 @@ typedef struct {
 } QCQROptions;
 
 /// 推荐默认选项：仅 multi = YES（对应 Go DefaultOptions）。
+/// @return 返回计算结果结构体。
 FOUNDATION_EXPORT QCQROptions QCQROptionsDefault(void);
 
 /// 顶层错误域。
@@ -73,12 +74,24 @@ typedef NS_ENUM(NSInteger, QCoreErrorCode) {
 @property (nonatomic, readonly) BOOL decoded;
 
 /// 取 points[index]（0=TL,1=TR,2=BR,3=BL）的 QCQRPoint 形式。
+/// @param index 索引值。
+/// @return 返回计算结果结构体。
 - (QCQRPoint)pointAtIndex:(NSInteger)index;
 
 /// 转为与 Go encoding/json 字段名一致的字典：
 /// text / raw_bytes(base64，空则省略) / points / version(0 省略) / ec_level("" 省略) / orientation / decoded。
+/// @return 返回结果字典；失败时返回 nil。
 - (NSDictionary<NSString *, id> *)jsonDictionary;
 
+/// 使用指定参数初始化对象实例。
+/// @param text 输入文本。
+/// @param rawBytes 原始字节数据。
+/// @param quad 二维码四角坐标。
+/// @param version 二维码版本号（1..40）。
+/// @param ecLevel 纠错等级。
+/// @param orientation 方向角（度）。
+/// @param decoded 是否已成功解码。
+/// @return 返回初始化后的对象实例；失败时返回 nil。
 - (instancetype)initWithText:(NSString *)text
                     rawBytes:(NSData *_Nullable)rawBytes
                         quad:(QCQuad)quad
@@ -86,6 +99,8 @@ typedef NS_ENUM(NSInteger, QCoreErrorCode) {
                      ecLevel:(NSString *)ecLevel
                  orientation:(double)orientation
                      decoded:(BOOL)decoded NS_DESIGNATED_INITIALIZER;
+/// 初始化对象实例。
+/// @return 返回初始化后的对象实例；失败时返回 nil。
 - (instancetype)init NS_UNAVAILABLE;
 
 @end
@@ -94,6 +109,8 @@ typedef NS_ENUM(NSInteger, QCoreErrorCode) {
 
 /// 检测并解码图像中第一个可读二维码（对应 Go Decode）。
 /// opts 为 NULL 时 multi = NO 且 maxResults = 1。
+/// @param image 输入图像。
+/// @param opts 检测与解码选项；可为 NULL 使用默认值。
 /// @param error 未找到时为 QCoreErrorNotFound；image 为 NULL 时为 QCoreErrorNilImage。
 /// @return 解码结果，失败返回 nil。
 FOUNDATION_EXPORT QCQRResult *_Nullable QCQRDecode(CGImageRef _Nullable image,
@@ -102,17 +119,28 @@ FOUNDATION_EXPORT QCQRResult *_Nullable QCQRDecode(CGImageRef _Nullable image,
 
 /// 检测并解码全部二维码（对应 Go DecodeAll）。
 /// opts 为 NULL 时仅 multi = YES。
+/// @param image 输入图像。
+/// @param opts 检测与解码选项；可为 NULL 使用默认值。
 /// @param error 仅 image 为 NULL 时填充 QCoreErrorNilImage。
+/// @return 返回结果数组；失败或为空时返回 nil。
 FOUNDATION_EXPORT NSArray<QCQRResult *> *_Nullable QCQRDecodeAll(CGImageRef _Nullable image,
                                                                  const QCQROptions *_Nullable opts,
                                                                  NSError *_Nullable *_Nullable error);
 
 /// 从文件读取图像（按 JPEG EXIF 方向校正）并解码全部二维码（对应 Go DecodeFile）。
+/// @param path 文件路径。
+/// @param opts 检测与解码选项；可为 NULL 使用默认值。
+/// @param error 错误输出指针；失败时写入错误对象。
+/// @return 返回结果数组；失败或为空时返回 nil。
 FOUNDATION_EXPORT NSArray<QCQRResult *> *_Nullable QCQRDecodeFile(NSString *path,
                                                                   const QCQROptions *_Nullable opts,
                                                                   NSError *_Nullable *_Nullable error);
 
 /// 从文件读取图像但不做 EXIF 方向校正，并解码全部二维码（对应 Go DecodeRawFile）。
+/// @param path 文件路径。
+/// @param opts 检测与解码选项；可为 NULL 使用默认值。
+/// @param error 错误输出指针；失败时写入错误对象。
+/// @return 返回结果数组；失败或为空时返回 nil。
 FOUNDATION_EXPORT NSArray<QCQRResult *> *_Nullable QCQRDecodeRawFile(NSString *path,
                                                                      const QCQROptions *_Nullable opts,
                                                                      NSError *_Nullable *_Nullable error);
@@ -120,11 +148,19 @@ FOUNDATION_EXPORT NSArray<QCQRResult *> *_Nullable QCQRDecodeRawFile(NSString *p
 #pragma mark - 灰度图入口（供测试与内部复用）
 
 /// 对预提取的灰度图执行 Decode 语义。gray 为 nil 时报 QCoreErrorNilImage。
+/// @param gray 预提取的灰度图像。
+/// @param opts 检测与解码选项；可为 NULL 使用默认值。
+/// @param error 错误输出指针；失败时写入错误对象。
+/// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
 FOUNDATION_EXPORT QCQRResult *_Nullable QCQRDecodeGray(QCGrayImage *_Nullable gray,
                                                        const QCQROptions *_Nullable opts,
                                                        NSError *_Nullable *_Nullable error);
 
 /// 对预提取的灰度图执行 DecodeAll 语义。gray 为 nil 时报 QCoreErrorNilImage。
+/// @param gray 预提取的灰度图像。
+/// @param opts 检测与解码选项；可为 NULL 使用默认值。
+/// @param error 错误输出指针；失败时写入错误对象。
+/// @return 返回结果数组；失败或为空时返回 nil。
 FOUNDATION_EXPORT NSArray<QCQRResult *> *_Nullable QCQRDecodeAllGray(QCGrayImage *_Nullable gray,
                                                                      const QCQROptions *_Nullable opts,
                                                                      NSError *_Nullable *_Nullable error);

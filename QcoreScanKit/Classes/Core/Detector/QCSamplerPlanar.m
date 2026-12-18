@@ -31,6 +31,9 @@ typedef struct {
     BOOL testedDims[256];
 } QCPlanarState;
 
+/// QCPlanarMarkPlausible：二维码检测相关计算。
+/// @param S 参数 S，用于控制当前方法的处理逻辑。
+/// @param st 参数 st，用于控制当前方法的处理逻辑。
 static void QCPlanarMarkPlausible(QCPlanarState *S, QCGridValidateStats st) {
     if (st.valid || (st.coreHits >= 2 && (st.rowRatio >= 0.32 || st.colRatio >= 0.32 ||
                                           (st.fmtOK && st.fmtHD <= 2)))) {
@@ -38,6 +41,11 @@ static void QCPlanarMarkPlausible(QCPlanarState *S, QCGridValidateStats st) {
     }
 }
 
+/// QCSamplePlanarTryDim：二维码检测相关计算。
+/// @param S 参数 S，用于控制当前方法的处理逻辑。
+/// @param dim 二维码模块矩阵边长（模块数）。
+/// @param outQuad 输出参数 outQuad，用于接收处理结果。
+/// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
 static QCDecodeResult *QCSamplePlanarTryDim(QCPlanarState *S, int dim, QCQuad *outQuad) {
     if (S->testedDims[dim] || dim < 21 || dim > 177 || (dim - 21) % 4 != 0) {
         return nil;
@@ -314,6 +322,14 @@ static QCDecodeResult *QCSamplePlanarTryDim(QCPlanarState *S, int dim, QCQuad *o
     return nil;
 }
 
+/// QCSamplePlanar：二维码检测相关计算。
+/// @param gray 预提取的灰度图像。
+/// @param bm 二值位矩阵。
+/// @param integ 参数 integ，用于控制当前方法的处理逻辑。
+/// @param set 参数 set，用于控制当前方法的处理逻辑。
+/// @param outCtx 输出参数 outCtx，用于接收处理结果。
+/// @param outQuad 输出参数 outQuad，用于接收处理结果。
+/// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
 QCDecodeResult *QCSamplePlanar(QCGrayImage *gray, QCBitMatrix *bm, QCIntegralImage *integ,
                                QCFinderPatternSet set, QCPlanarContext *outCtx, QCQuad *outQuad) {
     QCPlanarContext zeroCtx;

@@ -12,6 +12,9 @@ static const uint16_t QCFormatBCHPoly = 0x537;
 
 QCFormatEntry QCFormatTable[32];
 
+/// QCEncodeFormatBCH：二维码解码相关计算。
+/// @param data 输入数据。
+/// @return 返回计算结果。
 static uint16_t QCEncodeFormatBCH(uint16_t data) {
     uint16_t v = (uint16_t)(data << 10);
     for (int i = 4; i >= 0; i--) {
@@ -50,6 +53,11 @@ const char *QCECLevelName(int ec) {
     }
 }
 
+/// QCDecodeFormatInformation：二维码解码相关计算。
+/// @param bits1 参数 bits1，用于控制当前方法的处理逻辑。
+/// @param bits2 参数 bits2，用于控制当前方法的处理逻辑。
+/// @param outInfo 输出参数 outInfo，用于接收处理结果。
+/// @return YES 表示成功或条件成立，NO 表示失败或条件不成立。
 BOOL QCDecodeFormatInformation(uint16_t bits1, uint16_t bits2, QCFormatInfo *outInfo) {
     uint16_t b1 = (uint16_t)(bits1 & 0x7FFF);
     uint16_t b2 = (uint16_t)(bits2 & 0x7FFF);
@@ -93,6 +101,12 @@ BOOL QCDecodeFormatInformation(uint16_t bits1, uint16_t bits2, QCFormatInfo *out
     return NO;
 }
 
+/// QCCandidateFormats：二维码解码相关计算。
+/// @param bits1 参数 bits1，用于控制当前方法的处理逻辑。
+/// @param bits2 参数 bits2，用于控制当前方法的处理逻辑。
+/// @param limit 参数 limit，用于控制当前方法的处理逻辑。
+/// @param outCandidates 输出参数 outCandidates，用于接收处理结果。
+/// @return 返回计算结果。
 int QCCandidateFormats(uint16_t bits1, uint16_t bits2, int limit, QCFormatInfo *outCandidates) {
     uint16_t b1 = (uint16_t)(bits1 & 0x7FFF);
     uint16_t b2 = (uint16_t)(bits2 & 0x7FFF);

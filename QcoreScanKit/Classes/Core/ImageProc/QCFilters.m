@@ -1,29 +1,53 @@
 //
 //  QCFilters.m
-//  QCore
+//  QcoreScanKit
+//
+//  图像滤波与边缘增强等滤镜实现。
+//
 
 #import "QCFilters.h"
 #import <math.h>
 #import <stdlib.h>
 #import <string.h>
 
+/// QCClampByteInt：图像处理与特征提取计算。
+/// @param v 参数 v，用于控制当前方法的处理逻辑。
+/// @return 返回计算结果。
 static inline uint8_t QCClampByteInt(int32_t v) {
     if (v <= 0) { return 0; }
     if (v >= 255) { return 255; }
     return (uint8_t)v;
 }
 
+/// QCClampInt：图像处理与特征提取计算。
+/// @param v 参数 v，用于控制当前方法的处理逻辑。
+/// @param lo 参数 lo，用于控制当前方法的处理逻辑。
+/// @param hi 参数 hi，用于控制当前方法的处理逻辑。
+/// @return 返回计算结果。
 static inline int QCClampInt(int v, int lo, int hi) {
     if (v < lo) { return lo; }
     if (v > hi) { return hi; }
     return v;
 }
 
+/// QCMinInt：图像处理与特征提取计算。
+/// @param a 参数 a（几何点、图形或标量输入）。
+/// @param b 参数 b（几何点、图形或标量输入）。
+/// @return 返回计算结果。
 static inline int QCMinInt(int a, int b) { return a < b ? a : b; }
+/// QCMaxInt：图像处理与特征提取计算。
+/// @param a 参数 a（几何点、图形或标量输入）。
+/// @param b 参数 b（几何点、图形或标量输入）。
+/// @return 返回计算结果。
 static inline int QCMaxInt(int a, int b) { return a > b ? a : b; }
 
 #pragma mark - CLAHE
 
+/// QCCLAHE：图像处理与特征提取计算。
+/// @param g 参数 g，用于控制当前方法的处理逻辑。
+/// @param tileGrid 参数 tileGrid，用于控制当前方法的处理逻辑。
+/// @param clipLimit 参数 clipLimit，用于控制当前方法的处理逻辑。
+/// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
 QCGrayImage *QCCLAHE(QCGrayImage *g, int tileGrid, double clipLimit) {
     if (!g || g.width <= 0 || g.height <= 0) {
         return [[QCGrayImage alloc] initWithWidth:0 height:0];
@@ -159,6 +183,9 @@ QCGrayImage *QCCLAHE(QCGrayImage *g, int tileGrid, double clipLimit) {
 
 #pragma mark - 高斯模糊 / 锐化
 
+/// QCGaussianBlur3x3：图像处理与特征提取计算。
+/// @param g 参数 g，用于控制当前方法的处理逻辑。
+/// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
 QCGrayImage *QCGaussianBlur3x3(QCGrayImage *g) {
     if (!g || g.width <= 0 || g.height <= 0) {
         return [[QCGrayImage alloc] initWithWidth:0 height:0];
@@ -209,6 +236,10 @@ QCGrayImage *QCGaussianBlur3x3(QCGrayImage *g) {
     return out;
 }
 
+/// QCUnsharpMask：图像处理与特征提取计算。
+/// @param g 参数 g，用于控制当前方法的处理逻辑。
+/// @param amount 参数 amount，用于控制当前方法的处理逻辑。
+/// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
 QCGrayImage *QCUnsharpMask(QCGrayImage *g, double amount) {
     if (!g || g.width <= 0 || g.height <= 0) {
         return [[QCGrayImage alloc] initWithWidth:0 height:0];
@@ -269,6 +300,10 @@ QCGrayImage *QCUnsharpMask(QCGrayImage *g, double amount) {
     return out;
 }
 
+/// QCLaplacianSharpen：图像处理与特征提取计算。
+/// @param g 参数 g，用于控制当前方法的处理逻辑。
+/// @param strength 参数 strength，用于控制当前方法的处理逻辑。
+/// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
 QCGrayImage *QCLaplacianSharpen(QCGrayImage *g, double strength) {
     if (!g || g.width <= 0 || g.height <= 0) {
         return [[QCGrayImage alloc] initWithWidth:0 height:0];
@@ -326,6 +361,16 @@ QCGrayImage *QCLaplacianSharpen(QCGrayImage *g, double strength) {
 #pragma mark - 中值滤波
 
 /// Paeth 19 次比较无分支 9 值中值网络（与 Go 版逐操作一致）。
+/// @param p0 参数 p0，用于控制当前方法的处理逻辑。
+/// @param p1 参数 p1，用于控制当前方法的处理逻辑。
+/// @param p2 参数 p2，用于控制当前方法的处理逻辑。
+/// @param p3 参数 p3，用于控制当前方法的处理逻辑。
+/// @param p4 参数 p4，用于控制当前方法的处理逻辑。
+/// @param p5 参数 p5，用于控制当前方法的处理逻辑。
+/// @param p6 参数 p6，用于控制当前方法的处理逻辑。
+/// @param p7 参数 p7，用于控制当前方法的处理逻辑。
+/// @param p8 参数 p8，用于控制当前方法的处理逻辑。
+/// @return 返回计算结果。
 static inline uint8_t QCMedian9(uint8_t p0, uint8_t p1, uint8_t p2, uint8_t p3, uint8_t p4,
                                 uint8_t p5, uint8_t p6, uint8_t p7, uint8_t p8) {
     if (p1 > p2) { uint8_t t = p1; p1 = p2; p2 = t; }
@@ -351,6 +396,9 @@ static inline uint8_t QCMedian9(uint8_t p0, uint8_t p1, uint8_t p2, uint8_t p3, 
     return p4;
 }
 
+/// QCMedianFilter3x3：图像处理与特征提取计算。
+/// @param g 参数 g，用于控制当前方法的处理逻辑。
+/// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
 QCGrayImage *QCMedianFilter3x3(QCGrayImage *g) {
     if (!g || g.width <= 0 || g.height <= 0) {
         return [[QCGrayImage alloc] initWithWidth:0 height:0];
@@ -399,6 +447,9 @@ QCGrayImage *QCMedianFilter3x3(QCGrayImage *g) {
 
 #pragma mark - 缩放
 
+/// QCCatmullRomWeight32：图像处理与特征提取计算。
+/// @param d 参数 d（几何点、图形或标量输入）。
+/// @return 返回计算结果。
 static inline float QCCatmullRomWeight32(double d) {
     double t = fabs(d);
     if (t <= 1.0) { return (float)((1.5 * t - 2.5) * t * t + 1.0); }
@@ -406,6 +457,10 @@ static inline float QCCatmullRomWeight32(double d) {
     return 0.0f;
 }
 
+/// QCUpscaleBicubic：图像处理与特征提取计算。
+/// @param g 参数 g，用于控制当前方法的处理逻辑。
+/// @param scale 缩放比例。
+/// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
 QCGrayImage *QCUpscaleBicubic(QCGrayImage *g, double scale) {
     if (!g || g.width <= 0 || g.height <= 0 || scale <= 0.0) {
         return [[QCGrayImage alloc] initWithWidth:0 height:0];
@@ -510,6 +565,10 @@ QCGrayImage *QCUpscaleBicubic(QCGrayImage *g, double scale) {
     return out;
 }
 
+/// QCDownscaleArea：图像处理与特征提取计算。
+/// @param g 参数 g，用于控制当前方法的处理逻辑。
+/// @param scale 缩放比例。
+/// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
 QCGrayImage *QCDownscaleArea(QCGrayImage *g, double scale) {
     if (!g || g.width <= 0 || g.height <= 0 || scale <= 0.0) {
         return [[QCGrayImage alloc] initWithWidth:0 height:0];

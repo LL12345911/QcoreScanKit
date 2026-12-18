@@ -1,6 +1,9 @@
 //
 //  QCBinarizer.m
-//  QCore
+//  QcoreScanKit
+//
+//  图像二值化算法实现。
+//
 
 #import "QCBinarizer.h"
 #import <math.h>
@@ -8,6 +11,10 @@
 #import <string.h>
 #import <dispatch/dispatch.h>
 
+/// QCBinWorkerCount：图像处理与特征提取计算。
+/// @param n 元素数量或迭代次数。
+/// @param enable 布尔开关 enable，控制对应行为是否启用。
+/// @return 返回计算结果。
 static int QCBinWorkerCount(int n, BOOL enable) {
     if (!enable || n <= 1) { return 1; }
     int workers = (int)NSProcessInfo.processInfo.activeProcessorCount;
@@ -17,8 +24,21 @@ static int QCBinWorkerCount(int n, BOOL enable) {
     return workers;
 }
 
+/// QCBinMin：图像处理与特征提取计算。
+/// @param a 参数 a（几何点、图形或标量输入）。
+/// @param b 参数 b（几何点、图形或标量输入）。
+/// @return 返回计算结果。
 static inline int QCBinMin(int a, int b) { return a < b ? a : b; }
+/// QCBinMax：图像处理与特征提取计算。
+/// @param a 参数 a（几何点、图形或标量输入）。
+/// @param b 参数 b（几何点、图形或标量输入）。
+/// @return 返回计算结果。
 static inline int QCBinMax(int a, int b) { return a > b ? a : b; }
+/// QCBinClamp：图像处理与特征提取计算。
+/// @param v 参数 v，用于控制当前方法的处理逻辑。
+/// @param lo 参数 lo，用于控制当前方法的处理逻辑。
+/// @param hi 参数 hi，用于控制当前方法的处理逻辑。
+/// @return 返回计算结果。
 static inline int QCBinClamp(int v, int lo, int hi) {
     if (v < lo) { return lo; }
     if (v > hi) { return hi; }
@@ -28,6 +48,14 @@ static inline int QCBinClamp(int v, int lo, int hi) {
 #pragma mark - HybridBinarizer
 
 /// 计算边缘不完整 8x8 块的黑色阈值点。
+/// @param pix 参数 pix，用于控制当前方法的处理逻辑。
+/// @param w 宽度。
+/// @param h 高度。
+/// @param bx 参数 bx，用于控制当前方法的处理逻辑。
+/// @param by 参数 by，用于控制当前方法的处理逻辑。
+/// @param subW 参数 subW，用于控制当前方法的处理逻辑。
+/// @param minDynamicRange 边界参数 minDynamicRange。
+/// @param blackPoints 参数 blackPoints，用于控制当前方法的处理逻辑。
 static void QCCalcPartialBlock(const uint8_t *pix, int w, int h, int bx, int by, int subW,
                                int minDynamicRange, int32_t *blackPoints) {
     int x0 = bx << 3;
@@ -61,6 +89,16 @@ static void QCCalcPartialBlock(const uint8_t *pix, int w, int h, int bx, int by,
 }
 
 /// 用 5x5 前缀和阈值化边缘不完整块。
+/// @param pix 参数 pix，用于控制当前方法的处理逻辑。
+/// @param dstBits 参数 dstBits，用于控制当前方法的处理逻辑。
+/// @param w 宽度。
+/// @param h 高度。
+/// @param bx 参数 bx，用于控制当前方法的处理逻辑。
+/// @param by 参数 by，用于控制当前方法的处理逻辑。
+/// @param subW 参数 subW，用于控制当前方法的处理逻辑。
+/// @param subH 参数 subH，用于控制当前方法的处理逻辑。
+/// @param bpPrefix 参数 bpPrefix，用于控制当前方法的处理逻辑。
+/// @param bpStride 参数 bpStride，用于控制当前方法的处理逻辑。
 static void QCThresholdPartialBlockPrefix(const uint8_t *pix, uint8_t *dstBits, int w, int h,
                                           int bx, int by, int subW, int subH,
                                           const int32_t *bpPrefix, int bpStride) {
@@ -84,6 +122,10 @@ static void QCThresholdPartialBlockPrefix(const uint8_t *pix, uint8_t *dstBits, 
 }
 
 /// 小图平滑块范围（total <= 5 时覆盖全部块）。
+/// @param idx 索引参数 idx。
+/// @param total 参数 total，用于控制当前方法的处理逻辑。
+/// @param out0 输出参数 out0，用于接收处理结果。
+/// @param out1 输出参数 out1，用于接收处理结果。
 static void QCSmoothBlockRange(int idx, int total, int *out0, int *out1) {
     if (total <= 5) { *out0 = 0; *out1 = total - 1; return; }
     int center = idx;
@@ -92,6 +134,10 @@ static void QCSmoothBlockRange(int idx, int total, int *out0, int *out1) {
     *out1 = center + 2;
 }
 
+/// QCHybridBinarizer：图像处理与特征提取计算。
+/// @param g 参数 g，用于控制当前方法的处理逻辑。
+/// @param minDynamicRange 边界参数 minDynamicRange。
+/// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
 QCBitMatrix *QCHybridBinarizer(QCGrayImage *g, int minDynamicRange) {
     if (!g || g.width <= 0 || g.height <= 0) {
         return [[QCBitMatrix alloc] initWithWidth:0 height:0];
@@ -273,6 +319,12 @@ QCBitMatrix *QCHybridBinarizer(QCGrayImage *g, int minDynamicRange) {
 
 #pragma mark - AdaptiveMeanBinarizer
 
+/// QCAdaptiveMeanBinarizer：图像处理与特征提取计算。
+/// @param g 参数 g，用于控制当前方法的处理逻辑。
+/// @param integ 参数 integ，用于控制当前方法的处理逻辑。
+/// @param windowSize 尺寸参数 windowSize。
+/// @param bias 参数 bias，用于控制当前方法的处理逻辑。
+/// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
 QCBitMatrix *QCAdaptiveMeanBinarizer(QCGrayImage *g, QCIntegralImage *integ, int windowSize, double bias) {
     if (!g || g.width <= 0 || g.height <= 0) {
         return [[QCBitMatrix alloc] initWithWidth:0 height:0];
@@ -376,6 +428,12 @@ QCBitMatrix *QCAdaptiveMeanBinarizer(QCGrayImage *g, QCIntegralImage *integ, int
 
 #pragma mark - SauvolaBinarizer
 
+/// QCSauvolaBinarizer：图像处理与特征提取计算。
+/// @param g 参数 g，用于控制当前方法的处理逻辑。
+/// @param integ 参数 integ，用于控制当前方法的处理逻辑。
+/// @param windowSize 尺寸参数 windowSize。
+/// @param k 索引值。
+/// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
 QCBitMatrix *QCSauvolaBinarizer(QCGrayImage *g, QCIntegralImage *integ, int windowSize, double k) {
     if (!g || g.width <= 0 || g.height <= 0) {
         return [[QCBitMatrix alloc] initWithWidth:0 height:0];
@@ -484,6 +542,9 @@ QCBitMatrix *QCSauvolaBinarizer(QCGrayImage *g, QCIntegralImage *integ, int wind
 
 #pragma mark - GlobalOtsuBinarizer
 
+/// QCGlobalOtsuBinarizer：图像处理与特征提取计算。
+/// @param g 参数 g，用于控制当前方法的处理逻辑。
+/// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
 QCBitMatrix *QCGlobalOtsuBinarizer(QCGrayImage *g) {
     if (!g || g.width <= 0 || g.height <= 0) {
         return [[QCBitMatrix alloc] initWithWidth:0 height:0];
@@ -558,6 +619,13 @@ QCBitMatrix *QCGlobalOtsuBinarizer(QCGrayImage *g) {
 
 #pragma mark - LocalThresholdAt
 
+/// QCLocalThresholdAt：图像处理与特征提取计算。
+/// @param g 参数 g，用于控制当前方法的处理逻辑。
+/// @param integ 参数 integ，用于控制当前方法的处理逻辑。
+/// @param x 横坐标。
+/// @param y 纵坐标。
+/// @param windowSize 尺寸参数 windowSize。
+/// @return 返回计算结果。
 double QCLocalThresholdAt(QCGrayImage *g, QCIntegralImage *integ, double x, double y, int windowSize) {
     if (!g || g.width <= 0 || g.height <= 0) { return 0.0; }
     if (windowSize < 1) { windowSize = 15; }

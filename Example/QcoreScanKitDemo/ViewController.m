@@ -9,6 +9,10 @@
 #import <QcoreScanKit/QcoreScanKit.h>
 #import <CoreImage/CoreImage.h>
 
+/// QCDemoMakeButton：示例工程页面逻辑处理。
+/// @param title 标题文本。
+/// @param backgroundColor 背景颜色。
+/// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
 static UIButton *QCDemoMakeButton(NSString *title, UIColor *backgroundColor) {
     UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
     button.translatesAutoresizingMaskIntoConstraints = YES;
@@ -22,6 +26,8 @@ static UIButton *QCDemoMakeButton(NSString *title, UIColor *backgroundColor) {
 }
 
 /// 用 CoreImage 生成带 4 模块白色静区、最近邻放大的二维码，供无相机场景演示核心解码 API。
+/// @param text 输入文本。
+/// @return 返回 CGImageRef 图像对象；失败时返回 NULL，调用方负责释放。
 static CGImageRef _Nullable QCDemoCreateQRCodeImage(NSString *text) {
     if (text.length == 0) {
         return NULL;
@@ -76,6 +82,7 @@ static CGImageRef _Nullable QCDemoCreateQRCodeImage(NSString *text) {
 
 @implementation ViewController
 
+/// 初始化页面基础配置与界面元素。
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.title = @"QcoreScanKit Demo";
@@ -120,6 +127,7 @@ static CGImageRef _Nullable QCDemoCreateQRCodeImage(NSString *text) {
     [self.view addSubview:self.resultLabel];
 }
 
+/// 视图完成布局后同步更新子控件 Frame。
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
     UIEdgeInsets insets = self.view.safeAreaInsets;
@@ -145,6 +153,8 @@ static CGImageRef _Nullable QCDemoCreateQRCodeImage(NSString *text) {
     self.resultLabel.frame = CGRectMake(left, y, contentWidth, 132.0);
 }
 
+/// 创建并返回 makeScanner 所需对象。
+/// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
 - (QCScannerViewController *)makeScanner {
     QCScannerViewController *scanner = [[QCScannerViewController alloc] init];
     scanner.titleText = @"扫描二维码";
@@ -182,14 +192,17 @@ static CGImageRef _Nullable QCDemoCreateQRCodeImage(NSString *text) {
     return scanner;
 }
 
+/// 执行 openScanner 对应的业务逻辑。
 - (void)openScanner {
     [self presentViewController:[self makeScanner] animated:YES completion:nil];
 }
 
+/// 执行 pushScanner 对应的业务逻辑。
 - (void)pushScanner {
     [self.navigationController pushViewController:[self makeScanner] animated:YES];
 }
 
+/// 对输入图像执行二维码解码流程。
 - (void)decodeSampleQRCode {
     NSString *payload = @"https://example.com/qcore-scankit-demo";
     CGImageRef image = QCDemoCreateQRCodeImage(payload);

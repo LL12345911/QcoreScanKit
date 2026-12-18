@@ -21,6 +21,9 @@
 
 #pragma mark - Life Cycle
 
+/// 使用指定参数初始化对象实例。
+/// @param frame 图像或视图区域。
+/// @return 返回初始化后的对象实例；失败时返回 nil。
 - (instancetype)initWithFrame:(CGRect)frame {
     self = [super initWithFrame:frame];
     if (self) {
@@ -29,6 +32,9 @@
     return self;
 }
 
+/// 通过 NSCoder 解码初始化视图控制器。
+/// @param coder NSCoder 解码器对象。
+/// @return 返回初始化后的对象实例；失败时返回 nil。
 - (instancetype)initWithCoder:(NSCoder *)coder {
     self = [super initWithCoder:coder];
     if (self) {
@@ -39,6 +45,7 @@
 
 #pragma mark - Setup
 
+/// 初始化页面基础配置与界面元素。
 - (void)commonInit {
     self.backgroundColor = [UIColor clearColor];
     self.userInteractionEnabled = NO;
@@ -75,11 +82,13 @@
 
 #pragma mark - Layout
 
+/// 执行 layoutSubviews，根据边界、内容与安全区更新控件布局。
 - (void)layoutSubviews {
     [super layoutSubviews];
     [self rebuildPaths];
 }
 
+/// 执行 rebuildPaths 对应的业务逻辑。
 - (void)rebuildPaths {
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
@@ -140,6 +149,7 @@
 
 #pragma mark - Animation
 
+/// 启动 startScanLineAnimation 相关流程。
 - (void)startScanLineAnimation {
     _scanLineAnimating = YES;
     if (self.window == nil || CGRectIsEmpty(_scanRect)) {
@@ -148,11 +158,13 @@
     [self attachScanLineAnimation];
 }
 
+/// 停止 stopScanLineAnimation 相关流程。
 - (void)stopScanLineAnimation {
     _scanLineAnimating = NO;
     [_scanLineLayer removeAnimationForKey:@"qc.scanLine"];
 }
 
+/// 执行 attachScanLineAnimation 对应的业务逻辑。
 - (void)attachScanLineAnimation {
     if (CGRectIsEmpty(_scanRect) || _scanLineLayer.hidden) {
         return;
@@ -174,6 +186,8 @@
 
 #pragma mark - Setters
 
+/// 设置 ScanRect: 对应的属性值并刷新界面。
+/// @param scanRect 取景框区域。
 - (void)setScanRect:(CGRect)scanRect {
     if (CGRectEqualToRect(_scanRect, scanRect)) {
         return;
@@ -182,11 +196,15 @@
     [self setNeedsLayout];
 }
 
+/// 设置 MaskColor: 对应的属性值并刷新界面。
+/// @param maskColor 参数 maskColor，用于控制当前方法的处理逻辑。
 - (void)setMaskColor:(UIColor *)maskColor {
     _maskColor = [maskColor copy];
     _maskLayer.fillColor = _maskColor.CGColor;
 }
 
+/// 设置 AccentColor: 对应的属性值并刷新界面。
+/// @param accentColor 强调色。
 - (void)setAccentColor:(UIColor *)accentColor {
     _accentColor = [accentColor copy];
     _cornerLayer.strokeColor = _accentColor.CGColor;
@@ -194,11 +212,15 @@
     _scanLineLayer.shadowColor = _accentColor.CGColor;
 }
 
+/// 设置 CornerLength: 对应的属性值并刷新界面。
+/// @param cornerLength 参数 cornerLength，用于控制当前方法的处理逻辑。
 - (void)setCornerLength:(CGFloat)cornerLength {
     _cornerLength = cornerLength;
     [self setNeedsLayout];
 }
 
+/// 设置 CornerLineWidth: 对应的属性值并刷新界面。
+/// @param cornerLineWidth 尺寸参数 cornerLineWidth。
 - (void)setCornerLineWidth:(CGFloat)cornerLineWidth {
     _cornerLineWidth = cornerLineWidth;
     _cornerLayer.lineWidth = cornerLineWidth;

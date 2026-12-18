@@ -21,6 +21,9 @@ static const int QCModeFNC1Second = 0x9;
 
 static const char * const kAlnumAlphabet = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ $%*+-./:";
 
+/// QCBitError：二维码解码相关计算。
+/// @param message 提示文本。
+/// @return 返回错误对象；无错误时返回 nil。
 static NSError *QCBitError(NSString *message) {
     return [NSError errorWithDomain:@"QCoreDecoderErrorDomain"
                                code:2
@@ -33,10 +36,19 @@ typedef struct {
     int bitPos;
 } QCBitReader;
 
+/// QCBitReaderAvailable：二维码解码相关计算。
+/// @param br 参数 br，用于控制当前方法的处理逻辑。
+/// @return 返回计算结果。
 static inline int QCBitReaderAvailable(const QCBitReader *br) {
     return br->len * 8 - br->bitPos;
 }
 
+/// QCBitReaderReadBits：二维码解码相关计算。
+/// @param br 参数 br，用于控制当前方法的处理逻辑。
+/// @param n 元素数量或迭代次数。
+/// @param out 输出结果指针。
+/// @param outError 错误输出指针；失败时写入错误对象。
+/// @return YES 表示成功或条件成立，NO 表示失败或条件不成立。
 static BOOL QCBitReaderReadBits(QCBitReader *br, int n, uint32_t *out, NSError **outError) {
     if (n < 0 || n > 32) {
         if (outError) {
@@ -70,12 +82,19 @@ static BOOL QCBitReaderReadBits(QCBitReader *br, int n, uint32_t *out, NSError *
     return YES;
 }
 
+/// QCVersionTier：二维码解码相关计算。
+/// @param version 二维码版本号（1..40）。
+/// @return 返回计算结果。
 static int QCVersionTier(int version) {
     if (version <= 9) { return 0; }
     if (version <= 26) { return 1; }
     return 2;
 }
 
+/// QCCharCountBits：二维码解码相关计算。
+/// @param mode 模式值。
+/// @param version 二维码版本号（1..40）。
+/// @return 返回计算结果。
 static int QCCharCountBits(int mode, int version) {
     int t = QCVersionTier(version);
     switch (mode) {
@@ -87,7 +106,9 @@ static int QCCharCountBits(int mode, int version) {
     }
 }
 
-// 向 NSMutableData 追加一个 Unicode 标量的 UTF-8 编码。
+/// 向 NSMutableData 追加一个 Unicode 标量的 UTF-8 编码。
+/// @param dst 输出缓冲区或目标数组。
+/// @param r 半径或行索引。
 static void QCAppendRuneUTF8(NSMutableData *dst, uint32_t r) {
     uint8_t buf[4];
     int n = 0;
@@ -113,6 +134,10 @@ static void QCAppendRuneUTF8(NSMutableData *dst, uint32_t r) {
     [dst appendBytes:buf length:(NSUInteger)n];
 }
 
+/// QCLookupShiftJIS：二维码解码相关计算。
+/// @param b1 参数 b1，用于控制当前方法的处理逻辑。
+/// @param b2 参数 b2，用于控制当前方法的处理逻辑。
+/// @return 返回计算结果。
 static uint32_t QCLookupShiftJIS(uint8_t b1, uint8_t b2) {
     int row;
     if (b1 >= 0x81 && b1 <= 0x9F) {
@@ -131,13 +156,21 @@ static uint32_t QCLookupShiftJIS(uint8_t b1, uint8_t b2) {
     return (uint32_t)QCShiftJISTable[row][col];
 }
 
+/// QCIsValidUTF8：二维码解码相关计算。
+/// @param bytes 字节数组。
+/// @param len 数据长度。
+/// @return YES 表示成功或条件成立，NO 表示失败或条件不成立。
 static BOOL QCIsValidUTF8(const uint8_t *bytes, int len) {
     if (len == 0) { return YES; }
     NSData *d = [NSData dataWithBytesNoCopy:(void *)bytes length:(NSUInteger)len freeWhenDone:NO];
     return [[NSString alloc] initWithData:d encoding:NSUTF8StringEncoding] != nil;
 }
 
-// 尝试按 Shift-JIS 解码；成功时把 UTF-8 文本追加到 out，返回 YES。
+/// 尝试按 Shift-JIS 解码；成功时把 UTF-8 文本追加到 out，返回 YES。
+/// @param seg 参数 seg，用于控制当前方法的处理逻辑。
+/// @param len 数据长度。
+/// @param out 输出结果指针。
+/// @return YES 表示成功或条件成立，NO 表示失败或条件不成立。
 static BOOL QCTryDecodeShiftJIS(const uint8_t *seg, int len, NSMutableData *out) {
     NSMutableData *sb = [NSMutableData dataWithCapacity:(NSUInteger)len];
     for (int i = 0; i < len; i++) {
@@ -161,13 +194,23 @@ static BOOL QCTryDecodeShiftJIS(const uint8_t *seg, int len, NSMutableData *out)
     return YES;
 }
 
+/// QCDecodeLatin1Append：二维码解码相关计算。
+/// @param seg 参数 seg，用于控制当前方法的处理逻辑。
+/// @param len 数据长度。
+/// @param out 输出结果指针。
 static void QCDecodeLatin1Append(const uint8_t *seg, int len, NSMutableData *out) {
     for (int i = 0; i < len; i++) {
         QCAppendRuneUTF8(out, (uint32_t)seg[i]);
     }
 }
 
-// 解码字节段并把 UTF-8 文本追加到 out。
+/// 解码字节段并把 UTF-8 文本追加到 out。
+/// @param seg 参数 seg，用于控制当前方法的处理逻辑。
+/// @param len 数据长度。
+/// @param eci 参数 eci，用于控制当前方法的处理逻辑。
+/// @param out 输出结果指针。
+/// @param outError 错误输出指针；失败时写入错误对象。
+/// @return YES 表示成功或条件成立，NO 表示失败或条件不成立。
 static BOOL QCDecodeByteSegment(const uint8_t *seg, int len, int eci, NSMutableData *out, NSError **outError) {
     switch (eci) {
         case 26: { // UTF-8
@@ -211,6 +254,14 @@ static BOOL QCDecodeByteSegment(const uint8_t *seg, int len, int eci, NSMutableD
     }
 }
 
+/// QCDecodeBitstream：二维码解码相关计算。
+/// @param data 输入数据。
+/// @param length 数据长度。
+/// @param version 二维码版本号（1..40）。
+/// @param outText 输出参数 outText，用于接收处理结果。
+/// @param outRawBytes 输出参数 outRawBytes，用于接收处理结果。
+/// @param outError 错误输出指针；失败时写入错误对象。
+/// @return YES 表示成功或条件成立，NO 表示失败或条件不成立。
 BOOL QCDecodeBitstream(const uint8_t *data, int length, int version,
                        NSString **outText, NSData **outRawBytes, NSError **outError) {
     if (version < 1 || version > 40) {

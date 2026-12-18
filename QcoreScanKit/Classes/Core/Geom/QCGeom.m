@@ -1,12 +1,20 @@
 //
 //  QCGeom.m
-//  QCore
+//  QcoreScanKit
+//
+//  几何基础：四边形、点、向量与投影等计算实现。
+//
 
 #import "QCGeom.h"
 #import <math.h>
 
 #pragma mark - 四边形
 
+/// QCQuadRectangle：二维码几何计算。
+/// @param w 宽度。
+/// @param h 高度。
+/// @param inset 向内缩进的距离。
+/// @return 返回计算结果结构体。
 QCQuad QCQuadRectangle(double w, double h, double inset) {
     return QCQuadMake(QCPointMake(inset, inset),
                       QCPointMake(w - inset, inset),
@@ -14,6 +22,9 @@ QCQuad QCQuadRectangle(double w, double h, double inset) {
                       QCPointMake(inset, h - inset));
 }
 
+/// QCQuadBoundingBox：二维码几何计算。
+/// @param q 四边形顶点数据。
+/// @return 返回计算结果结构体。
 QCBBox QCQuadBoundingBox(QCQuad q) {
     QCBBox b;
     b.minX = b.maxX = q.p[0].x;
@@ -27,6 +38,10 @@ QCBBox QCQuadBoundingBox(QCQuad q) {
     return b;
 }
 
+/// QCPolygonSignedArea：二维码几何计算。
+/// @param pts 点数组。
+/// @param n 元素数量或迭代次数。
+/// @return 返回计算结果。
 double QCPolygonSignedArea(const QCPoint *pts, int n) {
     if (n < 3) { return 0.0; }
     double sum = 0.0;
@@ -38,15 +53,25 @@ double QCPolygonSignedArea(const QCPoint *pts, int n) {
     return 0.5 * sum;
 }
 
+/// QCQuadArea：二维码几何计算。
+/// @param q 四边形顶点数据。
+/// @return 返回计算结果。
 double QCQuadArea(QCQuad q) {
     return fabs(QCPolygonSignedArea(q.p, 4));
 }
 
+/// QCQuadCenter：二维码几何计算。
+/// @param q 四边形顶点数据。
+/// @return 返回计算结果结构体。
 QCPoint QCQuadCenter(QCQuad q) {
     return QCPointMake((q.p[0].x + q.p[1].x + q.p[2].x + q.p[3].x) * 0.25,
                        (q.p[0].y + q.p[1].y + q.p[2].y + q.p[3].y) * 0.25);
 }
 
+/// QCQuadContainsPoint：二维码几何计算。
+/// @param q 四边形顶点数据。
+/// @param p 输入点。
+/// @return YES 表示成功或条件成立，NO 表示失败或条件不成立。
 BOOL QCQuadContainsPoint(QCQuad q, QCPoint p) {
     BOOL inside = NO;
     int j = 3;
@@ -62,6 +87,9 @@ BOOL QCQuadContainsPoint(QCQuad q, QCPoint p) {
     return inside;
 }
 
+/// QCQuadOrderCornersClockwise：二维码几何计算。
+/// @param pts 点数组。
+/// @return 返回计算结果结构体。
 QCQuad QCQuadOrderCornersClockwise(const QCPoint pts[4]) {
     QCQuad raw = QCQuadMake(pts[0], pts[1], pts[2], pts[3]);
     QCPoint c = QCQuadCenter(raw);
@@ -100,6 +128,12 @@ QCQuad QCQuadOrderCornersClockwise(const QCPoint pts[4]) {
 
 #pragma mark - 多边形 IoU
 
+/// segmentsProperlyIntersect：二维码几何计算。
+/// @param a 参数 a（几何点、图形或标量输入）。
+/// @param b 参数 b（几何点、图形或标量输入）。
+/// @param c 列索引或计数。
+/// @param d 参数 d（几何点、图形或标量输入）。
+/// @return YES 表示成功或条件成立，NO 表示失败或条件不成立。
 static BOOL segmentsProperlyIntersect(QCPoint a, QCPoint b, QCPoint c, QCPoint d) {
     QCPoint ab = QCPointSub(b, a);
     QCPoint cd = QCPointSub(d, c);
@@ -111,12 +145,18 @@ static BOOL segmentsProperlyIntersect(QCPoint a, QCPoint b, QCPoint c, QCPoint d
            ((c3 > 1e-12 && c4 < -1e-12) || (c3 < -1e-12 && c4 > 1e-12));
 }
 
+/// isSelfIntersectingQuad：二维码几何计算。
+/// @param q 四边形顶点数据。
+/// @return YES 表示成功或条件成立，NO 表示失败或条件不成立。
 static BOOL isSelfIntersectingQuad(QCQuad q) {
     return segmentsProperlyIntersect(q.p[0], q.p[1], q.p[2], q.p[3]) ||
            segmentsProperlyIntersect(q.p[1], q.p[2], q.p[3], q.p[0]);
 }
 
 /// Andrew 单调链凸包（原地），返回点数。与 Go 版一致：按 (X,Y) 插入排序并去重。
+/// @param pts 点数组。
+/// @param n 元素数量或迭代次数。
+/// @return 返回计算结果。
 static int convexHullInPlace(QCPoint *pts, int n) {
     for (int i = 1; i < n; i++) {
         QCPoint key = pts[i];
@@ -164,6 +204,12 @@ typedef struct {
     int count;
 } QCQuadParts;
 
+/// clipIntersect：二维码几何计算。
+/// @param s 标量系数。
+/// @param e 参数 e（几何点、图形或标量输入）。
+/// @param ds 起点对应的符号距离。
+/// @param de 终点对应的符号距离。
+/// @return 返回计算结果结构体。
 static QCPoint clipIntersect(QCPoint s, QCPoint e, double ds, double de) {
     double denom = ds - de;
     if (fabs(denom) < 1e-15) { return QCPointMidpoint(s, e); }
@@ -172,6 +218,14 @@ static QCPoint clipIntersect(QCPoint s, QCPoint e, double ds, double de) {
 }
 
 /// Sutherland-Hodgman 裁剪：使用 8 点栈缓冲，返回写入 out 的点数。
+/// @param subject 待裁剪多边形顶点数组。
+/// @param nSub 待裁剪多边形顶点数量。
+/// @param clip 裁剪多边形顶点数组。
+/// @param nClip 裁剪多边形顶点数量。
+/// @param bufA 交替使用的第一块栈缓冲区。
+/// @param bufB 交替使用的第二块栈缓冲区。
+/// @param result 识别结果。
+/// @return 返回计算结果。
 static int sutherlandHodgman(const QCPoint *subject, int nSub, const QCPoint *clip, int nClip,
                              QCPoint *bufA, QCPoint *bufB, QCPoint **result) {
     if (nSub < 3 || nClip < 3) { *result = NULL; return 0; }
@@ -215,6 +269,10 @@ static int sutherlandHodgman(const QCPoint *subject, int nSub, const QCPoint *cl
     return nOut;
 }
 
+/// decomposeQuad：二维码几何计算。
+/// @param q 四边形顶点数据。
+/// @param outArea 输出参数，用于接收面积计算结果。
+/// @return 返回计算结果结构体。
 static QCQuadParts decomposeQuad(QCQuad q, double *outArea) {
     QCQuadParts out;
     memset(&out, 0, sizeof(out));
@@ -270,6 +328,10 @@ static QCQuadParts decomposeQuad(QCQuad q, double *outArea) {
     return out;
 }
 
+/// QCQuadPolygonIoU：二维码几何计算。
+/// @param a 参数 a（几何点、图形或标量输入）。
+/// @param b 参数 b（几何点、图形或标量输入）。
+/// @return 返回计算结果。
 double QCQuadPolygonIoU(QCQuad a, QCQuad b) {
     QCBBox ab = QCQuadBoundingBox(a);
     QCBBox bb = QCQuadBoundingBox(b);
@@ -306,12 +368,20 @@ double QCQuadPolygonIoU(QCQuad a, QCQuad b) {
 
 #pragma mark - 透视变换
 
+/// QCTransformZero：二维码几何计算。
+/// @return 返回计算结果结构体。
 QCTransform QCTransformZero(void) {
     QCTransform t;
     memset(t.h, 0, sizeof(t.h));
     return t;
 }
 
+/// QCTransformSquareToQuadrilateral：二维码几何计算。
+/// @param p0 参数 p0，用于控制当前方法的处理逻辑。
+/// @param p1 参数 p1，用于控制当前方法的处理逻辑。
+/// @param p2 参数 p2，用于控制当前方法的处理逻辑。
+/// @param p3 参数 p3，用于控制当前方法的处理逻辑。
+/// @return 返回计算结果结构体。
 QCTransform QCTransformSquareToQuadrilateral(QCPoint p0, QCPoint p1, QCPoint p2, QCPoint p3) {
     double dx3 = p0.x - p1.x + p2.x - p3.x;
     double dy3 = p0.y - p1.y + p2.y - p3.y;
@@ -338,6 +408,9 @@ QCTransform QCTransformSquareToQuadrilateral(QCPoint p0, QCPoint p1, QCPoint p2,
     return t;
 }
 
+/// QCTransformDeterminant：二维码几何计算。
+/// @param t 参数 t，用于控制当前方法的处理逻辑。
+/// @return 返回计算结果。
 static double QCTransformDeterminant(QCTransform t) {
     const double *h = t.h;
     return h[0] * (h[4] * h[8] - h[5] * h[7]) -
@@ -345,6 +418,9 @@ static double QCTransformDeterminant(QCTransform t) {
            h[2] * (h[3] * h[7] - h[4] * h[6]);
 }
 
+/// QCTransformIsValid：二维码几何计算。
+/// @param t 参数 t，用于控制当前方法的处理逻辑。
+/// @return YES 表示成功或条件成立，NO 表示失败或条件不成立。
 BOOL QCTransformIsValid(QCTransform t) {
     const double *h = t.h;
     double normSq = h[0] * h[0] + h[1] * h[1] + h[2] * h[2] +
@@ -360,6 +436,9 @@ BOOL QCTransformIsValid(QCTransform t) {
 }
 
 /// 无前置有效性检查的求逆；奇异或非有限返回 NO。
+/// @param t 参数 t，用于控制当前方法的处理逻辑。
+/// @param out 输出结果指针。
+/// @return YES 表示成功或条件成立，NO 表示失败或条件不成立。
 static BOOL QCTransformInvertNoCheck(QCTransform t, QCTransform *out) {
     const double *h = t.h;
     double c00 = h[4] * h[8] - h[5] * h[7];
@@ -381,6 +460,10 @@ static BOOL QCTransformInvertNoCheck(QCTransform t, QCTransform *out) {
     return YES;
 }
 
+/// QCTransformInvert：二维码几何计算。
+/// @param t 参数 t，用于控制当前方法的处理逻辑。
+/// @param out 输出结果指针。
+/// @return YES 表示成功或条件成立，NO 表示失败或条件不成立。
 BOOL QCTransformInvert(QCTransform t, QCTransform *out) {
     if (!QCTransformIsValid(t)) { return NO; }
     QCTransform res;
@@ -389,6 +472,12 @@ BOOL QCTransformInvert(QCTransform t, QCTransform *out) {
     return YES;
 }
 
+/// QCTransformQuadrilateralToSquare：二维码几何计算。
+/// @param p0 参数 p0，用于控制当前方法的处理逻辑。
+/// @param p1 参数 p1，用于控制当前方法的处理逻辑。
+/// @param p2 参数 p2，用于控制当前方法的处理逻辑。
+/// @param p3 参数 p3，用于控制当前方法的处理逻辑。
+/// @return 返回计算结果结构体。
 QCTransform QCTransformQuadrilateralToSquare(QCPoint p0, QCPoint p1, QCPoint p2, QCPoint p3) {
     QCTransform s = QCTransformSquareToQuadrilateral(p0, p1, p2, p3);
     QCTransform inv;
@@ -396,6 +485,10 @@ QCTransform QCTransformQuadrilateralToSquare(QCPoint p0, QCPoint p1, QCPoint p2,
     return inv;
 }
 
+/// QCTransformMul：二维码几何计算。
+/// @param a 参数 a（几何点、图形或标量输入）。
+/// @param b 参数 b（几何点、图形或标量输入）。
+/// @return 返回计算结果结构体。
 QCTransform QCTransformMul(QCTransform a, QCTransform b) {
     const double *x = a.h, *y = b.h;
     QCTransform r = {{
@@ -412,6 +505,11 @@ QCTransform QCTransformMul(QCTransform a, QCTransform b) {
     return r;
 }
 
+/// QCTransformGeneral：二维码几何计算。
+/// @param src 参数 src，用于控制当前方法的处理逻辑。
+/// @param dst 输出缓冲区或目标数组。
+/// @param out 输出结果指针。
+/// @return YES 表示成功或条件成立，NO 表示失败或条件不成立。
 BOOL QCTransformGeneral(QCQuad src, QCQuad dst, QCTransform *out) {
     QCTransform sSrc = QCTransformSquareToQuadrilateral(src.p[0], src.p[1], src.p[2], src.p[3]);
     QCTransform srcToSq;
@@ -424,6 +522,11 @@ BOOL QCTransformGeneral(QCQuad src, QCQuad dst, QCTransform *out) {
     return YES;
 }
 
+/// QCTransformProject：二维码几何计算。
+/// @param t 参数 t，用于控制当前方法的处理逻辑。
+/// @param u 参数 u，用于控制当前方法的处理逻辑。
+/// @param v 参数 v，用于控制当前方法的处理逻辑。
+/// @return 返回计算结果结构体。
 QCPoint QCTransformProject(QCTransform t, double u, double v) {
     const double *h = t.h;
     double den = h[6] * u + h[7] * v + h[8];
@@ -432,6 +535,10 @@ QCPoint QCTransformProject(QCTransform t, double u, double v) {
                        (h[3] * u + h[4] * v + h[5]) / den);
 }
 
+/// QCTransformProjectPoint：二维码几何计算。
+/// @param t 参数 t，用于控制当前方法的处理逻辑。
+/// @param p 输入点。
+/// @return 返回计算结果结构体。
 QCPoint QCTransformProjectPoint(QCTransform t, QCPoint p) {
     return QCTransformProject(t, p.x, p.y);
 }
@@ -448,10 +555,13 @@ QCPoint QCTransformProjectPoint(QCTransform t, QCPoint p) {
     BOOL _valid;
 }
 
+/// 释放对象资源并清理通知监听。
 - (void)dealloc {
     free(_points);
 }
 
+/// 执行 addPoint: 对应的业务逻辑。
+/// @param p 输入点。
 - (void)addPoint:(QCPoint)p {
     if (_count == _capacity) {
         NSInteger newCap = _capacity == 0 ? 16 : _capacity * 2;
@@ -464,8 +574,12 @@ QCPoint QCTransformProjectPoint(QCTransform t, QCPoint p) {
     _valid = NO;
 }
 
+/// 执行 count 对应的业务逻辑。
+/// @return 返回计算结果。
 - (NSInteger)count { return _count; }
 
+/// 执行 points 对应的业务逻辑。
+/// @return 返回结果数组；失败或为空时返回 nil。
 - (NSArray<NSValue *> *)points {
     NSMutableArray *arr = [NSMutableArray arrayWithCapacity:(NSUInteger)_count];
     for (NSInteger i = 0; i < _count; i++) {
@@ -474,14 +588,25 @@ QCPoint QCTransformProjectPoint(QCTransform t, QCPoint p) {
     return arr;
 }
 
+/// 执行 valid 对应的业务逻辑。
+/// @return YES 表示成功或条件成立，NO 表示失败或条件不成立。
 - (BOOL)valid { return _valid; }
+/// 执行 normal 对应的业务逻辑。
+/// @return 返回计算结果结构体。
 - (QCPoint)normal { return _normal; }
+/// 执行 c 对应的业务逻辑。
+/// @return 返回计算结果。
 - (double)c { return _c; }
 
+/// 执行 distanceToPoint: 对应的业务逻辑。
+/// @param p 输入点。
+/// @return 返回计算结果。
 - (double)distanceToPoint:(QCPoint)p {
     return fabs(QCPointDot(_normal, p) - _c);
 }
 
+/// 设置 DirectionInward: 对应的属性值并刷新界面。
+/// @param d 参数 d（几何点、图形或标量输入）。
 - (void)setDirectionInward:(QCPoint)d {
     _dirInward = d;
     if (_valid && QCPointDot(_normal, d) < 0.0) {
@@ -490,6 +615,8 @@ QCPoint QCTransformProjectPoint(QCTransform t, QCPoint p) {
     }
 }
 
+/// 判断 isHighResolution 对应条件是否成立。
+/// @return YES 表示成功或条件成立，NO 表示失败或条件不成立。
 - (BOOL)isHighResolution {
     if (!_valid || _count < 5) { return NO; }
     QCPoint tangent = QCPointMake(-_normal.y, _normal.x);
@@ -504,6 +631,11 @@ QCPoint QCTransformProjectPoint(QCTransform t, QCPoint p) {
 }
 
 /// 正交最小二乘拟合，返回法向量与偏移量；方差过小返回 NO。
+/// @param pts 点数组。
+/// @param n 元素数量或迭代次数。
+/// @param outNormal 输出参数 outNormal，用于接收处理结果。
+/// @param outC 输出参数 outC，用于接收处理结果。
+/// @return YES 表示成功或条件成立，NO 表示失败或条件不成立。
 static BOOL fitOrthogonalLine(const QCPoint *pts, int n, QCPoint *outNormal, double *outC) {
     if (n < 2) { return NO; }
     QCPoint mean = QCPointZero();
@@ -533,6 +665,12 @@ static BOOL fitOrthogonalLine(const QCPoint *pts, int n, QCPoint *outNormal, dou
 }
 
 /// 找到距直线最远的点下标与距离。
+/// @param pts 点数组。
+/// @param n 元素数量或迭代次数。
+/// @param normal 参数 normal，用于控制当前方法的处理逻辑。
+/// @param c 列索引或计数。
+/// @param outIdx 输出参数 outIdx，用于接收处理结果。
+/// @param outDist 输出参数 outDist，用于接收处理结果。
 static void worstPointDist(const QCPoint *pts, int n, QCPoint normal, double c, int *outIdx, double *outDist) {
     int worstIdx = 0;
     double worstDist = -1.0;
@@ -544,6 +682,10 @@ static void worstPointDist(const QCPoint *pts, int n, QCPoint normal, double c, 
     *outDist = worstDist;
 }
 
+/// 执行 evaluateWithMaxDistance:trim: 对应的业务逻辑。
+/// @param maxDist 允许的最大距离阈值。
+/// @param trim 参数 trim，用于控制当前方法的处理逻辑。
+/// @return YES 表示成功或条件成立，NO 表示失败或条件不成立。
 - (BOOL)evaluateWithMaxDistance:(double)maxDist trim:(BOOL)trim {
     _valid = NO;
     if (_count < 2) { return NO; }
@@ -595,6 +737,11 @@ static void worstPointDist(const QCPoint *pts, int n, QCPoint normal, double c, 
 
 @end
 
+/// QCRegressionLineIntersect：二维码几何计算。
+/// @param l1 参数 l1，用于控制当前方法的处理逻辑。
+/// @param l2 参数 l2，用于控制当前方法的处理逻辑。
+/// @param outPoint 输出参数 outPoint，用于接收处理结果。
+/// @return YES 表示成功或条件成立，NO 表示失败或条件不成立。
 BOOL QCRegressionLineIntersect(QCRegressionLine *l1, QCRegressionLine *l2, QCPoint *outPoint) {
     if (!l1.valid || !l2.valid) { return NO; }
     QCPoint n1 = l1.normal, n2 = l2.normal;

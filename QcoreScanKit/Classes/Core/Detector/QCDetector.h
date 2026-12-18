@@ -45,6 +45,7 @@ typedef struct {
 } QCDetectorOptions;
 
 /// 默认选项（全 false / 0），与 Go 零值一致。
+/// @return 返回计算结果结构体。
 static inline QCDetectorOptions QCDetectorOptionsDefault(void) {
     QCDetectorOptions o = { NO, NO, 0, NO };
     return o;
@@ -85,6 +86,15 @@ typedef struct {
 /// 是否成功解码。
 @property (nonatomic, readonly) BOOL decoded;
 
+/// 使用指定参数初始化对象实例。
+/// @param text 输入文本。
+/// @param rawBytes 原始字节数据。
+/// @param quad 二维码四角坐标。
+/// @param version 二维码版本号（1..40）。
+/// @param ecLevel 纠错等级。
+/// @param orientation 方向角（度）。
+/// @param decoded 是否已成功解码。
+/// @return 返回初始化后的对象实例；失败时返回 nil。
 - (instancetype)initWithText:(NSString *)text
                     rawBytes:(NSData *_Nullable)rawBytes
                         quad:(QCQuad)quad
@@ -92,6 +102,8 @@ typedef struct {
                      ecLevel:(NSString *)ecLevel
                  orientation:(double)orientation
                      decoded:(BOOL)decoded NS_DESIGNATED_INITIALIZER;
+/// 初始化对象实例。
+/// @return 返回初始化后的对象实例；失败时返回 nil。
 - (instancetype)init NS_UNAVAILABLE;
 
 @end
@@ -99,33 +111,63 @@ typedef struct {
 #pragma mark - 定位图案（finder.go）
 
 /// 扫描二值矩阵中的 1:1:3:1:1 定位图案，按 Score / Size 降序，前 256 个附带 7x7 外角。
+/// @param bm 二值位矩阵。
+/// @param tryHarder 是否启用更宽松的检测策略。
 /// @return NSValue 包装的 QCConcentricPattern 数组。
 FOUNDATION_EXPORT NSArray<NSValue *> *QCFindFinderPatterns(QCBitMatrix *_Nullable bm, BOOL tryHarder);
 
 /// 在 (cx, cy) 附近做水平 / 垂直 / 对角交叉验证并细化亚像素中心，成功时附带 7x7 外角。
+/// @param bm 二值位矩阵。
+/// @param cx 中心横坐标。
+/// @param cy 中心纵坐标。
+/// @param estimatedModuleSize 估计模块尺寸（像素）。
+/// @param tryHarder 是否启用更宽松的检测策略。
+/// @param outPattern 输出同心图案指针。
+/// @return YES 表示成功或条件成立，NO 表示失败或条件不成立。
 FOUNDATION_EXPORT BOOL QCLocateConcentricPattern(QCBitMatrix *_Nullable bm, double cx, double cy,
                                                  double estimatedModuleSize, BOOL tryHarder,
                                                  QCConcentricPattern *_Nullable outPattern);
 
 /// 以 center 为圆心、moduleSize 为模块尺寸，通过 8 对反向射线细化同心环亚像素中心。
+/// @param bm 二值位矩阵。
+/// @param center 中心点坐标。
+/// @param moduleSize 模块尺寸（像素）。
+/// @param outCenter 输出中心点指针。
+/// @return YES 表示成功或条件成立，NO 表示失败或条件不成立。
 FOUNDATION_EXPORT BOOL QCCenterOfRing(QCBitMatrix *_Nullable bm, QCPoint center, double moduleSize,
                                       QCPoint *_Nullable outCenter);
 
 /// 提取 7x7 定位图案的 4 个顺时针外角（TL, TR, BR, BL）。
+/// @param bm 二值位矩阵。
+/// @param center 中心点坐标。
+/// @param moduleSize 模块尺寸（像素）。
+/// @param outCorners 输出四个外角点数组。
+/// @return YES 表示成功或条件成立，NO 表示失败或条件不成立。
 FOUNDATION_EXPORT BOOL QCFindConcentricPatternCorners(QCBitMatrix *_Nullable bm, QCPoint center, double moduleSize,
                                                       QCPoint *_Nonnull outCorners);
 
 /// 判断 5 段游程 [B,W,B,W,B] 是否近似 1:1:3:1:1（tryHarder 时接受更小尺寸）。
+/// @param counts 游程长度数组。
+/// @param tryHarder 是否启用更宽松的检测策略。
+/// @return YES 表示成功或条件成立，NO 表示失败或条件不成立。
 FOUNDATION_EXPORT BOOL QCFindPattern(const int *_Nonnull counts, BOOL tryHarder);
 
 #pragma mark - 分组（group.go）
 
 /// 将检测到的同心图案分组成合法 QR 定位三元组（BL, TL, TR），按 Score 降序。
+/// @param patterns 同心图案数组。
+/// @param count 数量。
+/// @param maxSets 边界参数 maxSets。
+/// @param relaxed 参数 relaxed，用于控制当前方法的处理逻辑。
 /// @return NSValue 包装的 QCFinderPatternSet 数组。
 FOUNDATION_EXPORT NSArray<NSValue *> *QCGenerateFinderPatternSets(const QCConcentricPattern *_Nonnull patterns,
                                                                   int count, int maxSets, BOOL relaxed);
 
 /// 由两个带 7x7 外角的定位图案预测缺失的第三个定位图案，生成补充三元组（最多 8 个）。
+/// @param bm 二值位矩阵。
+/// @param patterns 同心图案数组。
+/// @param count 数量。
+/// @return 返回结果数组；失败或为空时返回 nil。
 FOUNDATION_EXPORT NSArray<NSValue *> *QCSynthesizeMissingFinderSets(QCBitMatrix *_Nullable bm,
                                                                     const QCConcentricPattern *_Nonnull patterns,
                                                                     int count);
@@ -133,14 +175,33 @@ FOUNDATION_EXPORT NSArray<NSValue *> *QCSynthesizeMissingFinderSets(QCBitMatrix 
 #pragma mark - 对齐图案与边缘（alignment.go）
 
 /// 在 estimate 周围螺旋搜索 5x5 对齐图案（B:W:B:W:B 核心 1:1:1），并细化亚像素中心。
+/// @param bm 二值位矩阵。
+/// @param gray 预提取的灰度图像。
+/// @param moduleSize 模块尺寸（像素）。
+/// @param estimate 参数 estimate，用于控制当前方法的处理逻辑。
+/// @param searchRadius 参数 searchRadius，用于控制当前方法的处理逻辑。
+/// @param outPoint 输出参数 outPoint，用于接收处理结果。
+/// @return YES 表示成功或条件成立，NO 表示失败或条件不成立。
 FOUNDATION_EXPORT BOOL QCLocateAlignmentPattern(QCBitMatrix *_Nullable bm, QCGrayImage *_Nullable gray,
                                                 double moduleSize, QCPoint estimate, double searchRadius,
                                                 QCPoint *_Nullable outPoint);
 
 /// 沿定位图案第 2/3 层同心边缘追踪（CursorI 边界跟踪）并拟合回归直线。
+/// @param bm 二值位矩阵。
+/// @param p 输入点。
+/// @param target 目标对象。
+/// @param edge 参数 edge，用于控制当前方法的处理逻辑。
+/// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
 FOUNDATION_EXPORT QCRegressionLine *_Nonnull QCTraceLine(QCBitMatrix *_Nullable bm, QCPoint p, QCPoint target, int edge);
 
 /// 垂直扫描定位图案边缘并拟合稳健回归直线（多处站点 + 离群裁剪）。
+/// @param bm 二值位矩阵。
+/// @param center 中心点坐标。
+/// @param tangentDir 参数 tangentDir，用于控制当前方法的处理逻辑。
+/// @param normalDir 参数 normalDir，用于控制当前方法的处理逻辑。
+/// @param ms 参数 ms，用于控制当前方法的处理逻辑。
+/// @param edgeNum 参数 edgeNum，用于控制当前方法的处理逻辑。
+/// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
 FOUNDATION_EXPORT QCRegressionLine *_Nonnull QCTraceFinderEdge(QCBitMatrix *_Nullable bm, QCPoint center,
                                                                QCPoint tangentDir, QCPoint normalDir,
                                                                double ms, int edgeNum);
@@ -148,6 +209,11 @@ FOUNDATION_EXPORT QCRegressionLine *_Nonnull QCTraceFinderEdge(QCBitMatrix *_Nul
 #pragma mark - 采样（sampler.go）
 
 /// Tier 1 平面单应采样解码；失败时仍通过 outCtx 返回供后续层级使用的上下文。
+/// @param gray 预提取的灰度图像。
+/// @param bm 二值位矩阵。
+/// @param integ 参数 integ，用于控制当前方法的处理逻辑。
+/// @param set 参数 set，用于控制当前方法的处理逻辑。
+/// @param outCtx 输出参数 outCtx，用于接收处理结果。
 /// @param outQuad 成功时写入角点四边形
 /// @return 成功返回解码结果，失败返回 nil。
 FOUNDATION_EXPORT QCDecodeResult *_Nullable QCSamplePlanar(QCGrayImage *_Nullable gray, QCBitMatrix *_Nullable bm,
@@ -155,22 +221,57 @@ FOUNDATION_EXPORT QCDecodeResult *_Nullable QCSamplePlanar(QCGrayImage *_Nullabl
                                                            QCPlanarContext *_Nullable outCtx, QCQuad *_Nullable outQuad);
 
 /// Tier 2 分片单应采样解码（使用版本 >= 2 的 NxN 对齐图案中心）。
+/// @param gray 预提取的灰度图像。
+/// @param bm 二值位矩阵。
+/// @param integ 参数 integ，用于控制当前方法的处理逻辑。
+/// @param set 参数 set，用于控制当前方法的处理逻辑。
+/// @param dim 二维码模块矩阵边长（模块数）。
+/// @param baseH 参数 baseH，用于控制当前方法的处理逻辑。
+/// @param brAlign 参数 brAlign，用于控制当前方法的处理逻辑。
+/// @param brAlignFound 参数 brAlignFound，用于控制当前方法的处理逻辑。
+/// @param outQuad 输出参数 outQuad，用于接收处理结果。
+/// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
 FOUNDATION_EXPORT QCDecodeResult *_Nullable QCSampleTiledWithAlign(QCGrayImage *_Nullable gray, QCBitMatrix *_Nullable bm,
                                                                    QCIntegralImage *_Nullable integ, QCFinderPatternSet set,
                                                                    int dim, QCTransform baseH, QCPoint brAlign,
                                                                    BOOL brAlignFound, QCQuad *_Nullable outQuad);
 
 /// 同上，不带已知 BR 对齐图案。
+/// @param gray 预提取的灰度图像。
+/// @param bm 二值位矩阵。
+/// @param integ 参数 integ，用于控制当前方法的处理逻辑。
+/// @param set 参数 set，用于控制当前方法的处理逻辑。
+/// @param dim 二维码模块矩阵边长（模块数）。
+/// @param baseH 参数 baseH，用于控制当前方法的处理逻辑。
+/// @param outQuad 输出参数 outQuad，用于接收处理结果。
+/// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
 FOUNDATION_EXPORT QCDecodeResult *_Nullable QCSampleTiled(QCGrayImage *_Nullable gray, QCBitMatrix *_Nullable bm,
                                                           QCIntegralImage *_Nullable integ, QCFinderPatternSet set,
                                                           int dim, QCTransform baseH, QCQuad *_Nullable outQuad);
 
 /// Tier 3 Coons 曲面片曲线边界采样解码。
+/// @param gray 预提取的灰度图像。
+/// @param bm 二值位矩阵。
+/// @param integ 参数 integ，用于控制当前方法的处理逻辑。
+/// @param set 参数 set，用于控制当前方法的处理逻辑。
+/// @param dim 二维码模块矩阵边长（模块数）。
+/// @param baseH 参数 baseH，用于控制当前方法的处理逻辑。
+/// @param outQuad 输出参数 outQuad，用于接收处理结果。
+/// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
 FOUNDATION_EXPORT QCDecodeResult *_Nullable QCSampleCurvedCoons(QCGrayImage *_Nullable gray, QCBitMatrix *_Nullable bm,
                                                                 QCIntegralImage *_Nullable integ, QCFinderPatternSet set,
                                                                 int dim, QCTransform baseH, QCQuad *_Nullable outQuad);
 
 /// Tier 4 参数化形变反演（径向 / 柱面 / 正弦波 / BR 角点微调）采样解码。
+/// @param gray 预提取的灰度图像。
+/// @param bm 二值位矩阵。
+/// @param integ 参数 integ，用于控制当前方法的处理逻辑。
+/// @param set 参数 set，用于控制当前方法的处理逻辑。
+/// @param dim 二维码模块矩阵边长（模块数）。
+/// @param baseH 参数 baseH，用于控制当前方法的处理逻辑。
+/// @param brAlignFound 参数 brAlignFound，用于控制当前方法的处理逻辑。
+/// @param outQuad 输出参数 outQuad，用于接收处理结果。
+/// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
 FOUNDATION_EXPORT QCDecodeResult *_Nullable QCSampleParametricDeform(QCGrayImage *_Nullable gray, QCBitMatrix *_Nullable bm,
                                                                      QCIntegralImage *_Nullable integ, QCFinderPatternSet set,
                                                                      int dim, QCTransform baseH, BOOL brAlignFound,
@@ -179,17 +280,33 @@ FOUNDATION_EXPORT QCDecodeResult *_Nullable QCSampleParametricDeform(QCGrayImage
 #pragma mark - 顶层检测入口（detector.go）
 
 /// 对单通道灰度图运行多级 QR 检测与解码级联。返回 QCDetectorResult 数组（无结果为空数组）。
+/// @param gray 预提取的灰度图像。
+/// @param opts 检测与解码选项；可为 NULL 使用默认值。
+/// @return 返回结果数组；失败或为空时返回 nil。
 FOUNDATION_EXPORT NSArray<QCDetectorResult *> *QCDetectAndDecodeGray(QCGrayImage *_Nullable gray, QCDetectorOptions opts);
 
 /// 先按亮度提取灰度图再检测解码。
+/// @param image 输入图像。
+/// @param opts 检测与解码选项；可为 NULL 使用默认值。
+/// @return 返回结果数组；失败或为空时返回 nil。
 FOUNDATION_EXPORT NSArray<QCDetectorResult *> *QCDetectAndDecodeCGImage(CGImageRef _Nullable image, QCDetectorOptions opts);
 
 #pragma mark - NSValue 包装
 
 @interface NSValue (QCDetector)
+/// 执行 qc_valueWithConcentricPattern: 对应的业务逻辑。
+/// @param pattern 同心图案数据。
+/// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
 + (NSValue *)qc_valueWithConcentricPattern:(QCConcentricPattern)pattern;
+/// 执行 qc_concentricPatternValue 对应的业务逻辑。
+/// @return 返回计算结果结构体。
 - (QCConcentricPattern)qc_concentricPatternValue;
+/// 执行 qc_valueWithFinderPatternSet: 对应的业务逻辑。
+/// @param set 参数 set，用于控制当前方法的处理逻辑。
+/// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
 + (NSValue *)qc_valueWithFinderPatternSet:(QCFinderPatternSet)set;
+/// 执行 qc_finderPatternSetValue 对应的业务逻辑。
+/// @return 返回计算结果结构体。
 - (QCFinderPatternSet)qc_finderPatternSetValue;
 @end
 

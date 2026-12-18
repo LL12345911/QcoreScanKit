@@ -1,6 +1,9 @@
 //
 //  QCImage.m
-//  QCore
+//  QcoreScanKit
+//
+//  灰度图像容器、像素访问与缩放等基础操作实现。
+//
 
 #import "QCImage.h"
 #import <ImageIO/ImageIO.h>
@@ -17,6 +20,11 @@ typedef struct {
 } QCExtractContext;
 
 /// 单通道投影：与 Go 版 channelValue 完全一致。
+/// @param r 半径或行索引。
+/// @param g 参数 g，用于控制当前方法的处理逻辑。
+/// @param b 参数 b（几何点、图形或标量输入）。
+/// @param mode 模式值。
+/// @return 返回计算结果。
 static inline uint8_t QCChannelValue(uint8_t r, uint8_t g, uint8_t b, QCChannelMode mode) {
     switch (mode) {
         case QCChannelLuma: {
@@ -41,6 +49,9 @@ static inline uint8_t QCChannelValue(uint8_t r, uint8_t g, uint8_t b, QCChannelM
 }
 
 /// 反预乘：a != 255 时按 NRGBA 语义还原为直通色，与 Go 版一致。
+/// @param v 参数 v，用于控制当前方法的处理逻辑。
+/// @param a 参数 a（几何点、图形或标量输入）。
+/// @return 返回计算结果。
 static inline uint8_t QCUnpremultiply(uint8_t v, uint8_t a) {
     if (a == 255) { return v; }
     if (a == 0) { return 0; }
@@ -49,6 +60,13 @@ static inline uint8_t QCUnpremultiply(uint8_t v, uint8_t a) {
 }
 
 /// EXIF 方向坐标映射：正向目标坐标 (dx, dy) -> 源坐标 (sx, sy)，与 Go mapOrientedCoord 一致。
+/// @param dx 方向向量 X 分量。
+/// @param dy 方向向量 Y 分量。
+/// @param w 宽度。
+/// @param h 高度。
+/// @param orient 参数 orient，用于控制当前方法的处理逻辑。
+/// @param sx 参数 sx，用于控制当前方法的处理逻辑。
+/// @param sy 参数 sy，用于控制当前方法的处理逻辑。
 static void QCMapOrientedCoord(int dx, int dy, int w, int h, int orient, int *sx, int *sy) {
     switch (orient) {
         case 2: *sx = w - 1 - dx; *sy = dy; break;
@@ -68,10 +86,15 @@ static void QCMapOrientedCoord(int dx, int dy, int w, int h, int orient, int *sx
     int _height;
 }
 
+/// 释放对象资源并清理通知监听。
 - (void)dealloc {
     free(_buffer);
 }
 
+/// 使用指定参数初始化对象实例。
+/// @param width 图像宽度。
+/// @param height 图像高度。
+/// @return 返回初始化后的对象实例；失败时返回 nil。
 - (instancetype)initWithWidth:(int)width height:(int)height {
     self = [super init];
     if (self) {
@@ -92,11 +115,24 @@ static void QCMapOrientedCoord(int dx, int dy, int w, int h, int orient, int *sx
     return self;
 }
 
+/// 执行 width 对应的业务逻辑。
+/// @return 返回计算结果。
 - (int)width { return _width; }
+/// 执行 height 对应的业务逻辑。
+/// @return 返回计算结果。
 - (int)height { return _height; }
+/// 执行 pix 对应的业务逻辑。
+/// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
 - (const uint8_t *)pix { return _buffer; }
+/// 执行 mutablePix 对应的业务逻辑。
+/// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
 - (uint8_t *)mutablePix { return _buffer; }
 
+/// 执行 imageWithBytes:width:height: 对应的业务逻辑。
+/// @param bytes 字节数组。
+/// @param width 图像宽度。
+/// @param height 图像高度。
+/// @return 返回初始化后的对象实例；失败时返回 nil。
 + (instancetype)imageWithBytes:(const uint8_t *)bytes width:(int)width height:(int)height {
     QCGrayImage *img = [[QCGrayImage alloc] initWithWidth:width height:height];
     if (bytes && img->_buffer && img->_width == width && img->_height == height) {
@@ -106,6 +142,10 @@ static void QCMapOrientedCoord(int dx, int dy, int w, int h, int orient, int *sx
 }
 
 /// 将 CGImage 渲染为 RGBA8（sRGB，预乘 alpha）缓冲区；返回 malloc 内存，调用方负责 free。
+/// @param image 输入图像。
+/// @param w 宽度。
+/// @param h 高度。
+/// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
 static uint8_t *QCCopyRGBAFromCGImage(CGImageRef image, int w, int h) {
     size_t bytesPerRow = (size_t)w * 4;
     uint8_t *buf = (uint8_t *)calloc((size_t)h * bytesPerRow, 1);
@@ -123,6 +163,12 @@ static uint8_t *QCCopyRGBAFromCGImage(CGImageRef image, int w, int h) {
 }
 
 /// 从 RGBA 缓冲按 mode 与方向提取灰度图。
+/// @param rgba 参数 rgba，用于控制当前方法的处理逻辑。
+/// @param w 宽度。
+/// @param h 高度。
+/// @param mode 模式值。
+/// @param orient 参数 orient，用于控制当前方法的处理逻辑。
+/// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
 static QCGrayImage *QCExtractFromRGBA(const uint8_t *rgba, int w, int h, QCChannelMode mode, int orient) {
     int dstW = w, dstH = h;
     BOOL swapDims = (orient >= 5 && orient <= 8);
@@ -159,6 +205,10 @@ static QCGrayImage *QCExtractFromRGBA(const uint8_t *rgba, int w, int h, QCChann
     return out;
 }
 
+/// 执行 imageFromCGImage:mode: 对应的业务逻辑。
+/// @param image 输入图像。
+/// @param mode 模式值。
+/// @return 返回初始化后的对象实例；失败时返回 nil。
 + (instancetype)imageFromCGImage:(CGImageRef)image mode:(QCChannelMode)mode {
     if (!image) { return [[QCGrayImage alloc] initWithWidth:0 height:0]; }
     int w = (int)CGImageGetWidth(image);
@@ -171,6 +221,10 @@ static QCGrayImage *QCExtractFromRGBA(const uint8_t *rgba, int w, int h, QCChann
     return out;
 }
 
+/// 执行 pixelAtX:y: 对应的业务逻辑。
+/// @param x 横坐标。
+/// @param y 纵坐标。
+/// @return 返回计算结果。
 - (uint8_t)pixelAtX:(int)x y:(int)y {
     if (!_buffer || _width <= 0 || _height <= 0) { return 0; }
     if (x < 0) { x = 0; } else if (x >= _width) { x = _width - 1; }
@@ -178,6 +232,10 @@ static QCGrayImage *QCExtractFromRGBA(const uint8_t *rgba, int w, int h, QCChann
     return _buffer[y * _width + x];
 }
 
+/// 执行 sampleBilinearX:y: 对应的业务逻辑。
+/// @param x 横坐标。
+/// @param y 纵坐标。
+/// @return 返回计算结果。
 - (double)sampleBilinearX:(double)x y:(double)y {
     if (!_buffer || _width <= 0 || _height <= 0) { return 0.0; }
     int w = _width, h = _height;
@@ -219,6 +277,8 @@ static QCGrayImage *QCExtractFromRGBA(const uint8_t *rgba, int w, int h, QCChann
     return top + fy * (bot - top);
 }
 
+/// 执行 invertedImage 对应的业务逻辑。
+/// @return 返回初始化后的对象实例；失败时返回 nil。
 - (instancetype)invertedImage {
     if (_width <= 0 || _height <= 0 || !_buffer) {
         return [[QCGrayImage alloc] initWithWidth:0 height:0];
@@ -232,6 +292,8 @@ static QCGrayImage *QCExtractFromRGBA(const uint8_t *rgba, int w, int h, QCChann
     return out;
 }
 
+/// 执行 clone 对应的业务逻辑。
+/// @return 返回初始化后的对象实例；失败时返回 nil。
 - (instancetype)clone {
     if (_width <= 0 || _height <= 0 || !_buffer) {
         return [[QCGrayImage alloc] initWithWidth:0 height:0];
@@ -239,6 +301,12 @@ static QCGrayImage *QCExtractFromRGBA(const uint8_t *rgba, int w, int h, QCChann
     return [QCGrayImage imageWithBytes:_buffer width:_width height:_height];
 }
 
+/// 执行 cropX0:y0:x1:y1: 对应的业务逻辑。
+/// @param x0 参数 x0，用于控制当前方法的处理逻辑。
+/// @param y0 参数 y0，用于控制当前方法的处理逻辑。
+/// @param x1 参数 x1，用于控制当前方法的处理逻辑。
+/// @param y1 参数 y1，用于控制当前方法的处理逻辑。
+/// @return 返回初始化后的对象实例；失败时返回 nil。
 - (instancetype)cropX0:(int)x0 y0:(int)y0 x1:(int)x1 y1:(int)y1 {
     if (_width <= 0 || _height <= 0 || !_buffer) {
         return [[QCGrayImage alloc] initWithWidth:0 height:0];
@@ -264,6 +332,9 @@ static QCGrayImage *QCExtractFromRGBA(const uint8_t *rgba, int w, int h, QCChann
 #pragma mark - JPEG EXIF 方向
 
 /// 从 TIFF 头部解析 Orientation 标签（0x0112）；非法返回 1。
+/// @param tiff 参数 tiff，用于控制当前方法的处理逻辑。
+/// @param n 元素数量或迭代次数。
+/// @return 返回计算结果。
 static int QCParseTIFFOrientation(const uint8_t *tiff, size_t n) {
     if (n < 8) { return 1; }
     BOOL little;
@@ -303,6 +374,9 @@ static int QCParseTIFFOrientation(const uint8_t *tiff, size_t n) {
     return 1;
 }
 
+/// QCParseJPEGExifOrientation：图像处理与特征提取计算。
+/// @param data 输入数据。
+/// @return 返回计算结果。
 int QCParseJPEGExifOrientation(NSData *data) {
     const uint8_t *bytes = (const uint8_t *)data.bytes;
     NSUInteger len = data.length;
@@ -335,11 +409,20 @@ int QCParseJPEGExifOrientation(NSData *data) {
     return 1;
 }
 
+/// QCMakeError：图像处理与特征提取计算。
+/// @param message 提示文本。
+/// @return 返回错误对象；无错误时返回 nil。
 static NSError *QCMakeError(NSString *message) {
     return [NSError errorWithDomain:@"QCore" code:1 userInfo:@{NSLocalizedDescriptionKey: message}];
 }
 
 NS_ASSUME_NONNULL_BEGIN
+/// QCReadImageFile：图像处理与特征提取计算。
+/// @param path 文件路径。
+/// @param mode 模式值。
+/// @param applyOrientation 参数 applyOrientation，用于控制当前方法的处理逻辑。
+/// @param error 错误输出指针；失败时写入错误对象。
+/// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
 static QCGrayImage * _Nullable QCReadImageFile(NSString *path, QCChannelMode mode, BOOL applyOrientation, NSError **error) {
     NSData *data = [NSData dataWithContentsOfFile:path];
     if (!data) {
@@ -378,10 +461,19 @@ static QCGrayImage * _Nullable QCReadImageFile(NSString *path, QCChannelMode mod
 }
 NS_ASSUME_NONNULL_END
 
+/// QCGrayImageReadFileWithOrientation：图像处理与特征提取计算。
+/// @param path 文件路径。
+/// @param error 错误输出指针；失败时写入错误对象。
+/// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
 QCGrayImage *QCGrayImageReadFileWithOrientation(NSString *path, NSError **error) {
     return QCReadImageFile(path, QCChannelLuma, YES, error);
 }
 
+/// QCGrayImageReadFileRaw：图像处理与特征提取计算。
+/// @param path 文件路径。
+/// @param mode 模式值。
+/// @param error 错误输出指针；失败时写入错误对象。
+/// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
 QCGrayImage *QCGrayImageReadFileRaw(NSString *path, QCChannelMode mode, NSError **error) {
     return QCReadImageFile(path, mode, NO, error);
 }

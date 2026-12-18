@@ -10,6 +10,9 @@
 
 #pragma mark - 最近基本方向
 
+/// QCNearestCardinalDir：二维码检测相关计算。
+/// @param d 参数 d（几何点、图形或标量输入）。
+/// @return 返回计算结果结构体。
 static QCDirection QCNearestCardinalDir(QCPoint d) {
     if (fabs(d.x) >= fabs(d.y)) {
         return d.x >= 0 ? QCDirRight : QCDirLeft;
@@ -19,6 +22,16 @@ static QCDirection QCNearestCardinalDir(QCPoint d) {
 
 #pragma mark - 对齐图案 1D 校验
 
+/// QCCheckAlignment1D：二维码检测相关计算。
+/// @param bm 二值位矩阵。
+/// @param startX 参数 startX，用于控制当前方法的处理逻辑。
+/// @param startY 参数 startY，用于控制当前方法的处理逻辑。
+/// @param dx 方向向量 X 分量。
+/// @param dy 方向向量 Y 分量。
+/// @param ms 参数 ms，用于控制当前方法的处理逻辑。
+/// @param outCenter 输出中心点指针。
+/// @param outScore 输出匹配得分指针。
+/// @return YES 表示成功或条件成立，NO 表示失败或条件不成立。
 static BOOL QCCheckAlignment1D(QCBitMatrix *bm, int startX, int startY, int dx, int dy, double ms,
                                double *outCenter, double *outScore) {
     int w = bm.width, h = bm.height;
@@ -106,6 +119,13 @@ static BOOL QCCheckAlignment1D(QCBitMatrix *bm, int startX, int startY, int dx, 
 
 #pragma mark - 对齐图案中心细化
 
+/// QCCenterOfAlignmentRing：二维码检测相关计算。
+/// @param bm 二值位矩阵。
+/// @param gray 预提取的灰度图像。
+/// @param center 中心点坐标。
+/// @param ms 参数 ms，用于控制当前方法的处理逻辑。
+/// @param outPoint 输出参数 outPoint，用于接收处理结果。
+/// @return YES 表示成功或条件成立，NO 表示失败或条件不成立。
 static BOOL QCCenterOfAlignmentRing(QCBitMatrix *bm, QCGrayImage *gray, QCPoint center, double ms, QCPoint *outPoint) {
     const int numDirs = 8;
     double step = fmax(0.2, ms * 0.18);
@@ -182,6 +202,10 @@ typedef struct {
     QCPoint bestPt;
 } QCAlignSearchCtx;
 
+/// QCCheckAlignmentCandidate：二维码检测相关计算。
+/// @param ctx 参数 ctx，用于控制当前方法的处理逻辑。
+/// @param x 横坐标。
+/// @param y 纵坐标。
 static void QCCheckAlignmentCandidate(QCAlignSearchCtx *ctx, int x, int y) {
     QCBitMatrix *bm = ctx->bm;
     int bmW = bm.width, bmH = bm.height;
@@ -220,6 +244,14 @@ static void QCCheckAlignmentCandidate(QCAlignSearchCtx *ctx, int x, int y) {
     }
 }
 
+/// QCLocateAlignmentPatternImpl：二维码检测相关计算。
+/// @param bm 二值位矩阵。
+/// @param gray 预提取的灰度图像。
+/// @param moduleSize 模块尺寸（像素）。
+/// @param estimate 参数 estimate，用于控制当前方法的处理逻辑。
+/// @param searchRadius 参数 searchRadius，用于控制当前方法的处理逻辑。
+/// @param outPoint 输出参数 outPoint，用于接收处理结果。
+/// @return YES 表示成功或条件成立，NO 表示失败或条件不成立。
 BOOL QCLocateAlignmentPatternImpl(QCBitMatrix *bm, QCGrayImage *gray, double moduleSize,
                                   QCPoint estimate, double searchRadius, QCPoint *outPoint) {
     if (bm == nil || moduleSize <= 0 || searchRadius <= 0) { return NO; }
@@ -267,6 +299,14 @@ BOOL QCLocateAlignmentPatternImpl(QCBitMatrix *bm, QCGrayImage *gray, double mod
     return NO;
 }
 
+/// QCLocateAlignmentPattern：二维码检测相关计算。
+/// @param bm 二值位矩阵。
+/// @param gray 预提取的灰度图像。
+/// @param moduleSize 模块尺寸（像素）。
+/// @param estimate 参数 estimate，用于控制当前方法的处理逻辑。
+/// @param searchRadius 参数 searchRadius，用于控制当前方法的处理逻辑。
+/// @param outPoint 输出参数 outPoint，用于接收处理结果。
+/// @return YES 表示成功或条件成立，NO 表示失败或条件不成立。
 BOOL QCLocateAlignmentPattern(QCBitMatrix *bm, QCGrayImage *gray, double moduleSize, QCPoint estimate,
                               double searchRadius, QCPoint *outPoint) {
     return QCLocateAlignmentPatternImpl(bm, gray, moduleSize, estimate, searchRadius, outPoint);
@@ -274,6 +314,12 @@ BOOL QCLocateAlignmentPattern(QCBitMatrix *bm, QCGrayImage *gray, double moduleS
 
 #pragma mark - 定位图案边缘追踪
 
+/// QCTraceLine：二维码检测相关计算。
+/// @param bm 二值位矩阵。
+/// @param p 输入点。
+/// @param target 目标对象。
+/// @param edge 参数 edge，用于控制当前方法的处理逻辑。
+/// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
 QCRegressionLine *QCTraceLine(QCBitMatrix *bm, QCPoint p, QCPoint target, int edge) {
     QCRegressionLine *line = [[QCRegressionLine alloc] init];
     if (bm == nil || edge == 0) { return line; }
@@ -338,6 +384,14 @@ QCRegressionLine *QCTraceLine(QCBitMatrix *bm, QCPoint p, QCPoint target, int ed
     return line;
 }
 
+/// QCTraceFinderEdge：二维码检测相关计算。
+/// @param bm 二值位矩阵。
+/// @param center 中心点坐标。
+/// @param tangentDir 参数 tangentDir，用于控制当前方法的处理逻辑。
+/// @param normalDir 参数 normalDir，用于控制当前方法的处理逻辑。
+/// @param ms 参数 ms，用于控制当前方法的处理逻辑。
+/// @param edgeNum 参数 edgeNum，用于控制当前方法的处理逻辑。
+/// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
 QCRegressionLine *QCTraceFinderEdge(QCBitMatrix *bm, QCPoint center, QCPoint tangentDir, QCPoint normalDir,
                                     double ms, int edgeNum) {
     QCRegressionLine *line = [[QCRegressionLine alloc] init];

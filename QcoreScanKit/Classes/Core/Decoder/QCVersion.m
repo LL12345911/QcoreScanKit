@@ -61,6 +61,9 @@ static const QCAlignmentRow kAlignmentCenters[41] = {
     {40, 7, {6, 30, 58, 86, 114, 142, 170}},
 };
 
+/// QCDimensionForVersion：二维码解码相关计算。
+/// @param version 二维码版本号（1..40）。
+/// @return 返回计算结果。
 int QCDimensionForVersion(int version) {
     if (version < 1 || version > 40) { return 0; }
     return 17 + 4 * version;
@@ -76,6 +79,9 @@ const int *QCAlignmentPatternCenters(int version, int *outCount) {
     return kAlignmentCenters[version].centers;
 }
 
+/// QCEncodeVersionGolay：二维码解码相关计算。
+/// @param version 二维码版本号（1..40）。
+/// @return 返回计算结果。
 static uint32_t QCEncodeVersionGolay(int version) {
     uint32_t v = (uint32_t)version << 12;
     uint32_t rem = v;
@@ -90,6 +96,7 @@ static uint32_t QCEncodeVersionGolay(int version) {
 static uint32_t kVersionGolayCodes[41];
 static dispatch_once_t kVersionGolayOnce;
 
+/// QCEnsureVersionGolayCodes：二维码解码相关计算。
 static void QCEnsureVersionGolayCodes(void) {
     dispatch_once(&kVersionGolayOnce, ^{
         for (int v = 7; v <= 40; v++) {
@@ -98,12 +105,20 @@ static void QCEnsureVersionGolayCodes(void) {
     });
 }
 
+/// QCVersionGolayCode：二维码解码相关计算。
+/// @param version 二维码版本号（1..40）。
+/// @return 返回计算结果。
 uint32_t QCVersionGolayCode(int version) {
     QCEnsureVersionGolayCodes();
     if (version < 0 || version > 40) { return 0; }
     return kVersionGolayCodes[version];
 }
 
+/// QCDecodeVersionInformation：二维码解码相关计算。
+/// @param bits1 参数 bits1，用于控制当前方法的处理逻辑。
+/// @param bits2 参数 bits2，用于控制当前方法的处理逻辑。
+/// @param outVersion 输出参数 outVersion，用于接收处理结果。
+/// @return YES 表示成功或条件成立，NO 表示失败或条件不成立。
 BOOL QCDecodeVersionInformation(uint32_t bits1, uint32_t bits2, int *outVersion) {
     QCEnsureVersionGolayCodes();
     uint32_t b1 = bits1 & 0x3FFFF;
@@ -132,6 +147,11 @@ BOOL QCDecodeVersionInformation(uint32_t bits1, uint32_t bits2, int *outVersion)
     return NO;
 }
 
+/// QCApplyDataMask：二维码解码相关计算。
+/// @param mask 掩码编号。
+/// @param r 半径或行索引。
+/// @param c 列索引或计数。
+/// @return YES 表示成功或条件成立，NO 表示失败或条件不成立。
 BOOL QCApplyDataMask(int mask, int r, int c) {
     switch (mask) {
         case 0: return (r + c) % 2 == 0;
@@ -146,7 +166,10 @@ BOOL QCApplyDataMask(int mask, int r, int c) {
     }
 }
 
-// 构建 dim x dim 功能区掩码（true = 非数据模块）。
+/// 构建 dim x dim 功能区掩码（true = 非数据模块）。
+/// @param version 二维码版本号（1..40）。
+/// @param dim 二维码模块矩阵边长（模块数）。
+/// @param mask 掩码编号。
 static void QCBuildRawFunctionMask(int version, int dim, bool *mask) {
     memset(mask, 0, (size_t)(dim * dim));
 
@@ -264,6 +287,10 @@ const QCVersionLayout *QCGetVersionLayout(int version) {
     return kVersionLayoutCache[version];
 }
 
+/// QCBuildFunctionPatternMask：二维码解码相关计算。
+/// @param version 二维码版本号（1..40）。
+/// @param outMask 输出参数 outMask，用于接收处理结果。
+/// @param outDim 输出参数 outDim，用于接收处理结果。
 void QCBuildFunctionPatternMask(int version, bool *outMask, int *outDim) {
     const QCVersionLayout *layout = QCGetVersionLayout(version);
     if (layout == NULL) {
@@ -274,6 +301,15 @@ void QCBuildFunctionPatternMask(int version, bool *outMask, int *outDim) {
     if (outDim) { *outDim = layout->dim; }
 }
 
+/// QCExtractRawCodewords：二维码解码相关计算。
+/// @param bits 输入比特流或位数据。
+/// @param conf 参数 conf，用于控制当前方法的处理逻辑。
+/// @param version 二维码版本号（1..40）。
+/// @param outCodewords 输出参数 outCodewords，用于接收处理结果。
+/// @param outCwConf 输出参数 outCwConf，用于接收处理结果。
+/// @param outBitPos 每个码字对应的模块坐标输出数组；可为 NULL。
+/// @param outBitCount 输出参数 outBitCount，用于接收处理结果。
+/// @return 返回计算结果。
 int QCExtractRawCodewords(const bool *bits, const uint8_t *conf, int version,
                           uint8_t *outCodewords, uint8_t *outCwConf,
                           int (*outBitPos)[2], int *outBitCount) {

@@ -16,7 +16,12 @@ typedef NS_ENUM(int, QCRSError) {
     QCRSErrorSyndromeCheckFail,
 };
 
-// 计算 R(alpha^j), j = 0..numECCodewords-1，任一校验子非零返回 YES。
+/// 计算 R(alpha^j), j = 0..numECCodewords-1，任一校验子非零返回 YES。
+/// @param codewords 参数 codewords，用于控制当前方法的处理逻辑。
+/// @param len 数据长度。
+/// @param numECCodewords 数量参数 numECCodewords。
+/// @param dst 输出缓冲区或目标数组。
+/// @return YES 表示成功或条件成立，NO 表示失败或条件不成立。
 static BOOL QCComputeSyndromesInto(const uint8_t *codewords, int len, int numECCodewords, uint8_t *dst) {
     uint8_t anyNonZero = 0;
     for (int j = 0; j < numECCodewords; j++) {
@@ -34,6 +39,10 @@ static BOOL QCComputeSyndromesInto(const uint8_t *codewords, int len, int numECC
     return anyNonZero != 0;
 }
 
+/// QCPolyDegree：二维码解码相关计算。
+/// @param p 输入点。
+/// @param len 数据长度。
+/// @return 返回计算结果。
 static int QCPolyDegree(const uint8_t *p, int len) {
     for (int i = len - 1; i >= 0; i--) {
         if (p[i] != 0) { return i; }
@@ -41,7 +50,12 @@ static int QCPolyDegree(const uint8_t *p, int len) {
     return -1;
 }
 
-// p 乘以 (1 + xCoef*x)（原地），返回新的长度（maxLen > 0 时截断到 maxLen）。
+/// p 乘以 (1 + xCoef*x)（原地），返回新的长度（maxLen > 0 时截断到 maxLen）。
+/// @param p 输入点。
+/// @param curLen 参数 curLen，用于控制当前方法的处理逻辑。
+/// @param xCoef 参数 xCoef，用于控制当前方法的处理逻辑。
+/// @param maxLen 边界参数 maxLen。
+/// @return 返回计算结果。
 static int QCMulLinearInPlace(uint8_t *p, int curLen, uint8_t xCoef, int maxLen) {
     int newLen = curLen + 1;
     if (maxLen > 0 && newLen > maxLen) {
@@ -59,6 +73,11 @@ static int QCMulLinearInPlace(uint8_t *p, int curLen, uint8_t xCoef, int maxLen)
     return newLen;
 }
 
+/// QCEvalPolyLog：二维码解码相关计算。
+/// @param p 输入点。
+/// @param deg 参数 deg，用于控制当前方法的处理逻辑。
+/// @param logX 参数 logX，用于控制当前方法的处理逻辑。
+/// @return 返回计算结果。
 static uint8_t QCEvalPolyLog(const uint8_t *p, int deg, int logX) {
     if (deg < 0) { return 0; }
     uint8_t acc = p[deg];
@@ -71,7 +90,18 @@ static uint8_t QCEvalPolyLog(const uint8_t *p, int deg, int logX) {
     return acc;
 }
 
-// out 已包含接收码字。返回错误码；成功时 *outNumErrors 为修正符号数。
+/// out 已包含接收码字。返回错误码；成功时 *outNumErrors 为修正符号数。
+/// @param out 输出结果指针。
+/// @param n 元素数量或迭代次数。
+/// @param nEC 参数 nEC，用于控制当前方法的处理逻辑。
+/// @param syndromes 参数 syndromes，用于控制当前方法的处理逻辑。
+/// @param gamma 参数 gamma，用于控制当前方法的处理逻辑。
+/// @param modSyn 参数 modSyn，用于控制当前方法的处理逻辑。
+/// @param erased 参数 erased，用于控制当前方法的处理逻辑。
+/// @param erasures 参数 erasures，用于控制当前方法的处理逻辑。
+/// @param e 参数 e（几何点、图形或标量输入）。
+/// @param outNumErrors 输出参数 outNumErrors，用于接收处理结果。
+/// @return 返回计算结果结构体。
 static QCRSError QCDecodeRSWithSyndromes(uint8_t *out, int n, int nEC,
                                          const uint8_t *syndromes, const uint8_t *gamma,
                                          const uint8_t *modSyn, const bool *erased,
@@ -268,6 +298,15 @@ static QCRSError QCDecodeRSWithSyndromes(uint8_t *out, int n, int nEC,
     return QCRSErrorNone;
 }
 
+/// QCDecodeRS：二维码解码相关计算。
+/// @param codewords 参数 codewords，用于控制当前方法的处理逻辑。
+/// @param count 数量。
+/// @param numECCodewords 数量参数 numECCodewords。
+/// @param erasures 参数 erasures，用于控制当前方法的处理逻辑。
+/// @param erasureCount 数量参数 erasureCount。
+/// @param outCorrected 输出参数 outCorrected，用于接收处理结果。
+/// @param outErrors 输出参数 outErrors，用于接收处理结果。
+/// @return YES 表示成功或条件成立，NO 表示失败或条件不成立。
 BOOL QCDecodeRS(const uint8_t *codewords, int count, int numECCodewords,
                 const int *erasures, int erasureCount,
                 uint8_t *outCorrected, int *outErrors) {
@@ -330,7 +369,14 @@ BOOL QCDecodeRS(const uint8_t *codewords, int count, int numECCodewords,
     return YES;
 }
 
-// 返回状态：-1 失败，0 无需纠错，1 成功（含纠错）。
+/// 返回状态：-1 失败，0 无需纠错，1 成功（含纠错）。
+/// @param codewords 参数 codewords，用于控制当前方法的处理逻辑。
+/// @param n 元素数量或迭代次数。
+/// @param confidences 参数 confidences，用于控制当前方法的处理逻辑。
+/// @param numECCodewords 数量参数 numECCodewords。
+/// @param dstOut 参数 dstOut，用于控制当前方法的处理逻辑。
+/// @param outNumErrors 输出参数 outNumErrors，用于接收处理结果。
+/// @return 返回计算结果。
 int QCDecodeRSSoftBuf(const uint8_t *codewords, int n, const uint8_t *confidences, int numECCodewords,
                       uint8_t *dstOut, int *outNumErrors) {
     if (n == 0 || n > 255 || numECCodewords <= 0 || numECCodewords >= n) {
@@ -422,6 +468,14 @@ int QCDecodeRSSoftBuf(const uint8_t *codewords, int n, const uint8_t *confidence
     return -1;
 }
 
+/// QCDecodeRSWithSoftConfidence：二维码解码相关计算。
+/// @param codewords 参数 codewords，用于控制当前方法的处理逻辑。
+/// @param confidences 参数 confidences，用于控制当前方法的处理逻辑。
+/// @param count 数量。
+/// @param numECCodewords 数量参数 numECCodewords。
+/// @param outCorrected 输出参数 outCorrected，用于接收处理结果。
+/// @param outErrors 输出参数 outErrors，用于接收处理结果。
+/// @return YES 表示成功或条件成立，NO 表示失败或条件不成立。
 BOOL QCDecodeRSWithSoftConfidence(const uint8_t *codewords, const uint8_t *confidences,
                                   int count, int numECCodewords,
                                   uint8_t *outCorrected, int *outErrors) {

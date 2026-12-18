@@ -2,6 +2,8 @@
 //  QCScannerResource.m
 //  QcoreScanKit
 //
+//  扫描页资源包定位与图片加载分类实现。
+//
 
 #import "QCScannerResource.h"
 
@@ -14,6 +16,8 @@
 
 @implementation NSBundle (QCScannerResource)
 
+/// 定位并返回 QcoreScanKit 资源包。
+/// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
 + (NSBundle *)qc_scannerResourceBundle {
 #ifdef SWIFT_PACKAGE
     NSBundle *bundle = SWIFTPM_MODULE_BUNDLE;
@@ -35,6 +39,9 @@
 
 @implementation UIImage (QCScannerResource)
 
+/// 从资源包加载指定名称图片，失败时回退宿主同名图片。
+/// @param name 名称。
+/// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
 + (UIImage * _Nullable)qc_scannerImageNamed:(NSString *)name {
     if (name.length == 0) {
         return nil;
@@ -55,6 +62,10 @@
     return image;
 }
 
+/// 按名称与字号创建系统 SF Symbols 图片。
+/// @param name 名称。
+/// @param pointSize 尺寸参数 pointSize。
+/// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
 + (UIImage * _Nullable)qc_scannerSymbolNamed:(NSString *)name pointSize:(CGFloat)pointSize {
     if (name.length == 0) {
         return nil;
@@ -64,6 +75,10 @@
     return [UIImage systemImageNamed:name withConfiguration:configuration];
 }
 
+/// 按最大尺寸等比例缩放图片。
+/// @param image 输入图像。
+/// @param maxSize 尺寸参数 maxSize。
+/// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
 + (UIImage * _Nullable)qc_scannerFittedImage:(UIImage *)image maxSize:(CGSize)maxSize {
     if (!image || image.size.width <= 0.0 || image.size.height <= 0.0) {
         return nil;

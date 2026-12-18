@@ -42,29 +42,54 @@ typedef NS_ENUM(NSInteger, QCChannelMode) {
 @property (nonatomic, readonly, nullable) uint8_t *mutablePix;
 
 /// 分配 w x h 的零初始化灰度图；任一维度 <= 0 时返回空图（width = height = 0）。
+/// @param width 图像宽度。
+/// @param height 图像高度。
+/// @return 返回初始化后的对象实例；失败时返回 nil。
 - (instancetype)initWithWidth:(int)width height:(int)height NS_DESIGNATED_INITIALIZER;
 
+/// 初始化对象实例。
+/// @return 返回初始化后的对象实例；失败时返回 nil。
 - (instancetype)init NS_UNAVAILABLE;
 
 /// 从 CGImage 提取单通道灰度图（按 mode）。NULL 输入返回空图。
+/// @param image 输入图像。
+/// @param mode 模式值。
+/// @return 返回初始化后的对象实例；失败时返回 nil。
 + (instancetype)imageFromCGImage:(CGImageRef _Nullable)image mode:(QCChannelMode)mode;
 
 /// 拷贝原始灰度字节构造灰度图；bytes 为 NULL 或尺寸非法返回空图。
+/// @param bytes 字节数组。
+/// @param width 图像宽度。
+/// @param height 图像高度。
+/// @return 返回初始化后的对象实例；失败时返回 nil。
 + (instancetype)imageWithBytes:(const uint8_t *_Nullable)bytes width:(int)width height:(int)height;
 
 /// 读取 (x, y) 像素，坐标越界时钳制到图像边界；空图返回 0。
+/// @param x 横坐标。
+/// @param y 纵坐标。
+/// @return 返回计算结果。
 - (uint8_t)pixelAtX:(int)x y:(int)y;
 
 /// 双线性插值采样（子像素坐标），越界按边缘钳制；空图返回 0。
+/// @param x 横坐标。
+/// @param y 纵坐标。
+/// @return 返回计算结果。
 - (double)sampleBilinearX:(double)x y:(double)y;
 
 /// 返回逐像素取反（255 - p）的新图。
+/// @return 返回初始化后的对象实例；失败时返回 nil。
 - (instancetype)invertedImage;
 
 /// 返回独立拷贝。
+/// @return 返回初始化后的对象实例；失败时返回 nil。
 - (instancetype)clone;
 
 /// 裁剪 [x0, x1) x [y0, y1)，自动钳制到图像边界；空区域返回空图。
+/// @param x0 参数 x0，用于控制当前方法的处理逻辑。
+/// @param y0 参数 y0，用于控制当前方法的处理逻辑。
+/// @param x1 参数 x1，用于控制当前方法的处理逻辑。
+/// @param y1 参数 y1，用于控制当前方法的处理逻辑。
+/// @return 返回初始化后的对象实例；失败时返回 nil。
 - (instancetype)cropX0:(int)x0 y0:(int)y0 x1:(int)x1 y1:(int)y1;
 
 @end
@@ -73,13 +98,21 @@ typedef NS_ENUM(NSInteger, QCChannelMode) {
 
 /// 读取图片文件（PNG / JPEG / GIF 等 ImageIO 支持格式），按 JPEG EXIF Orientation（1..8）
 /// 校正方向后提取亮度灰度图。等价于 Go 的 ReadImageWithOrientation + FromImage。
+/// @param path 文件路径。
 /// @param error 读取或解码失败时填充错误信息。
+/// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
 FOUNDATION_EXPORT QCGrayImage * _Nullable QCGrayImageReadFileWithOrientation(NSString *path, NSError * _Nullable * _Nullable error);
 
 /// 读取图片文件但不做 EXIF 方向校正。等价于 Go 的 DecodeRawFile 解码阶段。
+/// @param path 文件路径。
+/// @param mode 模式值。
+/// @param error 错误输出指针；失败时写入错误对象。
+/// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
 FOUNDATION_EXPORT QCGrayImage * _Nullable QCGrayImageReadFileRaw(NSString *path, QCChannelMode mode, NSError * _Nullable * _Nullable error);
 
 /// 解析 JPEG 数据中的 EXIF Orientation（0x0112）；未找到或非法返回 1。
+/// @param data 输入数据。
+/// @return 返回计算结果。
 FOUNDATION_EXPORT int QCParseJPEGExifOrientation(NSData *data);
 
 NS_ASSUME_NONNULL_END

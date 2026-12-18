@@ -2,6 +2,8 @@
 //  SceneDelegate.h
 //  QcoreScanKitDemo
 //
+//  示例 Demo 场景代理声明。
+//
 
 #import <UIKit/UIKit.h>
 

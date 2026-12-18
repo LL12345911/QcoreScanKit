@@ -1,6 +1,9 @@
 //
 //  QCGeomCurve.m
-//  QCore
+//  QcoreScanKit
+//
+//  几何曲线：圆弧、曲线拟合与采样等计算实现。
+//
 
 #import "QCGeomCurve.h"
 #import <math.h>
@@ -30,6 +33,7 @@ typedef struct {
     int _gridDim;
 }
 
+/// 释放对象资源并清理通知监听。
 - (void)dealloc {
     free(_apM);
     free(_apP);
@@ -38,6 +42,13 @@ typedef struct {
     free(_tileLUT);
 }
 
+/// 使用指定参数初始化对象实例。
+/// @param apM 参数 apM，用于控制当前方法的处理逻辑。
+/// @param m 参数 m，用于控制当前方法的处理逻辑。
+/// @param apP 参数 apP，用于控制当前方法的处理逻辑。
+/// @param valid 参数 valid，用于控制当前方法的处理逻辑。
+/// @param fallback 参数 fallback，用于控制当前方法的处理逻辑。
+/// @return 返回初始化后的对象实例；失败时返回 nil。
 - (instancetype)initWithModuleCoords:(const int *)apM
                                count:(int)m
                           imagePts:(const QCPoint *)apP
@@ -67,6 +78,10 @@ typedef struct {
 }
 
 /// 取网格节点 (row, col) 的图像坐标；无效节点回退到 fallback 投影。
+/// @param row 参数 row，用于控制当前方法的处理逻辑。
+/// @param col 参数 col，用于控制当前方法的处理逻辑。
+/// @param okOut 参数 okOut，用于控制当前方法的处理逻辑。
+/// @return 返回计算结果结构体。
 - (QCPoint)nodePointRow:(int)row col:(int)col ok:(BOOL *)okOut {
     BOOL hasValid = (_valid == NULL) ||
         (row >= 0 && row < _m && col >= 0 && col < _m && _valid[row * _m + col]);
@@ -83,6 +98,10 @@ typedef struct {
 }
 
 /// 求模块坐标 val 所在的分片下标（升序坐标数组，上限 m-2）。
+/// @param coords 参数 coords，用于控制当前方法的处理逻辑。
+/// @param m 参数 m，用于控制当前方法的处理逻辑。
+/// @param val 参数 val，用于控制当前方法的处理逻辑。
+/// @return 返回计算结果。
 static int QCGeomFindTileIndex(const int *coords, int m, double val) {
     int ix = 0;
     while (ix + 1 < m - 1 && val >= (double)coords[ix + 1]) {
@@ -91,6 +110,7 @@ static int QCGeomFindTileIndex(const int *coords, int m, double val) {
     return ix;
 }
 
+/// 执行 buildCache 对应的业务逻辑。
 - (void)buildCache {
     int m = _m;
     if (m < 2 || _apM == NULL || _apP == NULL) { return; }
@@ -154,6 +174,10 @@ static int QCGeomFindTileIndex(const int *coords, int m, double val) {
     }
 }
 
+/// 执行 projectUncachedU:v: 对应的业务逻辑。
+/// @param u 参数 u，用于控制当前方法的处理逻辑。
+/// @param v 参数 v，用于控制当前方法的处理逻辑。
+/// @return 返回计算结果结构体。
 - (QCPoint)projectUncachedU:(double)u v:(double)v {
     int m = _m;
     if (m < 2 || _apP == NULL || _apM == NULL) {
@@ -195,6 +219,10 @@ static int QCGeomFindTileIndex(const int *coords, int m, double val) {
     return QCPointAdd(QCPointMul(top, 1 - t), QCPointMul(bot, t));
 }
 
+/// 执行 projectU:v: 对应的业务逻辑。
+/// @param u 参数 u，用于控制当前方法的处理逻辑。
+/// @param v 参数 v，用于控制当前方法的处理逻辑。
+/// @return 返回计算结果结构体。
 - (QCPoint)projectU:(double)u v:(double)v {
     if (_gridDim <= 0 || _tiles == NULL) {
         return [self projectUncachedU:u v:v];
@@ -254,6 +282,10 @@ static int QCGeomFindTileIndex(const int *coords, int m, double val) {
 #pragma mark - Coons 曲面片
 
 /// 折线按参数 param ∈ [0,1] 线性采样。
+/// @param poly 参数 poly，用于控制当前方法的处理逻辑。
+/// @param n 元素数量或迭代次数。
+/// @param param 参数 param，用于控制当前方法的处理逻辑。
+/// @return 返回计算结果结构体。
 static QCPoint QCSamplePolyline(const QCPoint *poly, int n, double param) {
     if (n <= 0 || poly == NULL) { return QCPointZero(); }
     if (n == 1) { return poly[0]; }
@@ -271,6 +303,13 @@ static QCPoint QCSamplePolyline(const QCPoint *poly, int n, double param) {
 }
 
 /// 角点混合：两条边界折线端点存在时取中点，否则取存在的端点，都不存在返回原点。
+/// @param polyA 参数 polyA，用于控制当前方法的处理逻辑。
+/// @param nA 参数 nA，用于控制当前方法的处理逻辑。
+/// @param endA 参数 endA，用于控制当前方法的处理逻辑。
+/// @param polyB 参数 polyB，用于控制当前方法的处理逻辑。
+/// @param nB 参数 nB，用于控制当前方法的处理逻辑。
+/// @param endB 参数 endB，用于控制当前方法的处理逻辑。
+/// @return 返回计算结果结构体。
 static QCPoint QCBlendCorner(const QCPoint *polyA, int nA, BOOL endA,
                              const QCPoint *polyB, int nB, BOOL endB) {
     BOOL okA = nA > 0 && polyA != NULL;
@@ -295,6 +334,7 @@ static QCPoint QCBlendCorner(const QCPoint *polyA, int nA, BOOL endA,
     QCPoint _c00, _c10, _c11, _c01;
 }
 
+/// 释放对象资源并清理通知监听。
 - (void)dealloc {
     free(_topLUT);
     free(_botLUT);
@@ -302,6 +342,17 @@ static QCPoint QCBlendCorner(const QCPoint *polyA, int nA, BOOL endA,
     free(_rightLUT);
 }
 
+/// 使用指定参数初始化对象实例。
+/// @param dim 二维码模块矩阵边长（模块数）。
+/// @param top 顶部坐标或上边距。
+/// @param topCount 数量参数 topCount。
+/// @param bottom 底部坐标或下边距。
+/// @param bottomCount 数量参数 bottomCount。
+/// @param left 左侧坐标或左边距。
+/// @param leftCount 数量参数 leftCount。
+/// @param right 右侧坐标或右边距。
+/// @param rightCount 数量参数 rightCount。
+/// @return 返回初始化后的对象实例；失败时返回 nil。
 - (instancetype)initWithDim:(int)dim
                         top:(const QCPoint *)top topCount:(int)topCount
                      bottom:(const QCPoint *)bottom bottomCount:(int)bottomCount
@@ -341,6 +392,10 @@ static QCPoint QCBlendCorner(const QCPoint *polyA, int nA, BOOL endA,
     return self;
 }
 
+/// 执行 projectU:v: 对应的业务逻辑。
+/// @param u 参数 u，用于控制当前方法的处理逻辑。
+/// @param v 参数 v，用于控制当前方法的处理逻辑。
+/// @return 返回计算结果结构体。
 - (QCPoint)projectU:(double)u v:(double)v {
     if (_dim <= 0) { return QCPointZero(); }
     double s = u * _invDim;
@@ -406,6 +461,14 @@ static QCPoint QCBlendCorner(const QCPoint *polyA, int nA, BOOL endA,
     double _k1Mul3, _k2Mul5;
 }
 
+/// 使用指定参数初始化对象实例。
+/// @param cx 中心横坐标。
+/// @param cy 中心纵坐标。
+/// @param normW 参数 normW，用于控制当前方法的处理逻辑。
+/// @param normH 参数 normH，用于控制当前方法的处理逻辑。
+/// @param k1 参数 k1，用于控制当前方法的处理逻辑。
+/// @param k2 参数 k2，用于控制当前方法的处理逻辑。
+/// @return 返回初始化后的对象实例；失败时返回 nil。
 - (instancetype)initWithCx:(double)cx cy:(double)cy normW:(double)normW normH:(double)normH k1:(double)k1 k2:(double)k2 {
     self = [super init];
     if (self) {
@@ -422,6 +485,9 @@ static QCPoint QCBlendCorner(const QCPoint *polyA, int nA, BOOL endA,
     return self;
 }
 
+/// 执行 forward: 对应的业务逻辑。
+/// @param p 输入点。
+/// @return 返回计算结果结构体。
 - (QCPoint)forward:(QCPoint)p {
     if (_invNormW == 0.0 || _invNormH == 0.0) { return p; }
     double xn = (p.x - _cx) * _invNormW;
@@ -432,6 +498,9 @@ static QCPoint QCBlendCorner(const QCPoint *polyA, int nA, BOOL endA,
                        _cy + _normH * yn * factor);
 }
 
+/// 执行 inverse: 对应的业务逻辑。
+/// @param src 参数 src，用于控制当前方法的处理逻辑。
+/// @return 返回计算结果结构体。
 - (QCPoint)inverse:(QCPoint)src {
     if (_invNormW == 0.0 || _invNormH == 0.0) { return src; }
     double xd = (src.x - _cx) * _invNormW;
@@ -470,6 +539,13 @@ static QCPoint QCBlendCorner(const QCPoint *polyA, int nA, BOOL endA,
     BOOL _hasTiltX;
 }
 
+/// 使用指定参数初始化对象实例。
+/// @param cx 中心横坐标。
+/// @param cy 中心纵坐标。
+/// @param radius 参数 radius，用于控制当前方法的处理逻辑。
+/// @param tiltX 参数 tiltX，用于控制当前方法的处理逻辑。
+/// @param tiltY 参数 tiltY，用于控制当前方法的处理逻辑。
+/// @return 返回初始化后的对象实例；失败时返回 nil。
 - (instancetype)initWithCx:(double)cx cy:(double)cy radius:(double)radius tiltX:(double)tiltX tiltY:(double)tiltY {
     self = [super init];
     if (self) {
@@ -490,6 +566,9 @@ static QCPoint QCBlendCorner(const QCPoint *polyA, int nA, BOOL endA,
     return self;
 }
 
+/// 执行 forward: 对应的业务逻辑。
+/// @param p 输入点。
+/// @return 返回计算结果结构体。
 - (QCPoint)forward:(QCPoint)p {
     if (_radius <= 0.0) { return p; }
     double theta = (p.x - _cx) * _invRadius;
@@ -505,6 +584,10 @@ static QCPoint QCBlendCorner(const QCPoint *polyA, int nA, BOOL endA,
     return QCPointMake(_cx + ux, _cy + uy);
 }
 
+/// 执行 inverse:result: 对应的业务逻辑。
+/// @param p 输入点。
+/// @param outPoint 输出参数 outPoint，用于接收处理结果。
+/// @return YES 表示成功或条件成立，NO 表示失败或条件不成立。
 - (BOOL)inverse:(QCPoint)p result:(QCPoint *)outPoint {
     if (_radius <= 0.0) { return NO; }
     double ux = p.x - _cx;
@@ -533,6 +616,14 @@ static QCPoint QCBlendCorner(const QCPoint *polyA, int nA, BOOL endA,
     double _ampY, _freqY, _phaseY;
 }
 
+/// 使用指定参数初始化对象实例。
+/// @param ampX 参数 ampX，用于控制当前方法的处理逻辑。
+/// @param freqX 参数 freqX，用于控制当前方法的处理逻辑。
+/// @param phaseX 参数 phaseX，用于控制当前方法的处理逻辑。
+/// @param ampY 参数 ampY，用于控制当前方法的处理逻辑。
+/// @param freqY 参数 freqY，用于控制当前方法的处理逻辑。
+/// @param phaseY 参数 phaseY，用于控制当前方法的处理逻辑。
+/// @return 返回初始化后的对象实例；失败时返回 nil。
 - (instancetype)initWithAmpX:(double)ampX freqX:(double)freqX phaseX:(double)phaseX
                         ampY:(double)ampY freqY:(double)freqY phaseY:(double)phaseY {
     self = [super init];
@@ -543,11 +634,17 @@ static QCPoint QCBlendCorner(const QCPoint *polyA, int nA, BOOL endA,
     return self;
 }
 
+/// 执行 forward: 对应的业务逻辑。
+/// @param p 输入点。
+/// @return 返回计算结果结构体。
 - (QCPoint)forward:(QCPoint)p {
     return QCPointMake(p.x + _ampX * sin(_freqX * p.y + _phaseX),
                        p.y + _ampY * sin(_freqY * p.x + _phaseY));
 }
 
+/// 执行 inverse: 对应的业务逻辑。
+/// @param p 输入点。
+/// @return 返回计算结果结构体。
 - (QCPoint)inverse:(QCPoint)p {
     if (_ampX == 0.0 && _ampY == 0.0) { return p; }
     if (_ampY == 0.0) {

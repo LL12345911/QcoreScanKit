@@ -2,6 +2,8 @@
 //  AppDelegate.h
 //  QcoreScanKitDemo
 //
+//  示例 Demo 应用代理声明。
+//
 
 #import <UIKit/UIKit.h>
 

@@ -1,5 +1,10 @@
-// 自动从 Go 版 qcore/internal/decoder/bitstream.go 的 shiftJISTable 转换生成。
-// CP932 / JIS X 0208 双字节码 -> Unicode 码点映射表（60 行 x 188 列）。
+//
+//  QCShiftJISTable.h
+//  QcoreScanKit
+//
+//  CP932 / JIS X 0208 双字节码到 Unicode 码点的映射表（由 Go 版 qcore 转换生成）。
+//
+
 #ifndef QC_SHIFT_JIS_TABLE_H
 #define QC_SHIFT_JIS_TABLE_H
 #include <stdint.h>
