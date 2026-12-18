@@ -1,0 +1,196 @@
+//
+//  QCDetector.h
+//  QCore
+//
+//  QR 码定位与采样：定位图案扫描 / 聚类 / 三元组生成、对齐图案定位、
+//  多层级采样（平面单应、分片单应、Coons 曲面、参数化形变）与检测解码入口。
+//  由 Go 版 qcore/internal/detector 等价迁移。
+//
+
+#import <Foundation/Foundation.h>
+#import "QCGeom.h"
+#import "QCGeomCurve.h"
+#import "QCImage.h"
+#import "QCImageProc.h"
+#import "QCDecoder.h"
+
+NS_ASSUME_NONNULL_BEGIN
+
+#pragma mark - 结构
+
+/// 定位到的 1:1:3:1:1 同心定位图案（对应 Go ConcentricPattern）。
+typedef struct {
+    QCPoint center;          ///< 亚像素中心
+    double size;             ///< 外接 7x7 图案跨距（像素）
+    double moduleSize;       ///< 单个模块估计尺寸（size / 7）
+    QCPoint corners[4];      ///< 顺时针 7x7 外角：TL, TR, BR, BL
+    BOOL hasCorners;         ///< corners 是否有效
+    double score;            ///< 匹配置信度
+} QCConcentricPattern;
+
+/// 候选定位图案三元组（对应 Go FinderPatternSet）。
+typedef struct {
+    QCConcentricPattern bl;
+    QCConcentricPattern tl;
+    QCConcentricPattern tr;
+    double score;
+} QCFinderPatternSet;
+
+/// 检测选项（对应 Go detector.Options）。
+typedef struct {
+    BOOL multi;                        ///< 尝试解码多个二维码
+    BOOL pureBarcode;                  ///< 纯条码模式（输入仅含 QR，无静区）
+    int maxResults;                    ///< > 0 时限制返回结果数
+    BOOL returnUnreadableDetections;   ///< 返回检测到但无法解码的结果
+} QCDetectorOptions;
+
+/// 默认选项（全 false / 0），与 Go 零值一致。
+static inline QCDetectorOptions QCDetectorOptionsDefault(void) {
+    QCDetectorOptions o = { NO, NO, 0, NO };
+    return o;
+}
+
+/// 平面采样上下文（对应 Go planarContext），供 Tier 3 / Tier 4 复用。
+typedef struct {
+    int dim;
+    QCTransform baseH;
+    QCPoint brAlign;
+    BOOL brAlignFound;
+    BOOL plausible;
+} QCPlanarContext;
+
+#pragma mark - 检测解码结果
+
+/// 单个检测/解码结果（对应 Go detector.Result）。
+@interface QCDetectorResult : NSObject
+
+/// 解码文本（未解码为空字符串）。
+@property (nonatomic, readonly, copy) NSString *text;
+
+/// 原始解码字节（未解码时 nil）。
+@property (nonatomic, readonly, copy, nullable) NSData *rawBytes;
+
+/// 图像坐标系下的四角（0=TL, 1=TR, 2=BR, 3=BL）。
+@property (nonatomic, readonly) QCQuad quad;
+
+/// QR 版本 1..40（未解码为 0）。
+@property (nonatomic, readonly) int version;
+
+/// 纠错等级名 "L"/"M"/"Q"/"H"（未解码为空字符串）。
+@property (nonatomic, readonly, copy) NSString *ecLevel;
+
+/// 沿 TL -> TR 边的方向角，单位度，范围 (-180, 180]。
+@property (nonatomic, readonly) double orientation;
+
+/// 是否成功解码。
+@property (nonatomic, readonly) BOOL decoded;
+
+- (instancetype)initWithText:(NSString *)text
+                    rawBytes:(NSData *_Nullable)rawBytes
+                        quad:(QCQuad)quad
+                     version:(int)version
+                     ecLevel:(NSString *)ecLevel
+                 orientation:(double)orientation
+                     decoded:(BOOL)decoded NS_DESIGNATED_INITIALIZER;
+- (instancetype)init NS_UNAVAILABLE;
+
+@end
+
+#pragma mark - 定位图案（finder.go）
+
+/// 扫描二值矩阵中的 1:1:3:1:1 定位图案，按 Score / Size 降序，前 256 个附带 7x7 外角。
+/// @return NSValue 包装的 QCConcentricPattern 数组。
+FOUNDATION_EXPORT NSArray<NSValue *> *QCFindFinderPatterns(QCBitMatrix *_Nullable bm, BOOL tryHarder);
+
+/// 在 (cx, cy) 附近做水平 / 垂直 / 对角交叉验证并细化亚像素中心，成功时附带 7x7 外角。
+FOUNDATION_EXPORT BOOL QCLocateConcentricPattern(QCBitMatrix *_Nullable bm, double cx, double cy,
+                                                 double estimatedModuleSize, BOOL tryHarder,
+                                                 QCConcentricPattern *_Nullable outPattern);
+
+/// 以 center 为圆心、moduleSize 为模块尺寸，通过 8 对反向射线细化同心环亚像素中心。
+FOUNDATION_EXPORT BOOL QCCenterOfRing(QCBitMatrix *_Nullable bm, QCPoint center, double moduleSize,
+                                      QCPoint *_Nullable outCenter);
+
+/// 提取 7x7 定位图案的 4 个顺时针外角（TL, TR, BR, BL）。
+FOUNDATION_EXPORT BOOL QCFindConcentricPatternCorners(QCBitMatrix *_Nullable bm, QCPoint center, double moduleSize,
+                                                      QCPoint *_Nonnull outCorners);
+
+/// 判断 5 段游程 [B,W,B,W,B] 是否近似 1:1:3:1:1（tryHarder 时接受更小尺寸）。
+FOUNDATION_EXPORT BOOL QCFindPattern(const int *_Nonnull counts, BOOL tryHarder);
+
+#pragma mark - 分组（group.go）
+
+/// 将检测到的同心图案分组成合法 QR 定位三元组（BL, TL, TR），按 Score 降序。
+/// @return NSValue 包装的 QCFinderPatternSet 数组。
+FOUNDATION_EXPORT NSArray<NSValue *> *QCGenerateFinderPatternSets(const QCConcentricPattern *_Nonnull patterns,
+                                                                  int count, int maxSets, BOOL relaxed);
+
+/// 由两个带 7x7 外角的定位图案预测缺失的第三个定位图案，生成补充三元组（最多 8 个）。
+FOUNDATION_EXPORT NSArray<NSValue *> *QCSynthesizeMissingFinderSets(QCBitMatrix *_Nullable bm,
+                                                                    const QCConcentricPattern *_Nonnull patterns,
+                                                                    int count);
+
+#pragma mark - 对齐图案与边缘（alignment.go）
+
+/// 在 estimate 周围螺旋搜索 5x5 对齐图案（B:W:B:W:B 核心 1:1:1），并细化亚像素中心。
+FOUNDATION_EXPORT BOOL QCLocateAlignmentPattern(QCBitMatrix *_Nullable bm, QCGrayImage *_Nullable gray,
+                                                double moduleSize, QCPoint estimate, double searchRadius,
+                                                QCPoint *_Nullable outPoint);
+
+/// 沿定位图案第 2/3 层同心边缘追踪（CursorI 边界跟踪）并拟合回归直线。
+FOUNDATION_EXPORT QCRegressionLine *_Nonnull QCTraceLine(QCBitMatrix *_Nullable bm, QCPoint p, QCPoint target, int edge);
+
+/// 垂直扫描定位图案边缘并拟合稳健回归直线（多处站点 + 离群裁剪）。
+FOUNDATION_EXPORT QCRegressionLine *_Nonnull QCTraceFinderEdge(QCBitMatrix *_Nullable bm, QCPoint center,
+                                                               QCPoint tangentDir, QCPoint normalDir,
+                                                               double ms, int edgeNum);
+
+#pragma mark - 采样（sampler.go）
+
+/// Tier 1 平面单应采样解码；失败时仍通过 outCtx 返回供后续层级使用的上下文。
+/// @param outQuad 成功时写入角点四边形
+/// @return 成功返回解码结果，失败返回 nil。
+FOUNDATION_EXPORT QCDecodeResult *_Nullable QCSamplePlanar(QCGrayImage *_Nullable gray, QCBitMatrix *_Nullable bm,
+                                                           QCIntegralImage *_Nullable integ, QCFinderPatternSet set,
+                                                           QCPlanarContext *_Nullable outCtx, QCQuad *_Nullable outQuad);
+
+/// Tier 2 分片单应采样解码（使用版本 >= 2 的 NxN 对齐图案中心）。
+FOUNDATION_EXPORT QCDecodeResult *_Nullable QCSampleTiledWithAlign(QCGrayImage *_Nullable gray, QCBitMatrix *_Nullable bm,
+                                                                   QCIntegralImage *_Nullable integ, QCFinderPatternSet set,
+                                                                   int dim, QCTransform baseH, QCPoint brAlign,
+                                                                   BOOL brAlignFound, QCQuad *_Nullable outQuad);
+
+/// 同上，不带已知 BR 对齐图案。
+FOUNDATION_EXPORT QCDecodeResult *_Nullable QCSampleTiled(QCGrayImage *_Nullable gray, QCBitMatrix *_Nullable bm,
+                                                          QCIntegralImage *_Nullable integ, QCFinderPatternSet set,
+                                                          int dim, QCTransform baseH, QCQuad *_Nullable outQuad);
+
+/// Tier 3 Coons 曲面片曲线边界采样解码。
+FOUNDATION_EXPORT QCDecodeResult *_Nullable QCSampleCurvedCoons(QCGrayImage *_Nullable gray, QCBitMatrix *_Nullable bm,
+                                                                QCIntegralImage *_Nullable integ, QCFinderPatternSet set,
+                                                                int dim, QCTransform baseH, QCQuad *_Nullable outQuad);
+
+/// Tier 4 参数化形变反演（径向 / 柱面 / 正弦波 / BR 角点微调）采样解码。
+FOUNDATION_EXPORT QCDecodeResult *_Nullable QCSampleParametricDeform(QCGrayImage *_Nullable gray, QCBitMatrix *_Nullable bm,
+                                                                     QCIntegralImage *_Nullable integ, QCFinderPatternSet set,
+                                                                     int dim, QCTransform baseH, BOOL brAlignFound,
+                                                                     QCQuad *_Nullable outQuad);
+
+#pragma mark - 顶层检测入口（detector.go）
+
+/// 对单通道灰度图运行多级 QR 检测与解码级联。返回 QCDetectorResult 数组（无结果为空数组）。
+FOUNDATION_EXPORT NSArray<QCDetectorResult *> *QCDetectAndDecodeGray(QCGrayImage *_Nullable gray, QCDetectorOptions opts);
+
+/// 先按亮度提取灰度图再检测解码。
+FOUNDATION_EXPORT NSArray<QCDetectorResult *> *QCDetectAndDecodeCGImage(CGImageRef _Nullable image, QCDetectorOptions opts);
+
+#pragma mark - NSValue 包装
+
+@interface NSValue (QCDetector)
++ (NSValue *)qc_valueWithConcentricPattern:(QCConcentricPattern)pattern;
+- (QCConcentricPattern)qc_concentricPatternValue;
++ (NSValue *)qc_valueWithFinderPatternSet:(QCFinderPatternSet)set;
+- (QCFinderPatternSet)qc_finderPatternSetValue;
+@end
+
+NS_ASSUME_NONNULL_END

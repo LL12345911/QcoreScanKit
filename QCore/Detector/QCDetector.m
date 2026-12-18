@@ -1,0 +1,1016 @@
+//
+//  QCDetector.m
+//  QCore
+//
+//  QR 检测/解码多级流水线（对应 Go 版 qcore/internal/detector/detector.go）：
+//  快速路径 -> 降采样金字塔 -> 低对比度/反色波前 -> 放大金字塔 -> 逐图案剥离与多码去重。
+//
+
+#import "QCSamplerInternal.h"
+#import <stdatomic.h>
+
+#pragma mark - 结果类型
+
+@interface QCDetectorResult ()
+@property (nonatomic, readwrite, copy) NSString *text;
+@property (nonatomic, readwrite, copy, nullable) NSData *rawBytes;
+@property (nonatomic, readwrite) QCQuad quad;
+@property (nonatomic, readwrite) int version;
+@property (nonatomic, readwrite, copy) NSString *ecLevel;
+@property (nonatomic, readwrite) double orientation;
+@property (nonatomic, readwrite) BOOL decoded;
+@end
+
+@implementation QCDetectorResult
+- (instancetype)initWithText:(NSString *)text
+                    rawBytes:(NSData *)rawBytes
+                        quad:(QCQuad)quad
+                     version:(int)version
+                     ecLevel:(NSString *)ecLevel
+                 orientation:(double)orientation
+                     decoded:(BOOL)decoded {
+    self = [super init];
+    if (self) {
+        _text = [text copy];
+        _rawBytes = [rawBytes copy];
+        _quad = quad;
+        _version = version;
+        _ecLevel = [ecLevel copy];
+        _orientation = orientation;
+        _decoded = decoded;
+    }
+    return self;
+}
+@end
+
+@implementation NSValue (QCDetector)
++ (NSValue *)qc_valueWithConcentricPattern:(QCConcentricPattern)pattern {
+    return [NSValue valueWithBytes:&pattern objCType:@encode(QCConcentricPattern)];
+}
+- (QCConcentricPattern)qc_concentricPatternValue {
+    QCConcentricPattern p;
+    [self getValue:&p size:sizeof(p)];
+    return p;
+}
++ (NSValue *)qc_valueWithFinderPatternSet:(QCFinderPatternSet)set {
+    return [NSValue valueWithBytes:&set objCType:@encode(QCFinderPatternSet)];
+}
+- (QCFinderPatternSet)qc_finderPatternSetValue {
+    QCFinderPatternSet s;
+    [self getValue:&s size:sizeof(s)];
+    return s;
+}
+@end
+
+#pragma mark - 基础辅助
+
+static double QCQuadOrientationDeg(QCQuad q) {
+    double dx = q.p[1].x - q.p[0].x;
+    double dy = q.p[1].y - q.p[0].y;
+    return atan2(dy, dx) * 180.0 / M_PI;
+}
+
+static BOOL QCHasDecoded(NSArray<QCDetectorResult *> *results) {
+    for (QCDetectorResult *r in results) {
+        if (r.decoded) { return YES; }
+    }
+    return NO;
+}
+
+static int QCCountDecoded(NSArray<QCDetectorResult *> *results) {
+    int n = 0;
+    for (QCDetectorResult *r in results) {
+        if (r.decoded) { n++; }
+    }
+    return n;
+}
+
+static NSArray<QCDetectorResult *> *QCTrimResults(NSArray<QCDetectorResult *> *results, QCDetectorOptions opts) {
+    if (opts.maxResults > 0 && (int)results.count > opts.maxResults) {
+        return [results subarrayWithRange:NSMakeRange(0, (NSUInteger)opts.maxResults)];
+    }
+    return results;
+}
+
+static QCPoint QCMapPointToOrig(QCPoint p, double scaleX, double scaleY, double padOffset) {
+    return QCPointMake(p.x / scaleX - padOffset, p.y / scaleY - padOffset);
+}
+
+static QCQuad QCMapQuadToOrig(QCQuad q, double scaleX, double scaleY, double padOffset) {
+    QCQuad out;
+    for (int i = 0; i < 4; i++) {
+        out.p[i] = QCMapPointToOrig(q.p[i], scaleX, scaleY, padOffset);
+    }
+    return out;
+}
+
+static BOOL QCPointInsideAnyDecoded(QCPoint p, NSArray<QCDetectorResult *> *results) {
+    if (results == nil) { return NO; }
+    for (QCDetectorResult *r in results) {
+        if (r.decoded && QCQuadContainsPoint(r.quad, p)) { return YES; }
+    }
+    return NO;
+}
+
+static BOOL QCOverlapsAnyDecoded(QCQuad q, NSArray<QCDetectorResult *> *results) {
+    QCPoint c = QCQuadCenter(q);
+    if (results == nil) { return NO; }
+    for (QCDetectorResult *r in results) {
+        if (!r.decoded) { continue; }
+        if (QCQuadPolygonIoU(q, r.quad) > 0.30 || QCQuadContainsPoint(r.quad, c) ||
+            QCQuadContainsPoint(q, QCQuadCenter(r.quad))) {
+            return YES;
+        }
+    }
+    return NO;
+}
+
+static QCDetectorResult *QCMakeDecodedResult(QCDecodeResult *dec, QCQuad quad) {
+    return [[QCDetectorResult alloc] initWithText:dec.text
+                                         rawBytes:dec.rawBytes
+                                             quad:quad
+                                          version:dec.version
+                                          ecLevel:dec.ecLevel
+                                      orientation:QCQuadOrientationDeg(quad)
+                                          decoded:YES];
+}
+
+static QCQuad QCEstimateFinderSetQuad(QCFinderPatternSet set) {
+    QCPoint estBR = QCPointAdd(QCPointSub(set.tr.center, set.tl.center), set.bl.center);
+    QCTransform h = QCTransformSquareToQuadrilateral(set.tl.center, set.tr.center, estBR, set.bl.center);
+    if (!QCTransformIsValid(h)) {
+        return QCQuadMake(set.tl.center, set.tr.center, estBR, set.bl.center);
+    }
+    double d = QCDist(set.tl.center, set.tr.center);
+    double ms = (set.tl.moduleSize + set.tr.moduleSize + set.bl.moduleSize) / 3.0;
+    if (d <= 0 || ms <= 0) {
+        return QCQuadMake(set.tl.center, set.tr.center, estBR, set.bl.center);
+    }
+    double pad = 3.5 * ms / d;
+    return QCQuadMake(QCTransformProject(h, -pad, -pad), QCTransformProject(h, 1 + pad, -pad),
+                      QCTransformProject(h, 1 + pad, 1 + pad), QCTransformProject(h, -pad, 1 + pad));
+}
+
+static void QCMergeResults(NSMutableArray<QCDetectorResult *> *dst,
+                           NSArray<QCDetectorResult *> *incoming, QCDetectorOptions opts) {
+    for (QCDetectorResult *cand in incoming) {
+        BOOL dup = NO;
+        for (QCDetectorResult *ex in dst) {
+            if (!ex.decoded || !cand.decoded) { continue; }
+            double iou = QCQuadPolygonIoU(ex.quad, cand.quad);
+            BOOL sameRegion = iou > 0.30 || QCQuadContainsPoint(ex.quad, QCQuadCenter(cand.quad)) ||
+                              QCQuadContainsPoint(cand.quad, QCQuadCenter(ex.quad));
+            if (sameRegion && ([ex.text isEqualToString:cand.text] || iou > 0.50)) {
+                dup = YES;
+                break;
+            }
+            if (!opts.multi && [ex.text isEqualToString:cand.text]) {
+                dup = YES;
+                break;
+            }
+        }
+        if (!dup) { [dst addObject:cand]; }
+    }
+}
+
+static NSArray<QCDetectorResult *> *QCDedupUnreadable(NSArray<QCDetectorResult *> *in, QCDetectorOptions opts) {
+    NSMutableArray<QCDetectorResult *> *out = [NSMutableArray array];
+    for (QCDetectorResult *cand in in) {
+        BOOL dup = NO;
+        for (QCDetectorResult *ex in out) {
+            if (QCQuadPolygonIoU(ex.quad, cand.quad) > 0.30 || QCQuadContainsPoint(ex.quad, QCQuadCenter(cand.quad))) {
+                dup = YES;
+                break;
+            }
+        }
+        if (!dup) { [out addObject:cand]; }
+    }
+    return QCTrimResults(out, opts);
+}
+
+static BOOL QCQuadOverlapsAnyDecoded(QCQuad q, NSArray<QCDetectorResult *> *results) {
+    if (results == nil) { return NO; }
+    for (QCDetectorResult *r in results) {
+        if (!r.decoded) { continue; }
+        if (QCQuadPolygonIoU(q, r.quad) > 0.30 || QCQuadContainsPoint(r.quad, QCQuadCenter(q))) {
+            return YES;
+        }
+    }
+    return NO;
+}
+
+typedef struct {
+    QCFinderPatternSet *items;
+    int count;
+    int cap;
+} QCSets;
+
+static void QCSetsAppend(QCSets *s, QCFinderPatternSet v) {
+    if (s->count >= s->cap) {
+        int nc = s->cap == 0 ? 32 : s->cap * 2;
+        QCFinderPatternSet *ni = (QCFinderPatternSet *)realloc(s->items, (size_t)nc * sizeof(QCFinderPatternSet));
+        if (!ni) { return; }
+        s->items = ni;
+        s->cap = nc;
+    }
+    s->items[s->count++] = v;
+}
+
+static void QCSetsAppendDedup(QCSets *base, const QCFinderPatternSet *extra, int n) {
+    for (int i = 0; i < n; i++) {
+        QCFinderPatternSet e = extra[i];
+        BOOL dup = NO;
+        for (int j = 0; j < base->count; j++) {
+            QCFinderPatternSet b = base->items[j];
+            if (QCDistSq(b.tl.center, e.tl.center) < 4.0 &&
+                QCDistSq(b.tr.center, e.tr.center) < 4.0 &&
+                QCDistSq(b.bl.center, e.bl.center) < 4.0) {
+                dup = YES;
+                break;
+            }
+        }
+        if (!dup) { QCSetsAppend(base, e); }
+    }
+}
+
+static QCConcentricPattern *QCFindPatternsEx(QCBitMatrix *bm, BOOL tryHarder, BOOL allowTiny, BOOL openOuter, int *outCount) {
+    QCConcentricPattern *p = NULL;
+    int n = 0;
+    QCFinderScanPatterns(bm, tryHarder, allowTiny, openOuter, &p, &n);
+    *outCount = n;
+    return p;
+}
+
+static QCConcentricPattern *QCFindPatterns(QCBitMatrix *bm, BOOL tryHarder, BOOL allowTiny, int *outCount) {
+    return QCFindPatternsEx(bm, tryHarder, allowTiny, NO, outCount);
+}
+
+static BOOL QCHasPlausibleOutsidePair(const QCConcentricPattern *pats, int count, double scaleX, double scaleY,
+                                      double padOffset, NSArray<QCDetectorResult *> *results) {
+    if (count <= 0) { return NO; }
+    QCPoint *outPts = (QCPoint *)malloc((size_t)count * sizeof(QCPoint));
+    double *outMS = (double *)malloc((size_t)count * sizeof(double));
+    int outCount = 0;
+    double invSX = 1.0;
+    if (scaleX > 0) { invSX = 1.0 / scaleX; }
+    BOOL result = NO;
+    for (int i = 0; i < count && !result; i++) {
+        QCConcentricPattern p = pats[i];
+        QCPoint origPt = QCMapPointToOrig(p.center, scaleX, scaleY, padOffset);
+        if (QCPointInsideAnyDecoded(origPt, results)) { continue; }
+        double ms = p.moduleSize * invSX;
+        for (int j = 0; j < outCount; j++) {
+            double minM = fmin(ms, outMS[j]);
+            double maxM = fmax(ms, outMS[j]);
+            if (minM > 0 && maxM <= minM * 2.6) {
+                double d = QCDist(origPt, outPts[j]);
+                if (d >= minM * 10.0 && d <= maxM * 250.0) {
+                    result = YES;
+                    break;
+                }
+            }
+        }
+        outPts[outCount] = origPt;
+        outMS[outCount] = ms;
+        outCount++;
+    }
+    free(outPts);
+    free(outMS);
+    return result;
+}
+
+#pragma mark - 细节处理输出
+
+typedef struct {
+    NSArray<QCDetectorResult *> *decoded;
+    NSArray<QCDetectorResult *> *unreadable;
+    int rem;
+    int patCount;
+    double minMS;
+    double maxMS;
+    QCPoint *remOrig; // malloc 内存，调用方 free
+    int remCount;
+} QCTaskOut;
+
+static QCTaskOut QCTaskOutEmpty(void) {
+    QCTaskOut o;
+    o.decoded = @[];
+    o.unreadable = @[];
+    o.rem = 0;
+    o.patCount = 0;
+    o.minMS = 0;
+    o.maxMS = 0;
+    o.remOrig = NULL;
+    o.remCount = 0;
+    return o;
+}
+
+#pragma mark - 图案集处理（核心）
+
+static void QCProcessPatternsOnBitMatrixDetailed(QCGrayImage *gray, QCBitMatrix *bm, QCIntegralImage *integ,
+                                                 QCConcentricPattern *patterns, int patternCount,
+                                                 double scaleX, double scaleY, double padOffset,
+                                                 QCDetectorOptions opts, NSArray<QCDetectorResult *> *existing,
+                                                 BOOL allowRelaxed, BOOL allowTier4,
+                                                 _Atomic BOOL *abort, BOOL parallelSets,
+                                                 NSArray<QCDetectorResult *> *_Nullable *_Nonnull outDecoded,
+                                                 NSArray<QCDetectorResult *> *_Nullable *_Nonnull outUnreadable,
+                                                 int *outRem, int *outTotal, double *outMinMS, double *outMaxMS,
+                                                 QCPoint *_Nullable *_Nullable outRemOrig, int *outRemCount) {
+    (void)parallelSets;
+    *outDecoded = @[];
+    *outUnreadable = @[];
+    *outRem = 0;
+    *outTotal = patternCount;
+    *outMinMS = 0;
+    *outMaxMS = 0;
+    if (outRemOrig) { *outRemOrig = NULL; }
+    if (outRemCount) { *outRemCount = 0; }
+
+    if (patternCount == 0 || patterns == NULL) { return; }
+
+    double minMS = patterns[0].moduleSize;
+    double maxMS = patterns[0].moduleSize;
+    int topCheck = patternCount > 6 ? 6 : patternCount;
+    for (int i = 1; i < topCheck; i++) {
+        if (patterns[i].moduleSize < minMS) { minMS = patterns[i].moduleSize; }
+        if (patterns[i].moduleSize > maxMS) { maxMS = patterns[i].moduleSize; }
+    }
+    if (scaleX > 0) {
+        minMS /= scaleX;
+        maxMS /= scaleX;
+    }
+    *outMinMS = minMS;
+    *outMaxMS = maxMS;
+
+    // 拷贝出可变图案数组
+    QCConcentricPattern *pats = (QCConcentricPattern *)malloc((size_t)patternCount * sizeof(QCConcentricPattern));
+    memcpy(pats, patterns, (size_t)patternCount * sizeof(QCConcentricPattern));
+    int patCount = patternCount;
+
+    // 过滤掉已经位于已解码 QR 四边形内的定位图案
+    if (existing.count > 0) {
+        int keep = 0;
+        for (int i = 0; i < patCount; i++) {
+            QCPoint origPt = QCMapPointToOrig(pats[i].center, scaleX, scaleY, padOffset);
+            if (!QCPointInsideAnyDecoded(origPt, existing)) {
+                pats[keep++] = pats[i];
+            }
+        }
+        patCount = keep;
+    }
+
+    if (patCount < 2) {
+        QCPoint *remOrig = NULL;
+        if (patCount > 0) {
+            remOrig = (QCPoint *)malloc((size_t)patCount * sizeof(QCPoint));
+            for (int i = 0; i < patCount; i++) {
+                remOrig[i] = QCMapPointToOrig(pats[i].center, scaleX, scaleY, padOffset);
+            }
+        }
+        free(pats);
+        *outRem = patCount;
+        if (outRemOrig) { *outRemOrig = remOrig; } else { free(remOrig); }
+        if (outRemCount) { *outRemCount = patCount; }
+        *outDecoded = @[];
+        *outUnreadable = @[];
+        return;
+    }
+
+    NSMutableArray<QCDetectorResult *> *decoded = [NSMutableArray array];
+    NSMutableArray<QCDetectorResult *> *unreadable = [NSMutableArray array];
+
+    int maxTier3 = opts.multi ? 6 : 3;
+    int maxTier4 = existing.count > 0 ? 1 : 2;
+    int tier3Tried = 0;
+    int tier4Tried = 0;
+
+    const int batchUnused = 0;
+    (void)batchUnused;
+
+    for (int peelRound = 0; peelRound < 4; peelRound++) {
+        NSUInteger decodedBefore = decoded.count;
+
+        int strictLimit = 64;
+        if (opts.multi) {
+            strictLimit = patCount * 2;
+            if (strictLimit < 120) { strictLimit = 120; }
+            if (strictLimit > 400) { strictLimit = 400; }
+        }
+        QCSets sets = { NULL, 0, 0 };
+        {
+            int n = 0;
+            QCFinderPatternSet *raw = QCGroupGenerateSets(pats, patCount, strictLimit, NO, &n);
+            for (int i = 0; i < n; i++) { QCSetsAppend(&sets, raw[i]); }
+            free(raw);
+        }
+        if (allowRelaxed && peelRound == 0 &&
+            (!opts.multi || patCount < 60 || sets.count < patCount / 3)) {
+            int relaxedLimit = opts.multi ? 96 : 48;
+            int n = 0;
+            QCFinderPatternSet *raw = QCGroupGenerateSets(pats, patCount, relaxedLimit, YES, &n);
+            QCSetsAppendDedup(&sets, raw, n);
+            free(raw);
+        }
+        if (peelRound == 0 && sets.count == 0) {
+            int n = 0;
+            QCFinderPatternSet *raw = QCGroupSynthesizeSets(bm, pats, patCount, &n);
+            QCSetsAppendDedup(&sets, raw, n);
+            free(raw);
+        }
+
+        int maxRunSets = 10;
+        if (opts.multi) {
+            maxRunSets = patCount * 2;
+            if (maxRunSets < 120) { maxRunSets = 120; }
+            if (maxRunSets > 400) { maxRunSets = 400; }
+            if (allowRelaxed && patCount > 100) {
+                int capNoise = QCCountDecoded(existing) > 0 ? 72 : 96;
+                if (maxRunSets > capNoise) { maxRunSets = capNoise; }
+            }
+        }
+        if (sets.count > maxRunSets) { sets.count = maxRunSets; }
+
+        if (opts.multi && sets.count > 36) {
+            int cutoff = sets.count;
+            int lowCount = 0;
+            int maxLow = allowRelaxed ? 36 : 48;
+            double minKeepScore = allowRelaxed ? 0.95 : 0.90;
+            for (int i = 0; i < sets.count; i++) {
+                if (sets.items[i].score < minKeepScore) {
+                    lowCount++;
+                    if (lowCount > maxLow) {
+                        cutoff = i;
+                        break;
+                    }
+                }
+            }
+            sets.count = cutoff;
+        }
+
+        for (int si = 0; si < sets.count; si++) {
+            if (abort != NULL && atomic_load(abort)) { break; }
+            if (!opts.multi && decoded.count > 0) { break; }
+            if (opts.maxResults > 0 && QCCountDecoded(existing) + (int)decoded.count >= opts.maxResults) { break; }
+
+            QCFinderPatternSet set = sets.items[si];
+            QCQuad estQuad = QCMapQuadToOrig(QCEstimateFinderSetQuad(set), scaleX, scaleY, padOffset);
+            if (QCOverlapsAnyDecoded(estQuad, existing) || QCOverlapsAnyDecoded(estQuad, decoded)) {
+                continue;
+            }
+
+            // Tier 1 + 2
+            QCPlanarContext ctx;
+            QCQuad quad = QCQuadZero();
+            QCDecodeResult *res = QCSamplePlanar(gray, bm, integ, set, &ctx, &quad);
+            QCQuad tier12Quad = quad;
+            BOOL tier12OK = (res != nil);
+            if (!tier12OK && ctx.dim >= 25 && QCTransformIsValid(ctx.baseH) && ctx.plausible) {
+                QCQuad quad2 = QCQuadZero();
+                QCDecodeResult *res2 = QCSampleTiledWithAlign(gray, bm, integ, set, ctx.dim, ctx.baseH,
+                                                              ctx.brAlign, ctx.brAlignFound, &quad2);
+                if (res2 != nil) {
+                    res = res2;
+                    tier12Quad = quad2;
+                    tier12OK = YES;
+                }
+            }
+            if (tier12OK) {
+                QCDetectorResult *r = QCMakeDecodedResult(res, QCMapQuadToOrig(tier12Quad, scaleX, scaleY, padOffset));
+                QCMergeResults(decoded, @[ r ], opts);
+                continue;
+            }
+
+            // Tier 3
+            if (ctx.dim >= 21 && QCTransformIsValid(ctx.baseH) &&
+                (ctx.plausible || set.score >= 0.88) && set.score >= 0.72 && tier3Tried < maxTier3) {
+                tier3Tried++;
+                QCQuad q3 = QCQuadZero();
+                QCDecodeResult *res3 = QCSampleCurvedCoons(gray, bm, integ, set, ctx.dim, ctx.baseH, &q3);
+                if (res3 != nil) {
+                    QCDetectorResult *r = QCMakeDecodedResult(res3, QCMapQuadToOrig(q3, scaleX, scaleY, padOffset));
+                    QCMergeResults(decoded, @[ r ], opts);
+                    continue;
+                }
+            }
+
+            // Tier 4
+            if (allowTier4 && ctx.dim >= 21 && ctx.plausible && set.score >= 0.78 && tier4Tried < maxTier4) {
+                tier4Tried++;
+                QCQuad q4 = QCQuadZero();
+                QCDecodeResult *res4 = QCSampleParametricDeform(gray, bm, integ, set, ctx.dim, ctx.baseH,
+                                                                ctx.brAlignFound, &q4);
+                if (res4 != nil) {
+                    QCDetectorResult *r = QCMakeDecodedResult(res4, QCMapQuadToOrig(q4, scaleX, scaleY, padOffset));
+                    QCMergeResults(decoded, @[ r ], opts);
+                    continue;
+                }
+            }
+
+            if (opts.returnUnreadableDetections) {
+                QCDetectorResult *u = [[QCDetectorResult alloc] initWithText:@""
+                                                                    rawBytes:nil
+                                                                        quad:estQuad
+                                                                     version:0
+                                                                     ecLevel:@""
+                                                                 orientation:QCQuadOrientationDeg(estQuad)
+                                                                     decoded:NO];
+                [unreadable addObject:u];
+            }
+        }
+        free(sets.items);
+        sets.items = NULL;
+
+        if (!opts.multi || (int)decoded.count == (int)decodedBefore || patCount < 24 ||
+            (opts.maxResults > 0 && QCCountDecoded(existing) + (int)decoded.count >= opts.maxResults)) {
+            break;
+        }
+        int beforePats = patCount;
+        int keep = 0;
+        for (int i = 0; i < patCount; i++) {
+            QCPoint origPt = QCMapPointToOrig(pats[i].center, scaleX, scaleY, padOffset);
+            if (!QCPointInsideAnyDecoded(origPt, decoded)) {
+                pats[keep++] = pats[i];
+            }
+        }
+        patCount = keep;
+        if (patCount < 3 || patCount >= beforePats) { break; }
+        [unreadable removeAllObjects];
+    }
+
+    // 剩余未归属定位图案
+    QCPoint *remOrig = NULL;
+    int remCount = 0;
+    QCConcentricPattern *remPats = NULL;
+    int remPatCount = 0;
+    if (patCount > 0) {
+        remPats = (QCConcentricPattern *)malloc((size_t)patCount * sizeof(QCConcentricPattern));
+        remOrig = (QCPoint *)malloc((size_t)patCount * sizeof(QCPoint));
+        for (int i = 0; i < patCount; i++) {
+            QCPoint origPt = QCMapPointToOrig(pats[i].center, scaleX, scaleY, padOffset);
+            if (!QCPointInsideAnyDecoded(origPt, existing) && !QCPointInsideAnyDecoded(origPt, decoded)) {
+                remOrig[remCount++] = origPt;
+                remPats[remPatCount++] = pats[i];
+            }
+        }
+    }
+    int rc = remCount;
+    if (rc >= 2 && !QCHasPlausibleOutsidePair(remPats, remPatCount, scaleX, scaleY, padOffset, nil)) {
+        rc = 0;
+        free(remOrig);
+        remOrig = NULL;
+    }
+    free(remPats);
+    free(pats);
+
+    *outDecoded = [decoded copy];
+    *outUnreadable = [unreadable copy];
+    *outRem = rc;
+    *outTotal = patternCount;
+    if (outRemOrig) {
+        *outRemOrig = remOrig;
+    } else {
+        free(remOrig);
+    }
+    if (outRemCount) { *outRemCount = rc; }
+}
+
+#pragma mark - 级联状态与包装
+
+typedef struct {
+    QCDetectorOptions opts;
+    NSMutableArray<QCDetectorResult *> *results;
+    NSMutableArray<QCDetectorResult *> *unreadable;
+    int maxPatFound;
+    double minMSFound;
+    double maxMSFound;
+    double decodedMinMS;
+} QCCascadeState;
+
+static BOOL QCCascadeDone(QCCascadeState *st) {
+    if (!st->opts.multi && QCHasDecoded(st->results)) { return YES; }
+    if (st->opts.maxResults > 0 && QCCountDecoded(st->results) >= st->opts.maxResults) { return YES; }
+    return NO;
+}
+
+static void QCRecordDecoded(QCCascadeState *st, NSArray<QCDetectorResult *> *dec) {
+    for (QCDetectorResult *r in dec) {
+        if (!r.decoded || r.version < 1) { continue; }
+        double dim = (double)(17 + 4 * r.version);
+        QCQuad q = r.quad;
+        double perim = QCDist(q.p[0], q.p[1]) + QCDist(q.p[1], q.p[2]) +
+                       QCDist(q.p[2], q.p[3]) + QCDist(q.p[3], q.p[0]);
+        double ms = (perim * 0.25) / dim;
+        if (ms > 0 && ms < st->decodedMinMS) {
+            st->decodedMinMS = ms;
+        }
+    }
+}
+
+/// processBitMatrixWithAbortDetail 封装：先找定位图案再处理。
+static QCTaskOut QCProcessBitMatrixWithAbortDetail(QCCascadeState *st, QCGrayImage *g, QCBitMatrix *bm,
+                                                   QCIntegralImage *ii, double scaleX, double scaleY,
+                                                   double padOffset, NSArray<QCDetectorResult *> *existing,
+                                                   BOOL allowRelaxed, BOOL allowTier4,
+                                                   BOOL tryHarderScan, BOOL allowTiny,
+                                                   _Atomic BOOL *abort, BOOL parallelSets) {
+    QCTaskOut o = QCTaskOutEmpty();
+    if (abort != NULL && atomic_load(abort)) { return o; }
+    int pc = 0;
+    QCConcentricPattern *pats = QCFindPatterns(bm, tryHarderScan, allowTiny, &pc);
+    NSArray *dec = nil, *un = nil;
+    int rem = 0, total = 0, remCount = 0;
+    double minMS = 0, maxMS = 0;
+    QCPoint *remOrig = NULL;
+    QCProcessPatternsOnBitMatrixDetailed(g, bm, ii, pats, pc, scaleX, scaleY, padOffset, st->opts, existing,
+                                         allowRelaxed, allowTier4, abort, parallelSets,
+                                         &dec, &un, &rem, &total, &minMS, &maxMS, &remOrig, &remCount);
+    free(pats);
+    o.decoded = dec;
+    o.unreadable = un;
+    o.rem = rem;
+    o.patCount = total;
+    o.minMS = minMS;
+    o.maxMS = maxMS;
+    o.remOrig = remOrig;
+    o.remCount = remCount;
+    return o;
+}
+
+static int QCTryPass(QCCascadeState *st, QCGrayImage *g, QCIntegralImage *ii, QCBitMatrix *bm,
+                     double sx, double sy, double padOffset,
+                     BOOL allowRelaxed, BOOL allowTier4, BOOL tryHarderScan) {
+    if (bm == nil || QCCascadeDone(st)) { return 0; }
+    BOOL allowTiny = tryHarderScan && sx >= 0.99;
+    int pc = 0;
+    QCConcentricPattern *pats = QCFindPatterns(bm, tryHarderScan, allowTiny, &pc);
+    NSArray *dec = nil, *un = nil;
+    int rem = 0, total = 0, remCount = 0;
+    double minMS = 0, maxMS = 0;
+    QCPoint *remOrig = NULL;
+    QCProcessPatternsOnBitMatrixDetailed(g, bm, ii, pats, pc, sx, sy, padOffset, st->opts, st->results,
+                                         allowRelaxed, allowTier4, NULL, YES,
+                                         &dec, &un, &rem, &total, &minMS, &maxMS, &remOrig, &remCount);
+    free(pats);
+    free(remOrig);
+    if (total > st->maxPatFound) { st->maxPatFound = total; }
+    if (minMS > 0 && minMS < st->minMSFound) { st->minMSFound = minMS; }
+    if (maxMS > st->maxMSFound) { st->maxMSFound = maxMS; }
+    QCRecordDecoded(st, dec);
+    QCMergeResults(st->results, dec, st->opts);
+    [st->unreadable addObjectsFromArray:un];
+    return rem;
+}
+
+static QCGrayImage *QCPadWhiteBorder(QCGrayImage *g, int pad) {
+    int nw = g.width + 2 * pad;
+    int nh = g.height + 2 * pad;
+    QCGrayImage *out = [[QCGrayImage alloc] initWithWidth:nw height:nh];
+    memset(out.mutablePix, 255, (size_t)(nw * nh));
+    for (int y = 0; y < g.height; y++) {
+        memcpy(out.mutablePix + (size_t)((y + pad) * nw + pad),
+               g.pix + (size_t)(y * g.width),
+               (size_t)g.width);
+    }
+    return out;
+}
+
+#pragma mark - 级联主流程
+
+static NSArray<QCDetectorResult *> *QCRunCascade(QCGrayImage *gray, QCDetectorOptions opts, double padOffset) {
+    int w = gray.width, h = gray.height;
+    QCIntegralImage *integ = [[QCIntegralImage alloc] initWithGrayImage:gray];
+
+    QCCascadeState st;
+    st.opts = opts;
+    st.results = [NSMutableArray array];
+    st.unreadable = [NSMutableArray array];
+    st.maxPatFound = 0;
+    st.minMSFound = 1e9;
+    st.maxMSFound = 0.0;
+    st.decodedMinMS = 1e9;
+
+    QCGrayImage *down50 = nil;
+    QCIntegralImage *integ50 = nil;
+    double sx50 = 0, sy50 = 0;
+    int rem = 0;
+
+    // Pass 1: HybridBinarizer(24) @1x
+    QCBitMatrix *bm1 = QCHybridBinarizer(gray, 24);
+    int pats1Count = 0;
+    QCConcentricPattern *pats1 = QCFindPatterns(bm1, NO, NO, &pats1Count);
+    {
+        NSArray *dec = nil, *un = nil;
+        int r = 0, total = 0, remCount = 0;
+        double minMS = 0, maxMS = 0;
+        QCPoint *remOrig = NULL;
+        QCProcessPatternsOnBitMatrixDetailed(gray, bm1, integ, pats1, pats1Count, 1.0, 1.0, padOffset, opts,
+                                             st.results, NO, YES, NULL, YES,
+                                             &dec, &un, &r, &total, &minMS, &maxMS, &remOrig, &remCount);
+        free(remOrig);
+        if (total > st.maxPatFound) { st.maxPatFound = total; }
+        if (minMS > 0 && minMS < st.minMSFound) { st.minMSFound = minMS; }
+        if (maxMS > st.maxMSFound) { st.maxMSFound = maxMS; }
+        QCRecordDecoded(&st, dec);
+        QCMergeResults(st.results, dec, opts);
+        [st.unreadable addObjectsFromArray:un];
+        rem = r;
+    }
+    if (QCCascadeDone(&st)) {
+        free(pats1);
+        return QCTrimResults(st.results, opts);
+    }
+    if (QCCountDecoded(st.results) >= 1 && rem <= 1) {
+        if (opts.multi && QCCountDecoded(st.results) == 1 && bm1.height >= 400) {
+            int pcH = 0;
+            QCConcentricPattern *pats1H = QCFindPatterns(bm1, YES, (w > h ? w : h) < 2400, &pcH);
+            free(pats1);
+            pats1 = pats1H;
+            pats1Count = pcH;
+            NSArray *dec = nil, *un = nil;
+            int r = 0, total = 0, remCount = 0;
+            double minMS = 0, maxMS = 0;
+            QCPoint *remOrig = NULL;
+            QCProcessPatternsOnBitMatrixDetailed(gray, bm1, integ, pats1H, pcH, 1.0, 1.0, padOffset, opts,
+                                                 st.results, NO, NO, NULL, YES,
+                                                 &dec, &un, &r, &total, &minMS, &maxMS, &remOrig, &remCount);
+            free(remOrig);
+            if (total > st.maxPatFound) { st.maxPatFound = total; }
+            if (minMS > 0 && minMS < st.minMSFound) { st.minMSFound = minMS; }
+            if (maxMS > st.maxMSFound) { st.maxMSFound = maxMS; }
+            QCRecordDecoded(&st, dec);
+            QCMergeResults(st.results, dec, opts);
+            [st.unreadable addObjectsFromArray:un];
+            if (r >= 2 && !QCHasPlausibleOutsidePair(pats1H, pcH, 1.0, 1.0, padOffset, st.results)) {
+                r = 0;
+            }
+            rem = r;
+        }
+        if (rem <= 1) {
+            free(pats1);
+            return QCTrimResults(st.results, opts);
+        }
+    }
+
+    BOOL (^bm1NeedsFullRes)(void) = ^BOOL{
+        if (!opts.multi || QCCountDecoded(st.results) >= 8 || st.minMSFound >= 6.0) { return NO; }
+        return QCHasPlausibleOutsidePair(pats1, pats1Count, 1.0, 1.0, padOffset, st.results);
+    };
+
+    // 大图快速降采样金字塔
+    if ((w > h ? w : h) >= 1400) {
+        down50 = QCDownscaleArea(gray, 0.5);
+        sx50 = (double)down50.width / (double)w;
+        sy50 = (double)down50.height / (double)h;
+        integ50 = [[QCIntegralImage alloc] initWithGrayImage:down50];
+        QCBitMatrix *bmDown50 = QCHybridBinarizer(down50, 20);
+        int rem50 = QCTryPass(&st, down50, integ50, bmDown50, sx50, sy50, padOffset, YES, NO, NO);
+        if (QCCascadeDone(&st) || (QCCountDecoded(st.results) >= 1 && rem50 <= 1 && !bm1NeedsFullRes())) {
+            free(pats1);
+            return QCTrimResults(st.results, opts);
+        }
+        if ((w > h ? w : h) >= 2200 && (st.minMSFound > 1e8 || st.maxMSFound >= 7.0)) {
+            QCGrayImage *down25 = QCDownscaleArea(gray, 0.25);
+            double sx25 = (double)down25.width / (double)w;
+            double sy25 = (double)down25.height / (double)h;
+            QCIntegralImage *integ25 = [[QCIntegralImage alloc] initWithGrayImage:down25];
+            QCBitMatrix *bmDown25 = QCHybridBinarizer(down25, 20);
+            int rem25 = QCTryPass(&st, down25, integ25, bmDown25, sx25, sy25, padOffset, YES, NO, NO);
+            if (QCCascadeDone(&st) || (QCCountDecoded(st.results) >= 1 && rem25 <= 1 && !bm1NeedsFullRes())) {
+                free(pats1);
+                return QCTrimResults(st.results, opts);
+            }
+        }
+    }
+    free(pats1);
+
+    // Pass 2: 低对比度/强阴影/反色波前
+    int win = QCClampInt((w < h ? w : h) / 10, 31, 181) | 1;
+    double (^msForHelperDown50)(void) = ^double{
+        if (st.decodedMinMS <= 1e8) { return st.decodedMinMS; }
+        return st.minMSFound;
+    };
+
+    NSMutableArray<QCTaskOut(^)(NSArray<QCDetectorResult *> *snap, _Atomic BOOL *abort)> *tasks = [NSMutableArray array];
+
+    [tasks addObject:^QCTaskOut(NSArray<QCDetectorResult *> *snap, _Atomic BOOL *abort) {
+        QCBitMatrix *bm = QCAdaptiveMeanBinarizer(gray, integ, win, 0.06);
+        QCTaskOut o = QCProcessBitMatrixWithAbortDetail((QCCascadeState *)&st, gray, bm, integ, 1.0, 1.0, padOffset, snap,
+                                                        YES, NO, NO, NO, abort, YES);
+        return o;
+    }];
+    [tasks addObject:^QCTaskOut(NSArray<QCDetectorResult *> *snap, _Atomic BOOL *abort) {
+        QCGrayImage *aGray = gray;
+        double aSX = 1.0, aSY = 1.0, aWin = (double)win;
+        QCIntegralImage *aInteg = integ;
+        if ((w > h ? w : h) >= 2400 && down50 != nil && (msForHelperDown50() > 1e8 || msForHelperDown50() >= 8.0)) {
+            aGray = down50; aSX = sx50; aSY = sy50; aInteg = integ50;
+            aWin = (double)(QCClampInt((down50.width < down50.height ? down50.width : down50.height) / 10, 31, 151) | 1);
+        }
+        QCBitMatrix *bm = QCAdaptiveMeanBinarizer(aGray, aInteg, (int)aWin, 0.02);
+        return QCProcessBitMatrixWithAbortDetail((QCCascadeState *)&st, aGray, bm, aInteg, aSX, aSY, padOffset, snap,
+                                                 YES, NO, NO, NO, abort, YES);
+    }];
+    [tasks addObject:^QCTaskOut(NSArray<QCDetectorResult *> *snap, _Atomic BOOL *abort) {
+        QCGrayImage *hGray = gray;
+        double hSX = 1.0, hSY = 1.0;
+        QCIntegralImage *hInteg = integ;
+        if ((w > h ? w : h) >= 2400 && down50 != nil && (msForHelperDown50() > 1e8 || msForHelperDown50() >= 8.0)) {
+            hGray = down50; hSX = sx50; hSY = sy50; hInteg = integ50;
+        }
+        QCBitMatrix *bm = QCHybridBinarizer(hGray, 6);
+        return QCProcessBitMatrixWithAbortDetail((QCCascadeState *)&st, hGray, bm, hInteg, hSX, hSY, padOffset, snap,
+                                                 YES, NO, NO, NO, abort, YES);
+    }];
+    if (opts.multi) {
+        [tasks addObject:^QCTaskOut(NSArray<QCDetectorResult *> *snap, _Atomic BOOL *abort) {
+            QCGrayImage *invGray = [gray invertedImage];
+            QCBitMatrix *bmInv = QCHybridBinarizer(invGray, 16);
+            return QCProcessBitMatrixWithAbortDetail((QCCascadeState *)&st, invGray, bmInv, nil, 1.0, 1.0, padOffset, snap,
+                                                     YES, NO, NO, NO, abort, YES);
+        }];
+    }
+
+    // runWavefront（串行等价实现）
+    {
+        NSArray<QCDetectorResult *> *snap = [st.results copy];
+        int nTasks = (int)tasks.count;
+        QCTaskOut *outs = (QCTaskOut *)calloc((size_t)nTasks, sizeof(QCTaskOut));
+        _Atomic BOOL stopFlag = NO;
+        BOOL useStop = (!opts.multi || opts.maxResults == 1);
+        int executed = 0;
+        for (int i = 0; i < nTasks; i++) {
+            outs[i] = QCTaskOutEmpty();
+            outs[i].rem = INT32_MAX;
+        }
+        for (int i = 0; i < nTasks; i++) {
+            if (useStop && atomic_load(&stopFlag)) { break; }
+            QCTaskOut o = tasks[i](snap, useStop ? &stopFlag : NULL);
+            outs[i] = o;
+            executed = i + 1;
+            if (useStop && QCCountDecoded(o.decoded) > 0) {
+                atomic_store(&stopFlag, YES);
+                break;
+            }
+        }
+        int minRem = INT32_MAX;
+        for (int i = 0; i < nTasks; i++) {
+            QCTaskOut o = outs[i];
+            if (o.patCount > st.maxPatFound) { st.maxPatFound = o.patCount; }
+            if (o.minMS > 0 && o.minMS < st.minMSFound) { st.minMSFound = o.minMS; }
+            if (o.maxMS > st.maxMSFound) { st.maxMSFound = o.maxMS; }
+            QCRecordDecoded(&st, o.decoded);
+            QCMergeResults(st.results, o.decoded, opts);
+            [st.unreadable addObjectsFromArray:o.unreadable];
+        }
+        for (int i = 0; i < executed; i++) {
+            QCTaskOut o = outs[i];
+            if (o.rem == INT32_MAX) { continue; }
+            int rOut = o.rem;
+            if (QCCountDecoded(o.decoded) > 0) {
+                int actualRem = 0;
+                for (int k = 0; k < o.remCount; k++) {
+                    if (!QCPointInsideAnyDecoded(o.remOrig[k], st.results)) { actualRem++; }
+                }
+                rOut = actualRem;
+            }
+            if (rOut < minRem) { minRem = rOut; }
+        }
+        for (int i = 0; i < executed; i++) {
+            free(outs[i].remOrig);
+        }
+        free(outs);
+        if (minRem != INT32_MAX) { rem = minRem; }
+    }
+
+    if (QCCascadeDone(&st) || (QCCountDecoded(st.results) >= 1 && rem <= 1)) {
+        return QCTrimResults(st.results, opts);
+    }
+    if (!opts.multi) {
+        if (opts.returnUnreadableDetections && st.results.count == 0 && st.unreadable.count > 0) {
+            return QCDedupUnreadable(st.unreadable, opts);
+        }
+        return QCTrimResults(st.results, opts);
+    }
+
+    int maxwh = w > h ? w : h;
+    int minwh = w < h ? w : h;
+    BOOL needUpscale = minwh <= 350 ||
+        (maxwh <= 1800 && !(st.maxPatFound >= 100 && st.minMSFound <= 1.25 && QCCountDecoded(st.results) == 0) &&
+         (st.maxPatFound < 3 || st.minMSFound < 3.2 ||
+          (opts.multi && QCCountDecoded(st.results) > 0 && rem >= 2 && st.minMSFound < 4.5)));
+
+    // Pass 3: 小图/缩略图放大金字塔
+    if (opts.multi && needUpscale) {
+        double upscaleFactors[3];
+        int nFactors = 0;
+        if (minwh <= 350) {
+            upscaleFactors[0] = 3.0; upscaleFactors[1] = 4.0; upscaleFactors[2] = 2.0; nFactors = 3;
+        } else {
+            upscaleFactors[0] = 2.0; nFactors = 1;
+        }
+        for (int fi = 0; fi < nFactors; fi++) {
+            double scale = upscaleFactors[fi];
+            if ((double)maxwh * (double)((int)scale) > 3600.0) { continue; }
+            QCGrayImage *up = QCUpscaleBicubic(gray, scale);
+            QCGrayImage *upSharp = QCUnsharpMask(up, 1.5);
+            double sx = (double)upSharp.width / (double)w;
+            double sy = (double)upSharp.height / (double)h;
+            QCIntegralImage *upInteg = [[QCIntegralImage alloc] initWithGrayImage:upSharp];
+            QCBitMatrix *bmUp = QCHybridBinarizer(upSharp, 10);
+            rem = QCTryPass(&st, upSharp, upInteg, bmUp, sx, sy, padOffset, YES, NO, YES);
+            if (QCCascadeDone(&st) || (QCCountDecoded(st.results) >= 1 && rem <= 1)) {
+                return QCTrimResults(st.results, opts);
+            }
+            int upWin = QCClampInt((upSharp.width < upSharp.height ? upSharp.width : upSharp.height) / 12, 25, 91) | 1;
+            QCBitMatrix *bmUpMean = QCAdaptiveMeanBinarizer(upSharp, upInteg, upWin, 0.05);
+            rem = QCTryPass(&st, upSharp, upInteg, bmUpMean, sx, sy, padOffset, YES, NO, YES);
+            if (QCCascadeDone(&st) || (QCCountDecoded(st.results) >= 1 && rem <= 1)) {
+                return QCTrimResults(st.results, opts);
+            }
+        }
+    }
+
+    if (st.results.count == 0 && opts.returnUnreadableDetections && st.unreadable.count > 0) {
+        return QCDedupUnreadable(st.unreadable, opts);
+    }
+    if (opts.returnUnreadableDetections && opts.multi) {
+        for (QCDetectorResult *u in QCDedupUnreadable(st.unreadable, opts)) {
+            if (!QCQuadOverlapsAnyDecoded(u.quad, st.results)) {
+                [st.results addObject:u];
+            }
+        }
+    }
+    return QCTrimResults(st.results, opts);
+}
+
+#pragma mark - 顶层入口
+
+NSArray<QCDetectorResult *> *QCDetectAndDecodeGray(QCGrayImage *gray, QCDetectorOptions opts) {
+    if (gray == nil || gray.width <= 0 || gray.height <= 0) { return @[]; }
+
+    if (opts.pureBarcode) {
+        int minwh = gray.width < gray.height ? gray.width : gray.height;
+        int pad = minwh / 8;
+        if (pad < 12) { pad = 12; }
+        QCGrayImage *padded = QCPadWhiteBorder(gray, pad);
+        NSArray<QCDetectorResult *> *res = QCRunCascade(padded, opts, (double)pad);
+        if (res.count > 0) { return res; }
+    }
+
+    NSArray<QCDetectorResult *> *results = QCRunCascade(gray, opts, 0);
+    if (QCHasDecoded(results)) { return results; }
+
+    // 均匀画面不可能包含定位图案
+    BOOL varied = NO;
+    const uint8_t *pix = gray.pix;
+    int total = gray.width * gray.height;
+    if (total > 0) {
+        uint8_t p0 = pix[0];
+        for (int i = 1; i < total; i++) {
+            if (pix[i] != p0) { varied = YES; break; }
+        }
+    }
+    if (!varied) { return results; }
+
+    QCBitMatrix *bm = QCGlobalOtsuBinarizer(gray);
+    for (int inv = 0; inv < 2; inv++) {
+        BOOL inverted = inv == 1;
+        if (inverted) { [bm invertBits]; }
+        int patsCount = 0;
+        // 与 Go 版一致：Otsu 反色回退扫描启用 openOuter，避免外圈与背景合并导致漏检。
+        QCConcentricPattern *pats = QCFindPatternsEx(bm, NO, NO, YES, &patsCount);
+        if (patsCount < 3) {
+            free(pats);
+            continue;
+        }
+        QCGrayImage *g = inverted ? [gray invertedImage] : gray;
+        QCCascadeState st;
+        st.opts = opts;
+        st.results = [NSMutableArray array];
+        st.unreadable = [NSMutableArray array];
+        st.maxPatFound = 0;
+        st.minMSFound = 1e9;
+        st.maxMSFound = 0;
+        st.decodedMinMS = 1e9;
+        NSArray *dec = nil, *un = nil;
+        int r = 0, totalP = 0, remCount = 0;
+        double minMS = 0, maxMS = 0;
+        QCPoint *remOrig = NULL;
+        QCProcessPatternsOnBitMatrixDetailed(g, bm, nil, pats, patsCount, 1.0, 1.0, 0, opts, nil,
+                                             NO, NO, NULL, YES,
+                                             &dec, &un, &r, &totalP, &minMS, &maxMS, &remOrig, &remCount);
+        free(remOrig);
+        free(pats);
+        if (QCHasDecoded(dec)) {
+            return QCTrimResults(dec, opts);
+        }
+    }
+    return results;
+}
+
+NSArray<QCDetectorResult *> *QCDetectAndDecodeCGImage(CGImageRef image, QCDetectorOptions opts) {
+    if (image == NULL) { return @[]; }
+    QCGrayImage *gray = [QCGrayImage imageFromCGImage:image mode:QCChannelLuma];
+    return QCTrimResults(QCDetectAndDecodeGray(gray, opts), opts);
+}

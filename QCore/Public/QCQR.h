@@ -1,0 +1,132 @@
+//
+//  QCQR.h
+//  QCore
+//
+//  顶层 QR 码检测与解码公开 API。对应 Go 版 qore 包（qore.go）：
+//  Decode / DecodeAll / DecodeFile / DecodeRawFile、Result / Options / ErrNotFound。
+//  输入图像在 Apple 平台以 CGImageRef（或预提取的 QCGrayImage）表示。
+//
+
+#import <Foundation/Foundation.h>
+#import <CoreGraphics/CoreGraphics.h>
+#import "QCGeom.h"
+#import "QCImage.h"
+
+NS_ASSUME_NONNULL_BEGIN
+
+#pragma mark - 类型
+
+/// 图像像素坐标系中的二维点（对应 Go qore.Point）。
+typedef struct {
+    double x;
+    double y;
+} QCQRPoint;
+
+/// QR 检测 / 解码选项（对应 Go qore.Options）。
+typedef struct {
+    BOOL multi;                        ///< 尝试解码多个二维码
+    BOOL pureBarcode;                  ///< 纯条码模式（输入仅含 QR，无静区）
+    int maxResults;                    ///< > 0 时限制返回结果数
+    BOOL returnUnreadableDetections;   ///< 返回检测到但无法解码的结果
+} QCQROptions;
+
+/// 推荐默认选项：仅 multi = YES（对应 Go DefaultOptions）。
+FOUNDATION_EXPORT QCQROptions QCQROptionsDefault(void);
+
+/// 顶层错误域。
+FOUNDATION_EXPORT NSErrorDomain const QCoreErrorDomain;
+
+/// 顶层错误码。
+typedef NS_ENUM(NSInteger, QCoreErrorCode) {
+    /// 未找到可解码的二维码，localizedDescription 为 "qore: no QR code found"。
+    QCoreErrorNotFound = 1,
+    /// 输入图像为 nil / NULL，localizedDescription 为 "qore: nil image"。
+    QCoreErrorNilImage = 2,
+    /// 文件打开或图像解码失败，localizedDescription 为底层原因。
+    QCoreErrorImageRead = 3,
+};
+
+#pragma mark - 结果
+
+/// 单个检测或解码结果（对应 Go qore.Result）。
+@interface QCQRResult : NSObject
+
+/// 解码文本（未解码为空字符串）。
+@property (nonatomic, readonly, copy) NSString *text;
+
+/// 原始解码字节（Go raw_bytes，未解码或为空时 nil）。
+@property (nonatomic, readonly, copy, nullable) NSData *rawBytes;
+
+/// 四角像素坐标，顺序 TL, TR, BR, BL。
+@property (nonatomic, readonly) QCQuad quad;
+
+/// QR 版本 1..40；未解码为 0。
+@property (nonatomic, readonly) int version;
+
+/// 纠错等级名 "L"/"M"/"Q"/"H"；未解码为空字符串。
+@property (nonatomic, readonly, copy) NSString *ecLevel;
+
+/// 沿 TL -> TR 边的方向角（度），范围 (-180, 180]。
+@property (nonatomic, readonly) double orientation;
+
+/// 是否成功解码。
+@property (nonatomic, readonly) BOOL decoded;
+
+/// 取 points[index]（0=TL,1=TR,2=BR,3=BL）的 QCQRPoint 形式。
+- (QCQRPoint)pointAtIndex:(NSInteger)index;
+
+/// 转为与 Go encoding/json 字段名一致的字典：
+/// text / raw_bytes(base64，空则省略) / points / version(0 省略) / ec_level("" 省略) / orientation / decoded。
+- (NSDictionary<NSString *, id> *)jsonDictionary;
+
+- (instancetype)initWithText:(NSString *)text
+                    rawBytes:(NSData *_Nullable)rawBytes
+                        quad:(QCQuad)quad
+                     version:(int)version
+                     ecLevel:(NSString *)ecLevel
+                 orientation:(double)orientation
+                     decoded:(BOOL)decoded NS_DESIGNATED_INITIALIZER;
+- (instancetype)init NS_UNAVAILABLE;
+
+@end
+
+#pragma mark - 顶层 API（qore.go）
+
+/// 检测并解码图像中第一个可读二维码（对应 Go Decode）。
+/// opts 为 NULL 时 multi = NO 且 maxResults = 1。
+/// @param error 未找到时为 QCoreErrorNotFound；image 为 NULL 时为 QCoreErrorNilImage。
+/// @return 解码结果，失败返回 nil。
+FOUNDATION_EXPORT QCQRResult *_Nullable QCQRDecode(CGImageRef _Nullable image,
+                                                   const QCQROptions *_Nullable opts,
+                                                   NSError *_Nullable *_Nullable error);
+
+/// 检测并解码全部二维码（对应 Go DecodeAll）。
+/// opts 为 NULL 时仅 multi = YES。
+/// @param error 仅 image 为 NULL 时填充 QCoreErrorNilImage。
+FOUNDATION_EXPORT NSArray<QCQRResult *> *_Nullable QCQRDecodeAll(CGImageRef _Nullable image,
+                                                                 const QCQROptions *_Nullable opts,
+                                                                 NSError *_Nullable *_Nullable error);
+
+/// 从文件读取图像（按 JPEG EXIF 方向校正）并解码全部二维码（对应 Go DecodeFile）。
+FOUNDATION_EXPORT NSArray<QCQRResult *> *_Nullable QCQRDecodeFile(NSString *path,
+                                                                  const QCQROptions *_Nullable opts,
+                                                                  NSError *_Nullable *_Nullable error);
+
+/// 从文件读取图像但不做 EXIF 方向校正，并解码全部二维码（对应 Go DecodeRawFile）。
+FOUNDATION_EXPORT NSArray<QCQRResult *> *_Nullable QCQRDecodeRawFile(NSString *path,
+                                                                     const QCQROptions *_Nullable opts,
+                                                                     NSError *_Nullable *_Nullable error);
+
+#pragma mark - 灰度图入口（供测试与内部复用）
+
+/// 对预提取的灰度图执行 Decode 语义。gray 为 nil 时报 QCoreErrorNilImage。
+FOUNDATION_EXPORT QCQRResult *_Nullable QCQRDecodeGray(QCGrayImage *_Nullable gray,
+                                                       const QCQROptions *_Nullable opts,
+                                                       NSError *_Nullable *_Nullable error);
+
+/// 对预提取的灰度图执行 DecodeAll 语义。gray 为 nil 时报 QCoreErrorNilImage。
+FOUNDATION_EXPORT NSArray<QCQRResult *> *_Nullable QCQRDecodeAllGray(QCGrayImage *_Nullable gray,
+                                                                     const QCQROptions *_Nullable opts,
+                                                                     NSError *_Nullable *_Nullable error);
+
+NS_ASSUME_NONNULL_END

@@ -1,0 +1,663 @@
+//
+//  QCFilters.m
+//  QCore
+
+#import "QCImageProc.h"
+#import <math.h>
+#import <stdlib.h>
+#import <string.h>
+
+static inline uint8_t QCClampByteInt(int32_t v) {
+    if (v <= 0) { return 0; }
+    if (v >= 255) { return 255; }
+    return (uint8_t)v;
+}
+
+static inline int QCClampInt(int v, int lo, int hi) {
+    if (v < lo) { return lo; }
+    if (v > hi) { return hi; }
+    return v;
+}
+
+static inline int QCMinInt(int a, int b) { return a < b ? a : b; }
+static inline int QCMaxInt(int a, int b) { return a > b ? a : b; }
+
+#pragma mark - CLAHE
+
+QCGrayImage *QCCLAHE(QCGrayImage *g, int tileGrid, double clipLimit) {
+    if (!g || g.width <= 0 || g.height <= 0) {
+        return [[QCGrayImage alloc] initWithWidth:0 height:0];
+    }
+    int w = g.width, h = g.height;
+    if (tileGrid <= 0) { tileGrid = 8; }
+    int gx = QCMinInt(tileGrid, w);
+    int gy = QCMinInt(tileGrid, h);
+    BOOL par = w * h >= 131072;
+    const uint8_t *pix = g.pix;
+
+    int *xBounds = (int *)malloc((size_t)(gx + 1) * sizeof(int));
+    int *yBounds = (int *)malloc((size_t)(gy + 1) * sizeof(int));
+    for (int i = 0; i <= gx; i++) { xBounds[i] = i * w / gx; }
+    for (int j = 0; j <= gy; j++) { yBounds[j] = j * h / gy; }
+
+    float *luts = (float *)calloc((size_t)gx * (size_t)gy * 256, sizeof(float));
+    QCParallelFor(gy, par, ^(int ty0, int ty1) {
+        for (int ty = ty0; ty < ty1; ty++) {
+            int y0 = yBounds[ty], y1 = yBounds[ty + 1];
+            for (int tx = 0; tx < gx; tx++) {
+                int x0 = xBounds[tx], x1 = xBounds[tx + 1];
+                int area = (x1 - x0) * (y1 - y0);
+                if (area <= 0) { continue; }
+                int hist[256];
+                memset(hist, 0, sizeof(hist));
+                for (int y = y0; y < y1; y++) {
+                    const uint8_t *row = pix + y * w + x0;
+                    for (int x = 0; x < x1 - x0; x++) { hist[row[x]]++; }
+                }
+                if (clipLimit > 0.0) {
+                    int clipVal = (int)round(clipLimit * (double)area / 256.0);
+                    if (clipVal < 1) { clipVal = 1; }
+                    int excess = 0;
+                    for (int b = 0; b < 256; b++) {
+                        if (hist[b] > clipVal) {
+                            excess += hist[b] - clipVal;
+                            hist[b] = clipVal;
+                        }
+                    }
+                    int avgInc = excess / 256;
+                    int rem = excess % 256;
+                    if (avgInc > 0) {
+                        for (int b = 0; b < 256; b++) { hist[b] += avgInc; }
+                    }
+                    if (rem > 0) {
+                        int step = 256 / rem;
+                        if (step < 1) { step = 1; }
+                        for (int i = 0; i < rem; i++) {
+                            int bin = (i * step) % 256;
+                            hist[bin]++;
+                        }
+                    }
+                }
+                float *lut = luts + ((size_t)ty * (size_t)gx + (size_t)tx) * 256;
+                int cdf = 0;
+                float scale = (float)(255.0 / (double)area);
+                for (int b = 0; b < 256; b++) {
+                    cdf += hist[b];
+                    lut[b] = (float)cdf * scale;
+                }
+            }
+        }
+    });
+
+    double *cx = (double *)malloc((size_t)gx * sizeof(double));
+    double *cy = (double *)malloc((size_t)gy * sizeof(double));
+    for (int tx = 0; tx < gx; tx++) {
+        cx[tx] = 0.5 * (double)(xBounds[tx] + xBounds[tx + 1] - 1);
+    }
+    for (int ty = 0; ty < gy; ty++) {
+        cy[ty] = 0.5 * (double)(yBounds[ty] + yBounds[ty + 1] - 1);
+    }
+
+    typedef struct { int i0, i1; float f; } QCInterp1D;
+    QCInterp1D *xMap = (QCInterp1D *)calloc((size_t)w, sizeof(QCInterp1D));
+    for (int x = 0; x < w; x++) {
+        double fx = (double)x;
+        if (gx == 1 || fx <= cx[0]) {
+            xMap[x].i0 = 0; xMap[x].i1 = 0; xMap[x].f = 0.0f;
+        } else if (fx >= cx[gx - 1]) {
+            xMap[x].i0 = gx - 1; xMap[x].i1 = gx - 1; xMap[x].f = 0.0f;
+        } else {
+            int tx = 0;
+            while (tx + 1 < gx && cx[tx + 1] < fx) { tx++; }
+            double span = cx[tx + 1] - cx[tx];
+            float alpha = 0.0f;
+            if (span > 0.0) { alpha = (float)((fx - cx[tx]) / span); }
+            xMap[x].i0 = tx; xMap[x].i1 = tx + 1; xMap[x].f = alpha;
+        }
+    }
+
+    QCGrayImage *out = [[QCGrayImage alloc] initWithWidth:w height:h];
+    uint8_t *dstPix = out.mutablePix;
+    QCParallelFor(h, par, ^(int y0, int y1) {
+        for (int y = y0; y < y1; y++) {
+            double fy = (double)y;
+            int ty0 = 0, ty1 = 0;
+            float alphaY = 0.0f;
+            if (gy == 1 || fy <= cy[0]) {
+                ty0 = 0; ty1 = 0; alphaY = 0.0f;
+            } else if (fy >= cy[gy - 1]) {
+                ty0 = gy - 1; ty1 = gy - 1; alphaY = 0.0f;
+            } else {
+                int ty = 0;
+                while (ty + 1 < gy && cy[ty + 1] < fy) { ty++; }
+                double span = cy[ty + 1] - cy[ty];
+                if (span > 0.0) { alphaY = (float)((fy - cy[ty]) / span); }
+                ty0 = ty; ty1 = ty + 1;
+            }
+            const float *rowLuts0 = luts + (size_t)ty0 * (size_t)gx * 256;
+            const float *rowLuts1 = luts + (size_t)ty1 * (size_t)gx * 256;
+            const uint8_t *srcRow = pix + y * w;
+            uint8_t *dstRow = dstPix + y * w;
+            for (int x = 0; x < w; x++) {
+                uint8_t v = srcRow[x];
+                QCInterp1D xm = xMap[x];
+                float v00 = rowLuts0[(size_t)xm.i0 * 256 + v];
+                float v10 = rowLuts0[(size_t)xm.i1 * 256 + v];
+                float v01 = rowLuts1[(size_t)xm.i0 * 256 + v];
+                float v11 = rowLuts1[(size_t)xm.i1 * 256 + v];
+                float top = v00 + xm.f * (v10 - v00);
+                float bot = v01 + xm.f * (v11 - v01);
+                dstRow[x] = (uint8_t)(top + alphaY * (bot - top) + 0.5f);
+            }
+        }
+    });
+
+    free(xBounds); free(yBounds); free(luts); free(cx); free(cy); free(xMap);
+    return out;
+}
+
+#pragma mark - 高斯模糊 / 锐化
+
+QCGrayImage *QCGaussianBlur3x3(QCGrayImage *g) {
+    if (!g || g.width <= 0 || g.height <= 0) {
+        return [[QCGrayImage alloc] initWithWidth:0 height:0];
+    }
+    int w = g.width, h = g.height;
+    QCGrayImage *out = [[QCGrayImage alloc] initWithWidth:w height:h];
+    const uint8_t *src = g.pix;
+    uint8_t *dst = out.mutablePix;
+
+    if (w < 3 || h < 3) {
+        for (int y = 0; y < h; y++) {
+            const uint8_t *r0 = src + QCMaxInt(0, y - 1) * w;
+            const uint8_t *r1 = src + y * w;
+            const uint8_t *r2 = src + QCMinInt(h - 1, y + 1) * w;
+            uint8_t *d = dst + y * w;
+            for (int x = 0; x < w; x++) {
+                int xm = QCMaxInt(0, x - 1);
+                int xp = QCMinInt(w - 1, x + 1);
+                int sum = (int)r0[xm] + 2 * (int)r0[x] + (int)r0[xp] +
+                          2 * (int)r1[xm] + 4 * (int)r1[x] + 2 * (int)r1[xp] +
+                          (int)r2[xm] + 2 * (int)r2[x] + (int)r2[xp];
+                d[x] = (uint8_t)((sum + 8) >> 4);
+            }
+        }
+        return out;
+    }
+
+    BOOL par = w * h >= 131072;
+    QCParallelFor(h, par, ^(int y0, int y1) {
+        for (int y = y0; y < y1; y++) {
+            const uint8_t *r0 = src + QCMaxInt(0, y - 1) * w;
+            const uint8_t *r1 = src + y * w;
+            const uint8_t *r2 = src + QCMinInt(h - 1, y + 1) * w;
+            uint8_t *d = dst + y * w;
+            d[0] = (uint8_t)((3 * (int)r0[0] + (int)r0[1] + 6 * (int)r1[0] + 2 * (int)r1[1] +
+                              3 * (int)r2[0] + (int)r2[1] + 8) >> 4);
+            for (int x = 1; x < w - 1; x++) {
+                int sum = (int)r0[x - 1] + 2 * (int)r0[x] + (int)r0[x + 1] +
+                          2 * (int)r1[x - 1] + 4 * (int)r1[x] + 2 * (int)r1[x + 1] +
+                          (int)r2[x - 1] + 2 * (int)r2[x] + (int)r2[x + 1];
+                d[x] = (uint8_t)((sum + 8) >> 4);
+            }
+            int last = w - 1;
+            d[last] = (uint8_t)(((int)r0[last - 1] + 3 * (int)r0[last] + 2 * (int)r1[last - 1] +
+                                 6 * (int)r1[last] + (int)r2[last - 1] + 3 * (int)r2[last] + 8) >> 4);
+        }
+    });
+    return out;
+}
+
+QCGrayImage *QCUnsharpMask(QCGrayImage *g, double amount) {
+    if (!g || g.width <= 0 || g.height <= 0) {
+        return [[QCGrayImage alloc] initWithWidth:0 height:0];
+    }
+    if (amount == 0.0) { return [g clone]; }
+    int w = g.width, h = g.height;
+    QCGrayImage *out = [[QCGrayImage alloc] initWithWidth:w height:h];
+    const uint8_t *src = g.pix;
+    uint8_t *dst = out.mutablePix;
+    int32_t amtFP = (int32_t)round(amount * 256.0);
+
+    if (w < 3 || h < 3) {
+        for (int y = 0; y < h; y++) {
+            const uint8_t *r0 = src + QCMaxInt(0, y - 1) * w;
+            const uint8_t *r1 = src + y * w;
+            const uint8_t *r2 = src + QCMinInt(h - 1, y + 1) * w;
+            uint8_t *d = dst + y * w;
+            for (int x = 0; x < w; x++) {
+                int xm = QCMaxInt(0, x - 1);
+                int xp = QCMinInt(w - 1, x + 1);
+                int32_t sum = (int32_t)r0[xm] + 2 * (int32_t)r0[x] + (int32_t)r0[xp] +
+                              2 * (int32_t)r1[xm] + 4 * (int32_t)r1[x] + (int32_t)r1[xp] +
+                              (int32_t)r2[xm] + 2 * (int32_t)r2[x] + (int32_t)r2[xp];
+                int32_t blur = (sum + 8) >> 4;
+                int32_t p = r1[x];
+                d[x] = QCClampByteInt(p + ((amtFP * (p - blur) + 128) >> 8));
+            }
+        }
+        return out;
+    }
+
+    BOOL par = w * h >= 131072;
+    QCParallelFor(h, par, ^(int y0, int y1) {
+        for (int y = y0; y < y1; y++) {
+            const uint8_t *r0 = src + QCMaxInt(0, y - 1) * w;
+            const uint8_t *r1 = src + y * w;
+            const uint8_t *r2 = src + QCMinInt(h - 1, y + 1) * w;
+            uint8_t *d = dst + y * w;
+            int32_t p0 = r1[0];
+            int32_t b0 = (3 * (int32_t)r0[0] + (int32_t)r0[1] + 6 * p0 + 2 * (int32_t)r1[1] +
+                          3 * (int32_t)r2[0] + (int32_t)r2[1] + 8) >> 4;
+            d[0] = QCClampByteInt(p0 + ((amtFP * (p0 - b0) + 128) >> 8));
+            for (int x = 1; x < w - 1; x++) {
+                int32_t p = r1[x];
+                int32_t sum = (int32_t)r0[x - 1] + 2 * (int32_t)r0[x] + (int32_t)r0[x + 1] +
+                              2 * (int32_t)r1[x - 1] + 4 * p + 2 * (int32_t)r1[x + 1] +
+                              (int32_t)r2[x - 1] + 2 * (int32_t)r2[x] + (int32_t)r2[x + 1];
+                int32_t blur = (sum + 8) >> 4;
+                d[x] = QCClampByteInt(p + ((amtFP * (p - blur) + 128) >> 8));
+            }
+            int last = w - 1;
+            int32_t pl = r1[last];
+            int32_t bl = ((int32_t)r0[last - 1] + 3 * (int32_t)r0[last] + 2 * (int32_t)r1[last - 1] +
+                          6 * pl + (int32_t)r2[last - 1] + 3 * (int32_t)r2[last] + 8) >> 4;
+            d[last] = QCClampByteInt(pl + ((amtFP * (pl - bl) + 128) >> 8));
+        }
+    });
+    return out;
+}
+
+QCGrayImage *QCLaplacianSharpen(QCGrayImage *g, double strength) {
+    if (!g || g.width <= 0 || g.height <= 0) {
+        return [[QCGrayImage alloc] initWithWidth:0 height:0];
+    }
+    if (strength == 0.0) { return [g clone]; }
+    int w = g.width, h = g.height;
+    QCGrayImage *out = [[QCGrayImage alloc] initWithWidth:w height:h];
+    const uint8_t *src = g.pix;
+    uint8_t *dst = out.mutablePix;
+    int32_t strFP = (int32_t)round(strength * 256.0);
+
+    if (w < 3 || h < 3) {
+        for (int y = 0; y < h; y++) {
+            const uint8_t *rUp = src + QCMaxInt(0, y - 1) * w;
+            const uint8_t *rMid = src + y * w;
+            const uint8_t *rDown = src + QCMinInt(h - 1, y + 1) * w;
+            uint8_t *d = dst + y * w;
+            for (int x = 0; x < w; x++) {
+                int xm = QCMaxInt(0, x - 1);
+                int xp = QCMinInt(w - 1, x + 1);
+                int32_t center = rMid[x];
+                int32_t lap = 4 * center - (int32_t)rUp[x] - (int32_t)rDown[x] -
+                              (int32_t)rMid[xm] - (int32_t)rMid[xp];
+                d[x] = QCClampByteInt(center + ((strFP * lap + 128) >> 8));
+            }
+        }
+        return out;
+    }
+
+    BOOL par = w * h >= 131072;
+    QCParallelFor(h, par, ^(int y0, int y1) {
+        for (int y = y0; y < y1; y++) {
+            const uint8_t *rUp = src + QCMaxInt(0, y - 1) * w;
+            const uint8_t *rMid = src + y * w;
+            const uint8_t *rDown = src + QCMinInt(h - 1, y + 1) * w;
+            uint8_t *d = dst + y * w;
+            int32_t c0 = rMid[0];
+            int32_t lap0 = 3 * c0 - (int32_t)rUp[0] - (int32_t)rDown[0] - (int32_t)rMid[1];
+            d[0] = QCClampByteInt(c0 + ((strFP * lap0 + 128) >> 8));
+            for (int x = 1; x < w - 1; x++) {
+                int32_t c = rMid[x];
+                int32_t lap = 4 * c - (int32_t)rUp[x] - (int32_t)rDown[x] -
+                              (int32_t)rMid[x - 1] - (int32_t)rMid[x + 1];
+                d[x] = QCClampByteInt(c + ((strFP * lap + 128) >> 8));
+            }
+            int last = w - 1;
+            int32_t cl = rMid[last];
+            int32_t lapL = 3 * cl - (int32_t)rUp[last] - (int32_t)rDown[last] - (int32_t)rMid[last - 1];
+            d[last] = QCClampByteInt(cl + ((strFP * lapL + 128) >> 8));
+        }
+    });
+    return out;
+}
+
+#pragma mark - 中值滤波
+
+/// Paeth 19 次比较无分支 9 值中值网络（与 Go 版逐操作一致）。
+static inline uint8_t QCMedian9(uint8_t p0, uint8_t p1, uint8_t p2, uint8_t p3, uint8_t p4,
+                                uint8_t p5, uint8_t p6, uint8_t p7, uint8_t p8) {
+    if (p1 > p2) { uint8_t t = p1; p1 = p2; p2 = t; }
+    if (p0 > p1) { uint8_t t = p0; p0 = p1; p1 = t; }
+    if (p1 > p2) { uint8_t t = p1; p1 = p2; p2 = t; }
+    if (p4 > p5) { uint8_t t = p4; p4 = p5; p5 = t; }
+    if (p3 > p4) { uint8_t t = p3; p3 = p4; p4 = t; }
+    if (p4 > p5) { uint8_t t = p4; p4 = p5; p5 = t; }
+    if (p7 > p8) { uint8_t t = p7; p7 = p8; p8 = t; }
+    if (p6 > p7) { uint8_t t = p6; p6 = p7; p7 = t; }
+    if (p7 > p8) { uint8_t t = p7; p7 = p8; p8 = t; }
+
+    if (p0 > p3) { p3 = p0; }
+    if (p3 > p6) { p6 = p3; }
+    if (p5 < p8) { p8 = p5; }
+    if (p8 < p2) { p2 = p8; }
+    if (p4 > p7) { uint8_t t = p4; p4 = p7; p7 = t; }
+    if (p1 > p4) { p4 = p1; }
+    if (p4 > p7) { p4 = p7; }
+    if (p4 > p2) { uint8_t t = p4; p4 = p2; p2 = t; }
+    if (p6 > p4) { p4 = p6; }
+    if (p4 > p2) { p4 = p2; }
+    return p4;
+}
+
+QCGrayImage *QCMedianFilter3x3(QCGrayImage *g) {
+    if (!g || g.width <= 0 || g.height <= 0) {
+        return [[QCGrayImage alloc] initWithWidth:0 height:0];
+    }
+    int w = g.width, h = g.height;
+    QCGrayImage *out = [[QCGrayImage alloc] initWithWidth:w height:h];
+    const uint8_t *src = g.pix;
+    uint8_t *dst = out.mutablePix;
+
+    if (w < 3 || h < 3) {
+        for (int y = 0; y < h; y++) {
+            const uint8_t *r0 = src + QCMaxInt(0, y - 1) * w;
+            const uint8_t *r1 = src + y * w;
+            const uint8_t *r2 = src + QCMinInt(h - 1, y + 1) * w;
+            uint8_t *d = dst + y * w;
+            for (int x = 0; x < w; x++) {
+                int xm = QCMaxInt(0, x - 1);
+                int xp = QCMinInt(w - 1, x + 1);
+                d[x] = QCMedian9(r0[xm], r0[x], r0[xp], r1[xm], r1[x], r1[xp], r2[xm], r2[x], r2[xp]);
+            }
+        }
+        return out;
+    }
+
+    BOOL par = w * h >= 65536;
+    QCParallelFor(h, par, ^(int y0, int y1) {
+        for (int y = y0; y < y1; y++) {
+            const uint8_t *r0 = src + QCMaxInt(0, y - 1) * w;
+            const uint8_t *r1 = src + y * w;
+            const uint8_t *r2 = src + QCMinInt(h - 1, y + 1) * w;
+            uint8_t *d = dst + y * w;
+            d[0] = QCMedian9(r0[0], r0[0], r0[1], r1[0], r1[0], r1[1], r2[0], r2[0], r2[1]);
+            for (int x = 1; x < w - 1; x++) {
+                d[x] = QCMedian9(r0[x - 1], r0[x], r0[x + 1],
+                                 r1[x - 1], r1[x], r1[x + 1],
+                                 r2[x - 1], r2[x], r2[x + 1]);
+            }
+            int last = w - 1;
+            d[last] = QCMedian9(r0[last - 1], r0[last], r0[last],
+                                r1[last - 1], r1[last], r1[last],
+                                r2[last - 1], r2[last], r2[last]);
+        }
+    });
+    return out;
+}
+
+#pragma mark - 缩放
+
+static inline float QCCatmullRomWeight32(double d) {
+    double t = fabs(d);
+    if (t <= 1.0) { return (float)((1.5 * t - 2.5) * t * t + 1.0); }
+    if (t < 2.0) { return (float)(((-0.5 * t + 2.5) * t - 4.0) * t + 2.0); }
+    return 0.0f;
+}
+
+QCGrayImage *QCUpscaleBicubic(QCGrayImage *g, double scale) {
+    if (!g || g.width <= 0 || g.height <= 0 || scale <= 0.0) {
+        return [[QCGrayImage alloc] initWithWidth:0 height:0];
+    }
+    if (scale == 1.0) { return [g clone]; }
+    int srcW = g.width, srcH = g.height;
+    int dstW = QCMaxInt(1, (int)round((double)srcW * scale));
+    int dstH = QCMaxInt(1, (int)round((double)srcH * scale));
+    BOOL par = dstW * dstH >= 131072;
+    const uint8_t *src = g.pix;
+
+    typedef struct { int ix; float w0, w1, w2, w3; } QCTap4F;
+    QCTap4F *xTaps = (QCTap4F *)calloc((size_t)dstW, sizeof(QCTap4F));
+    double ratioX = (double)srcW / (double)dstW;
+    int dxIntStart = dstW;
+    int dxIntEnd = 0;
+
+    for (int dx = 0; dx < dstW; dx++) {
+        double sx = ((double)dx + 0.5) * ratioX - 0.5;
+        int ix = (int)floor(sx);
+        double fx = sx - (double)ix;
+        xTaps[dx].ix = ix;
+        xTaps[dx].w0 = QCCatmullRomWeight32(fx + 1.0);
+        xTaps[dx].w1 = QCCatmullRomWeight32(fx);
+        xTaps[dx].w2 = QCCatmullRomWeight32(fx - 1.0);
+        xTaps[dx].w3 = QCCatmullRomWeight32(fx - 2.0);
+        if (ix >= 1 && ix + 2 < srcW) {
+            if (dx < dxIntStart) { dxIntStart = dx; }
+            dxIntEnd = dx + 1;
+        }
+    }
+    if (dxIntStart > dxIntEnd) {
+        dxIntStart = dstW;
+        dxIntEnd = dstW;
+    }
+
+    float *tmp = (float *)calloc((size_t)dstW * (size_t)srcH, sizeof(float));
+    QCParallelFor(srcH, par, ^(int y0, int y1) {
+        for (int y = y0; y < y1; y++) {
+            const uint8_t *srcRow = src + y * srcW;
+            float *dstRow = tmp + (size_t)y * (size_t)dstW;
+            for (int dx = 0; dx < dxIntStart; dx++) {
+                QCTap4F t = xTaps[dx];
+                int i0 = QCClampInt(t.ix - 1, 0, srcW - 1);
+                int i1 = QCClampInt(t.ix, 0, srcW - 1);
+                int i2 = QCClampInt(t.ix + 1, 0, srcW - 1);
+                int i3 = QCClampInt(t.ix + 2, 0, srcW - 1);
+                dstRow[dx] = t.w0 * (float)srcRow[i0] + t.w1 * (float)srcRow[i1] +
+                             t.w2 * (float)srcRow[i2] + t.w3 * (float)srcRow[i3];
+            }
+            for (int dx = dxIntStart; dx < dxIntEnd; dx++) {
+                QCTap4F t = xTaps[dx];
+                const uint8_t *s = srcRow + t.ix - 1;
+                dstRow[dx] = t.w0 * (float)s[0] + t.w1 * (float)s[1] +
+                             t.w2 * (float)s[2] + t.w3 * (float)s[3];
+            }
+            for (int dx = dxIntEnd; dx < dstW; dx++) {
+                QCTap4F t = xTaps[dx];
+                int i0 = QCClampInt(t.ix - 1, 0, srcW - 1);
+                int i1 = QCClampInt(t.ix, 0, srcW - 1);
+                int i2 = QCClampInt(t.ix + 1, 0, srcW - 1);
+                int i3 = QCClampInt(t.ix + 2, 0, srcW - 1);
+                dstRow[dx] = t.w0 * (float)srcRow[i0] + t.w1 * (float)srcRow[i1] +
+                             t.w2 * (float)srcRow[i2] + t.w3 * (float)srcRow[i3];
+            }
+        }
+    });
+
+    QCGrayImage *out = [[QCGrayImage alloc] initWithWidth:dstW height:dstH];
+    uint8_t *dst = out.mutablePix;
+    double ratioY = (double)srcH / (double)dstH;
+    QCParallelFor(dstH, par, ^(int dy0, int dy1) {
+        for (int dy = dy0; dy < dy1; dy++) {
+            double sy = ((double)dy + 0.5) * ratioY - 0.5;
+            int iy = (int)floor(sy);
+            double fy = sy - (double)iy;
+            float w0 = QCCatmullRomWeight32(fy + 1.0);
+            float w1 = QCCatmullRomWeight32(fy);
+            float w2 = QCCatmullRomWeight32(fy - 1.0);
+            float w3 = QCCatmullRomWeight32(fy - 2.0);
+
+            const float *r0 = tmp + (size_t)QCClampInt(iy - 1, 0, srcH - 1) * (size_t)dstW;
+            const float *r1 = tmp + (size_t)QCClampInt(iy, 0, srcH - 1) * (size_t)dstW;
+            const float *r2 = tmp + (size_t)QCClampInt(iy + 1, 0, srcH - 1) * (size_t)dstW;
+            const float *r3 = tmp + (size_t)QCClampInt(iy + 2, 0, srcH - 1) * (size_t)dstW;
+            uint8_t *dstRow = dst + dy * dstW;
+            for (int dx = 0; dx < dstW; dx++) {
+                float v = w0 * r0[dx] + w1 * r1[dx] + w2 * r2[dx] + w3 * r3[dx];
+                if (v <= 0.0f) {
+                    dstRow[dx] = 0;
+                } else if (v >= 255.0f) {
+                    dstRow[dx] = 255;
+                } else {
+                    dstRow[dx] = (uint8_t)(v + 0.5f);
+                }
+            }
+        }
+    });
+
+    free(xTaps);
+    free(tmp);
+    return out;
+}
+
+QCGrayImage *QCDownscaleArea(QCGrayImage *g, double scale) {
+    if (!g || g.width <= 0 || g.height <= 0 || scale <= 0.0) {
+        return [[QCGrayImage alloc] initWithWidth:0 height:0];
+    }
+    if (scale == 1.0) { return [g clone]; }
+    int srcW = g.width, srcH = g.height;
+    int dstW = QCMaxInt(1, (int)round((double)srcW * scale));
+    int dstH = QCMaxInt(1, (int)round((double)srcH * scale));
+    BOOL par = srcW * srcH >= 131072;
+    const uint8_t *src = g.pix;
+
+    if (srcW == dstW * 2 && srcH == dstH * 2) {
+        QCGrayImage *out = [[QCGrayImage alloc] initWithWidth:dstW height:dstH];
+        uint8_t *dst = out.mutablePix;
+        QCParallelFor(dstH, par, ^(int dy0, int dy1) {
+            for (int dy = dy0; dy < dy1; dy++) {
+                const uint8_t *r0 = src + (dy * 2) * srcW;
+                const uint8_t *r1 = src + (dy * 2 + 1) * srcW;
+                uint8_t *dstRow = dst + dy * dstW;
+                for (int dx = 0; dx < dstW; dx++) {
+                    int sx = dx * 2;
+                    dstRow[dx] = (uint8_t)(((uint32_t)r0[sx] + (uint32_t)r0[sx + 1] +
+                                            (uint32_t)r1[sx] + (uint32_t)r1[sx + 1] + 2) >> 2);
+                }
+            }
+        });
+        return out;
+    }
+
+    if (srcW % dstW == 0 && srcH % dstH == 0) {
+        int kx = srcW / dstW;
+        int ky = srcH / dstH;
+        uint32_t area = (uint32_t)(kx * ky);
+        uint32_t halfArea = area >> 1;
+        QCGrayImage *out = [[QCGrayImage alloc] initWithWidth:dstW height:dstH];
+        uint8_t *dst = out.mutablePix;
+        QCParallelFor(dstH, par, ^(int dy0, int dy1) {
+            for (int dy = dy0; dy < dy1; dy++) {
+                int sy0 = dy * ky;
+                uint8_t *dstRow = dst + dy * dstW;
+                for (int dx = 0; dx < dstW; dx++) {
+                    int sx0 = dx * kx;
+                    uint32_t sum = 0;
+                    for (int sy = sy0; sy < sy0 + ky; sy++) {
+                        const uint8_t *row = src + sy * srcW + sx0;
+                        for (int i = 0; i < kx; i++) { sum += row[i]; }
+                    }
+                    dstRow[dx] = (uint8_t)((sum + halfArea) / area);
+                }
+            }
+        });
+        return out;
+    }
+
+    double ratioX = (double)srcW / (double)dstW;
+    double ratioY = (double)srcH / (double)dstH;
+    typedef struct { int start, end; float w0, wEnd, invW; } QCSpan1D;
+    QCSpan1D *xSpans = (QCSpan1D *)calloc((size_t)dstW, sizeof(QCSpan1D));
+    for (int dx = 0; dx < dstW; dx++) {
+        double sx0 = (double)dx * ratioX;
+        double sx1 = (double)(dx + 1) * ratioX;
+        if (sx1 > (double)srcW) { sx1 = (double)srcW; }
+        int i0 = QCClampInt((int)floor(sx0), 0, srcW - 1);
+        int i1 = QCClampInt((int)ceil(sx1) - 1, i0, srcW - 1);
+        float w0, wEnd;
+        if (i0 == i1) {
+            w0 = (float)(sx1 - sx0);
+            wEnd = w0;
+        } else {
+            w0 = (float)((double)(i0 + 1) - sx0);
+            wEnd = (float)(sx1 - (double)i1);
+        }
+        float spanW = (float)(sx1 - sx0);
+        float invW = 0.0f;
+        if (spanW > 0.0f) { invW = 1.0f / spanW; }
+        xSpans[dx].start = i0;
+        xSpans[dx].end = i1;
+        xSpans[dx].w0 = w0;
+        xSpans[dx].wEnd = wEnd;
+        xSpans[dx].invW = invW;
+    }
+
+    float *tmp = (float *)calloc((size_t)dstW * (size_t)srcH, sizeof(float));
+    QCParallelFor(srcH, par, ^(int sy0, int sy1) {
+        for (int sy = sy0; sy < sy1; sy++) {
+            const uint8_t *srcRow = src + sy * srcW;
+            float *tmpRow = tmp + (size_t)sy * (size_t)dstW;
+            for (int dx = 0; dx < dstW; dx++) {
+                QCSpan1D xs = xSpans[dx];
+                if (xs.start == xs.end) {
+                    tmpRow[dx] = (float)srcRow[xs.start];
+                } else {
+                    float sum = (float)srcRow[xs.start] * xs.w0;
+                    for (int sx = xs.start + 1; sx < xs.end; sx++) {
+                        sum += (float)srcRow[sx];
+                    }
+                    sum += (float)srcRow[xs.end] * xs.wEnd;
+                    tmpRow[dx] = sum * xs.invW;
+                }
+            }
+        }
+    });
+
+    QCGrayImage *out = [[QCGrayImage alloc] initWithWidth:dstW height:dstH];
+    uint8_t *dst = out.mutablePix;
+    QCParallelFor(dstH, par, ^(int dy0, int dy1) {
+        float *acc = (float *)malloc((size_t)dstW * sizeof(float));
+        for (int dy = dy0; dy < dy1; dy++) {
+            double sy0 = (double)dy * ratioY;
+            double sy1 = (double)(dy + 1) * ratioY;
+            if (sy1 > (double)srcH) { sy1 = (double)srcH; }
+            int j0 = QCClampInt((int)floor(sy0), 0, srcH - 1);
+            int j1 = QCClampInt((int)ceil(sy1) - 1, j0, srcH - 1);
+            float invH = (float)(1.0 / (sy1 - sy0));
+
+            if (j0 == j1) {
+                const float *tmpRow = tmp + (size_t)j0 * (size_t)dstW;
+                uint8_t *dstRow = dst + dy * dstW;
+                for (int dx = 0; dx < dstW; dx++) {
+                    dstRow[dx] = (uint8_t)(tmpRow[dx] + 0.5f);
+                }
+                continue;
+            }
+
+            float wy0 = (float)((double)(j0 + 1) - sy0);
+            const float *row0 = tmp + (size_t)j0 * (size_t)dstW;
+            for (int dx = 0; dx < dstW; dx++) { acc[dx] = row0[dx] * wy0; }
+            for (int sy = j0 + 1; sy < j1; sy++) {
+                const float *tRow = tmp + (size_t)sy * (size_t)dstW;
+                for (int dx = 0; dx < dstW; dx++) { acc[dx] += tRow[dx]; }
+            }
+            float wyLast = (float)(sy1 - (double)j1);
+            const float *rowLast = tmp + (size_t)j1 * (size_t)dstW;
+            uint8_t *dstRow = dst + dy * dstW;
+            for (int dx = 0; dx < dstW; dx++) {
+                float v = (acc[dx] + rowLast[dx] * wyLast) * invH;
+                if (v <= 0.0f) {
+                    dstRow[dx] = 0;
+                } else if (v >= 255.0f) {
+                    dstRow[dx] = 255;
+                } else {
+                    dstRow[dx] = (uint8_t)(v + 0.5f);
+                }
+            }
+        }
+        free(acc);
+    });
+
+    free(xSpans);
+    free(tmp);
+    return out;
+}
