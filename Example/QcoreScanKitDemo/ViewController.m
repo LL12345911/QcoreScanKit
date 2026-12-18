@@ -7,7 +7,6 @@
 
 #import "ViewController.h"
 #import <QcoreScanKit/QcoreScanKit.h>
-#import <CoreImage/CoreImage.h>
 
 /// QCDemoMakeButton：示例工程页面逻辑处理。
 /// @param title 标题文本。
@@ -23,49 +22,6 @@ static UIButton *QCDemoMakeButton(NSString *title, UIColor *backgroundColor) {
     button.layer.cornerRadius = 12.0;
     button.layer.masksToBounds = YES;
     return button;
-}
-
-/// 用 CoreImage 生成带 4 模块白色静区、最近邻放大的二维码，供无相机场景演示核心解码 API。
-/// @param text 输入文本。
-/// @return 返回 CGImageRef 图像对象；失败时返回 NULL，调用方负责释放。
-static CGImageRef _Nullable QCDemoCreateQRCodeImage(NSString *text) {
-    if (text.length == 0) {
-        return NULL;
-    }
-    CIFilter *filter = [CIFilter filterWithName:@"CIQRCodeGenerator"];
-    [filter setValue:[text dataUsingEncoding:NSUTF8StringEncoding] forKey:@"inputMessage"];
-    [filter setValue:@"M" forKey:@"inputCorrectionLevel"];
-    CIImage *outputImage = filter.outputImage;
-    if (!outputImage) {
-        return NULL;
-    }
-    CIContext *ciContext = [CIContext contextWithOptions:nil];
-    CGImageRef moduleImage = [ciContext createCGImage:outputImage fromRect:outputImage.extent];
-    if (!moduleImage) {
-        return NULL;
-    }
-    size_t moduleWidth = CGImageGetWidth(moduleImage);
-    size_t moduleHeight = CGImageGetHeight(moduleImage);
-    CGFloat scale = 8.0;
-    CGFloat border = 4.0 * scale;
-    size_t width = (size_t)lround(moduleWidth * scale + border * 2.0);
-    size_t height = (size_t)lround(moduleHeight * scale + border * 2.0);
-    CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
-    CGContextRef context = CGBitmapContextCreate(NULL, width, height, 8, 0, colorSpace,
-                                                 kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
-    CGColorSpaceRelease(colorSpace);
-    if (!context) {
-        CGImageRelease(moduleImage);
-        return NULL;
-    }
-    CGContextSetRGBFillColor(context, 1.0, 1.0, 1.0, 1.0);
-    CGContextFillRect(context, CGRectMake(0.0, 0.0, width, height));
-    CGContextSetInterpolationQuality(context, kCGInterpolationNone);
-    CGContextDrawImage(context, CGRectMake(border, border, moduleWidth * scale, moduleHeight * scale), moduleImage);
-    CGImageRef result = CGBitmapContextCreateImage(context);
-    CGContextRelease(context);
-    CGImageRelease(moduleImage);
-    return result;
 }
 
 @interface ViewController ()
@@ -112,7 +68,7 @@ static CGImageRef _Nullable QCDemoCreateQRCodeImage(NSString *text) {
     self.continuousSwitch = [[UISwitch alloc] init];
     [self.view addSubview:self.continuousSwitch];
 
-    self.decodeButton = QCDemoMakeButton(@"识别内置示例二维码", [UIColor systemGreenColor]);
+    self.decodeButton = QCDemoMakeButton(@"生成二维码图片（600px）并保存", [UIColor systemGreenColor]);
     [self.decodeButton addTarget:self action:@selector(decodeSampleQRCode) forControlEvents:UIControlEventTouchUpInside];
     [self.view addSubview:self.decodeButton];
 
@@ -202,27 +158,39 @@ static CGImageRef _Nullable QCDemoCreateQRCodeImage(NSString *text) {
     [self.navigationController pushViewController:[self makeScanner] animated:YES];
 }
 
-/// 对输入图像执行二维码解码流程。
+/// 使用生成码 API 按自定义尺寸生成图片并保存为 PNG，再从保存的文件解码验证完整闭环。
 - (void)decodeSampleQRCode {
     NSString *payload = @"https://example.com/qcore-scankit-demo";
-    CGImageRef image = QCDemoCreateQRCodeImage(payload);
-    if (!image) {
-        self.resultLabel.text = @"  生成示例二维码失败。";
+    QCQRGenerateOptions options = QCQRGenerateOptionsDefault();
+    options.errorCorrectionLevel = QCQRErrorCorrectionLevelM;
+    options.version = 0;      // 0 表示自动选择最小版本
+    options.quietZone = 4;    // 四周各留 4 个模块白边
+    options.pixelSize = 600;  // 输出 600×600 像素图片
+
+    NSError *error = nil;
+    UIImage *qrImage = [UIImage qc_imageWithQRText:payload options:&options error:&error];
+    if (qrImage == nil) {
+        self.resultLabel.text = [NSString stringWithFormat:@"  生成二维码图片失败：%@",
+                                 error.localizedDescription ?: @"未知错误"];
         return;
     }
-    QCQROptions options = QCQROptionsDefault();
-    options.multi = NO;
-    options.pureBarcode = NO;
-    options.maxResults = 1;
-    options.returnUnreadableDetections = NO;
-    NSError *error = nil;
-    QCQRResult *result = QCQRDecode(image, &options, &error);
-    CGImageRelease(image);
+
+    NSString *filePath = [NSTemporaryDirectory() stringByAppendingPathComponent:@"qcore_demo_qr.png"];
+    error = nil;
+    if (![qrImage qc_writePNGToFile:filePath error:&error]) {
+        self.resultLabel.text = [NSString stringWithFormat:@"  保存二维码图片失败：%@",
+                                 error.localizedDescription ?: @"未知错误"];
+        return;
+    }
+
+    NSData *savedData = [NSData dataWithContentsOfFile:filePath];
+    error = nil;
+    QCQRResult *result = QCQRDecodeData(savedData, NULL, &error);
     if (result && result.decoded) {
-        self.resultLabel.text = [NSString stringWithFormat:@"  内置示例解码成功：%@\n  版本：%d  纠错：%@",
+        self.resultLabel.text = [NSString stringWithFormat:@"  已生成并保存 600×600 图片\n  解码成功：%@\n  版本：%d  纠错：%@",
                                  result.text, result.version, result.ecLevel];
     } else {
-        self.resultLabel.text = [NSString stringWithFormat:@"  内置示例解码失败：%@",
+        self.resultLabel.text = [NSString stringWithFormat:@"  已保存图片但解码失败：%@",
                                  error.localizedDescription ?: @"未知错误"];
     }
 }
