@@ -66,6 +66,7 @@ static CGImageRef _Nullable QCDemoCreateQRCodeImage(NSString *text) {
 
 @property (nonatomic, strong) UILabel *introLabel;
 @property (nonatomic, strong) UIButton *scanButton;
+@property (nonatomic, strong) UIButton *pushScanButton;
 @property (nonatomic, strong) UILabel *continuousLabel;
 @property (nonatomic, strong) UISwitch *continuousSwitch;
 @property (nonatomic, strong) UIButton *decodeButton;
@@ -84,12 +85,16 @@ static CGImageRef _Nullable QCDemoCreateQRCodeImage(NSString *text) {
     self.introLabel.numberOfLines = 0;
     self.introLabel.font = [UIFont systemFontOfSize:15.0];
     self.introLabel.textColor = [UIColor secondaryLabelColor];
-    self.introLabel.text = @"标准扫描页面：实时相机预览、取景框动画、手电筒、相册选图与权限引导。";
+    self.introLabel.text = @"标准扫描页面：支持模态与 Push 两种跳转方式，实时相机预览、取景框动画、手电筒、相册选图与权限引导。";
     [self.view addSubview:self.introLabel];
 
-    self.scanButton = QCDemoMakeButton(@"打开二维码扫描页", [UIColor systemBlueColor]);
+    self.scanButton = QCDemoMakeButton(@"模态打开扫描页", [UIColor systemBlueColor]);
     [self.scanButton addTarget:self action:@selector(openScanner) forControlEvents:UIControlEventTouchUpInside];
     [self.view addSubview:self.scanButton];
+
+    self.pushScanButton = QCDemoMakeButton(@"Push 打开扫描页", [UIColor systemIndigoColor]);
+    [self.pushScanButton addTarget:self action:@selector(pushScanner) forControlEvents:UIControlEventTouchUpInside];
+    [self.view addSubview:self.pushScanButton];
 
     self.continuousLabel = [[UILabel alloc] init];
     self.continuousLabel.font = [UIFont systemFontOfSize:15.0];
@@ -123,10 +128,12 @@ static CGImageRef _Nullable QCDemoCreateQRCodeImage(NSString *text) {
     CGFloat contentWidth = width - left - 24.0 - insets.right;
 
     CGFloat y = insets.top + 20.0;
-    self.introLabel.frame = CGRectMake(left, y, contentWidth, 66.0);
-    y = CGRectGetMaxY(self.introLabel.frame) + 24.0;
+    self.introLabel.frame = CGRectMake(left, y, contentWidth, 88.0);
+    y = CGRectGetMaxY(self.introLabel.frame) + 20.0;
     self.scanButton.frame = CGRectMake(left, y, contentWidth, 52.0);
-    y = CGRectGetMaxY(self.scanButton.frame) + 16.0;
+    y = CGRectGetMaxY(self.scanButton.frame) + 12.0;
+    self.pushScanButton.frame = CGRectMake(left, y, contentWidth, 52.0);
+    y = CGRectGetMaxY(self.pushScanButton.frame) + 16.0;
     self.continuousLabel.frame = CGRectMake(left, y, contentWidth - 70.0, 31.0);
     self.continuousSwitch.frame = CGRectMake(CGRectGetMaxX(self.continuousLabel.frame) + 8.0,
                                              y,
@@ -138,11 +145,13 @@ static CGImageRef _Nullable QCDemoCreateQRCodeImage(NSString *text) {
     self.resultLabel.frame = CGRectMake(left, y, contentWidth, 132.0);
 }
 
-- (void)openScanner {
+- (QCScannerViewController *)makeScanner {
     QCScannerViewController *scanner = [[QCScannerViewController alloc] init];
     scanner.titleText = @"扫描二维码";
     scanner.hintText = @"将二维码放入框内，即可自动扫描";
     scanner.continuousScan = self.continuousSwitch.isOn;
+    scanner.showsBackButton = YES;
+    scanner.backButtonTitle = @"返回";
     scanner.showsTorchButton = YES;
     scanner.showsAlbumButton = YES;
     scanner.modalPresentationStyle = UIModalPresentationFullScreen;
@@ -162,10 +171,23 @@ static CGImageRef _Nullable QCDemoCreateQRCodeImage(NSString *text) {
                                        result.text, result.version, result.ecLevel];
         QCScannerViewController *strongScanner = weakScanner;
         if (strongScanner && !strongScanner.continuousScan) {
-            [strongScanner dismissViewControllerAnimated:YES completion:nil];
+            UIViewController *presentingViewController = strongScanner.presentingViewController;
+            if (presentingViewController) {
+                [presentingViewController dismissViewControllerAnimated:YES completion:nil];
+            } else if (strongScanner.navigationController.viewControllers.count > 1) {
+                [strongScanner.navigationController popViewControllerAnimated:YES];
+            }
         }
     };
-    [self presentViewController:scanner animated:YES completion:nil];
+    return scanner;
+}
+
+- (void)openScanner {
+    [self presentViewController:[self makeScanner] animated:YES completion:nil];
+}
+
+- (void)pushScanner {
+    [self.navigationController pushViewController:[self makeScanner] animated:YES];
 }
 
 - (void)decodeSampleQRCode {

@@ -35,7 +35,8 @@ typedef void (^QCScannerCompletion)(QCQRResult * _Nullable result);
 
 @end
 
-/// 标准二维码扫描页面：相机实时预览、取景框动画、手电筒、相册选图、权限引导。
+/// 标准二维码扫描页面：支持模态 present 与 UINavigationController push 两种进入方式，
+/// 提供相机实时预览、取景框动画、手电筒、相册选图与权限引导。
 @interface QCScannerViewController : UIViewController
 
 /// 识别与取消回调代理，弱引用。
@@ -55,6 +56,42 @@ typedef void (^QCScannerCompletion)(QCQRResult * _Nullable result);
 
 /// 是否显示相册按钮；默认 YES。
 @property (nonatomic, assign) BOOL showsAlbumButton;
+
+/// 是否显示顶部返回按钮；默认 YES。
+@property (nonatomic, assign) BOOL showsBackButton;
+
+/// 自定义返回按钮图片；nil 时使用系统 xmark。设置 backButtonTitle 后优先显示标题。
+@property (nonatomic, strong, nullable) UIImage *backButtonImage;
+
+/// 自定义返回按钮标题；nil 或空字符串时仅显示图标。设置后按钮宽度随标题自适应。
+@property (nonatomic, copy, nullable) NSString *backButtonTitle;
+
+/// 返回按钮无障碍文案；nil 时根据标题或默认“关闭”自动生成。
+@property (nonatomic, copy, nullable) NSString *backButtonAccessibilityLabel;
+
+/// 返回按钮点击回调；设置后替换默认关闭行为，需要在回调中自行调用 closeScanner。
+@property (nonatomic, copy, nullable) void (^backButtonTapHandler)(QCScannerViewController *scanner);
+
+/// 手电筒关闭状态自定义图片；nil 时使用资源包 light_off 或 SF Symbols。
+@property (nonatomic, strong, nullable) UIImage *torchButtonImage;
+
+/// 手电筒开启状态自定义图片；nil 时使用资源包 light_on 或 SF Symbols。
+@property (nonatomic, strong, nullable) UIImage *torchButtonOnImage;
+
+/// 手电筒按钮下方标题，默认“手电筒”；设为空字符串时隐藏。
+@property (nonatomic, copy) NSString *torchButtonTitle;
+
+/// 相册按钮自定义图片；nil 时使用资源包 scankit_album 或 SF Symbols。
+@property (nonatomic, strong, nullable) UIImage *albumButtonImage;
+
+/// 相册按钮下方标题，默认“相册”；设为空字符串时隐藏。
+@property (nonatomic, copy) NSString *albumButtonTitle;
+
+/// 顶部返回按钮与底部圆形按钮背景色，默认黑色 45% 透明。
+@property (nonatomic, strong) UIColor *buttonBackgroundColor;
+
+/// 顶部返回按钮与底部圆形按钮图标 / 文字颜色，默认白色。
+@property (nonatomic, strong) UIColor *buttonTintColor;
 
 /// QR 检测选项；默认单码优先（multi = NO、maxResults = 1）。
 @property (nonatomic, assign) QCQROptions qrOptions;
@@ -83,7 +120,7 @@ typedef void (^QCScannerCompletion)(QCQRResult * _Nullable result);
 /// 恢复扫描（等价于 startScanning）。
 - (void)resumeScanning;
 
-/// 关闭扫描页：触发取消回调并自动 dismiss / pop。
+/// 关闭扫描页：触发取消回调，模态进入时 dismiss，导航栈进入时 pop。
 - (void)closeScanner;
 
 @end

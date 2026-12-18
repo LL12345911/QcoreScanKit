@@ -7,6 +7,7 @@
 
 #import "QCScannerViewController.h"
 #import "QCScannerOverlayView.h"
+#import "QCScannerResource.h"
 #import <AVFoundation/AVFoundation.h>
 #import <CoreMedia/CoreMedia.h>
 #import <CoreVideo/CoreVideo.h>
@@ -15,100 +16,12 @@
 static NSString *const kQCScannerSessionQueueName = @"com.qcorescankit.scanner.session";
 static NSString *const kQCScannerVideoQueueName = @"com.qcorescankit.scanner.video";
 
-static UIImage * _Nullable QCScannerSymbol(NSString *name, CGFloat pointSize) {
-    UIImageSymbolConfiguration *configuration =
-        [UIImageSymbolConfiguration configurationWithPointSize:pointSize weight:UIImageSymbolWeightMedium];
-    return [UIImage systemImageNamed:name withConfiguration:configuration];
-}
-
-@interface NSBundle (QCScanKitResource)
-+ (NSBundle *)qc_scannerResourceBundle;
-@end
-
-@implementation NSBundle (QCScanKitResource)
-
-+ (NSBundle *)qc_scannerResourceBundle {
-#ifdef SWIFT_PACKAGE
-    NSBundle *bundle = SWIFTPM_MODULE_BUNDLE;
-#else
-    NSBundle *bundle = [NSBundle bundleForClass:[QCScannerViewController class]];
-#endif
-    NSURL *url = [bundle URLForResource:@"QcoreScanKit" withExtension:@"bundle"];
-    if (!url) {
-        // 动态 framework 场景下资源包也可能由宿主拷贝到主 bundle。
-        url = [[NSBundle mainBundle] URLForResource:@"QcoreScanKit" withExtension:@"bundle"];
-    }
-    if (url) {
-        bundle = [NSBundle bundleWithURL:url];
-    }
-    return bundle;
-}
-
-@end
-
-@interface UIImage (QCScanKitBundle)
-+ (UIImage * _Nullable)qc_imageNamedFromScanBundle:(NSString *)name;
-@end
-
-@implementation UIImage (QCScanKitBundle)
-
-+ (UIImage * _Nullable)qc_imageNamedFromScanBundle:(NSString *)name {
-    if (name.length == 0) {
-        return nil;
-    }
-    NSBundle *imageBundle = [NSBundle qc_scannerResourceBundle];
-    NSString *imagePath = [imageBundle pathForResource:[name stringByAppendingString:@"@2x"] ofType:@"png"];
-    if (!imagePath) {
-        imagePath = [imageBundle pathForResource:[name stringByAppendingString:@"@3x"] ofType:@"png"];
-    }
-    if (!imagePath) {
-        imagePath = [imageBundle pathForResource:name ofType:@"png"];
-    }
-    UIImage *image = imagePath ? [UIImage imageWithContentsOfFile:imagePath] : nil;
-    if (!image) {
-        // 兼容业务方自己设置图片的方式（宿主同名图片覆盖）。
-        image = [UIImage imageNamed:name];
-    }
-    return image;
-}
-
-@end
-
-/// 将资源图按比例缩放到按钮图标尺寸，避免 120px 原始图片撑破按钮。
-static UIImage * _Nullable QCScannerFittedImage(UIImage *image, CGSize maxSize) {
-    if (!image || image.size.width <= 0.0 || image.size.height <= 0.0) {
-        return nil;
-    }
-    CGFloat scale = MIN(maxSize.width / image.size.width, maxSize.height / image.size.height);
-    if (scale >= 1.0) {
-        return image;
-    }
-    CGSize drawSize = CGSizeMake(round(image.size.width * scale), round(image.size.height * scale));
-    UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
-    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:drawSize format:format];
-    return [renderer imageWithActions:^(UIGraphicsImageRendererContext * _Nonnull context) {
-        (void)context;
-        [image drawInRect:CGRectMake(0.0, 0.0, drawSize.width, drawSize.height)];
-    }];
-}
-
-static UIButton *QCScannerMakeCircleButton(NSString *symbolName,
-                                           NSString * _Nullable assetName,
-                                           NSString *accessibilityLabel,
-                                           CGFloat diameter) {
+static UIButton *QCScannerMakeCircleButton(NSString *accessibilityLabel, CGFloat diameter) {
     UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
     button.tintColor = [UIColor whiteColor];
     button.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.45];
     button.layer.cornerRadius = diameter * 0.5;
     button.layer.masksToBounds = YES;
-    UIImage *image = assetName.length > 0 ? [UIImage qc_imageNamedFromScanBundle:assetName] : nil;
-    if (!image && symbolName.length > 0) {
-        image = QCScannerSymbol(symbolName, diameter * 0.42);
-    }
-    image = QCScannerFittedImage(image, CGSizeMake(diameter * 0.5, diameter * 0.5));
-    if (image) {
-        [button setImage:image forState:UIControlStateNormal];
-    }
     button.accessibilityLabel = accessibilityLabel;
     return button;
 }
@@ -252,6 +165,8 @@ static CGImageRef _Nullable QCScannerCreateNormalizedCGImage(UIImage *image) {
 @implementation QCScannerViewController {
     BOOL _permissionRequestInFlight;
     NSUInteger _toastToken;
+    BOOL _navigationBarWasHidden;
+    BOOL _didChangeNavigationBarVisibility;
 }
 
 #pragma mark - Life Cycle
@@ -292,6 +207,7 @@ static CGImageRef _Nullable QCScannerCreateNormalizedCGImage(UIImage *image) {
 
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
+    [self hideNavigationBarIfNeededForAnimated:animated];
     self.viewVisible = YES;
     self.pendingStart = YES;
     [self beginCameraFlow];
@@ -307,6 +223,7 @@ static CGImageRef _Nullable QCScannerCreateNormalizedCGImage(UIImage *image) {
 
 - (void)viewWillDisappear:(BOOL)animated {
     [super viewWillDisappear:animated];
+    [self restoreNavigationBarIfNeededForAnimated:animated];
     self.viewVisible = NO;
     self.pendingStart = NO;
     [self.scanOverlayView stopScanLineAnimation];
@@ -328,6 +245,34 @@ static CGImageRef _Nullable QCScannerCreateNormalizedCGImage(UIImage *image) {
     return UIStatusBarStyleLightContent;
 }
 
+#pragma mark - Navigation Appearance
+
+- (void)hideNavigationBarIfNeededForAnimated:(BOOL)animated {
+    UINavigationController *navigationController = self.navigationController;
+    if (!navigationController) {
+        _didChangeNavigationBarVisibility = NO;
+        return;
+    }
+    _navigationBarWasHidden = navigationController.isNavigationBarHidden;
+    if (_navigationBarWasHidden) {
+        _didChangeNavigationBarVisibility = NO;
+        return;
+    }
+    _didChangeNavigationBarVisibility = YES;
+    [navigationController setNavigationBarHidden:YES animated:animated];
+}
+
+- (void)restoreNavigationBarIfNeededForAnimated:(BOOL)animated {
+    if (!_didChangeNavigationBarVisibility) {
+        return;
+    }
+    _didChangeNavigationBarVisibility = NO;
+    UINavigationController *navigationController = self.navigationController;
+    if (navigationController && navigationController.isNavigationBarHidden != _navigationBarWasHidden) {
+        [navigationController setNavigationBarHidden:_navigationBarWasHidden animated:animated];
+    }
+}
+
 #pragma mark - Setup
 
 - (void)commonInit {
@@ -335,6 +280,11 @@ static CGImageRef _Nullable QCScannerCreateNormalizedCGImage(UIImage *image) {
     _continuousScanInterval = 1.5;
     _showsTorchButton = YES;
     _showsAlbumButton = YES;
+    _showsBackButton = YES;
+    _torchButtonTitle = @"手电筒";
+    _albumButtonTitle = @"相册";
+    _buttonBackgroundColor = [UIColor colorWithWhite:0.0 alpha:0.45];
+    _buttonTintColor = [UIColor whiteColor];
     _titleText = @"扫描二维码";
     _hintText = @"将二维码放入框内，即可自动扫描";
     _scanAreaMaxSide = 280.0;
@@ -366,6 +316,10 @@ static CGImageRef _Nullable QCScannerCreateNormalizedCGImage(UIImage *image) {
     [self.view addSubview:self.toastLabel];
     self.scanOverlayView.accentColor = self.accentColor;
     self.settingsButton.backgroundColor = self.accentColor;
+    [self applyButtonAppearance];
+    [self updateBackButtonAppearance];
+    [self updateTorchButtonAppearance];
+    [self updateAlbumButtonAppearance];
     [self refreshTorchAvailability];
     [self refreshAlbumAvailability];
 }
@@ -382,6 +336,10 @@ static CGImageRef _Nullable QCScannerCreateNormalizedCGImage(UIImage *image) {
     UIEdgeInsets safeInsets = self.view.safeAreaInsets;
     CGFloat safeTop = safeInsets.top;
     CGFloat safeBottom = safeInsets.bottom;
+    CGFloat safeLeft = safeInsets.left;
+    CGFloat safeRight = width - safeInsets.right;
+    CGFloat safeWidth = MAX(0.0, safeRight - safeLeft);
+    CGFloat safeHeight = MAX(0.0, height - safeTop - safeBottom);
 
     self.previewContainer.frame = bounds;
     [CATransaction begin];
@@ -390,56 +348,85 @@ static CGImageRef _Nullable QCScannerCreateNormalizedCGImage(UIImage *image) {
     [CATransaction commit];
     self.scanOverlayView.frame = bounds;
 
-    // 取景框
-    CGFloat availableWidth = width - self.scanAreaHorizontalInset * 2.0;
-    CGFloat side = MIN(self.scanAreaMaxSide, MIN(availableWidth, height * 0.52));
+    // 取景框：始终位于左右安全区内
+    CGFloat horizontalInset = MAX(0.0, self.scanAreaHorizontalInset);
+    CGFloat availableWidth = MAX(0.0, safeWidth - horizontalInset * 2.0);
+    CGFloat side = MIN(self.scanAreaMaxSide, MIN(availableWidth, safeHeight * 0.52));
     if (side < 80.0) {
-        side = MAX(60.0, MIN(width, height) - 32.0);
+        side = MAX(60.0, MIN(safeWidth, safeHeight) - 32.0);
     }
     side = floor(side);
-    CGFloat scanTop = floor((height - side) * 0.40);
+    CGFloat scanTop = floor(safeTop + (safeHeight - side) * 0.40);
     scanTop = MAX(scanTop, safeTop + 64.0);
     CGFloat bottomLimit = height - safeBottom - 112.0 - side;
     if (bottomLimit > safeTop + 56.0 && scanTop > bottomLimit) {
         scanTop = floor(bottomLimit);
     }
-    CGRect scanRect = CGRectMake(floor((width - side) * 0.5), scanTop, side, side);
+    CGRect scanRect = CGRectMake(floor(safeLeft + (safeWidth - side) * 0.5), scanTop, side, side);
     self.scanOverlayView.scanRect = scanRect;
 
-    // 顶部关闭按钮与标题
+    // 顶部返回按钮与标题：按钮宽度随标题自适应，并避开左右安全区
     CGFloat closeSize = 44.0;
-    self.closeButton.frame = CGRectMake(12.0, safeTop + 4.0, closeSize, closeSize);
-    CGFloat titleWidth = MAX(0.0, width - 2.0 * (12.0 + closeSize + 8.0));
-    self.titleLabel.frame = CGRectMake((width - titleWidth) * 0.5, safeTop + 12.0, titleWidth, 26.0);
-    self.titleLabel.hidden = (self.titleText.length == 0);
-
-    // 提示文案
-    BOOL hintHidden = (!self.messageView.hidden) || (self.hintText.length == 0);
-    self.hintLabel.hidden = hintHidden;
-    if (!hintHidden) {
-        CGFloat hintWidth = MAX(0.0, width - 64.0);
-        CGSize hintSize = [self.hintLabel sizeThatFits:CGSizeMake(hintWidth, CGFLOAT_MAX)];
-        CGFloat hintHeight = ceil(hintSize.height);
-        self.hintLabel.frame = CGRectMake(32.0, CGRectGetMaxY(scanRect) + 18.0, hintWidth, hintHeight);
+    CGFloat closeWidth = closeSize;
+    if (self.backButtonTitle.length > 0) {
+        UIFont *font = [UIFont systemFontOfSize:15.0 weight:UIFontWeightMedium];
+        CGSize textSize = [self.backButtonTitle sizeWithAttributes:@{NSFontAttributeName: font}];
+        CGFloat reservedTitleWidth = (self.titleText.length > 0) ? 84.0 : 8.0;
+        CGFloat maxWidth = MAX(closeSize, safeWidth - 24.0 - 8.0 - reservedTitleWidth - 16.0);
+        closeWidth = MIN(MAX(closeSize, ceil(textSize.width) + 28.0), maxWidth);
     }
+    if (self.showsBackButton) {
+        self.closeButton.hidden = NO;
+        self.closeButton.frame = CGRectMake(safeLeft + 12.0, safeTop + 4.0, closeWidth, closeSize);
+        self.closeButton.layer.cornerRadius = closeSize * 0.5;
+    } else {
+        self.closeButton.hidden = YES;
+        self.closeButton.frame = CGRectZero;
+    }
+    CGFloat titleLeft = self.showsBackButton ? CGRectGetMaxX(self.closeButton.frame) + 8.0 : safeLeft + 16.0;
+    CGFloat titleRight = safeRight - 16.0;
+    CGFloat titleWidth = MAX(0.0, titleRight - titleLeft);
+    self.titleLabel.frame = CGRectMake(titleLeft, safeTop + 13.0, titleWidth, 26.0);
+    self.titleLabel.hidden = (self.titleText.length == 0) || (titleWidth < 1.0);
 
-    // 底部功能按钮
+    // 底部功能按钮区域保持在安全区内
     BOOL showTorch = !self.torchButton.hidden;
     BOOL showAlbum = !self.albumButton.hidden;
     CGFloat controlTop = height - safeBottom - 104.0;
-    CGFloat centerX = width * 0.5;
+    if (controlTop < safeTop + 56.0) {
+        controlTop = safeTop + 56.0;
+    }
+
+    // 提示文案：位于取景框下方，不遮挡底部按钮
+    BOOL hintHidden = (!self.messageView.hidden) || (self.hintText.length == 0);
+    self.hintLabel.hidden = hintHidden;
+    if (!hintHidden) {
+        CGFloat hintWidth = MAX(0.0, safeWidth - 40.0);
+        CGSize hintSize = [self.hintLabel sizeThatFits:CGSizeMake(hintWidth, CGFLOAT_MAX)];
+        CGFloat hintHeight = ceil(hintSize.height);
+        CGFloat hintTop = CGRectGetMaxY(scanRect) + 18.0;
+        CGFloat hintMaxTop = controlTop - 12.0 - hintHeight;
+        if (hintMaxTop >= safeTop + 56.0 && hintTop > hintMaxTop) {
+            hintTop = hintMaxTop;
+        }
+        self.hintLabel.frame = CGRectMake(safeLeft + 20.0, round(hintTop), hintWidth, hintHeight);
+    }
+
+    CGFloat labelWidth = MIN(84.0, MAX(40.0, safeWidth * 0.5 - 8.0));
+    CGFloat centerX = safeLeft + safeWidth * 0.5;
+    CGFloat spacing = MIN(62.0, MAX(0.0, safeWidth * 0.5 - labelWidth * 0.5 - 8.0));
     if (showTorch && showAlbum) {
-        [self layoutControlButton:self.torchButton label:self.torchLabel centerX:centerX - 62.0 top:controlTop];
-        [self layoutControlButton:self.albumButton label:self.albumLabel centerX:centerX + 62.0 top:controlTop];
+        [self layoutControlButton:self.torchButton label:self.torchLabel centerX:centerX - spacing top:controlTop labelWidth:labelWidth];
+        [self layoutControlButton:self.albumButton label:self.albumLabel centerX:centerX + spacing top:controlTop labelWidth:labelWidth];
     } else if (showTorch) {
-        [self layoutControlButton:self.torchButton label:self.torchLabel centerX:centerX top:controlTop];
+        [self layoutControlButton:self.torchButton label:self.torchLabel centerX:centerX top:controlTop labelWidth:labelWidth];
     } else if (showAlbum) {
-        [self layoutControlButton:self.albumButton label:self.albumLabel centerX:centerX top:controlTop];
+        [self layoutControlButton:self.albumButton label:self.albumLabel centerX:centerX top:controlTop labelWidth:labelWidth];
     }
 
     self.scanOverlayView.hidden = !self.messageView.hidden;
     [self layoutMessageViewWithBounds:bounds scanRect:scanRect safeInsets:safeInsets];
-    [self layoutToastWithBounds:bounds safeBottom:safeBottom];
+    [self layoutToastWithBounds:bounds safeInsets:safeInsets];
 
     if (boundsUpdate && !CGSizeEqualToSize(self.lastLayoutSize, bounds.size)) {
         self.lastLayoutSize = bounds.size;
@@ -449,29 +436,37 @@ static CGImageRef _Nullable QCScannerCreateNormalizedCGImage(UIImage *image) {
     }
 }
 
-- (void)layoutControlButton:(UIButton *)button label:(UILabel *)label centerX:(CGFloat)centerX top:(CGFloat)top {
+- (void)layoutControlButton:(UIButton *)button
+                      label:(UILabel *)label
+                    centerX:(CGFloat)centerX
+                        top:(CGFloat)top
+                 labelWidth:(CGFloat)labelWidth {
     CGFloat buttonSize = 52.0;
     button.frame = CGRectMake(round(centerX - buttonSize * 0.5), round(top), buttonSize, buttonSize);
-    label.frame = CGRectMake(round(centerX - 42.0), round(top + buttonSize + 6.0), 84.0, 18.0);
+    label.frame = CGRectMake(round(centerX - labelWidth * 0.5), round(top + buttonSize + 6.0), labelWidth, 18.0);
 }
 
 - (void)layoutMessageViewWithBounds:(CGRect)bounds scanRect:(CGRect)scanRect safeInsets:(UIEdgeInsets)safeInsets {
     if (self.messageView.hidden) {
         return;
     }
-    CGFloat width = MIN(bounds.size.width - 48.0, 336.0);
+    CGFloat safeWidth = MAX(0.0, bounds.size.width - safeInsets.left - safeInsets.right);
+    CGFloat width = MIN(336.0, MAX(0.0, safeWidth - 48.0));
     if (width < 200.0) {
-        width = MAX(160.0, bounds.size.width - 24.0);
+        width = MAX(0.0, safeWidth - 24.0);
+    }
+    if (width < 120.0) {
+        width = MAX(0.0, safeWidth - 16.0);
     }
     CGFloat padding = 24.0;
-    CGFloat textWidth = MAX(40.0, width - padding * 2.0);
+    CGFloat textWidth = MAX(0.0, width - padding * 2.0);
     CGSize titleSize = [self.messageTitleLabel sizeThatFits:CGSizeMake(textWidth, CGFLOAT_MAX)];
     CGSize messageSize = [self.messageLabel sizeThatFits:CGSizeMake(textWidth, CGFLOAT_MAX)];
     CGFloat titleHeight = ceil(titleSize.height);
     CGFloat messageHeight = ceil(messageSize.height);
     BOOL showSettings = !self.settingsButton.hidden;
     CGFloat height = padding + titleHeight + 10.0 + messageHeight + (showSettings ? 20.0 + 42.0 : 0.0) + padding;
-    CGFloat centerY = (scanRect.size.height > 0.0) ? CGRectGetMidY(scanRect) : bounds.size.height * 0.45;
+    CGFloat centerY = (scanRect.size.height > 0.0) ? CGRectGetMidY(scanRect) : (safeInsets.top + (bounds.size.height - safeInsets.top - safeInsets.bottom) * 0.45);
     CGFloat maxY = bounds.size.height - safeInsets.bottom - 112.0;
     CGFloat originY = centerY - height * 0.5;
     if (originY + height > maxY) {
@@ -481,32 +476,39 @@ static CGImageRef _Nullable QCScannerCreateNormalizedCGImage(UIImage *image) {
     if (originY < minY) {
         originY = minY;
     }
-    self.messageView.frame = CGRectMake(round((bounds.size.width - width) * 0.5), round(originY), width, height);
+    CGFloat originX = safeInsets.left + (safeWidth - width) * 0.5;
+    self.messageView.frame = CGRectMake(round(originX), round(originY), width, height);
     CGFloat cursorY = padding;
     self.messageTitleLabel.frame = CGRectMake(padding, cursorY, textWidth, titleHeight);
     cursorY += titleHeight + 10.0;
     self.messageLabel.frame = CGRectMake(padding, cursorY, textWidth, messageHeight);
     cursorY += messageHeight + 20.0;
     if (showSettings) {
-        self.settingsButton.frame = CGRectMake(round((width - 132.0) * 0.5), round(cursorY), 132.0, 42.0);
+        CGFloat settingsWidth = MIN(132.0, textWidth);
+        self.settingsButton.frame = CGRectMake(round((width - settingsWidth) * 0.5), round(cursorY), settingsWidth, 42.0);
     } else {
         self.settingsButton.frame = CGRectZero;
     }
 }
 
-- (void)layoutToastWithBounds:(CGRect)bounds safeBottom:(CGFloat)safeBottom {
+- (void)layoutToastWithBounds:(CGRect)bounds safeInsets:(UIEdgeInsets)safeInsets {
     if (self.toastLabel.hidden || self.toastLabel.text.length == 0) {
         return;
     }
-    CGFloat maxWidth = MIN(bounds.size.width - 48.0, 280.0);
-    CGFloat textMaxWidth = MAX(40.0, maxWidth - 28.0);
+    CGFloat safeWidth = MAX(0.0, bounds.size.width - safeInsets.left - safeInsets.right);
+    CGFloat maxWidth = MIN(MAX(0.0, safeWidth - 32.0), 280.0);
+    CGFloat textMaxWidth = MAX(0.0, maxWidth - 28.0);
     CGSize textSize = [self.toastLabel sizeThatFits:CGSizeMake(textMaxWidth, CGFLOAT_MAX)];
     CGFloat textWidth = MIN(textMaxWidth, ceil(textSize.width));
     CGFloat textHeight = ceil(textSize.height);
     CGFloat width = textWidth + 28.0;
     CGFloat height = textHeight + 16.0;
-    CGFloat x = round((bounds.size.width - width) * 0.5);
-    CGFloat y = round(bounds.size.height - safeBottom - 168.0 - height);
+    CGFloat x = round(safeInsets.left + (safeWidth - width) * 0.5);
+    CGFloat y = round(bounds.size.height - safeInsets.bottom - 168.0 - height);
+    CGFloat minY = safeInsets.top + 56.0;
+    if (y < minY) {
+        y = minY;
+    }
     self.toastLabel.frame = CGRectMake(x, y, width, height);
 }
 
@@ -676,8 +678,9 @@ static CGImageRef _Nullable QCScannerCreateNormalizedCGImage(UIImage *image) {
     if (self.completion) {
         self.completion(nil);
     }
-    if (self.presentingViewController) {
-        [self dismissViewControllerAnimated:YES completion:nil];
+    UIViewController *presentingViewController = self.presentingViewController;
+    if (presentingViewController) {
+        [presentingViewController dismissViewControllerAnimated:YES completion:nil];
     } else if (self.navigationController.viewControllers.count > 1) {
         [self.navigationController popViewControllerAnimated:YES];
     }
@@ -805,21 +808,93 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     });
 }
 
-- (void)updateTorchButtonAppearance {
-    UIImage *image = [UIImage qc_imageNamedFromScanBundle:(self.torchOn ? @"light_on" : @"light_off")];
-    if (!image) {
-        NSString *symbolName = self.torchOn ? @"flashlight.on.fill" : @"flashlight.off.fill";
-        image = QCScannerSymbol(symbolName, 22.0);
+- (void)applyButtonAppearance {
+    if (!self.isViewLoaded) {
+        return;
+    }
+    NSArray<UIButton *> *buttons = @[self.closeButton, self.torchButton, self.albumButton];
+    for (UIButton *button in buttons) {
+        button.backgroundColor = self.buttonBackgroundColor;
+        button.tintColor = self.buttonTintColor;
+        [button setTitleColor:self.buttonTintColor forState:UIControlStateNormal];
+    }
+}
+
+- (void)updateBackButtonAppearance {
+    if (!self.isViewLoaded) {
+        return;
+    }
+    UIButton *button = self.closeButton;
+    button.hidden = !self.showsBackButton;
+    button.backgroundColor = self.buttonBackgroundColor;
+    button.tintColor = self.buttonTintColor;
+    [button setImage:nil forState:UIControlStateNormal];
+    [button setTitle:nil forState:UIControlStateNormal];
+    if (self.backButtonTitle.length > 0) {
+        button.titleLabel.font = [UIFont systemFontOfSize:15.0 weight:UIFontWeightMedium];
+        [button setTitle:self.backButtonTitle forState:UIControlStateNormal];
+        [button setTitleColor:self.buttonTintColor forState:UIControlStateNormal];
+    } else {
+        UIImage *image = self.backButtonImage;
         if (!image) {
-            symbolName = self.torchOn ? @"bolt.fill" : @"bolt.slash.fill";
-            image = QCScannerSymbol(symbolName, 22.0);
+            image = [UIImage qc_scannerSymbolNamed:@"xmark" pointSize:18.0];
+        }
+        image = [UIImage qc_scannerFittedImage:image maxSize:CGSizeMake(22.0, 22.0)];
+        if (image) {
+            [button setImage:image forState:UIControlStateNormal];
         }
     }
-    image = QCScannerFittedImage(image, CGSizeMake(26.0, 26.0));
+    NSString *accessibilityLabel = self.backButtonAccessibilityLabel;
+    if (accessibilityLabel.length == 0) {
+        if (self.backButtonTitle.length > 0) {
+            accessibilityLabel = self.backButtonTitle;
+        } else {
+            accessibilityLabel = @"关闭";
+        }
+    }
+    button.accessibilityLabel = accessibilityLabel;
+    [self.view setNeedsLayout];
+}
+
+- (void)updateTorchButtonAppearance {
+    UIImage *image = self.torchOn ? self.torchButtonOnImage : self.torchButtonImage;
+    if (!image) {
+        image = [UIImage qc_scannerImageNamed:(self.torchOn ? @"light_on" : @"light_off")];
+    }
+    if (!image) {
+        NSString *symbolName = self.torchOn ? @"flashlight.on.fill" : @"flashlight.off.fill";
+        image = [UIImage qc_scannerSymbolNamed:symbolName pointSize:22.0];
+        if (!image) {
+            symbolName = self.torchOn ? @"bolt.fill" : @"bolt.slash.fill";
+            image = [UIImage qc_scannerSymbolNamed:symbolName pointSize:22.0];
+        }
+    }
+    image = [UIImage qc_scannerFittedImage:image maxSize:CGSizeMake(26.0, 26.0)];
     if (image) {
         [self.torchButton setImage:image forState:UIControlStateNormal];
     }
+    self.torchButton.backgroundColor = self.buttonBackgroundColor;
+    self.torchButton.tintColor = self.buttonTintColor;
     self.torchButton.accessibilityLabel = self.torchOn ? @"关闭手电筒" : @"打开手电筒";
+}
+
+- (void)updateAlbumButtonAppearance {
+    UIImage *image = self.albumButtonImage;
+    if (!image) {
+        image = [UIImage qc_scannerImageNamed:@"scankit_album"];
+    }
+    if (!image) {
+        image = [UIImage qc_scannerSymbolNamed:@"photo.on.rectangle" pointSize:22.0];
+    }
+    if (!image) {
+        image = [UIImage qc_scannerSymbolNamed:@"photo.fill" pointSize:22.0];
+    }
+    image = [UIImage qc_scannerFittedImage:image maxSize:CGSizeMake(26.0, 26.0)];
+    if (image) {
+        [self.albumButton setImage:image forState:UIControlStateNormal];
+    }
+    self.albumButton.backgroundColor = self.buttonBackgroundColor;
+    self.albumButton.tintColor = self.buttonTintColor;
 }
 
 - (void)refreshTorchAvailability {
@@ -830,7 +905,7 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     BOOL hasTorch = (device != nil) && device.hasTorch && [device isTorchModeSupported:AVCaptureTorchModeOn];
     BOOL show = self.showsTorchButton && self.cameraAuthorized && hasTorch;
     self.torchButton.hidden = !show;
-    self.torchLabel.hidden = !show;
+    self.torchLabel.hidden = !show || (self.torchButtonTitle.length == 0);
     [self.view setNeedsLayout];
 }
 
@@ -840,7 +915,7 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     }
     BOOL show = self.showsAlbumButton;
     self.albumButton.hidden = !show;
-    self.albumLabel.hidden = !show;
+    self.albumLabel.hidden = !show || (self.albumButtonTitle.length == 0);
     [self.view setNeedsLayout];
 }
 
@@ -1069,6 +1144,10 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
 #pragma mark - Event Response
 
 - (void)handleCloseButtonTap {
+    if (self.backButtonTapHandler) {
+        self.backButtonTapHandler(self);
+        return;
+    }
     [self closeScanner];
 }
 
@@ -1086,6 +1165,89 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
 - (void)setShowsAlbumButton:(BOOL)showsAlbumButton {
     _showsAlbumButton = showsAlbumButton;
     [self refreshAlbumAvailability];
+}
+
+- (void)setShowsBackButton:(BOOL)showsBackButton {
+    _showsBackButton = showsBackButton;
+    if (self.isViewLoaded) {
+        [self updateBackButtonAppearance];
+    }
+}
+
+- (void)setBackButtonImage:(UIImage *)backButtonImage {
+    _backButtonImage = backButtonImage;
+    if (self.isViewLoaded) {
+        [self updateBackButtonAppearance];
+    }
+}
+
+- (void)setBackButtonTitle:(NSString *)backButtonTitle {
+    _backButtonTitle = [backButtonTitle copy];
+    if (self.isViewLoaded) {
+        [self updateBackButtonAppearance];
+    }
+}
+
+- (void)setBackButtonAccessibilityLabel:(NSString *)backButtonAccessibilityLabel {
+    _backButtonAccessibilityLabel = [backButtonAccessibilityLabel copy];
+    if (self.isViewLoaded) {
+        [self updateBackButtonAppearance];
+    }
+}
+
+- (void)setBackButtonTapHandler:(void (^)(QCScannerViewController * _Nonnull))backButtonTapHandler {
+    _backButtonTapHandler = [backButtonTapHandler copy];
+}
+
+- (void)setTorchButtonImage:(UIImage *)torchButtonImage {
+    _torchButtonImage = torchButtonImage;
+    if (self.isViewLoaded) {
+        [self updateTorchButtonAppearance];
+    }
+}
+
+- (void)setTorchButtonOnImage:(UIImage *)torchButtonOnImage {
+    _torchButtonOnImage = torchButtonOnImage;
+    if (self.isViewLoaded) {
+        [self updateTorchButtonAppearance];
+    }
+}
+
+- (void)setTorchButtonTitle:(NSString *)torchButtonTitle {
+    _torchButtonTitle = [torchButtonTitle copy];
+    if (self.isViewLoaded) {
+        self.torchLabel.text = _torchButtonTitle ?: @"";
+        [self refreshTorchAvailability];
+    }
+}
+
+- (void)setAlbumButtonImage:(UIImage *)albumButtonImage {
+    _albumButtonImage = albumButtonImage;
+    if (self.isViewLoaded) {
+        [self updateAlbumButtonAppearance];
+    }
+}
+
+- (void)setAlbumButtonTitle:(NSString *)albumButtonTitle {
+    _albumButtonTitle = [albumButtonTitle copy];
+    if (self.isViewLoaded) {
+        self.albumLabel.text = _albumButtonTitle ?: @"";
+        [self refreshAlbumAvailability];
+    }
+}
+
+- (void)setButtonBackgroundColor:(UIColor *)buttonBackgroundColor {
+    _buttonBackgroundColor = [buttonBackgroundColor copy] ?: [UIColor colorWithWhite:0.0 alpha:0.45];
+    if (self.isViewLoaded) {
+        [self applyButtonAppearance];
+    }
+}
+
+- (void)setButtonTintColor:(UIColor *)buttonTintColor {
+    _buttonTintColor = [buttonTintColor copy] ?: [UIColor whiteColor];
+    if (self.isViewLoaded) {
+        [self applyButtonAppearance];
+    }
 }
 
 - (void)setTitleText:(NSString *)titleText {
@@ -1157,7 +1319,7 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
 
 - (UIButton *)closeButton {
     if (!_closeButton) {
-        _closeButton = QCScannerMakeCircleButton(@"xmark", nil, @"关闭", 44.0);
+        _closeButton = QCScannerMakeCircleButton(@"关闭", 44.0);
         [_closeButton addTarget:self action:@selector(handleCloseButtonTap) forControlEvents:UIControlEventTouchUpInside];
     }
     return _closeButton;
@@ -1192,7 +1354,7 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
 
 - (UIButton *)torchButton {
     if (!_torchButton) {
-        _torchButton = QCScannerMakeCircleButton(@"flashlight.off.fill", @"light_off", @"打开手电筒", 52.0);
+        _torchButton = QCScannerMakeCircleButton(@"打开手电筒", 52.0);
         [_torchButton addTarget:self action:@selector(handleTorchButtonTap) forControlEvents:UIControlEventTouchUpInside];
     }
     return _torchButton;
@@ -1204,14 +1366,14 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
         _torchLabel.font = [UIFont systemFontOfSize:12.0];
         _torchLabel.textColor = [UIColor whiteColor];
         _torchLabel.textAlignment = NSTextAlignmentCenter;
-        _torchLabel.text = @"手电筒";
+        _torchLabel.text = self.torchButtonTitle ?: @"";
     }
     return _torchLabel;
 }
 
 - (UIButton *)albumButton {
     if (!_albumButton) {
-        _albumButton = QCScannerMakeCircleButton(@"photo.on.rectangle", @"scankit_album", @"从相册选择", 52.0);
+        _albumButton = QCScannerMakeCircleButton(@"从相册选择", 52.0);
         [_albumButton addTarget:self action:@selector(handleAlbumButtonTap) forControlEvents:UIControlEventTouchUpInside];
     }
     return _albumButton;
@@ -1223,7 +1385,7 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
         _albumLabel.font = [UIFont systemFontOfSize:12.0];
         _albumLabel.textColor = [UIColor whiteColor];
         _albumLabel.textAlignment = NSTextAlignmentCenter;
-        _albumLabel.text = @"相册";
+        _albumLabel.text = self.albumButtonTitle ?: @"";
     }
     return _albumLabel;
 }
