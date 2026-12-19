@@ -73,6 +73,99 @@ static BOOL QCRobustDecodes(QCGrayImage *gray, NSString *payload, QCDetectorOpti
     return NO;
 }
 
+/// 在画布中央渲染小尺寸二维码（用于远距离小码场景）。
+static QCGrayImage *QCRobustMakeSmallInCanvas(int version, int ecLevel, int mask, NSString *payload,
+                                              double moduleSize, int canvasW, int canvasH) {
+    NSData *data = [payload dataUsingEncoding:NSUTF8StringEncoding];
+    int dim = 17 + 4 * version;
+    bool *mat = QCEncodeTestQR(version, ecLevel, mask, ^(QCBitWriter *bw, int ver) {
+        QCWriteByteSegment(bw, ver, data);
+    });
+    QCGrayImage *g = [[QCGrayImage alloc] initWithWidth:canvasW height:canvasH];
+    memset(g.mutablePix, 240, (size_t)(canvasW * canvasH));
+    double qrW = (double)dim * moduleSize;
+    double ox = floor(((double)canvasW - qrW) * 0.5);
+    double oy = floor(((double)canvasH - qrW) * 0.5);
+    for (int y = 0; y < canvasH; y++) {
+        int v = (int)floor(((double)y + 0.5 - oy) / moduleSize);
+        if (v < 0 || v >= dim) { continue; }
+        for (int x = 0; x < canvasW; x++) {
+            int u = (int)floor(((double)x + 0.5 - ox) / moduleSize);
+            if (u >= 0 && u < dim && mat[v * dim + u]) {
+                g.mutablePix[y * canvasW + x] = 20;
+            }
+        }
+    }
+    free(mat);
+    return g;
+}
+
+/// 对灰度图叠加反光高光与亮边晕影：高光核心接近饱和，边缘将黑白对比整体洗白。
+static void QCRobustApplyGlare(QCGrayImage *g, double cx, double cy, double rx, double ry, double coreFrac, double strength) {
+    int w = g.width, h = g.height;
+    for (int y = 0; y < h; y++) {
+        for (int x = 0; x < w; x++) {
+            double dx = ((double)x - cx) / rx;
+            double dy = ((double)y - cy) / ry;
+            double r = sqrt(dx * dx + dy * dy);
+            if (r >= 1.0) { continue; }
+            uint8_t *p = g.mutablePix + y * w + x;
+            if (r <= coreFrac) {
+                *p = 253;
+            } else {
+                double f = strength * (1.0 - (r - coreFrac) / (1.0 - coreFrac));
+                double v = (double)(*p) * (1.0 - f) + 252.0 * f;
+                if (v > 255.0) { v = 255.0; }
+                *p = (uint8_t)lrint(v);
+            }
+        }
+    }
+}
+
+/// 渲染带正弦褶皱与折痕阴影的二维码。
+static QCGrayImage *QCRobustMakeWrinkle(int version, int ecLevel, int mask, NSString *payload,
+                                        double moduleSize, int pad, int canvasW, int canvasH,
+                                        double amp, double creaseStrength) {
+    NSData *data = [payload dataUsingEncoding:NSUTF8StringEncoding];
+    int dim = 17 + 4 * version;
+    bool *mat = QCEncodeTestQR(version, ecLevel, mask, ^(QCBitWriter *bw, int ver) {
+        QCWriteByteSegment(bw, ver, data);
+    });
+    QCGrayImage *g = [[QCGrayImage alloc] initWithWidth:canvasW height:canvasH];
+    memset(g.mutablePix, 242, (size_t)(canvasW * canvasH));
+    double ox = ((double)canvasW - (double)dim * moduleSize) * 0.5;
+    double oy = ((double)canvasH - (double)dim * moduleSize) * 0.5;
+    double foldV = (double)dim * 0.56;
+    double creaseY = oy + foldV * moduleSize;
+    for (int y = 0; y < canvasH; y++) {
+        for (int x = 0; x < canvasW; x++) {
+            double u0 = ((double)x + 0.5 - ox) / moduleSize;
+            double v0 = ((double)y + 0.5 - oy) / moduleSize;
+            // 反向位移场：形成连续弯曲与折痕处的非平滑弯折；位移控制在 1 个模块内。
+            double u = u0 + amp * sin(2.0 * M_PI * v0 / (double)dim + 0.4) + 0.35 * amp * sin(4.0 * M_PI * v0 / (double)dim);
+            double v = v0 + amp * sin(2.0 * M_PI * u0 / (double)dim + 0.9);
+            if (v0 > foldV) {
+                v += 0.04 * (v0 - foldV);
+                u += 0.03 * (v0 - foldV);
+            }
+            int uu = (int)floor(u);
+            int vv = (int)floor(v);
+            uint8_t val = 242;
+            if (uu >= 0 && uu < dim && vv >= 0 && vv < dim && mat[vv * dim + uu]) {
+                val = 18;
+            }
+            // 折痕处形成横向阴影带，模拟折叠纸张受光不均。
+            double d = ((double)y - creaseY) / fmax(2.0, moduleSize * 1.6);
+            double crease = exp(-0.5 * d * d) * creaseStrength;
+            double outv = (double)val * (1.0 - crease);
+            if (outv < 0) { outv = 0; }
+            g.mutablePix[y * canvasW + x] = (uint8_t)lrint(outv);
+        }
+    }
+    free(mat);
+    return g;
+}
+
 @interface QCQRRobustnessTests : XCTestCase
 @end
 
@@ -220,6 +313,82 @@ static BOOL QCRobustDecodes(QCGrayImage *gray, NSString *payload, QCDetectorOpti
     }
 
     free(mat);
+}
+
+
+- (void)testSpecularGlareDecode {
+    NSString *payload = @"SPECULAR-GLARE-ROBUSTNESS-2026";
+    int version = 3;
+    int dim = 17 + 4 * version;
+    double ms = 8.0, pad = 42.0;
+    int w = (int)ceil((double)dim * ms + 2.0 * pad);
+
+    // 1) 数据区局部高光 + 洗白晕边（Balanced 默认档应可恢复）
+    {
+        QCGrayImage *gray = QCRobustMakePlanarQR(version, QCECLevelM, 3, payload, ms, (int)pad, NULL);
+        QCRobustApplyGlare(gray, (double)w * 0.60, (double)w * 0.55, (double)w * 0.26, (double)w * 0.30, 0.50, 0.80);
+        QCDetectorOptions opts = QCDetectorOptionsDefault();
+        opts.multi = YES;
+        XCTAssertTrue(QCRobustDecodes(gray, payload, opts), @"moderate specular glare failed");
+    }
+
+    // 2) 高光覆盖定位图案边缘，需要开放外圈扫描与通道/增强兜底
+    {
+        QCGrayImage *gray = QCRobustMakePlanarQR(version, QCECLevelM, 3, payload, ms, (int)pad, NULL);
+        double finderX = pad + 3.5 * ms;
+        double finderY = pad + 3.5 * ms;
+        QCRobustApplyGlare(gray, finderX + 1.2 * ms, finderY + 0.4 * ms, 3.4 * ms, 3.6 * ms, 0.28, 0.85);
+        QCDetectorOptions opts = QCDetectorOptionsDefault();
+        opts.multi = YES;
+        opts.effort = QCDetectorEffortDeep;
+        XCTAssertTrue(QCRobustDecodes(gray, payload, opts), @"finder specular glare failed");
+    }
+}
+
+- (void)testWrinkleCreaseDecode {
+    NSString *payload = @"WRINKLE-CREASE-ROBUSTNESS-2026";
+    int version = 4;
+    int dim = 17 + 4 * version;
+    double ms = 7.0, pad = 40.0;
+    int w = (int)ceil((double)dim * ms + 2.0 * pad + 80.0);
+    QCGrayImage *gray = QCRobustMakeWrinkle(version, QCECLevelM, 2, payload, ms, (int)pad, w, w, 0.70, 0.55);
+    QCDetectorOptions opts = QCDetectorOptionsDefault();
+    opts.multi = YES;
+    opts.effort = QCDetectorEffortDeep;
+    XCTAssertTrue(QCRobustDecodes(gray, payload, opts), @"wrinkle crease failed");
+}
+
+- (void)testFarSmallCodeDecode {
+    NSString *payload = @"DISTANT-SMALL-QR-2026";
+    int version = 2;
+    // 1080p 画布中的 2px 模块小码，同时验证单码模式与多码模式。
+    QCGrayImage *gray = QCRobustMakeSmallInCanvas(version, QCECLevelM, 1, payload, 1.8, 1920, 1080);
+    // 叠加低幅确定性噪声，模拟远距离拍摄的图像噪声与压缩痕迹。
+    uint32_t seed = 0x9E3779B9u;
+    for (int i = 0; i < gray.width * gray.height; i++) {
+        seed = seed * 1664525u + 1013904223u;
+        int noise = (int)((seed >> 24) % 21) - 10;
+        int v = (int)gray.mutablePix[i] + noise;
+        if (v < 0) { v = 0; }
+        if (v > 255) { v = 255; }
+        gray.mutablePix[i] = (uint8_t)v;
+    }
+    QCDetectorOptions single = QCDetectorOptionsDefault();
+    single.multi = NO;
+    single.effort = QCDetectorEffortBalanced;
+    XCTAssertTrue(QCRobustDecodes(gray, payload, single), @"far small single failed");
+    QCDetectorOptions multi = QCDetectorOptionsDefault();
+    multi.multi = YES;
+    multi.effort = QCDetectorEffortBalanced;
+    XCTAssertTrue(QCRobustDecodes(gray, payload, multi), @"far small multi failed");
+
+    // 更小且轻度失焦的远距离码，验证 Deep 档放大/ROI 兜底。
+    QCGrayImage *soft = QCRobustMakeSmallInCanvas(version, QCECLevelM, 1, payload, 2.0, 1920, 1080);
+    soft = QCGaussianBlur3x3(soft);
+    QCDetectorOptions deep = QCDetectorOptionsDefault();
+    deep.multi = NO;
+    deep.effort = QCDetectorEffortDeep;
+    XCTAssertTrue(QCRobustDecodes(soft, payload, deep), @"far small blurred failed");
 }
 
 @end
