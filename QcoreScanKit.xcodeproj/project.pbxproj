@@ -120,6 +120,7 @@
 		732CF899E192FFC9F5BE08C3 /* QCGeomTests.m in Sources */ = {isa = PBXBuildFile; fileRef = 85D6371FBA330AFE25025619 /* QCGeomTests.m */; settings = {ATTRIBUTES = (); }; };
 		FB6738693C45035DAFE04959 /* QCImageProcTests.m in Sources */ = {isa = PBXBuildFile; fileRef = 00C834BEA337A16FC5A9FF0C /* QCImageProcTests.m */; settings = {ATTRIBUTES = (); }; };
 		75A72561B8694E046CE22C54 /* QCQRCodecTests.m in Sources */ = {isa = PBXBuildFile; fileRef = 2B326A20D9073C4577E1ED40 /* QCQRCodecTests.m */; settings = {ATTRIBUTES = (); }; };
+		EB8CD386007584F96605A9CC /* QCQRRobustnessTests.m in Sources */ = {isa = PBXBuildFile; fileRef = C53DDF507AC8C3817D5D0BEC /* QCQRRobustnessTests.m */; settings = {ATTRIBUTES = (); }; };
 		D904899DD1176C20AD4B2C27 /* QCQRTestEncoder.m in Sources */ = {isa = PBXBuildFile; fileRef = 1167783A87CD68A3B06172B2 /* QCQRTestEncoder.m */; settings = {ATTRIBUTES = (); }; };
 		C7C0567E1F8225D7D3FC94ED /* QCQRTests.m in Sources */ = {isa = PBXBuildFile; fileRef = 84ABFEA13DA6504251F48C8A /* QCQRTests.m */; settings = {ATTRIBUTES = (); }; };
 		BED197FE2822648754E9C034 /* QCQRTestEncoder.h in Sources */ = {isa = PBXBuildFile; fileRef = AA59BB978CF42B2BC732ACF2 /* QCQRTestEncoder.h */; settings = {ATTRIBUTES = (Project,); }; };
@@ -204,6 +205,7 @@
 		85D6371FBA330AFE25025619 /* QCGeomTests.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = "QCGeomTests.m"; path = "Tests/QCGeomTests.m"; sourceTree = SOURCE_ROOT; };
 		00C834BEA337A16FC5A9FF0C /* QCImageProcTests.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = "QCImageProcTests.m"; path = "Tests/QCImageProcTests.m"; sourceTree = SOURCE_ROOT; };
 		2B326A20D9073C4577E1ED40 /* QCQRCodecTests.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = "QCQRCodecTests.m"; path = "Tests/QCQRCodecTests.m"; sourceTree = SOURCE_ROOT; };
+		C53DDF507AC8C3817D5D0BEC /* QCQRRobustnessTests.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = "QCQRRobustnessTests.m"; path = "Tests/QCQRRobustnessTests.m"; sourceTree = SOURCE_ROOT; };
 		AA59BB978CF42B2BC732ACF2 /* QCQRTestEncoder.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = "QCQRTestEncoder.h"; path = "Tests/QCQRTestEncoder.h"; sourceTree = SOURCE_ROOT; };
 		1167783A87CD68A3B06172B2 /* QCQRTestEncoder.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = "QCQRTestEncoder.m"; path = "Tests/QCQRTestEncoder.m"; sourceTree = SOURCE_ROOT; };
 		84ABFEA13DA6504251F48C8A /* QCQRTests.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = "QCQRTests.m"; path = "Tests/QCQRTests.m"; sourceTree = SOURCE_ROOT; };
@@ -358,6 +360,7 @@
 				85D6371FBA330AFE25025619,
 				00C834BEA337A16FC5A9FF0C,
 				2B326A20D9073C4577E1ED40,
+				C53DDF507AC8C3817D5D0BEC,
 				AA59BB978CF42B2BC732ACF2,
 				1167783A87CD68A3B06172B2,
 				84ABFEA13DA6504251F48C8A,
@@ -950,6 +953,7 @@
 				732CF899E192FFC9F5BE08C3,
 				FB6738693C45035DAFE04959,
 				75A72561B8694E046CE22C54,
+				EB8CD386007584F96605A9CC,
 				D904899DD1176C20AD4B2C27,
 				C7C0567E1F8225D7D3FC94ED,
 			);
