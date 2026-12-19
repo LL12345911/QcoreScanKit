@@ -700,7 +700,21 @@ QCQRResult *QCQRDecodeData(NSData *data, const QCQROptions *opts, NSError **erro
         }
         return nil;
     }
-    return QCQRDecodeGray(gray, opts, error);
+    QCQRResult *result = QCQRDecodeGray(gray, opts, error);
+    if (result != nil || opts == NULL || opts->effort != QCDetectorEffortDeep) {
+        return result;
+    }
+    QCChannelMode modes[3] = { QCChannelRed, QCChannelGreen, QCChannelBlue };
+    for (int i = 0; i < 3; i++) {
+        QCGrayImage *channel = QCGrayImageReadDataWithOrientationMode(data, modes[i], NULL);
+        if (channel == nil || channel.width <= 0) { continue; }
+        QCQRResult *r = QCQRDecodeGray(channel, opts, NULL);
+        if (r != nil) {
+            if (error) { *error = nil; }
+            return r;
+        }
+    }
+    return result;
 }
 
 /// 从内存图片数据检测并解码全部二维码。
@@ -727,7 +741,21 @@ NSArray<QCQRResult *> *QCQRDecodeAllData(NSData *data, const QCQROptions *opts, 
         }
         return nil;
     }
-    return QCQRDecodeAllGray(gray, opts, error);
+    NSArray<QCQRResult *> *res = QCQRDecodeAllGray(gray, opts, error);
+    if (res.count > 0 || opts == NULL || opts->effort != QCDetectorEffortDeep) {
+        return res;
+    }
+    QCChannelMode modes[3] = { QCChannelRed, QCChannelGreen, QCChannelBlue };
+    for (int i = 0; i < 3; i++) {
+        QCGrayImage *channel = QCGrayImageReadDataWithOrientationMode(data, modes[i], NULL);
+        if (channel == nil || channel.width <= 0) { continue; }
+        NSArray<QCQRResult *> *r = QCQRDecodeAllGray(channel, opts, NULL);
+        if (r.count > 0) {
+            if (error) { *error = nil; }
+            return r;
+        }
+    }
+    return res;
 }
 
 /// 根据文本生成 QR Code 位图。

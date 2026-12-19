@@ -103,6 +103,14 @@ typedef NS_ENUM(NSInteger, QCChannelMode) {
 /// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
 FOUNDATION_EXPORT QCGrayImage * _Nullable QCGrayImageReadFileWithOrientation(NSString *path, NSError * _Nullable * _Nullable error);
 
+/// 读取图片文件并按 EXIF Orientation 校正方向，提取指定通道灰度图。
+/// 用于顶层解码在 Deep 档彩色反光场景下按 R/G/B 单通道兜底。
+/// @param path 文件路径。
+/// @param mode 通道提取模式。
+/// @param error 读取或解码失败时填充错误信息。
+/// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
+FOUNDATION_EXPORT QCGrayImage * _Nullable QCGrayImageReadFileWithOrientationMode(NSString *path, QCChannelMode mode, NSError * _Nullable * _Nullable error);
+
 /// 读取图片文件但不做 EXIF 方向校正。等价于 Go 的 DecodeRawFile 解码阶段。
 /// @param path 文件路径。
 /// @param mode 模式值。
@@ -116,6 +124,13 @@ FOUNDATION_EXPORT QCGrayImage * _Nullable QCGrayImageReadFileRaw(NSString *path,
 /// @param error 读取或解码失败时填充错误信息。
 /// @return 灰度图；成功返回非 nil 对象，失败返回 nil。
 FOUNDATION_EXPORT QCGrayImage * _Nullable QCGrayImageReadDataWithOrientation(NSData *data, NSError * _Nullable * _Nullable error);
+
+/// 从内存图片数据读取指定通道灰度图，并按 JPEG EXIF Orientation 校正方向。
+/// @param data 内存中的图片文件数据。
+/// @param mode 通道提取模式。
+/// @param error 读取或解码失败时写入错误对象。
+/// @return 灰度图；成功返回非 nil 对象，失败返回 nil。
+FOUNDATION_EXPORT QCGrayImage * _Nullable QCGrayImageReadDataWithOrientationMode(NSData *data, QCChannelMode mode, NSError * _Nullable * _Nullable error);
 
 /// 解析 JPEG 数据中的 EXIF Orientation（0x0112）；未找到或非法返回 1。
 /// @param data 输入数据。

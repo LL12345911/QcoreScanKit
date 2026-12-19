@@ -20,6 +20,13 @@ static NSString *QCJSONEscape(NSString *s) {
     [s getCharacters:buf range:NSMakeRange(0, len)];
     for (NSUInteger i = 0; i < len; i++) {
         unichar c = buf[i];
+        // 代理对（如 emoji）必须整体输出，避免拆成两个非法 UTF-16 单元。
+        if (CFStringIsSurrogateHighCharacter(c) && i + 1 < len &&
+            CFStringIsSurrogateLowCharacter(buf[i + 1])) {
+            [out appendString:[s substringWithRange:NSMakeRange(i, 2)]];
+            i++;
+            continue;
+        }
         switch (c) {
             case '"': [out appendString:@"\\\""]; break;
             case '\\': [out appendString:@"\\\\"]; break;

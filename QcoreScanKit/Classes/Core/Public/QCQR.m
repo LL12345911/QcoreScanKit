@@ -133,7 +133,7 @@ static QCQRResult *QCQRConvert(QCDetectorResult *r) {
 
 /// QCQRConvertAll：二维码检测与解码公开接口。
 /// @param in 输入数据。
-/// @return 返回结果数组；失败或为空时返回 nil。
+/// @return 返回结果数组；未找到二维码时返回空数组，输入无效或读取失败时返回 nil。
 static NSArray<QCQRResult *> *QCQRConvertAll(NSArray<QCDetectorResult *> *in) {
     NSMutableArray<QCQRResult *> *out = [NSMutableArray arrayWithCapacity:in.count];
     for (QCDetectorResult *r in in) {
@@ -156,6 +156,8 @@ QCQRResult *QCQRDecodeGray(QCGrayImage *gray, const QCQROptions *opts, NSError *
     }
     QCDetectorOptions dOpts = QCQRToDetectorOptions(opts, NO);
     if (opts == NULL) {
+        // Go Decode 默认只取首个结果；显式写入 multi 便于阅读，避免依赖助手函数的默认值。
+        dOpts.multi = NO;
         dOpts.maxResults = 1;
     }
     NSArray<QCDetectorResult *> *res = QCDetectAndDecodeGray(gray, dOpts);
@@ -172,7 +174,7 @@ QCQRResult *QCQRDecodeGray(QCGrayImage *gray, const QCQROptions *opts, NSError *
 /// @param gray 预提取的灰度图像。
 /// @param opts 检测与解码选项；可为 NULL 使用默认值。
 /// @param error 错误输出指针；失败时写入错误对象。
-/// @return 返回结果数组；失败或为空时返回 nil。
+/// @return 返回结果数组；未找到二维码时返回空数组，输入无效或读取失败时返回 nil。
 NSArray<QCQRResult *> *QCQRDecodeAllGray(QCGrayImage *gray, const QCQROptions *opts, NSError **error) {
     if (gray == nil) {
         if (error) { *error = QCMakeError(QCoreErrorNilImage, @"qore: nil image"); }
@@ -215,7 +217,7 @@ QCQRResult *QCQRDecode(CGImageRef image, const QCQROptions *opts, NSError **erro
 /// @param image 输入图像。
 /// @param opts 检测与解码选项；可为 NULL 使用默认值。
 /// @param error 错误输出指针；失败时写入错误对象。
-/// @return 返回结果数组；失败或为空时返回 nil。
+/// @return 返回结果数组；未找到二维码时返回空数组，输入无效或读取失败时返回 nil。
 NSArray<QCQRResult *> *QCQRDecodeAll(CGImageRef image, const QCQROptions *opts, NSError **error) {
     if (image == NULL) {
         if (error) { *error = QCMakeError(QCoreErrorNilImage, @"qore: nil image"); }
@@ -243,24 +245,52 @@ NSArray<QCQRResult *> *QCQRDecodeAll(CGImageRef image, const QCQROptions *opts, 
 /// @param path 文件路径。
 /// @param opts 检测与解码选项；可为 NULL 使用默认值。
 /// @param error 错误输出指针；失败时写入错误对象。
-/// @return 返回结果数组；失败或为空时返回 nil。
+/// @return 返回结果数组；未找到二维码时返回空数组，输入无效或读取失败时返回 nil。
 NSArray<QCQRResult *> *QCQRDecodeFile(NSString *path, const QCQROptions *opts, NSError **error) {
-    QCGrayImage *gray = QCGrayImageReadFileWithOrientation(path, error);
+    NSError *readErr = nil;
+    QCGrayImage *gray = QCGrayImageReadFileWithOrientation(path, &readErr);
     if (gray == nil) {
+        if (error) { *error = readErr; }
         return nil;
     }
-    return QCQRDecodeAllGray(gray, opts, error);
+    NSArray<QCQRResult *> *res = QCQRDecodeAllGray(gray, opts, error);
+    if (res.count == 0 && opts != NULL && opts->effort == QCDetectorEffortDeep) {
+        QCChannelMode modes[3] = { QCChannelRed, QCChannelGreen, QCChannelBlue };
+        for (int i = 0; i < 3; i++) {
+            QCGrayImage *channel = QCGrayImageReadFileWithOrientationMode(path, modes[i], NULL);
+            if (channel == nil || channel.width <= 0) { continue; }
+            NSArray<QCQRResult *> *r = QCQRDecodeAllGray(channel, opts, NULL);
+            if (r.count > 0) {
+                if (error) { *error = nil; }
+                return r;
+            }
+        }
+    }
+    return res;
 }
 
 /// QCQRDecodeRawFile：二维码检测与解码公开接口。
 /// @param path 文件路径。
 /// @param opts 检测与解码选项；可为 NULL 使用默认值。
 /// @param error 错误输出指针；失败时写入错误对象。
-/// @return 返回结果数组；失败或为空时返回 nil。
+/// @return 返回结果数组；未找到二维码时返回空数组，输入无效或读取失败时返回 nil。
 NSArray<QCQRResult *> *QCQRDecodeRawFile(NSString *path, const QCQROptions *opts, NSError **error) {
     QCGrayImage *gray = QCGrayImageReadFileRaw(path, QCChannelLuma, error);
     if (gray == nil) {
         return nil;
     }
-    return QCQRDecodeAllGray(gray, opts, error);
+    NSArray<QCQRResult *> *res = QCQRDecodeAllGray(gray, opts, error);
+    if (res.count == 0 && opts != NULL && opts->effort == QCDetectorEffortDeep) {
+        QCChannelMode modes[3] = { QCChannelRed, QCChannelGreen, QCChannelBlue };
+        for (int i = 0; i < 3; i++) {
+            QCGrayImage *channel = QCGrayImageReadFileRaw(path, modes[i], NULL);
+            if (channel == nil || channel.width <= 0) { continue; }
+            NSArray<QCQRResult *> *r = QCQRDecodeAllGray(channel, opts, NULL);
+            if (r.count > 0) {
+                if (error) { *error = nil; }
+                return r;
+            }
+        }
+    }
+    return res;
 }

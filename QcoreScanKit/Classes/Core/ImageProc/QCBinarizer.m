@@ -154,6 +154,12 @@ QCBitMatrix *QCHybridBinarizer(QCGrayImage *g, int minDynamicRange) {
 
     int32_t *blackPoints = (int32_t *)calloc((size_t)subW * (size_t)subH, sizeof(int32_t));
     int32_t *minVals = (int32_t *)calloc((size_t)subW * (size_t)subH, sizeof(int32_t));
+    if (!blackPoints || !minVals) {
+        // 极端内存不足时释放已分配块并返回空矩阵，避免后续并行写入空指针。
+        free(blackPoints);
+        free(minVals);
+        return [[QCBitMatrix alloc] initWithWidth:0 height:0];
+    }
 
     // 第 1 遍：并行计算完整 8x8 块的 sum/min/max。
     QCParallelFor(fullSubH, par, ^(int by0, int by1) {
@@ -228,6 +234,10 @@ QCBitMatrix *QCHybridBinarizer(QCGrayImage *g, int minDynamicRange) {
     // blackPoints 的二维前缀和，使任意 5x5 块均值只需 4 次查表。
     int bpStride = subW + 1;
     int32_t *bpPrefix = (int32_t *)calloc((size_t)bpStride * (size_t)(subH + 1), sizeof(int32_t));
+    if (!bpPrefix) {
+        free(blackPoints); free(minVals);
+        return [[QCBitMatrix alloc] initWithWidth:0 height:0];
+    }
     for (int by = 0; by < subH; by++) {
         int32_t rowSum = 0;
         const int32_t *src = blackPoints + by * subW;
@@ -438,7 +448,8 @@ QCBitMatrix *QCSauvolaBinarizer(QCGrayImage *g, QCIntegralImage *integ, int wind
     if (!g || g.width <= 0 || g.height <= 0) {
         return [[QCBitMatrix alloc] initWithWidth:0 height:0];
     }
-    if (!integ) {
+    if (!integ || integ.sqSum == NULL) {
+        // Sauvola 需要平方积分图计算标准差；仅求和积分图会使方差恒为 0，这里重建完整积分图。
         integ = [[QCIntegralImage alloc] initWithGrayImage:g];
     }
     if (windowSize < 3) { windowSize = 15; }
@@ -556,6 +567,9 @@ QCBitMatrix *QCGlobalOtsuBinarizer(QCGrayImage *g) {
 
     static const int kMaxWorkers = 8;
     int *partHists = (int *)calloc((size_t)kMaxWorkers * 256, sizeof(int));
+    if (!partHists) {
+        return [[QCBitMatrix alloc] initWithWidth:0 height:0];
+    }
     if (workers == 1) {
         int *h0 = partHists;
         for (int i = 0; i < n; i++) { h0[pix[i]]++; }

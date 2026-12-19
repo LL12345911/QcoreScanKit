@@ -653,6 +653,7 @@ static CGImageRef _Nullable QCScannerCreateNormalizedCGImage(UIImage *image) {
     self.configuringSession = YES;
 
     __weak typeof(self) weakSelf = self;
+    dispatch_queue_t videoQueue = self.videoOutputQueue;
     dispatch_async(self.sessionQueue, ^{
         AVCaptureSession *session = [[AVCaptureSession alloc] init];
         session.sessionPreset = AVCaptureSessionPresetHigh;
@@ -671,7 +672,7 @@ static CGImageRef _Nullable QCScannerCreateNormalizedCGImage(UIImage *image) {
                 (__bridge NSString *)kCVPixelBufferPixelFormatTypeKey:
                     @(kCVPixelFormatType_420YpCbCr8BiPlanarFullRange)
             };
-            [output setSampleBufferDelegate:weakSelf queue:weakSelf.videoOutputQueue];
+            [output setSampleBufferDelegate:weakSelf queue:videoQueue];
             [session beginConfiguration];
             if ([session canAddInput:input]) {
                 [session addInput:input];

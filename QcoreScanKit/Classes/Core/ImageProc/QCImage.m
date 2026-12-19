@@ -491,12 +491,30 @@ QCGrayImage *QCGrayImageReadFileWithOrientation(NSString *path, NSError **error)
     return QCReadImageFile(path, QCChannelLuma, YES, error);
 }
 
+/// QCGrayImageReadFileWithOrientationMode：读取指定通道并按 EXIF 方向校正。
+/// @param path 文件路径。
+/// @param mode 通道提取模式。
+/// @param error 错误输出指针；失败时写入错误对象。
+/// @return 返回灰度图；失败返回 nil。
+QCGrayImage *QCGrayImageReadFileWithOrientationMode(NSString *path, QCChannelMode mode, NSError **error) {
+    return QCReadImageFile(path, mode, YES, error);
+}
+
 /// QCGrayImageReadDataWithOrientation：从内存图片数据读取亮度灰度图。
 /// @param data 图片文件数据。
 /// @param error 读取或解码失败时写入错误对象。
 /// @return 灰度图；成功返回非 nil，失败返回 nil。
 QCGrayImage *QCGrayImageReadDataWithOrientation(NSData *data, NSError **error) {
     return QCGrayImageReadDataWithOrientationInternal(data, QCChannelLuma, YES, error);
+}
+
+/// QCGrayImageReadDataWithOrientationMode：内存图片数据读取指定通道并按 EXIF 方向校正。
+/// @param data 图片文件数据。
+/// @param mode 通道提取模式。
+/// @param error 错误输出指针；失败时写入错误对象。
+/// @return 返回灰度图；失败返回 nil。
+QCGrayImage *QCGrayImageReadDataWithOrientationMode(NSData *data, QCChannelMode mode, NSError **error) {
+    return QCGrayImageReadDataWithOrientationInternal(data, mode, YES, error);
 }
 
 /// QCGrayImageReadFileRaw：图像处理与特征提取计算。

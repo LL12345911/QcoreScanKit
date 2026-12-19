@@ -130,7 +130,7 @@ FOUNDATION_EXPORT QCQRResult *_Nullable QCQRDecode(CGImageRef _Nullable image,
 /// @param image 输入图像。
 /// @param opts 检测与解码选项；可为 NULL 使用默认值。
 /// @param error 仅 image 为 NULL 时填充 QCoreErrorNilImage。
-/// @return 返回结果数组；失败或为空时返回 nil。
+/// @return 返回结果数组；未找到二维码时返回空数组，输入无效或读取失败时返回 nil。
 FOUNDATION_EXPORT NSArray<QCQRResult *> *_Nullable QCQRDecodeAll(CGImageRef _Nullable image,
                                                                  const QCQROptions *_Nullable opts,
                                                                  NSError *_Nullable *_Nullable error);
@@ -139,7 +139,7 @@ FOUNDATION_EXPORT NSArray<QCQRResult *> *_Nullable QCQRDecodeAll(CGImageRef _Nul
 /// @param path 文件路径。
 /// @param opts 检测与解码选项；可为 NULL 使用默认值。
 /// @param error 错误输出指针；失败时写入错误对象。
-/// @return 返回结果数组；失败或为空时返回 nil。
+/// @return 返回结果数组；未找到二维码时返回空数组，输入无效或读取失败时返回 nil。
 FOUNDATION_EXPORT NSArray<QCQRResult *> *_Nullable QCQRDecodeFile(NSString *path,
                                                                   const QCQROptions *_Nullable opts,
                                                                   NSError *_Nullable *_Nullable error);
@@ -148,7 +148,7 @@ FOUNDATION_EXPORT NSArray<QCQRResult *> *_Nullable QCQRDecodeFile(NSString *path
 /// @param path 文件路径。
 /// @param opts 检测与解码选项；可为 NULL 使用默认值。
 /// @param error 错误输出指针；失败时写入错误对象。
-/// @return 返回结果数组；失败或为空时返回 nil。
+/// @return 返回结果数组；未找到二维码时返回空数组，输入无效或读取失败时返回 nil。
 FOUNDATION_EXPORT NSArray<QCQRResult *> *_Nullable QCQRDecodeRawFile(NSString *path,
                                                                      const QCQROptions *_Nullable opts,
                                                                      NSError *_Nullable *_Nullable error);
@@ -168,7 +168,7 @@ FOUNDATION_EXPORT QCQRResult *_Nullable QCQRDecodeGray(QCGrayImage *_Nullable gr
 /// @param gray 预提取的灰度图像。
 /// @param opts 检测与解码选项；可为 NULL 使用默认值。
 /// @param error 错误输出指针；失败时写入错误对象。
-/// @return 返回结果数组；失败或为空时返回 nil。
+/// @return 返回结果数组；未找到二维码时返回空数组，输入无效或读取失败时返回 nil。
 FOUNDATION_EXPORT NSArray<QCQRResult *> *_Nullable QCQRDecodeAllGray(QCGrayImage *_Nullable gray,
                                                                      const QCQROptions *_Nullable opts,
                                                                      NSError *_Nullable *_Nullable error);

@@ -61,10 +61,21 @@ QCGrayImage *QCCLAHE(QCGrayImage *g, int tileGrid, double clipLimit) {
 
     int *xBounds = (int *)malloc((size_t)(gx + 1) * sizeof(int));
     int *yBounds = (int *)malloc((size_t)(gy + 1) * sizeof(int));
+    if (!xBounds || !yBounds) {
+        // 极端内存不足时释放已分配块并返回空图，避免对 NULL 写入。
+        free(xBounds);
+        free(yBounds);
+        return [[QCGrayImage alloc] initWithWidth:0 height:0];
+    }
     for (int i = 0; i <= gx; i++) { xBounds[i] = i * w / gx; }
     for (int j = 0; j <= gy; j++) { yBounds[j] = j * h / gy; }
 
     float *luts = (float *)calloc((size_t)gx * (size_t)gy * 256, sizeof(float));
+    if (!luts) {
+        free(xBounds);
+        free(yBounds);
+        return [[QCGrayImage alloc] initWithWidth:0 height:0];
+    }
     QCParallelFor(gy, par, ^(int ty0, int ty1) {
         for (int ty = ty0; ty < ty1; ty++) {
             int y0 = yBounds[ty], y1 = yBounds[ty + 1];
@@ -115,6 +126,10 @@ QCGrayImage *QCCLAHE(QCGrayImage *g, int tileGrid, double clipLimit) {
 
     double *cx = (double *)malloc((size_t)gx * sizeof(double));
     double *cy = (double *)malloc((size_t)gy * sizeof(double));
+    if (!cx || !cy) {
+        free(xBounds); free(yBounds); free(luts); free(cx); free(cy);
+        return [[QCGrayImage alloc] initWithWidth:0 height:0];
+    }
     for (int tx = 0; tx < gx; tx++) {
         cx[tx] = 0.5 * (double)(xBounds[tx] + xBounds[tx + 1] - 1);
     }
@@ -124,6 +139,10 @@ QCGrayImage *QCCLAHE(QCGrayImage *g, int tileGrid, double clipLimit) {
 
     typedef struct { int i0, i1; float f; } QCInterp1D;
     QCInterp1D *xMap = (QCInterp1D *)calloc((size_t)w, sizeof(QCInterp1D));
+    if (!xMap) {
+        free(xBounds); free(yBounds); free(luts); free(cx); free(cy);
+        return [[QCGrayImage alloc] initWithWidth:0 height:0];
+    }
     for (int x = 0; x < w; x++) {
         double fx = (double)x;
         if (gx == 1 || fx <= cx[0]) {
@@ -672,6 +691,9 @@ QCGrayImage *QCUpscaleBicubic(QCGrayImage *g, double scale) {
 
     typedef struct { int ix; float w0, w1, w2, w3; } QCTap4F;
     QCTap4F *xTaps = (QCTap4F *)calloc((size_t)dstW, sizeof(QCTap4F));
+    if (!xTaps) {
+        return [[QCGrayImage alloc] initWithWidth:0 height:0];
+    }
     double ratioX = (double)srcW / (double)dstW;
     int dxIntStart = dstW;
     int dxIntEnd = 0;
@@ -696,6 +718,10 @@ QCGrayImage *QCUpscaleBicubic(QCGrayImage *g, double scale) {
     }
 
     float *tmp = (float *)calloc((size_t)dstW * (size_t)srcH, sizeof(float));
+    if (!tmp) {
+        free(xTaps);
+        return [[QCGrayImage alloc] initWithWidth:0 height:0];
+    }
     QCParallelFor(srcH, par, ^(int y0, int y1) {
         for (int y = y0; y < y1; y++) {
             const uint8_t *srcRow = src + y * srcW;
@@ -825,6 +851,9 @@ QCGrayImage *QCDownscaleArea(QCGrayImage *g, double scale) {
     double ratioY = (double)srcH / (double)dstH;
     typedef struct { int start, end; float w0, wEnd, invW; } QCSpan1D;
     QCSpan1D *xSpans = (QCSpan1D *)calloc((size_t)dstW, sizeof(QCSpan1D));
+    if (!xSpans) {
+        return [[QCGrayImage alloc] initWithWidth:0 height:0];
+    }
     for (int dx = 0; dx < dstW; dx++) {
         double sx0 = (double)dx * ratioX;
         double sx1 = (double)(dx + 1) * ratioX;
@@ -850,6 +879,10 @@ QCGrayImage *QCDownscaleArea(QCGrayImage *g, double scale) {
     }
 
     float *tmp = (float *)calloc((size_t)dstW * (size_t)srcH, sizeof(float));
+    if (!tmp) {
+        free(xSpans);
+        return [[QCGrayImage alloc] initWithWidth:0 height:0];
+    }
     QCParallelFor(srcH, par, ^(int sy0, int sy1) {
         for (int sy = sy0; sy < sy1; sy++) {
             const uint8_t *srcRow = src + sy * srcW;
@@ -874,6 +907,10 @@ QCGrayImage *QCDownscaleArea(QCGrayImage *g, double scale) {
     uint8_t *dst = out.mutablePix;
     QCParallelFor(dstH, par, ^(int dy0, int dy1) {
         float *acc = (float *)malloc((size_t)dstW * sizeof(float));
+        if (!acc) {
+            // 内存不足时跳过该分片，输出保持初始化零值，避免空指针写入。
+            return;
+        }
         for (int dy = dy0; dy < dy1; dy++) {
             double sy0 = (double)dy * ratioY;
             double sy1 = (double)(dy + 1) * ratioY;

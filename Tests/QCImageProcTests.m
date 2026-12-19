@@ -348,15 +348,19 @@ static void QCTestMapOrientedCoord(int dx, int dy, int w, int h, int orient, int
     QCBitMatrix *hyb = QCHybridBinarizer(g, 24);
     QCBitMatrix *adapt = QCAdaptiveMeanBinarizer(g, integ, 17, 0.05);
     QCBitMatrix *sauv = QCSauvolaBinarizer(g, integ, 17, 0.2);
+    // 外部传入仅求和积分图时，Sauvola 必须自动重建完整积分图，不能因方差恒为 0 退化。
+    QCIntegralImage *sumOnly = [[QCIntegralImage alloc] initSumOnlyWithGrayImage:g];
+    QCBitMatrix *sauvSumOnly = QCSauvolaBinarizer(g, sumOnly, 17, 0.2);
 
     const uint8_t *eb = expected.bits;
     int n = size * size;
-    struct { const char *name; QCBitMatrix *bm; double minMatch; } checks[3] = {
+    struct { const char *name; QCBitMatrix *bm; double minMatch; } checks[4] = {
         {"HybridBinarizer(24)", hyb, 0.90},
         {"AdaptiveMeanBinarizer", adapt, 0.92},
         {"SauvolaBinarizer", sauv, 0.90},
+        {"SauvolaBinarizer(sumOnly)", sauvSumOnly, 0.90},
     };
-    for (int c = 0; c < 3; c++) {
+    for (int c = 0; c < 4; c++) {
         const uint8_t *bb = checks[c].bm.bits;
         int matches = 0;
         for (int i = 0; i < n; i++) {
