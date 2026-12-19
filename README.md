@@ -288,15 +288,15 @@ if (qrImage != nil) {
 - 文件写入失败返回 `QCoreErrorImageWrite`。
 - 非 ASCII 文本自动使用 UTF-8 Byte 段并写入 ECI 26，可被本库解码器及其他支持 ECI 的扫码器还原为原文本。
 
-### 识别强度与鲁棒性（斜拍 / 遮挡 / 重污损）
+### 识别强度与鲁棒性（斜拍 / 遮挡 / 重污损 / 反光 / 褶皱 / 远距离小码）
 
 `QCQROptions.effort` 提供三档识别强度，可按场景在速度与鲁棒性之间取舍：
 
 | 档位 | 说明 | 适用场景 |
 | --- | --- | --- |
 | `QCDetectorEffortFast` | 仅启用基础检测与解码链路，不追加恢复任务 | 实时视频帧、低延迟场景 |
-| `QCDetectorEffortBalanced` | 默认档位；在基础链路后追加自适应二值化、Sauvola、去斑（中值滤波）、背景照度归一化等恢复任务，并启用模块多点投票采样、平坦遮挡擦除恢复与网格亚像素平移 | 常规图片、扫描页默认配置 |
-| `QCDetectorEffortDeep` | 在 Balanced 基础上追加 CLAHE 与 USM 锐化恢复任务 | 相册静态图、重污损 / 低对比度图片 |
+| `QCDetectorEffortBalanced` | 默认档位；在基础链路后追加自适应二值化、Sauvola、去斑（中值滤波）、背景照度归一化等恢复任务；启用模块多点投票采样、平坦/反光洗白遮挡擦除恢复、网格亚像素平移；反光场景增加高光归一化与开放外圈定位扫描；褶皱场景增加高密度外边 Coons 兜底；单码模式支持小码整图放大与候选 ROI 裁剪放大 | 常规图片、扫描页默认配置 |
+| `QCDetectorEffortDeep` | 在 Balanced 基础上追加 CLAHE、USM 锐化、高光自适应阈值、小窗口折痕阴影归一化；`CGImage` 彩色反光影按红/绿/蓝单通道兜底；大图无定位图案时执行 2x2 分块放大检索远距离小码；ROI 放大支持更高倍率与额外二值化候选 | 相册静态图、重污损 / 低对比度 / 反光 / 褶皱 / 远距离小码图片 |
 
 ```objc
 QCQROptions opts = QCQROptionsDefault();
@@ -306,5 +306,7 @@ QCQRResult *result = QCQRDecode(cgImage, &opts, &error);
 
 说明：
 
-- 所有恢复解码结果仍必须通过 Reed-Solomon 校验；对大面积平坦遮挡的激进擦除修复仅在格式信息仍可信（格式信息副本汉明距离 ≤ 1）时启用，避免垃圾图或整片破坏图产生误识别。
-- 默认 `QCQRDecode` / `QCQRDecodeData` 使用 `Balanced`，原有检测顺序、返回结构与 `QCDetectorEffortFast` 基础链路保持不变，不会削弱既有识别能力。
+- 所有恢复解码结果仍必须通过 Reed-Solomon 校验；对大面积平坦遮挡、反光洗白的激进擦除修复仅在格式信息仍可信（格式信息副本汉明距离 ≤ 1）时启用。
+- 对纠错量较大的解码结果追加定位图案/对齐图案结构校验，避免错误版本网格或过度擦除经 RS 纠成另一个合法码字而产生误识别。
+- 反光标使用高光感知局部对比归一化（`QCGlareNormalize`）与反光洗白区域低置信擦除；褶皱使用 17 站点未平滑 Coons 外边兜底；远距离小码在 `Balanced` 起单码/多码均支持 ROI 放大，`Deep` 支持大图分块放大与多通道兜底。
+- 原有检测顺序、返回结构与 `QCDetectorEffortFast` 基础链路保持不变，不会削弱既有识别能力。
