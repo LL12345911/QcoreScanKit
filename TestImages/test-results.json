@@ -1,0 +1,2445 @@
+{
+  "failed_checks" : 0,
+  "image_count" : 40,
+  "items" : [
+    {
+      "category" : "基础编解码",
+      "cgimage_only" : false,
+      "efforts" : {
+        "Balanced" : {
+          "data_decoded" : [
+            "0123456789012345"
+          ],
+          "data_ms" : 2.5,
+          "data_ok" : true,
+          "multi_decoded" : [
+            "0123456789012345"
+          ],
+          "multi_ms" : 2.7599999999999998,
+          "multi_ok" : true,
+          "required" : true
+        },
+        "Deep" : {
+          "multi_decoded" : [
+            "0123456789012345"
+          ],
+          "multi_ms" : 2.4100000000000001,
+          "multi_ok" : true,
+          "required" : true
+        },
+        "Fast" : {
+          "multi_decoded" : [
+            "0123456789012345"
+          ],
+          "multi_ms" : 16.030000000000001,
+          "multi_ok" : true,
+          "required" : true
+        }
+      },
+      "expect_no_decode" : false,
+      "expected" : [
+        "0123456789012345"
+      ],
+      "file" : "01_clean_v1_numeric.png",
+      "scenario" : "clean_v1_numeric_numeric",
+      "single_mode" : {
+        "Balanced" : {
+          "decoded" : [
+            "0123456789012345"
+          ],
+          "ms" : 2.6200000000000001,
+          "ok" : true
+        },
+        "Deep" : {
+          "decoded" : [
+            "0123456789012345"
+          ],
+          "ms" : 2.3700000000000001,
+          "ok" : true
+        },
+        "Fast" : {
+          "decoded" : [
+            "0123456789012345"
+          ],
+          "ms" : 2.7599999999999998,
+          "ok" : true
+        }
+      }
+    },
+    {
+      "category" : "基础编解码",
+      "cgimage_only" : false,
+      "efforts" : {
+        "Balanced" : {
+          "data_decoded" : [
+            "HELLO-QR-2026"
+          ],
+          "data_ms" : 1.78,
+          "data_ok" : true,
+          "multi_decoded" : [
+            "HELLO-QR-2026"
+          ],
+          "multi_ms" : 1.8400000000000001,
+          "multi_ok" : true,
+          "required" : true
+        },
+        "Deep" : {
+          "multi_decoded" : [
+            "HELLO-QR-2026"
+          ],
+          "multi_ms" : 1.79,
+          "multi_ok" : true,
+          "required" : true
+        },
+        "Fast" : {
+          "multi_decoded" : [
+            "HELLO-QR-2026"
+          ],
+          "multi_ms" : 2.2999999999999998,
+          "multi_ok" : true,
+          "required" : true
+        }
+      },
+      "expect_no_decode" : false,
+      "expected" : [
+        "HELLO-QR-2026"
+      ],
+      "file" : "02_clean_v2_alnum.png",
+      "scenario" : "clean_v2_alnum_alphanumeric",
+      "single_mode" : {
+        "Balanced" : {
+          "decoded" : [
+            "HELLO-QR-2026"
+          ],
+          "ms" : 1.8500000000000001,
+          "ok" : true
+        },
+        "Deep" : {
+          "decoded" : [
+            "HELLO-QR-2026"
+          ],
+          "ms" : 1.8,
+          "ok" : true
+        },
+        "Fast" : {
+          "decoded" : [
+            "HELLO-QR-2026"
+          ],
+          "ms" : 1.8300000000000001,
+          "ok" : true
+        }
+      }
+    },
+    {
+      "category" : "基础编解码",
+      "cgimage_only" : false,
+      "efforts" : {
+        "Balanced" : {
+          "data_decoded" : [
+            "https:\/\/example.com\/qcore\/scan?id=2026"
+          ],
+          "data_ms" : 2.6099999999999999,
+          "data_ok" : true,
+          "multi_decoded" : [
+            "https:\/\/example.com\/qcore\/scan?id=2026"
+          ],
+          "multi_ms" : 2.6299999999999999,
+          "multi_ok" : true,
+          "required" : true
+        },
+        "Deep" : {
+          "multi_decoded" : [
+            "https:\/\/example.com\/qcore\/scan?id=2026"
+          ],
+          "multi_ms" : 2.7200000000000002,
+          "multi_ok" : true,
+          "required" : true
+        },
+        "Fast" : {
+          "multi_decoded" : [
+            "https:\/\/example.com\/qcore\/scan?id=2026"
+          ],
+          "multi_ms" : 2.9399999999999999,
+          "multi_ok" : true,
+          "required" : true
+        }
+      },
+      "expect_no_decode" : false,
+      "expected" : [
+        "https:\/\/example.com\/qcore\/scan?id=2026"
+      ],
+      "file" : "03_clean_v4_byte_url.png",
+      "scenario" : "clean_v4_byte_url",
+      "single_mode" : {
+        "Balanced" : {
+          "decoded" : [
+            "https:\/\/example.com\/qcore\/scan?id=2026"
+          ],
+          "ms" : 2.6499999999999999,
+          "ok" : true
+        },
+        "Deep" : {
+          "decoded" : [
+            "https:\/\/example.com\/qcore\/scan?id=2026"
+          ],
+          "ms" : 2.5899999999999999,
+          "ok" : true
+        },
+        "Fast" : {
+          "decoded" : [
+            "https:\/\/example.com\/qcore\/scan?id=2026"
+          ],
+          "ms" : 2.6699999999999999,
+          "ok" : true
+        }
+      }
+    },
+    {
+      "category" : "基础编解码",
+      "cgimage_only" : false,
+      "efforts" : {
+        "Balanced" : {
+          "data_decoded" : [
+            "扫码识别测试-豆包办公-2026"
+          ],
+          "data_ms" : 2.2599999999999998,
+          "data_ok" : true,
+          "multi_decoded" : [
+            "扫码识别测试-豆包办公-2026"
+          ],
+          "multi_ms" : 1.96,
+          "multi_ok" : true,
+          "required" : true
+        },
+        "Deep" : {
+          "multi_decoded" : [
+            "扫码识别测试-豆包办公-2026"
+          ],
+          "multi_ms" : 2.1299999999999999,
+          "multi_ok" : true,
+          "required" : true
+        },
+        "Fast" : {
+          "multi_decoded" : [
+            "扫码识别测试-豆包办公-2026"
+          ],
+          "multi_ms" : 2.0800000000000001,
+          "multi_ok" : true,
+          "required" : true
+        }
+      },
+      "expect_no_decode" : false,
+      "expected" : [
+        "扫码识别测试-豆包办公-2026"
+      ],
+      "file" : "04_clean_v5_utf8_cn.png",
+      "scenario" : "clean_v5_utf8_eci",
+      "single_mode" : {
+        "Balanced" : {
+          "decoded" : [
+            "扫码识别测试-豆包办公-2026"
+          ],
+          "ms" : 2.0800000000000001,
+          "ok" : true
+        },
+        "Deep" : {
+          "decoded" : [
+            "扫码识别测试-豆包办公-2026"
+          ],
+          "ms" : 2.0099999999999998,
+          "ok" : true
+        },
+        "Fast" : {
+          "decoded" : [
+            "扫码识别测试-豆包办公-2026"
+          ],
+          "ms" : 1.9299999999999999,
+          "ok" : true
+        }
+      }
+    },
+    {
+      "category" : "基础编解码",
+      "cgimage_only" : false,
+      "efforts" : {
+        "Balanced" : {
+          "data_decoded" : [
+            "EC-LEVEL-L-2026"
+          ],
+          "data_ms" : 2.1000000000000001,
+          "data_ok" : true,
+          "multi_decoded" : [
+            "EC-LEVEL-L-2026"
+          ],
+          "multi_ms" : 2.1400000000000001,
+          "multi_ok" : true,
+          "required" : true
+        },
+        "Deep" : {
+          "multi_decoded" : [
+            "EC-LEVEL-L-2026"
+          ],
+          "multi_ms" : 2.1299999999999999,
+          "multi_ok" : true,
+          "required" : true
+        },
+        "Fast" : {
+          "multi_decoded" : [
+            "EC-LEVEL-L-2026"
+          ],
+          "multi_ms" : 2.4100000000000001,
+          "multi_ok" : true,
+          "required" : true
+        }
+      },
+      "expect_no_decode" : false,
+      "expected" : [
+        "EC-LEVEL-L-2026"
+      ],
+      "file" : "05_ecl_L_v3.png",
+      "scenario" : "ecl_l_v3",
+      "single_mode" : {
+        "Balanced" : {
+          "decoded" : [
+            "EC-LEVEL-L-2026"
+          ],
+          "ms" : 2.23,
+          "ok" : true
+        },
+        "Deep" : {
+          "decoded" : [
+            "EC-LEVEL-L-2026"
+          ],
+          "ms" : 2.1200000000000001,
+          "ok" : true
+        },
+        "Fast" : {
+          "decoded" : [
+            "EC-LEVEL-L-2026"
+          ],
+          "ms" : 2.1200000000000001,
+          "ok" : true
+        }
+      }
+    },
+    {
+      "category" : "基础编解码",
+      "cgimage_only" : false,
+      "efforts" : {
+        "Balanced" : {
+          "data_decoded" : [
+            "EC-LEVEL-Q-2026"
+          ],
+          "data_ms" : 18.609999999999999,
+          "data_ok" : true,
+          "multi_decoded" : [
+            "EC-LEVEL-Q-2026"
+          ],
+          "multi_ms" : 18.07,
+          "multi_ok" : true,
+          "required" : true
+        },
+        "Deep" : {
+          "multi_decoded" : [
+            "EC-LEVEL-Q-2026"
+          ],
+          "multi_ms" : 18.32,
+          "multi_ok" : true,
+          "required" : true
+        },
+        "Fast" : {
+          "multi_decoded" : [
+            "EC-LEVEL-Q-2026"
+          ],
+          "multi_ms" : 18.640000000000001,
+          "multi_ok" : true,
+          "required" : true
+        }
+      },
+      "expect_no_decode" : false,
+      "expected" : [
+        "EC-LEVEL-Q-2026"
+      ],
+      "file" : "06_ecl_Q_v6.png",
+      "scenario" : "ecl_q_v6",
+      "single_mode" : {
+        "Balanced" : {
+          "decoded" : [
+            "EC-LEVEL-Q-2026"
+          ],
+          "ms" : 18.609999999999999,
+          "ok" : true
+        },
+        "Deep" : {
+          "decoded" : [
+            "EC-LEVEL-Q-2026"
+          ],
+          "ms" : 18.43,
+          "ok" : true
+        },
+        "Fast" : {
+          "decoded" : [
+            "EC-LEVEL-Q-2026"
+          ],
+          "ms" : 18.370000000000001,
+          "ok" : true
+        }
+      }
+    },
+    {
+      "category" : "基础编解码",
+      "cgimage_only" : false,
+      "efforts" : {
+        "Balanced" : {
+          "data_decoded" : [
+            "EC-LEVEL-H-2026"
+          ],
+          "data_ms" : 2.4199999999999999,
+          "data_ok" : true,
+          "multi_decoded" : [
+            "EC-LEVEL-H-2026"
+          ],
+          "multi_ms" : 2.3100000000000001,
+          "multi_ok" : true,
+          "required" : true
+        },
+        "Deep" : {
+          "multi_decoded" : [
+            "EC-LEVEL-H-2026"
+          ],
+          "multi_ms" : 2.2999999999999998,
+          "multi_ok" : true,
+          "required" : true
+        },
+        "Fast" : {
+          "multi_decoded" : [
+            "EC-LEVEL-H-2026"
+          ],
+          "multi_ms" : 2.6000000000000001,
+          "multi_ok" : true,
+          "required" : true
+        }
+      },
+      "expect_no_decode" : false,
+      "expected" : [
+        "EC-LEVEL-H-2026"
+      ],
+      "file" : "07_ecl_H_v6.png",
+      "scenario" : "ecl_h_v6",
+      "single_mode" : {
+        "Balanced" : {
+          "decoded" : [
+            "EC-LEVEL-H-2026"
+          ],
+          "ms" : 2.3300000000000001,
+          "ok" : true
+        },
+        "Deep" : {
+          "decoded" : [
+            "EC-LEVEL-H-2026"
+          ],
+          "ms" : 2.27,
+          "ok" : true
+        },
+        "Fast" : {
+          "decoded" : [
+            "EC-LEVEL-H-2026"
+          ],
+          "ms" : 2.3100000000000001,
+          "ok" : true
+        }
+      }
+    },
+    {
+      "category" : "基础编解码",
+      "cgimage_only" : false,
+      "efforts" : {
+        "Balanced" : {
+          "data_decoded" : [
+            "https:\/\/example.com\/v40-dense\/seg00-abcdefghijklmnopqrstuvwxyz0123456789\/seg01-abcdefghijklmnopqrstuvwxyz0123456789\/seg02-abcdefghijklmnopqrstuvwxyz0123456789\/seg03-abcdefghijklmnopqrstuvwxyz0123456789\/seg04-abcdefghijklmnopqrstuvwxyz0123456789\/seg05-abcdefghijklmnopqrstuvwxyz0123456789\/seg06-abcdefghijklmnopqrstuvwxyz0123456789\/seg07-abcdefghijklmnopqrstuvwxyz0123456789\/seg08-abcdefghijklmnopqrstuvwxyz0123456789\/seg09-abcdefghijklmnopqrstuvwxyz0123456789\/seg10-abcdefghijklmnopqrstuvwxyz0123456789\/seg11-abcdefghijklmnopqrstuvwxyz0123456789\/seg12-abcdefghijklmnopqrstuvwxyz0123456789\/seg13-abcdefghijklmnopqrstuvwxyz0123456789\/seg14-abcdefghijklmnopqrstuvwxyz0123456789\/seg15-abcdefghijklmnopqrstuvwxyz0123456789\/seg16-abcdefghijklmnopqrstuvwxyz0123456789\/seg17-abcdefghijklmnopqrstuvwxyz0123456789\/seg18-abcdefghijklmnopqrstuvwxyz0123456789\/seg19-abcdefghijklmnopqrstuvwxyz0123456789\/seg20-abcdefghijklmnopqrstuvwxyz0123456789\/seg21-abcdefghijklmnopqrstuvwxyz0123456789\/seg22-abcdefghijklmnopqrstuvwxyz0123456789\/seg23-abcdefghijklmnopqrstuvwxyz0123456789\/seg24-abcdefghijklmnopqrstuvwxyz0123456789\/"
+          ],
+          "data_ms" : 24.280000000000001,
+          "data_ok" : true,
+          "multi_decoded" : [
+            "https:\/\/example.com\/v40-dense\/seg00-abcdefghijklmnopqrstuvwxyz0123456789\/seg01-abcdefghijklmnopqrstuvwxyz0123456789\/seg02-abcdefghijklmnopqrstuvwxyz0123456789\/seg03-abcdefghijklmnopqrstuvwxyz0123456789\/seg04-abcdefghijklmnopqrstuvwxyz0123456789\/seg05-abcdefghijklmnopqrstuvwxyz0123456789\/seg06-abcdefghijklmnopqrstuvwxyz0123456789\/seg07-abcdefghijklmnopqrstuvwxyz0123456789\/seg08-abcdefghijklmnopqrstuvwxyz0123456789\/seg09-abcdefghijklmnopqrstuvwxyz0123456789\/seg10-abcdefghijklmnopqrstuvwxyz0123456789\/seg11-abcdefghijklmnopqrstuvwxyz0123456789\/seg12-abcdefghijklmnopqrstuvwxyz0123456789\/seg13-abcdefghijklmnopqrstuvwxyz0123456789\/seg14-abcdefghijklmnopqrstuvwxyz0123456789\/seg15-abcdefghijklmnopqrstuvwxyz0123456789\/seg16-abcdefghijklmnopqrstuvwxyz0123456789\/seg17-abcdefghijklmnopqrstuvwxyz0123456789\/seg18-abcdefghijklmnopqrstuvwxyz0123456789\/seg19-abcdefghijklmnopqrstuvwxyz0123456789\/seg20-abcdefghijklmnopqrstuvwxyz0123456789\/seg21-abcdefghijklmnopqrstuvwxyz0123456789\/seg22-abcdefghijklmnopqrstuvwxyz0123456789\/seg23-abcdefghijklmnopqrstuvwxyz0123456789\/seg24-abcdefghijklmnopqrstuvwxyz0123456789\/"
+          ],
+          "multi_ms" : 24.43,
+          "multi_ok" : true,
+          "required" : true
+        },
+        "Deep" : {
+          "multi_decoded" : [
+            "https:\/\/example.com\/v40-dense\/seg00-abcdefghijklmnopqrstuvwxyz0123456789\/seg01-abcdefghijklmnopqrstuvwxyz0123456789\/seg02-abcdefghijklmnopqrstuvwxyz0123456789\/seg03-abcdefghijklmnopqrstuvwxyz0123456789\/seg04-abcdefghijklmnopqrstuvwxyz0123456789\/seg05-abcdefghijklmnopqrstuvwxyz0123456789\/seg06-abcdefghijklmnopqrstuvwxyz0123456789\/seg07-abcdefghijklmnopqrstuvwxyz0123456789\/seg08-abcdefghijklmnopqrstuvwxyz0123456789\/seg09-abcdefghijklmnopqrstuvwxyz0123456789\/seg10-abcdefghijklmnopqrstuvwxyz0123456789\/seg11-abcdefghijklmnopqrstuvwxyz0123456789\/seg12-abcdefghijklmnopqrstuvwxyz0123456789\/seg13-abcdefghijklmnopqrstuvwxyz0123456789\/seg14-abcdefghijklmnopqrstuvwxyz0123456789\/seg15-abcdefghijklmnopqrstuvwxyz0123456789\/seg16-abcdefghijklmnopqrstuvwxyz0123456789\/seg17-abcdefghijklmnopqrstuvwxyz0123456789\/seg18-abcdefghijklmnopqrstuvwxyz0123456789\/seg19-abcdefghijklmnopqrstuvwxyz0123456789\/seg20-abcdefghijklmnopqrstuvwxyz0123456789\/seg21-abcdefghijklmnopqrstuvwxyz0123456789\/seg22-abcdefghijklmnopqrstuvwxyz0123456789\/seg23-abcdefghijklmnopqrstuvwxyz0123456789\/seg24-abcdefghijklmnopqrstuvwxyz0123456789\/"
+          ],
+          "multi_ms" : 24.379999999999999,
+          "multi_ok" : true,
+          "required" : true
+        },
+        "Fast" : {
+          "multi_decoded" : [
+            "https:\/\/example.com\/v40-dense\/seg00-abcdefghijklmnopqrstuvwxyz0123456789\/seg01-abcdefghijklmnopqrstuvwxyz0123456789\/seg02-abcdefghijklmnopqrstuvwxyz0123456789\/seg03-abcdefghijklmnopqrstuvwxyz0123456789\/seg04-abcdefghijklmnopqrstuvwxyz0123456789\/seg05-abcdefghijklmnopqrstuvwxyz0123456789\/seg06-abcdefghijklmnopqrstuvwxyz0123456789\/seg07-abcdefghijklmnopqrstuvwxyz0123456789\/seg08-abcdefghijklmnopqrstuvwxyz0123456789\/seg09-abcdefghijklmnopqrstuvwxyz0123456789\/seg10-abcdefghijklmnopqrstuvwxyz0123456789\/seg11-abcdefghijklmnopqrstuvwxyz0123456789\/seg12-abcdefghijklmnopqrstuvwxyz0123456789\/seg13-abcdefghijklmnopqrstuvwxyz0123456789\/seg14-abcdefghijklmnopqrstuvwxyz0123456789\/seg15-abcdefghijklmnopqrstuvwxyz0123456789\/seg16-abcdefghijklmnopqrstuvwxyz0123456789\/seg17-abcdefghijklmnopqrstuvwxyz0123456789\/seg18-abcdefghijklmnopqrstuvwxyz0123456789\/seg19-abcdefghijklmnopqrstuvwxyz0123456789\/seg20-abcdefghijklmnopqrstuvwxyz0123456789\/seg21-abcdefghijklmnopqrstuvwxyz0123456789\/seg22-abcdefghijklmnopqrstuvwxyz0123456789\/seg23-abcdefghijklmnopqrstuvwxyz0123456789\/seg24-abcdefghijklmnopqrstuvwxyz0123456789\/"
+          ],
+          "multi_ms" : 25.489999999999998,
+          "multi_ok" : true,
+          "required" : false
+        }
+      },
+      "expect_no_decode" : false,
+      "expected" : [
+        "https:\/\/example.com\/v40-dense\/seg00-abcdefghijklmnopqrstuvwxyz0123456789\/seg01-abcdefghijklmnopqrstuvwxyz0123456789\/seg02-abcdefghijklmnopqrstuvwxyz0123456789\/seg03-abcdefghijklmnopqrstuvwxyz0123456789\/seg04-abcdefghijklmnopqrstuvwxyz0123456789\/seg05-abcdefghijklmnopqrstuvwxyz0123456789\/seg06-abcdefghijklmnopqrstuvwxyz0123456789\/seg07-abcdefghijklmnopqrstuvwxyz0123456789\/seg08-abcdefghijklmnopqrstuvwxyz0123456789\/seg09-abcdefghijklmnopqrstuvwxyz0123456789\/seg10-abcdefghijklmnopqrstuvwxyz0123456789\/seg11-abcdefghijklmnopqrstuvwxyz0123456789\/seg12-abcdefghijklmnopqrstuvwxyz0123456789\/seg13-abcdefghijklmnopqrstuvwxyz0123456789\/seg14-abcdefghijklmnopqrstuvwxyz0123456789\/seg15-abcdefghijklmnopqrstuvwxyz0123456789\/seg16-abcdefghijklmnopqrstuvwxyz0123456789\/seg17-abcdefghijklmnopqrstuvwxyz0123456789\/seg18-abcdefghijklmnopqrstuvwxyz0123456789\/seg19-abcdefghijklmnopqrstuvwxyz0123456789\/seg20-abcdefghijklmnopqrstuvwxyz0123456789\/seg21-abcdefghijklmnopqrstuvwxyz0123456789\/seg22-abcdefghijklmnopqrstuvwxyz0123456789\/seg23-abcdefghijklmnopqrstuvwxyz0123456789\/seg24-abcdefghijklmnopqrstuvwxyz0123456789\/"
+      ],
+      "file" : "08_clean_v40_dense.png",
+      "scenario" : "clean_v40_dense",
+      "single_mode" : {
+        "Balanced" : {
+          "decoded" : [
+            "https:\/\/example.com\/v40-dense\/seg00-abcdefghijklmnopqrstuvwxyz0123456789\/seg01-abcdefghijklmnopqrstuvwxyz0123456789\/seg02-abcdefghijklmnopqrstuvwxyz0123456789\/seg03-abcdefghijklmnopqrstuvwxyz0123456789\/seg04-abcdefghijklmnopqrstuvwxyz0123456789\/seg05-abcdefghijklmnopqrstuvwxyz0123456789\/seg06-abcdefghijklmnopqrstuvwxyz0123456789\/seg07-abcdefghijklmnopqrstuvwxyz0123456789\/seg08-abcdefghijklmnopqrstuvwxyz0123456789\/seg09-abcdefghijklmnopqrstuvwxyz0123456789\/seg10-abcdefghijklmnopqrstuvwxyz0123456789\/seg11-abcdefghijklmnopqrstuvwxyz0123456789\/seg12-abcdefghijklmnopqrstuvwxyz0123456789\/seg13-abcdefghijklmnopqrstuvwxyz0123456789\/seg14-abcdefghijklmnopqrstuvwxyz0123456789\/seg15-abcdefghijklmnopqrstuvwxyz0123456789\/seg16-abcdefghijklmnopqrstuvwxyz0123456789\/seg17-abcdefghijklmnopqrstuvwxyz0123456789\/seg18-abcdefghijklmnopqrstuvwxyz0123456789\/seg19-abcdefghijklmnopqrstuvwxyz0123456789\/seg20-abcdefghijklmnopqrstuvwxyz0123456789\/seg21-abcdefghijklmnopqrstuvwxyz0123456789\/seg22-abcdefghijklmnopqrstuvwxyz0123456789\/seg23-abcdefghijklmnopqrstuvwxyz0123456789\/seg24-abcdefghijklmnopqrstuvwxyz0123456789\/"
+          ],
+          "ms" : 13.16,
+          "ok" : true
+        },
+        "Deep" : {
+          "decoded" : [
+            "https:\/\/example.com\/v40-dense\/seg00-abcdefghijklmnopqrstuvwxyz0123456789\/seg01-abcdefghijklmnopqrstuvwxyz0123456789\/seg02-abcdefghijklmnopqrstuvwxyz0123456789\/seg03-abcdefghijklmnopqrstuvwxyz0123456789\/seg04-abcdefghijklmnopqrstuvwxyz0123456789\/seg05-abcdefghijklmnopqrstuvwxyz0123456789\/seg06-abcdefghijklmnopqrstuvwxyz0123456789\/seg07-abcdefghijklmnopqrstuvwxyz0123456789\/seg08-abcdefghijklmnopqrstuvwxyz0123456789\/seg09-abcdefghijklmnopqrstuvwxyz0123456789\/seg10-abcdefghijklmnopqrstuvwxyz0123456789\/seg11-abcdefghijklmnopqrstuvwxyz0123456789\/seg12-abcdefghijklmnopqrstuvwxyz0123456789\/seg13-abcdefghijklmnopqrstuvwxyz0123456789\/seg14-abcdefghijklmnopqrstuvwxyz0123456789\/seg15-abcdefghijklmnopqrstuvwxyz0123456789\/seg16-abcdefghijklmnopqrstuvwxyz0123456789\/seg17-abcdefghijklmnopqrstuvwxyz0123456789\/seg18-abcdefghijklmnopqrstuvwxyz0123456789\/seg19-abcdefghijklmnopqrstuvwxyz0123456789\/seg20-abcdefghijklmnopqrstuvwxyz0123456789\/seg21-abcdefghijklmnopqrstuvwxyz0123456789\/seg22-abcdefghijklmnopqrstuvwxyz0123456789\/seg23-abcdefghijklmnopqrstuvwxyz0123456789\/seg24-abcdefghijklmnopqrstuvwxyz0123456789\/"
+          ],
+          "ms" : 13.539999999999999,
+          "ok" : true
+        },
+        "Fast" : {
+          "decoded" : [
+            "https:\/\/example.com\/v40-dense\/seg00-abcdefghijklmnopqrstuvwxyz0123456789\/seg01-abcdefghijklmnopqrstuvwxyz0123456789\/seg02-abcdefghijklmnopqrstuvwxyz0123456789\/seg03-abcdefghijklmnopqrstuvwxyz0123456789\/seg04-abcdefghijklmnopqrstuvwxyz0123456789\/seg05-abcdefghijklmnopqrstuvwxyz0123456789\/seg06-abcdefghijklmnopqrstuvwxyz0123456789\/seg07-abcdefghijklmnopqrstuvwxyz0123456789\/seg08-abcdefghijklmnopqrstuvwxyz0123456789\/seg09-abcdefghijklmnopqrstuvwxyz0123456789\/seg10-abcdefghijklmnopqrstuvwxyz0123456789\/seg11-abcdefghijklmnopqrstuvwxyz0123456789\/seg12-abcdefghijklmnopqrstuvwxyz0123456789\/seg13-abcdefghijklmnopqrstuvwxyz0123456789\/seg14-abcdefghijklmnopqrstuvwxyz0123456789\/seg15-abcdefghijklmnopqrstuvwxyz0123456789\/seg16-abcdefghijklmnopqrstuvwxyz0123456789\/seg17-abcdefghijklmnopqrstuvwxyz0123456789\/seg18-abcdefghijklmnopqrstuvwxyz0123456789\/seg19-abcdefghijklmnopqrstuvwxyz0123456789\/seg20-abcdefghijklmnopqrstuvwxyz0123456789\/seg21-abcdefghijklmnopqrstuvwxyz0123456789\/seg22-abcdefghijklmnopqrstuvwxyz0123456789\/seg23-abcdefghijklmnopqrstuvwxyz0123456789\/seg24-abcdefghijklmnopqrstuvwxyz0123456789\/"
+          ],
+          "ms" : 13.18,
+          "ok" : true
+        }
+      }
+    },
+    {
+      "category" : "方向与极性",
+      "cgimage_only" : false,
+      "efforts" : {
+        "Balanced" : {
+          "data_decoded" : [
+            "INVERTED-QR-2026"
+          ],
+          "data_ms" : 10.56,
+          "data_ok" : true,
+          "multi_decoded" : [
+            "INVERTED-QR-2026"
+          ],
+          "multi_ms" : 10.800000000000001,
+          "multi_ok" : true,
+          "required" : true
+        },
+        "Deep" : {
+          "multi_decoded" : [
+            "INVERTED-QR-2026"
+          ],
+          "multi_ms" : 15.26,
+          "multi_ok" : true,
+          "required" : true
+        },
+        "Fast" : {
+          "multi_decoded" : [
+            "INVERTED-QR-2026"
+          ],
+          "multi_ms" : 4.5899999999999999,
+          "multi_ok" : true,
+          "required" : false
+        }
+      },
+      "expect_no_decode" : false,
+      "expected" : [
+        "INVERTED-QR-2026"
+      ],
+      "file" : "09_inverted.png",
+      "scenario" : "inverted_dark_bg",
+      "single_mode" : {
+        "Balanced" : {
+          "decoded" : [
+            "INVERTED-QR-2026"
+          ],
+          "ms" : 63.520000000000003,
+          "ok" : true
+        },
+        "Deep" : {
+          "decoded" : [
+            "INVERTED-QR-2026"
+          ],
+          "ms" : 68,
+          "ok" : true
+        },
+        "Fast" : {
+          "decoded" : [
+            "INVERTED-QR-2026"
+          ],
+          "ms" : 6.2999999999999998,
+          "ok" : true
+        }
+      }
+    },
+    {
+      "category" : "方向与极性",
+      "cgimage_only" : false,
+      "efforts" : {
+        "Balanced" : {
+          "data_decoded" : [
+            "MIRRORED-QR-2026"
+          ],
+          "data_ms" : 1.9099999999999999,
+          "data_ok" : true,
+          "multi_decoded" : [
+            "MIRRORED-QR-2026"
+          ],
+          "multi_ms" : 1.9299999999999999,
+          "multi_ok" : true,
+          "required" : true
+        },
+        "Deep" : {
+          "multi_decoded" : [
+            "MIRRORED-QR-2026"
+          ],
+          "multi_ms" : 1.9099999999999999,
+          "multi_ok" : true,
+          "required" : true
+        },
+        "Fast" : {
+          "multi_decoded" : [
+            "MIRRORED-QR-2026"
+          ],
+          "multi_ms" : 4.2300000000000004,
+          "multi_ok" : true,
+          "required" : false
+        }
+      },
+      "expect_no_decode" : false,
+      "expected" : [
+        "MIRRORED-QR-2026"
+      ],
+      "file" : "10_mirrored.png",
+      "scenario" : "mirrored_horizontal",
+      "single_mode" : {
+        "Balanced" : {
+          "decoded" : [
+            "MIRRORED-QR-2026"
+          ],
+          "ms" : 2.1000000000000001,
+          "ok" : true
+        },
+        "Deep" : {
+          "decoded" : [
+            "MIRRORED-QR-2026"
+          ],
+          "ms" : 1.9199999999999999,
+          "ok" : true
+        },
+        "Fast" : {
+          "decoded" : [
+            "MIRRORED-QR-2026"
+          ],
+          "ms" : 1.9199999999999999,
+          "ok" : true
+        }
+      }
+    },
+    {
+      "category" : "方向与极性",
+      "cgimage_only" : false,
+      "efforts" : {
+        "Balanced" : {
+          "data_decoded" : [
+            "ROTATED-23-DEGREES-2026"
+          ],
+          "data_ms" : 3.0800000000000001,
+          "data_ok" : true,
+          "multi_decoded" : [
+            "ROTATED-23-DEGREES-2026"
+          ],
+          "multi_ms" : 4.3399999999999999,
+          "multi_ok" : true,
+          "required" : true
+        },
+        "Deep" : {
+          "multi_decoded" : [
+            "ROTATED-23-DEGREES-2026"
+          ],
+          "multi_ms" : 3.1099999999999999,
+          "multi_ok" : true,
+          "required" : true
+        },
+        "Fast" : {
+          "multi_decoded" : [
+            "ROTATED-23-DEGREES-2026"
+          ],
+          "multi_ms" : 3.52,
+          "multi_ok" : true,
+          "required" : true
+        }
+      },
+      "expect_no_decode" : false,
+      "expected" : [
+        "ROTATED-23-DEGREES-2026"
+      ],
+      "file" : "11_rotated_23deg.png",
+      "scenario" : "rotated_23deg",
+      "single_mode" : {
+        "Balanced" : {
+          "decoded" : [
+            "ROTATED-23-DEGREES-2026"
+          ],
+          "ms" : 2.04,
+          "ok" : true
+        },
+        "Deep" : {
+          "decoded" : [
+            "ROTATED-23-DEGREES-2026"
+          ],
+          "ms" : 2.2599999999999998,
+          "ok" : true
+        },
+        "Fast" : {
+          "decoded" : [
+            "ROTATED-23-DEGREES-2026"
+          ],
+          "ms" : 2.98,
+          "ok" : true
+        }
+      }
+    },
+    {
+      "category" : "方向与极性",
+      "cgimage_only" : false,
+      "efforts" : {
+        "Balanced" : {
+          "data_decoded" : [
+            "ROTATED-180-DEGREES"
+          ],
+          "data_ms" : 1.71,
+          "data_ok" : true,
+          "multi_decoded" : [
+            "ROTATED-180-DEGREES"
+          ],
+          "multi_ms" : 1.74,
+          "multi_ok" : true,
+          "required" : true
+        },
+        "Deep" : {
+          "multi_decoded" : [
+            "ROTATED-180-DEGREES"
+          ],
+          "multi_ms" : 1.72,
+          "multi_ok" : true,
+          "required" : true
+        },
+        "Fast" : {
+          "multi_decoded" : [
+            "ROTATED-180-DEGREES"
+          ],
+          "multi_ms" : 1.8999999999999999,
+          "multi_ok" : true,
+          "required" : true
+        }
+      },
+      "expect_no_decode" : false,
+      "expected" : [
+        "ROTATED-180-DEGREES"
+      ],
+      "file" : "12_rotated_180deg.png",
+      "scenario" : "rotated_180deg",
+      "single_mode" : {
+        "Balanced" : {
+          "decoded" : [
+            "ROTATED-180-DEGREES"
+          ],
+          "ms" : 1.73,
+          "ok" : true
+        },
+        "Deep" : {
+          "decoded" : [
+            "ROTATED-180-DEGREES"
+          ],
+          "ms" : 1.8100000000000001,
+          "ok" : true
+        },
+        "Fast" : {
+          "decoded" : [
+            "ROTATED-180-DEGREES"
+          ],
+          "ms" : 1.72,
+          "ok" : true
+        }
+      }
+    },
+    {
+      "category" : "方向与极性",
+      "cgimage_only" : false,
+      "efforts" : {
+        "Balanced" : {
+          "data_decoded" : [
+            "TIGHT-QUIET-ZONE-2"
+          ],
+          "data_ms" : 1.77,
+          "data_ok" : true,
+          "multi_decoded" : [
+            "TIGHT-QUIET-ZONE-2"
+          ],
+          "multi_ms" : 1.8,
+          "multi_ok" : true,
+          "required" : true
+        },
+        "Deep" : {
+          "multi_decoded" : [
+            "TIGHT-QUIET-ZONE-2"
+          ],
+          "multi_ms" : 1.77,
+          "multi_ok" : true,
+          "required" : true
+        },
+        "Fast" : {
+          "multi_decoded" : [
+            "TIGHT-QUIET-ZONE-2"
+          ],
+          "multi_ms" : 2.1000000000000001,
+          "multi_ok" : true,
+          "required" : false
+        }
+      },
+      "expect_no_decode" : false,
+      "expected" : [
+        "TIGHT-QUIET-ZONE-2"
+      ],
+      "file" : "13_quiet_zone_2.png",
+      "scenario" : "tight_quiet_zone_2",
+      "single_mode" : {
+        "Balanced" : {
+          "decoded" : [
+            "TIGHT-QUIET-ZONE-2"
+          ],
+          "ms" : 1.78,
+          "ok" : true
+        },
+        "Deep" : {
+          "decoded" : [
+            "TIGHT-QUIET-ZONE-2"
+          ],
+          "ms" : 1.72,
+          "ok" : true
+        },
+        "Fast" : {
+          "decoded" : [
+            "TIGHT-QUIET-ZONE-2"
+          ],
+          "ms" : 1.8200000000000001,
+          "ok" : true
+        }
+      }
+    },
+    {
+      "category" : "几何变形",
+      "cgimage_only" : false,
+      "efforts" : {
+        "Balanced" : {
+          "data_decoded" : [
+            "PERSPECTIVE-OBLIQUE-2026"
+          ],
+          "data_ms" : 6.5,
+          "data_ok" : true,
+          "multi_decoded" : [
+            "PERSPECTIVE-OBLIQUE-2026"
+          ],
+          "multi_ms" : 6.7300000000000004,
+          "multi_ok" : true,
+          "required" : true
+        },
+        "Deep" : {
+          "multi_decoded" : [
+            "PERSPECTIVE-OBLIQUE-2026"
+          ],
+          "multi_ms" : 6.7400000000000002,
+          "multi_ok" : true,
+          "required" : true
+        },
+        "Fast" : {
+          "multi_decoded" : [
+            "PERSPECTIVE-OBLIQUE-2026"
+          ],
+          "multi_ms" : 7.0499999999999998,
+          "multi_ok" : true,
+          "required" : false
+        }
+      },
+      "expect_no_decode" : false,
+      "expected" : [
+        "PERSPECTIVE-OBLIQUE-2026"
+      ],
+      "file" : "14_perspective_oblique.png",
+      "scenario" : "perspective_oblique",
+      "single_mode" : {
+        "Balanced" : {
+          "decoded" : [
+            "PERSPECTIVE-OBLIQUE-2026"
+          ],
+          "ms" : 3.3599999999999999,
+          "ok" : true
+        },
+        "Deep" : {
+          "decoded" : [
+            "PERSPECTIVE-OBLIQUE-2026"
+          ],
+          "ms" : 3.3199999999999998,
+          "ok" : true
+        },
+        "Fast" : {
+          "decoded" : [
+            "PERSPECTIVE-OBLIQUE-2026"
+          ],
+          "ms" : 3.4100000000000001,
+          "ok" : true
+        }
+      }
+    },
+    {
+      "category" : "几何变形",
+      "cgimage_only" : false,
+      "efforts" : {
+        "Balanced" : {
+          "data_decoded" : [
+            "PERSPECTIVE-SMALL-2026"
+          ],
+          "data_ms" : 2.1899999999999999,
+          "data_ok" : true,
+          "multi_decoded" : [
+            "PERSPECTIVE-SMALL-2026"
+          ],
+          "multi_ms" : 2.2400000000000002,
+          "multi_ok" : true,
+          "required" : true
+        },
+        "Deep" : {
+          "multi_decoded" : [
+            "PERSPECTIVE-SMALL-2026"
+          ],
+          "multi_ms" : 2.23,
+          "multi_ok" : true,
+          "required" : true
+        },
+        "Fast" : {
+          "multi_decoded" : [
+            "PERSPECTIVE-SMALL-2026"
+          ],
+          "multi_ms" : 2.46,
+          "multi_ok" : true,
+          "required" : false
+        }
+      },
+      "expect_no_decode" : false,
+      "expected" : [
+        "PERSPECTIVE-SMALL-2026"
+      ],
+      "file" : "15_perspective_small.png",
+      "scenario" : "perspective_small",
+      "single_mode" : {
+        "Balanced" : {
+          "decoded" : [
+            "PERSPECTIVE-SMALL-2026"
+          ],
+          "ms" : 2.2200000000000002,
+          "ok" : true
+        },
+        "Deep" : {
+          "decoded" : [
+            "PERSPECTIVE-SMALL-2026"
+          ],
+          "ms" : 2.27,
+          "ok" : true
+        },
+        "Fast" : {
+          "decoded" : [
+            "PERSPECTIVE-SMALL-2026"
+          ],
+          "ms" : 2.4300000000000002,
+          "ok" : true
+        }
+      }
+    },
+    {
+      "category" : "几何变形",
+      "cgimage_only" : false,
+      "efforts" : {
+        "Balanced" : {
+          "data_decoded" : [
+            "CURVED-SURFACE-QR-2026"
+          ],
+          "data_ms" : 4.4400000000000004,
+          "data_ok" : true,
+          "multi_decoded" : [
+            "CURVED-SURFACE-QR-2026"
+          ],
+          "multi_ms" : 4.2999999999999998,
+          "multi_ok" : true,
+          "required" : true
+        },
+        "Deep" : {
+          "multi_decoded" : [
+            "CURVED-SURFACE-QR-2026"
+          ],
+          "multi_ms" : 4.3700000000000001,
+          "multi_ok" : true,
+          "required" : true
+        },
+        "Fast" : {
+          "multi_decoded" : [
+            "CURVED-SURFACE-QR-2026"
+          ],
+          "multi_ms" : 4.7000000000000002,
+          "multi_ok" : true,
+          "required" : false
+        }
+      },
+      "expect_no_decode" : false,
+      "expected" : [
+        "CURVED-SURFACE-QR-2026"
+      ],
+      "file" : "16_curved_surface.png",
+      "scenario" : "curved_surface_bow",
+      "single_mode" : {
+        "Balanced" : {
+          "decoded" : [
+            "CURVED-SURFACE-QR-2026"
+          ],
+          "ms" : 4.5899999999999999,
+          "ok" : true
+        },
+        "Deep" : {
+          "decoded" : [
+            "CURVED-SURFACE-QR-2026"
+          ],
+          "ms" : 4.5199999999999996,
+          "ok" : true
+        },
+        "Fast" : {
+          "decoded" : [
+            "CURVED-SURFACE-QR-2026"
+          ],
+          "ms" : 4.3799999999999999,
+          "ok" : true
+        }
+      }
+    },
+    {
+      "category" : "遮挡与污损",
+      "cgimage_only" : false,
+      "efforts" : {
+        "Balanced" : {
+          "data_decoded" : [
+            "OCCLUSION-WHITE-2026"
+          ],
+          "data_ms" : 4.0300000000000002,
+          "data_ok" : true,
+          "multi_decoded" : [
+            "OCCLUSION-WHITE-2026"
+          ],
+          "multi_ms" : 4.1200000000000001,
+          "multi_ok" : true,
+          "required" : true
+        },
+        "Deep" : {
+          "multi_decoded" : [
+            "OCCLUSION-WHITE-2026"
+          ],
+          "multi_ms" : 4.0199999999999996,
+          "multi_ok" : true,
+          "required" : true
+        },
+        "Fast" : {
+          "multi_decoded" : [
+            "OCCLUSION-WHITE-2026"
+          ],
+          "multi_ms" : 4.2699999999999996,
+          "multi_ok" : true,
+          "required" : false
+        }
+      },
+      "expect_no_decode" : false,
+      "expected" : [
+        "OCCLUSION-WHITE-2026"
+      ],
+      "file" : "17_occlusion_white.png",
+      "scenario" : "occlusion_center_white",
+      "single_mode" : {
+        "Balanced" : {
+          "decoded" : [
+            "OCCLUSION-WHITE-2026"
+          ],
+          "ms" : 2.1699999999999999,
+          "ok" : true
+        },
+        "Deep" : {
+          "decoded" : [
+            "OCCLUSION-WHITE-2026"
+          ],
+          "ms" : 2.29,
+          "ok" : true
+        },
+        "Fast" : {
+          "decoded" : [
+            "OCCLUSION-WHITE-2026"
+          ],
+          "ms" : 2.1600000000000001,
+          "ok" : true
+        }
+      }
+    },
+    {
+      "category" : "遮挡与污损",
+      "cgimage_only" : false,
+      "efforts" : {
+        "Balanced" : {
+          "data_decoded" : [
+            "OCCLUSION-BLACK-2026"
+          ],
+          "data_ms" : 4.3600000000000003,
+          "data_ok" : true,
+          "multi_decoded" : [
+            "OCCLUSION-BLACK-2026"
+          ],
+          "multi_ms" : 4.0199999999999996,
+          "multi_ok" : true,
+          "required" : true
+        },
+        "Deep" : {
+          "multi_decoded" : [
+            "OCCLUSION-BLACK-2026"
+          ],
+          "multi_ms" : 4.0499999999999998,
+          "multi_ok" : true,
+          "required" : true
+        },
+        "Fast" : {
+          "multi_decoded" : [
+            "OCCLUSION-BLACK-2026"
+          ],
+          "multi_ms" : 4.2400000000000002,
+          "multi_ok" : true,
+          "required" : false
+        }
+      },
+      "expect_no_decode" : false,
+      "expected" : [
+        "OCCLUSION-BLACK-2026"
+      ],
+      "file" : "18_occlusion_black.png",
+      "scenario" : "occlusion_center_black",
+      "single_mode" : {
+        "Balanced" : {
+          "decoded" : [
+            "OCCLUSION-BLACK-2026"
+          ],
+          "ms" : 2.0899999999999999,
+          "ok" : true
+        },
+        "Deep" : {
+          "decoded" : [
+            "OCCLUSION-BLACK-2026"
+          ],
+          "ms" : 2.0800000000000001,
+          "ok" : true
+        },
+        "Fast" : {
+          "decoded" : [
+            "OCCLUSION-BLACK-2026"
+          ],
+          "ms" : 2.0299999999999998,
+          "ok" : true
+        }
+      }
+    },
+    {
+      "category" : "遮挡与污损",
+      "cgimage_only" : false,
+      "efforts" : {
+        "Balanced" : {
+          "data_decoded" : [
+            "SHADOW-GRADIENT-QR-2026"
+          ],
+          "data_ms" : 2.2200000000000002,
+          "data_ok" : true,
+          "multi_decoded" : [
+            "SHADOW-GRADIENT-QR-2026"
+          ],
+          "multi_ms" : 2.3199999999999998,
+          "multi_ok" : true,
+          "required" : true
+        },
+        "Deep" : {
+          "multi_decoded" : [
+            "SHADOW-GRADIENT-QR-2026"
+          ],
+          "multi_ms" : 2.23,
+          "multi_ok" : true,
+          "required" : true
+        },
+        "Fast" : {
+          "multi_decoded" : [
+            "SHADOW-GRADIENT-QR-2026"
+          ],
+          "multi_ms" : 2.4500000000000002,
+          "multi_ok" : true,
+          "required" : false
+        }
+      },
+      "expect_no_decode" : false,
+      "expected" : [
+        "SHADOW-GRADIENT-QR-2026"
+      ],
+      "file" : "19_shadow_gradient.png",
+      "scenario" : "shadow_gradient_low_contrast",
+      "single_mode" : {
+        "Balanced" : {
+          "decoded" : [
+            "SHADOW-GRADIENT-QR-2026"
+          ],
+          "ms" : 2.29,
+          "ok" : true
+        },
+        "Deep" : {
+          "decoded" : [
+            "SHADOW-GRADIENT-QR-2026"
+          ],
+          "ms" : 2.27,
+          "ok" : true
+        },
+        "Fast" : {
+          "decoded" : [
+            "SHADOW-GRADIENT-QR-2026"
+          ],
+          "ms" : 2.4900000000000002,
+          "ok" : true
+        }
+      }
+    },
+    {
+      "category" : "遮挡与污损",
+      "cgimage_only" : false,
+      "efforts" : {
+        "Balanced" : {
+          "data_decoded" : [
+            "LOW-CONTRAST-NOISE-2026"
+          ],
+          "data_ms" : 633.14999999999998,
+          "data_ok" : true,
+          "multi_decoded" : [
+            "LOW-CONTRAST-NOISE-2026"
+          ],
+          "multi_ms" : 636.99000000000001,
+          "multi_ok" : true,
+          "required" : true
+        },
+        "Deep" : {
+          "multi_decoded" : [
+            "LOW-CONTRAST-NOISE-2026"
+          ],
+          "multi_ms" : 1178.95,
+          "multi_ok" : true,
+          "required" : true
+        },
+        "Fast" : {
+          "multi_decoded" : [
+            "LOW-CONTRAST-NOISE-2026"
+          ],
+          "multi_ms" : 69.629999999999995,
+          "multi_ok" : true,
+          "required" : false
+        }
+      },
+      "expect_no_decode" : false,
+      "expected" : [
+        "LOW-CONTRAST-NOISE-2026"
+      ],
+      "file" : "20_lowcontrast_noise_speckle.png",
+      "scenario" : "lowcontrast_noise_speckle",
+      "single_mode" : {
+        "Balanced" : {
+          "decoded" : [
+            "LOW-CONTRAST-NOISE-2026"
+          ],
+          "ms" : 12.880000000000001,
+          "ok" : true
+        },
+        "Deep" : {
+          "decoded" : [
+            "LOW-CONTRAST-NOISE-2026"
+          ],
+          "ms" : 12.56,
+          "ok" : true
+        },
+        "Fast" : {
+          "decoded" : [
+            "LOW-CONTRAST-NOISE-2026"
+          ],
+          "ms" : 12.529999999999999,
+          "ok" : true
+        }
+      }
+    },
+    {
+      "category" : "模糊",
+      "cgimage_only" : false,
+      "efforts" : {
+        "Balanced" : {
+          "data_decoded" : [
+            "DEFOCUS-BLUR-QR-2026"
+          ],
+          "data_ms" : 0.81999999999999995,
+          "data_ok" : true,
+          "multi_decoded" : [
+            "DEFOCUS-BLUR-QR-2026"
+          ],
+          "multi_ms" : 0.87,
+          "multi_ok" : true,
+          "required" : true
+        },
+        "Deep" : {
+          "multi_decoded" : [
+            "DEFOCUS-BLUR-QR-2026"
+          ],
+          "multi_ms" : 0.83999999999999997,
+          "multi_ok" : true,
+          "required" : true
+        },
+        "Fast" : {
+          "multi_decoded" : [
+            "DEFOCUS-BLUR-QR-2026"
+          ],
+          "multi_ms" : 4.6600000000000001,
+          "multi_ok" : true,
+          "required" : false
+        }
+      },
+      "expect_no_decode" : false,
+      "expected" : [
+        "DEFOCUS-BLUR-QR-2026"
+      ],
+      "file" : "21_defocus_blur.png",
+      "scenario" : "defocus_blur_x2",
+      "single_mode" : {
+        "Balanced" : {
+          "decoded" : [
+            "DEFOCUS-BLUR-QR-2026"
+          ],
+          "ms" : 0.83999999999999997,
+          "ok" : true
+        },
+        "Deep" : {
+          "decoded" : [
+            "DEFOCUS-BLUR-QR-2026"
+          ],
+          "ms" : 0.83999999999999997,
+          "ok" : true
+        },
+        "Fast" : {
+          "decoded" : [
+            "DEFOCUS-BLUR-QR-2026"
+          ],
+          "ms" : 0.98999999999999999,
+          "ok" : true
+        }
+      }
+    },
+    {
+      "category" : "模糊",
+      "cgimage_only" : false,
+      "efforts" : {
+        "Balanced" : {
+          "data_decoded" : [
+            "MOTION-BLUR-QR-2026"
+          ],
+          "data_ms" : 1.5600000000000001,
+          "data_ok" : true,
+          "multi_decoded" : [
+            "MOTION-BLUR-QR-2026"
+          ],
+          "multi_ms" : 1.53,
+          "multi_ok" : true,
+          "required" : true
+        },
+        "Deep" : {
+          "multi_decoded" : [
+            "MOTION-BLUR-QR-2026"
+          ],
+          "multi_ms" : 1.71,
+          "multi_ok" : true,
+          "required" : true
+        },
+        "Fast" : {
+          "multi_decoded" : [
+            "MOTION-BLUR-QR-2026"
+          ],
+          "multi_ms" : 1.71,
+          "multi_ok" : true,
+          "required" : false
+        }
+      },
+      "expect_no_decode" : false,
+      "expected" : [
+        "MOTION-BLUR-QR-2026"
+      ],
+      "file" : "22_motion_blur.png",
+      "scenario" : "motion_blur_horizontal_r2",
+      "single_mode" : {
+        "Balanced" : {
+          "decoded" : [
+            "MOTION-BLUR-QR-2026"
+          ],
+          "ms" : 1.54,
+          "ok" : true
+        },
+        "Deep" : {
+          "decoded" : [
+            "MOTION-BLUR-QR-2026"
+          ],
+          "ms" : 1.5600000000000001,
+          "ok" : true
+        },
+        "Fast" : {
+          "decoded" : [
+            "MOTION-BLUR-QR-2026"
+          ],
+          "ms" : 1.53,
+          "ok" : true
+        }
+      }
+    },
+    {
+      "category" : "反光",
+      "cgimage_only" : false,
+      "efforts" : {
+        "Balanced" : {
+          "data_decoded" : [
+            "SPECULAR-GLARE-DATA-2026"
+          ],
+          "data_ms" : 64.209999999999994,
+          "data_ok" : true,
+          "multi_decoded" : [
+            "SPECULAR-GLARE-DATA-2026"
+          ],
+          "multi_ms" : 63.950000000000003,
+          "multi_ok" : true,
+          "required" : true
+        },
+        "Deep" : {
+          "multi_decoded" : [
+            "SPECULAR-GLARE-DATA-2026"
+          ],
+          "multi_ms" : 85.579999999999998,
+          "multi_ok" : true,
+          "required" : true
+        },
+        "Fast" : {
+          "multi_decoded" : [
+            "SPECULAR-GLARE-DATA-2026"
+          ],
+          "multi_ms" : 54.450000000000003,
+          "multi_ok" : true,
+          "required" : false
+        }
+      },
+      "expect_no_decode" : false,
+      "expected" : [
+        "SPECULAR-GLARE-DATA-2026"
+      ],
+      "file" : "23_glare_data_balanced.png",
+      "scenario" : "specular_glare_data_area",
+      "single_mode" : {
+        "Balanced" : {
+          "decoded" : [
+            "SPECULAR-GLARE-DATA-2026"
+          ],
+          "ms" : 35.939999999999998,
+          "ok" : true
+        },
+        "Deep" : {
+          "decoded" : [
+            "SPECULAR-GLARE-DATA-2026"
+          ],
+          "ms" : 35.939999999999998,
+          "ok" : true
+        },
+        "Fast" : {
+          "decoded" : [
+            "SPECULAR-GLARE-DATA-2026"
+          ],
+          "ms" : 35.939999999999998,
+          "ok" : true
+        }
+      }
+    },
+    {
+      "category" : "反光",
+      "cgimage_only" : false,
+      "efforts" : {
+        "Balanced" : {
+          "data_decoded" : [
+            "SPECULAR-GLARE-FINDER-2026"
+          ],
+          "data_ms" : 1.9399999999999999,
+          "data_ok" : true,
+          "multi_decoded" : [
+            "SPECULAR-GLARE-FINDER-2026"
+          ],
+          "multi_ms" : 1.97,
+          "multi_ok" : true,
+          "required" : false
+        },
+        "Deep" : {
+          "multi_decoded" : [
+            "SPECULAR-GLARE-FINDER-2026"
+          ],
+          "multi_ms" : 1.9399999999999999,
+          "multi_ok" : true,
+          "required" : true
+        },
+        "Fast" : {
+          "multi_decoded" : [
+            "SPECULAR-GLARE-FINDER-2026"
+          ],
+          "multi_ms" : 2.27,
+          "multi_ok" : true,
+          "required" : false
+        }
+      },
+      "expect_no_decode" : false,
+      "expected" : [
+        "SPECULAR-GLARE-FINDER-2026"
+      ],
+      "file" : "24_glare_finder_edge_deep.png",
+      "scenario" : "specular_glare_finder_edge",
+      "single_mode" : {
+        "Balanced" : {
+          "decoded" : [
+            "SPECULAR-GLARE-FINDER-2026"
+          ],
+          "ms" : 2.1299999999999999,
+          "ok" : true
+        },
+        "Deep" : {
+          "decoded" : [
+            "SPECULAR-GLARE-FINDER-2026"
+          ],
+          "ms" : 1.96,
+          "ok" : true
+        },
+        "Fast" : {
+          "decoded" : [
+            "SPECULAR-GLARE-FINDER-2026"
+          ],
+          "ms" : 2.0099999999999998,
+          "ok" : true
+        }
+      }
+    },
+    {
+      "category" : "反光",
+      "cgimage_only" : true,
+      "efforts" : {
+        "Balanced" : {
+          "data_decoded" : [
+
+          ],
+          "data_ms" : 26.93,
+          "data_ok" : false,
+          "multi_decoded" : [
+
+          ],
+          "multi_ms" : 27.699999999999999,
+          "multi_ok" : false,
+          "required" : false
+        },
+        "Deep" : {
+          "cgimage_decoded" : [
+            "COLOR-CHANNEL-GLARE-2026"
+          ],
+          "cgimage_ms" : 33.280000000000001,
+          "cgimage_ok" : true,
+          "multi_decoded" : [
+            "COLOR-CHANNEL-GLARE-2026"
+          ],
+          "multi_ms" : 33.289999999999999,
+          "multi_ok" : true,
+          "required" : true
+        },
+        "Fast" : {
+          "multi_decoded" : [
+
+          ],
+          "multi_ms" : 24.699999999999999,
+          "multi_ok" : false,
+          "required" : false
+        }
+      },
+      "expect_no_decode" : false,
+      "expected" : [
+        "COLOR-CHANNEL-GLARE-2026"
+      ],
+      "file" : "25_glare_color_channel_deep.png",
+      "scenario" : "color_channel_fallback",
+      "single_mode" : {
+        "Balanced" : {
+          "decoded" : [
+
+          ],
+          "ms" : 27.579999999999998,
+          "ok" : false
+        },
+        "Deep" : {
+          "decoded" : [
+            "COLOR-CHANNEL-GLARE-2026"
+          ],
+          "ms" : 32.329999999999998,
+          "ok" : true
+        },
+        "Fast" : {
+          "decoded" : [
+
+          ],
+          "ms" : 2.1200000000000001,
+          "ok" : false
+        }
+      }
+    },
+    {
+      "category" : "褶皱",
+      "cgimage_only" : false,
+      "efforts" : {
+        "Balanced" : {
+          "data_decoded" : [
+            "WRINKLE-CREASE-ROBUSTNESS-2026"
+          ],
+          "data_ms" : 15.91,
+          "data_ok" : true,
+          "multi_decoded" : [
+            "WRINKLE-CREASE-ROBUSTNESS-2026"
+          ],
+          "multi_ms" : 15.83,
+          "multi_ok" : true,
+          "required" : false
+        },
+        "Deep" : {
+          "multi_decoded" : [
+            "WRINKLE-CREASE-ROBUSTNESS-2026"
+          ],
+          "multi_ms" : 15.460000000000001,
+          "multi_ok" : true,
+          "required" : true
+        },
+        "Fast" : {
+          "multi_decoded" : [
+            "WRINKLE-CREASE-ROBUSTNESS-2026"
+          ],
+          "multi_ms" : 16.34,
+          "multi_ok" : true,
+          "required" : false
+        }
+      },
+      "expect_no_decode" : false,
+      "expected" : [
+        "WRINKLE-CREASE-ROBUSTNESS-2026"
+      ],
+      "file" : "26_wrinkle_crease_deep.png",
+      "scenario" : "wrinkle_crease_shadow",
+      "single_mode" : {
+        "Balanced" : {
+          "decoded" : [
+            "WRINKLE-CREASE-ROBUSTNESS-2026"
+          ],
+          "ms" : 15.57,
+          "ok" : true
+        },
+        "Deep" : {
+          "decoded" : [
+            "WRINKLE-CREASE-ROBUSTNESS-2026"
+          ],
+          "ms" : 15.35,
+          "ok" : true
+        },
+        "Fast" : {
+          "decoded" : [
+            "WRINKLE-CREASE-ROBUSTNESS-2026"
+          ],
+          "ms" : 16,
+          "ok" : true
+        }
+      }
+    },
+    {
+      "category" : "远距离小码",
+      "cgimage_only" : false,
+      "efforts" : {
+        "Balanced" : {
+          "data_decoded" : [
+            "DISTANT-SMALL-QR-2026"
+          ],
+          "data_ms" : 22.82,
+          "data_ok" : true,
+          "multi_decoded" : [
+            "DISTANT-SMALL-QR-2026"
+          ],
+          "multi_ms" : 23.219999999999999,
+          "multi_ok" : true,
+          "required" : true
+        },
+        "Deep" : {
+          "multi_decoded" : [
+            "DISTANT-SMALL-QR-2026"
+          ],
+          "multi_ms" : 22.82,
+          "multi_ok" : true,
+          "required" : true
+        },
+        "Fast" : {
+          "multi_decoded" : [
+            "DISTANT-SMALL-QR-2026"
+          ],
+          "multi_ms" : 25.829999999999998,
+          "multi_ok" : true,
+          "required" : false
+        }
+      },
+      "expect_no_decode" : false,
+      "expected" : [
+        "DISTANT-SMALL-QR-2026"
+      ],
+      "file" : "27_far_small_1080p.png",
+      "scenario" : "far_small_1080p_1_8px",
+      "single_mode" : {
+        "Balanced" : {
+          "decoded" : [
+            "DISTANT-SMALL-QR-2026"
+          ],
+          "ms" : 20.02,
+          "ok" : true
+        },
+        "Deep" : {
+          "decoded" : [
+            "DISTANT-SMALL-QR-2026"
+          ],
+          "ms" : 19.82,
+          "ok" : true
+        },
+        "Fast" : {
+          "decoded" : [
+            "DISTANT-SMALL-QR-2026"
+          ],
+          "ms" : 20.16,
+          "ok" : true
+        }
+      }
+    },
+    {
+      "category" : "远距离小码",
+      "cgimage_only" : false,
+      "efforts" : {
+        "Balanced" : {
+          "data_decoded" : [
+            "DISTANT-SMALL-BLUR-2026"
+          ],
+          "data_ms" : 14.35,
+          "data_ok" : true,
+          "multi_decoded" : [
+            "DISTANT-SMALL-BLUR-2026"
+          ],
+          "multi_ms" : 13.75,
+          "multi_ok" : true,
+          "required" : false
+        },
+        "Deep" : {
+          "multi_decoded" : [
+            "DISTANT-SMALL-BLUR-2026"
+          ],
+          "multi_ms" : 13.970000000000001,
+          "multi_ok" : true,
+          "required" : true
+        },
+        "Fast" : {
+          "multi_decoded" : [
+            "DISTANT-SMALL-BLUR-2026"
+          ],
+          "multi_ms" : 16.440000000000001,
+          "multi_ok" : true,
+          "required" : false
+        }
+      },
+      "expect_no_decode" : false,
+      "expected" : [
+        "DISTANT-SMALL-BLUR-2026"
+      ],
+      "file" : "28_far_small_blur_deep.png",
+      "scenario" : "far_small_blur_2px",
+      "single_mode" : {
+        "Balanced" : {
+          "decoded" : [
+            "DISTANT-SMALL-BLUR-2026"
+          ],
+          "ms" : 10.039999999999999,
+          "ok" : true
+        },
+        "Deep" : {
+          "decoded" : [
+            "DISTANT-SMALL-BLUR-2026"
+          ],
+          "ms" : 10.69,
+          "ok" : true
+        },
+        "Fast" : {
+          "decoded" : [
+            "DISTANT-SMALL-BLUR-2026"
+          ],
+          "ms" : 10.699999999999999,
+          "ok" : true
+        }
+      }
+    },
+    {
+      "category" : "远距离小码",
+      "cgimage_only" : false,
+      "efforts" : {
+        "Balanced" : {
+          "data_decoded" : [
+            "FAR-LEFT-2026",
+            "FAR-RIGHT-2026"
+          ],
+          "data_ms" : 19.77,
+          "data_ok" : true,
+          "multi_decoded" : [
+            "FAR-LEFT-2026",
+            "FAR-RIGHT-2026"
+          ],
+          "multi_ms" : 19.260000000000002,
+          "multi_ok" : true,
+          "required" : true
+        },
+        "Deep" : {
+          "multi_decoded" : [
+            "FAR-LEFT-2026",
+            "FAR-RIGHT-2026"
+          ],
+          "multi_ms" : 19.690000000000001,
+          "multi_ok" : true,
+          "required" : true
+        },
+        "Fast" : {
+          "multi_decoded" : [
+            "FAR-LEFT-2026",
+            "FAR-RIGHT-2026"
+          ],
+          "multi_ms" : 22.120000000000001,
+          "multi_ok" : true,
+          "required" : false
+        }
+      },
+      "expect_no_decode" : false,
+      "expected" : [
+        "FAR-LEFT-2026",
+        "FAR-RIGHT-2026"
+      ],
+      "file" : "29_far_small_multi_2codes.png",
+      "scenario" : "far_small_multi_two_codes"
+    },
+    {
+      "category" : "多码",
+      "cgimage_only" : false,
+      "efforts" : {
+        "Balanced" : {
+          "data_decoded" : [
+            "MULTI-BR",
+            "MULTI-TL",
+            "MULTI-BL",
+            "MULTI-TR"
+          ],
+          "data_ms" : 6224.2200000000003,
+          "data_ok" : true,
+          "multi_decoded" : [
+            "MULTI-BR",
+            "MULTI-TL",
+            "MULTI-BL",
+            "MULTI-TR"
+          ],
+          "multi_ms" : 6035.8400000000001,
+          "multi_ok" : true,
+          "required" : true
+        },
+        "Deep" : {
+          "multi_decoded" : [
+            "MULTI-BR",
+            "MULTI-TL",
+            "MULTI-BL",
+            "MULTI-TR"
+          ],
+          "multi_ms" : 6139.8800000000001,
+          "multi_ok" : true,
+          "required" : true
+        },
+        "Fast" : {
+          "multi_decoded" : [
+            "MULTI-BR",
+            "MULTI-TL",
+            "MULTI-BL",
+            "MULTI-TR"
+          ],
+          "multi_ms" : 6067.0699999999997,
+          "multi_ok" : true,
+          "required" : false
+        }
+      },
+      "expect_no_decode" : false,
+      "expected" : [
+        "MULTI-TL",
+        "MULTI-TR",
+        "MULTI-BR",
+        "MULTI-BL"
+      ],
+      "file" : "30_multi_4_codes.png",
+      "scenario" : "multi_four_clean_codes"
+    },
+    {
+      "category" : "多码",
+      "cgimage_only" : false,
+      "efforts" : {
+        "Balanced" : {
+          "data_decoded" : [
+            "MIXED-UPRIGHT-2026",
+            "MIXED-ROTATED-2026"
+          ],
+          "data_ms" : 3.8300000000000001,
+          "data_ok" : true,
+          "multi_decoded" : [
+            "MIXED-UPRIGHT-2026",
+            "MIXED-ROTATED-2026"
+          ],
+          "multi_ms" : 3.79,
+          "multi_ok" : true,
+          "required" : true
+        },
+        "Deep" : {
+          "multi_decoded" : [
+            "MIXED-UPRIGHT-2026",
+            "MIXED-ROTATED-2026"
+          ],
+          "multi_ms" : 3.6600000000000001,
+          "multi_ok" : true,
+          "required" : true
+        },
+        "Fast" : {
+          "multi_decoded" : [
+            "MIXED-UPRIGHT-2026",
+            "MIXED-ROTATED-2026"
+          ],
+          "multi_ms" : 6.2699999999999996,
+          "multi_ok" : true,
+          "required" : false
+        }
+      },
+      "expect_no_decode" : false,
+      "expected" : [
+        "MIXED-UPRIGHT-2026",
+        "MIXED-ROTATED-2026"
+      ],
+      "file" : "31_multi_mixed_rotated.png",
+      "scenario" : "multi_mixed_upright_rotated"
+    },
+    {
+      "category" : "负样本",
+      "cgimage_only" : false,
+      "efforts" : {
+        "Balanced" : {
+          "data_decoded" : [
+
+          ],
+          "data_ms" : 13.34,
+          "data_ok" : true,
+          "multi_decoded" : [
+
+          ],
+          "multi_ms" : 13.539999999999999,
+          "multi_ok" : true,
+          "raw_decoded_count" : 0,
+          "required" : true,
+          "unreadable_detections" : 0
+        },
+        "Deep" : {
+          "multi_decoded" : [
+
+          ],
+          "multi_ms" : 70.109999999999999,
+          "multi_ok" : true,
+          "required" : true
+        },
+        "Fast" : {
+          "multi_decoded" : [
+
+          ],
+          "multi_ms" : 7.8899999999999997,
+          "multi_ok" : true,
+          "required" : true
+        }
+      },
+      "expect_no_decode" : true,
+      "expected" : [
+
+      ],
+      "file" : "32_negative_blank.png",
+      "scenario" : "negative_blank_white"
+    },
+    {
+      "category" : "负样本",
+      "cgimage_only" : false,
+      "efforts" : {
+        "Balanced" : {
+          "data_decoded" : [
+
+          ],
+          "data_ms" : 11599.58,
+          "data_ok" : true,
+          "multi_decoded" : [
+
+          ],
+          "multi_ms" : 11500.34,
+          "multi_ok" : true,
+          "raw_decoded_count" : 0,
+          "required" : true,
+          "unreadable_detections" : 14
+        },
+        "Deep" : {
+          "multi_decoded" : [
+
+          ],
+          "multi_ms" : 85024.020000000004,
+          "multi_ok" : true,
+          "required" : true
+        },
+        "Fast" : {
+          "multi_decoded" : [
+
+          ],
+          "multi_ms" : 6748.54,
+          "multi_ok" : true,
+          "required" : true
+        }
+      },
+      "expect_no_decode" : true,
+      "expected" : [
+
+      ],
+      "file" : "33_negative_noise.png",
+      "scenario" : "negative_random_noise"
+    },
+    {
+      "category" : "负样本",
+      "cgimage_only" : false,
+      "efforts" : {
+        "Balanced" : {
+          "data_decoded" : [
+
+          ],
+          "data_ms" : 66.109999999999999,
+          "data_ok" : true,
+          "multi_decoded" : [
+
+          ],
+          "multi_ms" : 67.150000000000006,
+          "multi_ok" : true,
+          "raw_decoded_count" : 0,
+          "required" : true,
+          "unreadable_detections" : 0
+        },
+        "Deep" : {
+          "multi_decoded" : [
+
+          ],
+          "multi_ms" : 289.06999999999999,
+          "multi_ok" : true,
+          "required" : true
+        },
+        "Fast" : {
+          "multi_decoded" : [
+
+          ],
+          "multi_ms" : 64.590000000000003,
+          "multi_ok" : true,
+          "required" : true
+        }
+      },
+      "expect_no_decode" : true,
+      "expected" : [
+
+      ],
+      "file" : "34_negative_1d_barcode.png",
+      "scenario" : "negative_1d_barcode"
+    },
+    {
+      "category" : "负样本",
+      "cgimage_only" : false,
+      "efforts" : {
+        "Balanced" : {
+          "data_decoded" : [
+
+          ],
+          "data_ms" : 400.10000000000002,
+          "data_ok" : true,
+          "multi_decoded" : [
+
+          ],
+          "multi_ms" : 410.00999999999999,
+          "multi_ok" : true,
+          "raw_decoded_count" : 0,
+          "required" : true,
+          "unreadable_detections" : 1
+        },
+        "Deep" : {
+          "multi_decoded" : [
+
+          ],
+          "multi_ms" : 2018.9200000000001,
+          "multi_ok" : true,
+          "required" : true
+        },
+        "Fast" : {
+          "multi_decoded" : [
+
+          ],
+          "multi_ms" : 244.99000000000001,
+          "multi_ok" : true,
+          "required" : true
+        }
+      },
+      "expect_no_decode" : true,
+      "expected" : [
+
+      ],
+      "file" : "35_negative_damaged_qr.png",
+      "scenario" : "negative_damaged_beyond_rs"
+    },
+    {
+      "category" : "图片格式",
+      "cgimage_only" : false,
+      "efforts" : {
+        "Balanced" : {
+          "data_decoded" : [
+            "JPEG-COMPRESSION-Q60-2026"
+          ],
+          "data_ms" : 1.55,
+          "data_ok" : true,
+          "multi_decoded" : [
+            "JPEG-COMPRESSION-Q60-2026"
+          ],
+          "multi_ms" : 1.5700000000000001,
+          "multi_ok" : true,
+          "required" : true
+        },
+        "Deep" : {
+          "multi_decoded" : [
+            "JPEG-COMPRESSION-Q60-2026"
+          ],
+          "multi_ms" : 1.52,
+          "multi_ok" : true,
+          "required" : true
+        },
+        "Fast" : {
+          "multi_decoded" : [
+            "JPEG-COMPRESSION-Q60-2026"
+          ],
+          "multi_ms" : 4.0899999999999999,
+          "multi_ok" : true,
+          "required" : false
+        }
+      },
+      "expect_no_decode" : false,
+      "expected" : [
+        "JPEG-COMPRESSION-Q60-2026"
+      ],
+      "file" : "36_jpeg_q60_compression.jpg",
+      "scenario" : "jpeg_compression_q60",
+      "single_mode" : {
+        "Balanced" : {
+          "decoded" : [
+            "JPEG-COMPRESSION-Q60-2026"
+          ],
+          "ms" : 1.72,
+          "ok" : true
+        },
+        "Deep" : {
+          "decoded" : [
+            "JPEG-COMPRESSION-Q60-2026"
+          ],
+          "ms" : 1.46,
+          "ok" : true
+        },
+        "Fast" : {
+          "decoded" : [
+            "JPEG-COMPRESSION-Q60-2026"
+          ],
+          "ms" : 2.46,
+          "ok" : true
+        }
+      }
+    },
+    {
+      "category" : "图片格式",
+      "cgimage_only" : false,
+      "efforts" : {
+        "Balanced" : {
+          "data_decoded" : [
+            "JPEG-EXIF-ORIENTATION-2026"
+          ],
+          "data_ms" : 1.8500000000000001,
+          "data_ok" : true,
+          "multi_decoded" : [
+            "JPEG-EXIF-ORIENTATION-2026"
+          ],
+          "multi_ms" : 1.6799999999999999,
+          "multi_ok" : true,
+          "required" : true
+        },
+        "Deep" : {
+          "multi_decoded" : [
+            "JPEG-EXIF-ORIENTATION-2026"
+          ],
+          "multi_ms" : 1.72,
+          "multi_ok" : true,
+          "required" : true
+        },
+        "Fast" : {
+          "multi_decoded" : [
+            "JPEG-EXIF-ORIENTATION-2026"
+          ],
+          "multi_ms" : 1.97,
+          "multi_ok" : true,
+          "required" : false
+        }
+      },
+      "expect_no_decode" : false,
+      "expected" : [
+        "JPEG-EXIF-ORIENTATION-2026"
+      ],
+      "file" : "37_jpeg_exif6.jpg",
+      "scenario" : "jpeg_exif_orientation_6",
+      "single_mode" : {
+        "Balanced" : {
+          "decoded" : [
+            "JPEG-EXIF-ORIENTATION-2026"
+          ],
+          "ms" : 1.6899999999999999,
+          "ok" : true
+        },
+        "Deep" : {
+          "decoded" : [
+            "JPEG-EXIF-ORIENTATION-2026"
+          ],
+          "ms" : 1.7,
+          "ok" : true
+        },
+        "Fast" : {
+          "decoded" : [
+            "JPEG-EXIF-ORIENTATION-2026"
+          ],
+          "ms" : 1.7,
+          "ok" : true
+        }
+      }
+    },
+    {
+      "category" : "图片格式",
+      "cgimage_only" : false,
+      "efforts" : {
+        "Balanced" : {
+          "data_decoded" : [
+            "PURE-BARCODE-MODE-2026"
+          ],
+          "data_ms" : 1.8,
+          "data_ok" : true,
+          "multi_decoded" : [
+            "PURE-BARCODE-MODE-2026"
+          ],
+          "multi_ms" : 1.6299999999999999,
+          "multi_ok" : true,
+          "required" : true
+        },
+        "Deep" : {
+          "multi_decoded" : [
+            "PURE-BARCODE-MODE-2026"
+          ],
+          "multi_ms" : 1.6599999999999999,
+          "multi_ok" : true,
+          "required" : true
+        },
+        "Fast" : {
+          "multi_decoded" : [
+            "PURE-BARCODE-MODE-2026"
+          ],
+          "multi_ms" : 1.8700000000000001,
+          "multi_ok" : true,
+          "required" : false
+        }
+      },
+      "expect_no_decode" : false,
+      "expected" : [
+        "PURE-BARCODE-MODE-2026"
+      ],
+      "file" : "38_pure_barcode_mode.png",
+      "scenario" : "pure_barcode_no_quiet_zone",
+      "single_mode" : {
+        "Balanced" : {
+          "decoded" : [
+            "PURE-BARCODE-MODE-2026"
+          ],
+          "ms" : 1.6299999999999999,
+          "ok" : true
+        },
+        "Deep" : {
+          "decoded" : [
+            "PURE-BARCODE-MODE-2026"
+          ],
+          "ms" : 1.6499999999999999,
+          "ok" : true
+        },
+        "Fast" : {
+          "decoded" : [
+            "PURE-BARCODE-MODE-2026"
+          ],
+          "ms" : 1.7,
+          "ok" : true
+        }
+      }
+    },
+    {
+      "category" : "基础编解码",
+      "cgimage_only" : false,
+      "efforts" : {
+        "Balanced" : {
+          "data_decoded" : [
+            "扫码😀-QCore-2026"
+          ],
+          "data_ms" : 2.6899999999999999,
+          "data_ok" : true,
+          "multi_decoded" : [
+            "扫码😀-QCore-2026"
+          ],
+          "multi_ms" : 2.7200000000000002,
+          "multi_ok" : true,
+          "required" : true
+        },
+        "Deep" : {
+          "multi_decoded" : [
+            "扫码😀-QCore-2026"
+          ],
+          "multi_ms" : 2.7599999999999998,
+          "multi_ok" : true,
+          "required" : true
+        },
+        "Fast" : {
+          "multi_decoded" : [
+            "扫码😀-QCore-2026"
+          ],
+          "multi_ms" : 2.9199999999999999,
+          "multi_ok" : true,
+          "required" : true
+        }
+      },
+      "expect_no_decode" : false,
+      "expected" : [
+        "扫码😀-QCore-2026"
+      ],
+      "file" : "39_clean_emoji_utf8.png",
+      "scenario" : "clean_utf8_non_bmp_emoji",
+      "single_mode" : {
+        "Balanced" : {
+          "decoded" : [
+            "扫码😀-QCore-2026"
+          ],
+          "ms" : 2.8900000000000001,
+          "ok" : true
+        },
+        "Deep" : {
+          "decoded" : [
+            "扫码😀-QCore-2026"
+          ],
+          "ms" : 2.77,
+          "ok" : true
+        },
+        "Fast" : {
+          "decoded" : [
+            "扫码😀-QCore-2026"
+          ],
+          "ms" : 2.7000000000000002,
+          "ok" : true
+        }
+      }
+    },
+    {
+      "category" : "方向与极性",
+      "cgimage_only" : false,
+      "efforts" : {
+        "Balanced" : {
+          "data_decoded" : [
+            "MIRRORED-V10-2026"
+          ],
+          "data_ms" : 2.9500000000000002,
+          "data_ok" : true,
+          "multi_decoded" : [
+            "MIRRORED-V10-2026"
+          ],
+          "multi_ms" : 3.0299999999999998,
+          "multi_ok" : true,
+          "required" : true
+        },
+        "Deep" : {
+          "multi_decoded" : [
+            "MIRRORED-V10-2026"
+          ],
+          "multi_ms" : 3.1800000000000002,
+          "multi_ok" : true,
+          "required" : true
+        },
+        "Fast" : {
+          "multi_decoded" : [
+            "MIRRORED-V10-2026"
+          ],
+          "multi_ms" : 3.23,
+          "multi_ok" : true,
+          "required" : false
+        }
+      },
+      "expect_no_decode" : false,
+      "expected" : [
+        "MIRRORED-V10-2026"
+      ],
+      "file" : "40_mirrored_v10.png",
+      "scenario" : "mirrored_version_10",
+      "single_mode" : {
+        "Balanced" : {
+          "decoded" : [
+            "MIRRORED-V10-2026"
+          ],
+          "ms" : 2.96,
+          "ok" : true
+        },
+        "Deep" : {
+          "decoded" : [
+            "MIRRORED-V10-2026"
+          ],
+          "ms" : 3.02,
+          "ok" : true
+        },
+        "Fast" : {
+          "decoded" : [
+            "MIRRORED-V10-2026"
+          ],
+          "ms" : 3.1299999999999999,
+          "ok" : true
+        }
+      }
+    }
+  ],
+  "passed_checks" : 199,
+  "total_checks" : 199
+}
