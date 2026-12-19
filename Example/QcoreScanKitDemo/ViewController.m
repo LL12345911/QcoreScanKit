@@ -6,6 +6,7 @@
 //
 
 #import "ViewController.h"
+#import "CustomScannerViewController.h"
 #import <QcoreScanKit/QcoreScanKit.h>
 
 /// QCDemoMakeButton：示例工程页面逻辑处理。
@@ -29,6 +30,7 @@ static UIButton *QCDemoMakeButton(NSString *title, UIColor *backgroundColor) {
 @property (nonatomic, strong) UILabel *introLabel;
 @property (nonatomic, strong) UIButton *scanButton;
 @property (nonatomic, strong) UIButton *pushScanButton;
+@property (nonatomic, strong) UIButton *customScanButton;
 @property (nonatomic, strong) UILabel *continuousLabel;
 @property (nonatomic, strong) UISwitch *continuousSwitch;
 @property (nonatomic, strong) UIButton *decodeButton;
@@ -58,6 +60,10 @@ static UIButton *QCDemoMakeButton(NSString *title, UIColor *backgroundColor) {
     self.pushScanButton = QCDemoMakeButton(@"Push 打开扫描页", [UIColor systemIndigoColor]);
     [self.pushScanButton addTarget:self action:@selector(pushScanner) forControlEvents:UIControlEventTouchUpInside];
     [self.view addSubview:self.pushScanButton];
+
+    self.customScanButton = QCDemoMakeButton(@"自定义扫描页", [UIColor systemTealColor]);
+    [self.customScanButton addTarget:self action:@selector(openCustomScanner) forControlEvents:UIControlEventTouchUpInside];
+    [self.view addSubview:self.customScanButton];
 
     self.continuousLabel = [[UILabel alloc] init];
     self.continuousLabel.font = [UIFont systemFontOfSize:15.0];
@@ -97,7 +103,9 @@ static UIButton *QCDemoMakeButton(NSString *title, UIColor *backgroundColor) {
     self.scanButton.frame = CGRectMake(left, y, contentWidth, 52.0);
     y = CGRectGetMaxY(self.scanButton.frame) + 12.0;
     self.pushScanButton.frame = CGRectMake(left, y, contentWidth, 52.0);
-    y = CGRectGetMaxY(self.pushScanButton.frame) + 16.0;
+    y = CGRectGetMaxY(self.pushScanButton.frame) + 12.0;
+    self.customScanButton.frame = CGRectMake(left, y, contentWidth, 52.0);
+    y = CGRectGetMaxY(self.customScanButton.frame) + 16.0;
     self.continuousLabel.frame = CGRectMake(left, y, contentWidth - 70.0, 31.0);
     self.continuousSwitch.frame = CGRectMake(CGRectGetMaxX(self.continuousLabel.frame) + 8.0,
                                              y,
@@ -122,6 +130,13 @@ static UIButton *QCDemoMakeButton(NSString *title, UIColor *backgroundColor) {
     scanner.showsAlbumButton = YES;
     scanner.modalPresentationStyle = UIModalPresentationFullScreen;
 
+    [self attachCompletionToScanner:scanner];
+    return scanner;
+}
+
+/// 为扫描页绑定统一的完成回调。
+/// @param scanner 扫描页实例。
+- (void)attachCompletionToScanner:(QCScannerViewController *)scanner {
     __weak typeof(self) weakSelf = self;
     __weak QCScannerViewController *weakScanner = scanner;
     scanner.completion = ^(QCQRResult * _Nullable result) {
@@ -145,7 +160,15 @@ static UIButton *QCDemoMakeButton(NSString *title, UIColor *backgroundColor) {
             }
         }
     };
-    return scanner;
+}
+
+/// 打开自定义样式扫描页（演示继承与属性自定义）。
+- (void)openCustomScanner {
+    CustomScannerViewController *scanner = [[CustomScannerViewController alloc] init];
+    scanner.continuousScan = self.continuousSwitch.isOn;
+    scanner.modalPresentationStyle = UIModalPresentationFullScreen;
+    [self attachCompletionToScanner:scanner];
+    [self presentViewController:scanner animated:YES completion:nil];
 }
 
 /// 执行 openScanner 对应的业务逻辑。

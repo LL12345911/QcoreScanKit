@@ -61,11 +61,13 @@ def main():
         os.path.join(DEMO_DIR, "AppDelegate.m"),
         os.path.join(DEMO_DIR, "SceneDelegate.m"),
         os.path.join(DEMO_DIR, "ViewController.m"),
+        os.path.join(DEMO_DIR, "CustomScannerViewController.m"),
     ]
     demo_headers = [
         os.path.join(DEMO_DIR, "AppDelegate.h"),
         os.path.join(DEMO_DIR, "SceneDelegate.h"),
         os.path.join(DEMO_DIR, "ViewController.h"),
+        os.path.join(DEMO_DIR, "CustomScannerViewController.h"),
     ]
     info_plist = os.path.join(DEMO_DIR, "Info.plist")
     qcore_sources, qcore_headers = collect_qcore_files()

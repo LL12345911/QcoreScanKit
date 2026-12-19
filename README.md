@@ -115,6 +115,7 @@ pod install
 Demo 首页演示了：
 
 - 分别以模态方式与 `UINavigationController` push 方式打开 `QCScannerViewController` 标准扫描页（支持连续扫描开关）。
+- 提供「自定义扫描页」入口，源码位于 `Example/QcoreScanKitDemo/CustomScannerViewController.h/.m`，演示主题色、取景框尺寸、按钮文案/颜色、自定义返回图片与二次确认关闭，以及安全区内叠加自定义控件。
 - 通过 `UIImage (QCQRCode)` 生成内置示例二维码图片，再调用图片解码 API 识别，验证生成与解码闭环。
 - 通过 `completion` 回调接收扫描结果，单次扫描结束后按进入方式自动 dismiss 或 pop。
 
@@ -179,6 +180,229 @@ scanner.modalPresentationStyle = UIModalPresentationFullScreen;
 - `startScanning` / `stopScanning` / `resumeScanning` / `closeScanner`：生命周期控制。
 
 顶部返回按钮、标题、取景框、提示文案、底部按钮、消息面板与 Toast 均基于 `view.safeAreaInsets` 进行 Frame 手动布局；顶部标题始终相对整个视图宽度水平居中，并通过左右对称宽度避让返回按钮与安全区：自动避开刘海 / 灵动岛 / Home Indicator 与横屏左右安全区，底部按钮间距和按钮标题宽度会随可用宽度收缩。
+
+### 自定义扫描页面示例
+
+#### 1. 基于标准扫描页自定义样式与行为（推荐）
+
+`QCScannerViewController` 暴露了文案、取景框、按钮图标、按钮标题、颜色、扫描参数与返回按钮回调，适合在不重写相机与识别逻辑的前提下定制页面。Example 工程中的 `CustomScannerViewController` 即按此方式实现，完整可运行代码也可直接参考 `Example/QcoreScanKitDemo/CustomScannerViewController.h/.m`：
+
+```objc
+#import <QcoreScanKit/QcoreScanKit.h>
+
+@interface CustomScanController () <QCScannerViewControllerDelegate>
+@end
+
+@implementation CustomScanController
+
+- (void)openCustomScanner {
+    QCScannerViewController *scanner = [[QCScannerViewController alloc] init];
+
+    // 文案与取景框
+    scanner.titleText = @"扫码核验";
+    scanner.hintText = @"将二维码放入取景框内，保持手机稳定";
+    scanner.accentColor = [UIColor colorWithRed:0.16 green:0.78 blue:0.52 alpha:1.0];
+    scanner.scanAreaMaxSide = 260.0;
+    scanner.scanAreaHorizontalInset = 32.0;
+
+    // 连续扫描
+    scanner.continuousScan = YES;
+    scanner.continuousScanInterval = 1.2;
+
+    // 自定义返回按钮（标题、图片、无障碍文案）
+    scanner.showsBackButton = YES;
+    scanner.backButtonImage = [UIImage systemImageNamed:@"chevron.left"];
+    scanner.backButtonTitle = @"返回";
+    scanner.backButtonAccessibilityLabel = @"返回上一页";
+    // 自定义返回行为：设置后不再自动 dismiss / pop，必须在回调中自行关闭或跳转
+    scanner.backButtonTapHandler = ^(QCScannerViewController *scannerController) {
+        // 示例：确认后再关闭；实际项目可替换为弹窗确认或业务跳转
+        [scannerController closeScanner];
+    };
+
+    // 底部手电筒与相册按钮
+    scanner.showsTorchButton = YES;
+    scanner.torchButtonTitle = @"照明";
+    scanner.showsAlbumButton = YES;
+    scanner.albumButtonTitle = @"相册";
+    scanner.buttonBackgroundColor = [UIColor colorWithWhite:0.0 alpha:0.55];
+    scanner.buttonTintColor = [UIColor whiteColor];
+
+    // 识别参数：单码优先、平衡档位
+    QCQROptions options = QCQROptionsDefault();
+    options.multi = NO;
+    options.maxResults = 1;
+    options.effort = QCDetectorEffortBalanced;
+    scanner.qrOptions = options;
+
+    // 代理与 Block 可同时使用；回调均在主线程执行
+    scanner.delegate = self;
+    scanner.completion = ^(QCQRResult * _Nullable result) {
+        if (result) {
+            NSLog(@"扫码结果：%@（版本 %d，纠错 %@）", result.text, result.version, result.ecLevel);
+        }
+    };
+
+    scanner.modalPresentationStyle = UIModalPresentationFullScreen;
+    [self presentViewController:scanner animated:YES completion:nil];
+}
+
+- (void)scannerViewController:(QCScannerViewController *)scannerController
+           didRecognizeResult:(QCQRResult *)result {
+    // 连续扫描模式下每次识别成功都会回调
+}
+
+- (void)scannerViewControllerDidCancel:(QCScannerViewController *)scannerController {
+    // 用户点击关闭或调用 closeScanner 后回调
+}
+
+@end
+```
+
+自定义按钮图片也可以使用宿主自带的图片资源（图片会按 22pt 适配）：
+
+```objc
+scanner.backButtonImage = [UIImage imageNamed:@"nav_back"];
+scanner.torchButtonImage = [UIImage imageNamed:@"scan_torch_off"];
+scanner.torchButtonOnImage = [UIImage imageNamed:@"scan_torch_on"];
+scanner.albumButtonImage = [UIImage imageNamed:@"scan_album"];
+```
+
+#### 2. 在标准扫描页上叠加自定义控件（安全区适配）
+
+如需在扫描页上增加角标、提示条或自定义按钮，可继承 `QCScannerViewController`，并在 `viewDidLayoutSubviews` 中按 `safeAreaInsets` 手动布局（SDK 本身不依赖 Auto Layout / xib / storyboard）：
+
+```objc
+@interface BrandedScannerViewController : QCScannerViewController
+@property (nonatomic, strong) UILabel *brandLabel;
+@end
+
+@implementation BrandedScannerViewController
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.brandLabel = [[UILabel alloc] init];
+    self.brandLabel.text = @"LIVE";
+    self.brandLabel.textAlignment = NSTextAlignmentRight;
+    self.brandLabel.font = [UIFont systemFontOfSize:12.0 weight:UIFontWeightSemibold];
+    self.brandLabel.textColor = [UIColor whiteColor];
+    self.brandLabel.userInteractionEnabled = NO;
+    [self.view addSubview:self.brandLabel];
+}
+
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    UIEdgeInsets insets = self.view.safeAreaInsets;
+    CGFloat viewWidth = CGRectGetWidth(self.view.bounds);
+    // 放在顶部安全区右侧，避开刘海 / 灵动岛与横屏左右安全区
+    self.brandLabel.frame = CGRectMake(viewWidth - insets.right - 16.0 - 64.0,
+                                       insets.top + 8.0,
+                                       64.0,
+                                       44.0);
+}
+
+@end
+```
+
+使用方式：
+
+```objc
+BrandedScannerViewController *scanner = [[BrandedScannerViewController alloc] init];
+scanner.titleText = @"品牌自定义扫描页";
+scanner.completion = ^(QCQRResult * _Nullable result) {
+    // 处理结果
+};
+[self.navigationController pushViewController:scanner animated:YES];
+```
+
+#### 3. 完全自定义扫描 UI
+
+如果不使用标准扫描页，可只复用公开的 `QCScannerOverlayView` 与解码 API，自行搭建相机预览页面：
+
+```objc
+#import <QcoreScanKit/QcoreScanKit.h>
+#import <AVFoundation/AVFoundation.h>
+#import <CoreImage/CoreImage.h>
+
+@interface CustomScannerPageViewController : UIViewController
+@property (nonatomic, strong) QCScannerOverlayView *overlayView;
+@property (nonatomic, strong) AVCaptureSession *captureSession;
+@end
+
+@implementation CustomScannerPageViewController
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.view.backgroundColor = [UIColor blackColor];
+
+    // 1. 在自己的相机预览视图上叠加取景框覆盖层
+    self.overlayView = [[QCScannerOverlayView alloc] initWithFrame:self.view.bounds];
+    self.overlayView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    self.overlayView.maskColor = [UIColor colorWithWhite:0.0 alpha:0.55];
+    self.overlayView.accentColor = [UIColor systemGreenColor];
+    [self.view addSubview:self.overlayView];
+
+    // 2. 自行配置 AVCaptureSession / AVCaptureVideoPreviewLayer，并在视频帧回调中取到 CVPixelBuffer
+}
+
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    CGFloat side = MIN(260.0, CGRectGetWidth(self.view.bounds) - 64.0);
+    CGRect bounds = self.view.bounds;
+    self.overlayView.scanRect = CGRectMake((CGRectGetWidth(bounds) - side) / 2.0,
+                                           (CGRectGetHeight(bounds) - side) / 2.0,
+                                           side,
+                                           side);
+}
+
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    [self.overlayView startScanLineAnimation];
+    [self.captureSession startRunning];
+}
+
+- (void)viewWillDisappear:(BOOL)animated {
+    [super viewWillDisappear:animated];
+    [self.overlayView stopScanLineAnimation];
+    [self.captureSession stopRunning];
+}
+
+// 3. 视频帧回调中：将 CVPixelBuffer 转为 CGImageRef 后解码
+//    对实时性要求更高时，可直接拷贝 NV12 的 Y 平面构造 QCGrayImage 并调用 QCQRDecodeGray，避免 CoreImage 转换开销。
+- (void)decodePixelBuffer:(CVPixelBufferRef)pixelBuffer {
+    if (!pixelBuffer) {
+        return;
+    }
+    CIImage *ciImage = [CIImage imageWithCVPixelBuffer:pixelBuffer];
+    static CIContext *ciContext = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        ciContext = [CIContext contextWithOptions:nil];
+    });
+    CGImageRef cgImage = [ciContext createCGImage:ciImage fromRect:ciImage.extent];
+    if (!cgImage) {
+        return;
+    }
+
+    QCQROptions options = QCQROptionsDefault();
+    options.multi = NO;
+    options.maxResults = 1;
+    options.effort = QCDetectorEffortFast; // 实时视频建议 Fast，静态图片可用 Deep
+
+    NSError *error = nil;
+    QCQRResult *result = QCQRDecode(cgImage, &options, &error);
+    CGImageRelease(cgImage);
+    if (result.decoded) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            NSLog(@"扫码结果：%@", result.text);
+        });
+    }
+}
+
+@end
+```
+
+`QCScannerOverlayView` 负责遮罩、四角取景框与循环扫描线；相机采集、权限处理、结果提示与页面关闭由宿主自行控制。标准页已内置相机权限引导、手电筒、相册选图与 Toast，除非有特殊 UI 需求，优先使用 `QCScannerViewController`。
 
 ## 资源与图片说明
 
