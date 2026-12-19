@@ -194,8 +194,8 @@ static NSArray<QCQRResult *> *QCDecodeOne(NSString *path, const QCQROptions *opt
 
 static BOOL QCIsImageExt(NSString *ext) {
     NSString *e = ext.lowercaseString;
-    return [e isEqualToString:@".png"] || [e isEqualToString:@".jpg"] ||
-           [e isEqualToString:@".jpeg"] || [e isEqualToString:@".gif"];
+    return [e isEqualToString:@"png"] || [e isEqualToString:@"jpg"] ||
+           [e isEqualToString:@"jpeg"] || [e isEqualToString:@"gif"];
 }
 
 static void QCCollectDir(NSString *dir, NSMutableArray<NSString *> *files) {
