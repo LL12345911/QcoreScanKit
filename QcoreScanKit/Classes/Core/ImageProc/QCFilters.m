@@ -536,6 +536,113 @@ QCGrayImage *QCBackgroundNormalize(QCGrayImage *g, int windowSize) {
     return out;
 }
 
+/// 高光感知局部对比归一化：排除接近饱和的高光像素后估计局部背景，再拉回局部对比。
+/// @param g 输入灰度图像；为空或空图时返回空图。
+/// @param windowSize 背景估计窗口边长（像素）；< 9 时取 9，自动钳制到图像边长并取奇数。
+/// @return 返回归一化后的新灰度图，范围 0..255。
+QCGrayImage *QCGlareNormalize(QCGrayImage *g, int windowSize) {
+    if (!g || g.width <= 0 || g.height <= 0) {
+        return [[QCGrayImage alloc] initWithWidth:0 height:0];
+    }
+    int w = g.width, h = g.height;
+    int minwh = w < h ? w : h;
+    int win = windowSize;
+    if (win < 9) { win = 9; }
+    if (win > minwh) { win = minwh; }
+    if ((win & 1) == 0) { win++; }
+    if (win > minwh) { win = minwh; }
+    int half = win / 2;
+    QCGrayImage *out = [[QCGrayImage alloc] initWithWidth:w height:h];
+    const uint8_t *src = g.pix;
+    uint8_t *dst = out.mutablePix;
+    // 仅使用 O(width) 的列滑窗数组维护当前窗口内“非高光”像素和与计数，
+    // 避免整图积分图带来的高内存占用。
+    uint64_t *colSum = (uint64_t *)calloc((size_t)w, sizeof(uint64_t));
+    uint32_t *colCnt = (uint32_t *)calloc((size_t)w, sizeof(uint32_t));
+    if (!colSum || !colCnt) {
+        free(colSum);
+        free(colCnt);
+        memcpy(dst, src, (size_t)(w * h));
+        return out;
+    }
+    const uint8_t glareThreshold = 242;
+
+    // 初始化 y=0 对应的纵向窗口行 [0, half]。
+    int lastRow = half < h - 1 ? half : h - 1;
+    for (int r = 0; r <= lastRow; r++) {
+        const uint8_t *row = src + r * w;
+        for (int x = 0; x < w; x++) {
+            uint8_t v = row[x];
+            if (v < glareThreshold) {
+                colSum[x] += v;
+                colCnt[x]++;
+            }
+        }
+    }
+    for (int y = 0; y < h; y++) {
+        if (y > 0) {
+            int addRow = y + half;
+            if (addRow < h) {
+                const uint8_t *row = src + addRow * w;
+                for (int x = 0; x < w; x++) {
+                    uint8_t v = row[x];
+                    if (v < glareThreshold) {
+                        colSum[x] += v;
+                        colCnt[x]++;
+                    }
+                }
+            }
+            int remRow = y - half - 1;
+            if (remRow >= 0) {
+                const uint8_t *row = src + remRow * w;
+                for (int x = 0; x < w; x++) {
+                    uint8_t v = row[x];
+                    if (v < glareThreshold) {
+                        colSum[x] -= v;
+                        colCnt[x]--;
+                    }
+                }
+            }
+        }
+        uint64_t winSum = 0;
+        uint32_t winCnt = 0;
+        int xLast = half < w - 1 ? half : w - 1;
+        for (int x = 0; x <= xLast; x++) {
+            winSum += colSum[x];
+            winCnt += colCnt[x];
+        }
+        for (int x = 0; x < w; x++) {
+            if (x > 0) {
+                int addX = x + half;
+                if (addX < w) {
+                    winSum += colSum[addX];
+                    winCnt += colCnt[addX];
+                }
+                int remX = x - half - 1;
+                if (remX >= 0) {
+                    winSum -= colSum[remX];
+                    winCnt -= colCnt[remX];
+                }
+            }
+            int iv;
+            if (winCnt >= 8) {
+                double mean = (double)winSum / (double)winCnt;
+                double v = 128.0 + ((double)src[y * w + x] - mean) * 2.2;
+                iv = (int)lrint(v);
+            } else {
+                // 整个窗口都是高光时没有可用背景，保持原值，避免凭空制造边缘。
+                iv = (int)src[y * w + x];
+            }
+            if (iv < 0) { iv = 0; }
+            if (iv > 255) { iv = 255; }
+            dst[y * w + x] = (uint8_t)iv;
+        }
+    }
+    free(colSum);
+    free(colCnt);
+    return out;
+}
+
 #pragma mark - 缩放
 
 /// QCCatmullRomWeight32：图像处理与特征提取计算。

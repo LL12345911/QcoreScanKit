@@ -268,6 +268,122 @@ static QCDecodeResult *QCSampleCurvedCoonsWithRef(QCGrayImage *gray, QCBitMatrix
     return QCSampleAndDecode(gray, bm, integ, dim, proj, outQuad);
 }
 
+/// 使用给定四条边界折线构造 Coons 网格并尝试采样解码。
+/// @param gray 预提取的灰度图像。
+/// @param bm 二值位矩阵。
+/// @param integ 积分图。
+/// @param dim 模块矩阵边长。
+/// @param top 上边界折线。
+/// @param bottom 下边界折线。
+/// @param left 左边界折线。
+/// @param right 右边界折线。
+/// @param stations 每条边界的站点数。
+/// @param outQuad 输出二维码四角；可为 NULL。
+/// @return 解码成功返回结果，失败返回 nil。
+static QCDecodeResult *QCTryCurvedCoonsGrid(QCGrayImage *gray, QCBitMatrix *bm, QCIntegralImage *integ, int dim,
+                                            const QCPoint *top, const QCPoint *bottom,
+                                            const QCPoint *left, const QCPoint *right,
+                                            int stations, QCQuad *outQuad) {
+    QCCoonsPatchGrid *grid = [[QCCoonsPatchGrid alloc] initWithDim:dim
+                                                               top:top topCount:stations
+                                                            bottom:bottom bottomCount:stations
+                                                              left:left leftCount:stations
+                                                             right:right rightCount:stations];
+    QCProjection proj = ^QCPoint(double u, double v) {
+        return [grid projectU:u v:v];
+    };
+    QCQuad quad;
+    QCDecodeResult *res = QCSampleAndDecode(gray, bm, integ, dim, proj, &quad);
+    if (res != nil && outQuad != NULL) { *outQuad = quad; }
+    return res;
+}
+
+/// 高密度外边 Coons 尝试：17 个站点并保留未平滑折线，专门处理纸张褶皱/折痕造成的
+/// 非平滑弯曲；原有 9 站点平滑路径保持为第一优先，本函数仅在前者失败后兜底。
+/// @param gray 预提取的灰度图像。
+/// @param bm 二值位矩阵。
+/// @param integ 积分图。
+/// @param set 定位图案集合。
+/// @param dim 模块矩阵边长。
+/// @param baseH 基准单应。
+/// @param outQuad 输出二维码四角；可为 NULL。
+/// @return 解码成功返回结果，失败返回 nil。
+static QCDecodeResult *QCSampleCurvedDenseCoonsWithRef(QCGrayImage *gray, QCBitMatrix *bm, QCIntegralImage *integ,
+                                                       QCFinderPatternSet set, int dim, QCTransform baseH,
+                                                       QCQuad *outQuad) {
+    if (!QCTransformIsValid(baseH)) { return nil; }
+    double d = (double)dim;
+    double avgMS = (set.tl.moduleSize + set.tr.moduleSize + set.bl.moduleSize) / 3.0;
+    double maxSag = fmax(6.0, d * avgMS * 0.18);
+    const int stations = 17;
+    QCPoint top[17], bottom[17], left[17], right[17];
+    BOOL topOK[17], botOK[17], leftOK[17], rightOK[17];
+
+    QCTraceOuterBoundary(baseH, bm, d, avgMS, maxSag, 0, 0, d, 0, 0, -1, stations, top, topOK);
+    QCTraceOuterBoundary(baseH, bm, d, avgMS, maxSag, 0, d, d, d, 0, 1, stations, bottom, botOK);
+    QCTraceOuterBoundary(baseH, bm, d, avgMS, maxSag, 0, 0, 0, d, -1, 0, stations, left, leftOK);
+    QCTraceOuterBoundary(baseH, bm, d, avgMS, maxSag, d, 0, d, d, 1, 0, stations, right, rightOK);
+
+    int foundStations = 0;
+    for (int i = 1; i < stations - 1; i++) {
+        if (topOK[i]) { foundStations++; }
+        if (botOK[i]) { foundStations++; }
+        if (leftOK[i]) { foundStations++; }
+        if (rightOK[i]) { foundStations++; }
+    }
+    if (foundStations < 12) { return nil; }
+
+    QCPoint c00 = QCIntersectCorner(top[1], top[2], left[1], left[2], top[0],
+                                    topOK[1], topOK[2], leftOK[1], leftOK[2], maxSag);
+    QCPoint c10 = QCIntersectCorner(top[stations - 3], top[stations - 2], right[1], right[2], top[stations - 1],
+                                    topOK[stations - 3], topOK[stations - 2], rightOK[1], rightOK[2], maxSag);
+    QCPoint c11 = QCIntersectCorner(bottom[stations - 3], bottom[stations - 2], right[stations - 3], right[stations - 2],
+                                    bottom[stations - 1],
+                                    botOK[stations - 3], botOK[stations - 2], rightOK[stations - 3], rightOK[stations - 2], maxSag);
+    QCPoint c01 = QCIntersectCorner(bottom[1], bottom[2], left[stations - 3], left[stations - 2], bottom[0],
+                                    botOK[1], botOK[2], leftOK[stations - 3], leftOK[stations - 2], maxSag);
+
+    QCPoint sTop[17], sBottom[17], sLeft[17], sRight[17];
+    double cornerShift = QCDist(c00, top[0]) + QCDist(c10, top[stations - 1]) +
+                         QCDist(c11, bottom[stations - 1]) + QCDist(c01, bottom[0]);
+
+    // 先尝试以交点修正后的基准单应重新追踪边界，再尝试未平滑原始折线（保留折痕拐点）。
+    if (cornerShift >= 2.0) {
+        QCQuad srcQ = QCQuadMake(QCPointMake(0, 0), QCPointMake(d, 0), QCPointMake(d, d), QCPointMake(0, d));
+        QCQuad dstQ = QCQuadMake(c00, c10, c11, c01);
+        QCTransform cornerH;
+        if (QCTransformGeneral(srcQ, dstQ, &cornerH) && QCTransformIsValid(cornerH)) {
+            QCPoint top2[17], bottom2[17], left2[17], right2[17];
+            BOOL dummy[17];
+            QCTraceOuterBoundary(cornerH, bm, d, avgMS, maxSag, 0, 0, d, 0, 0, -1, stations, top2, dummy);
+            QCTraceOuterBoundary(cornerH, bm, d, avgMS, maxSag, 0, d, d, d, 0, 1, stations, bottom2, dummy);
+            QCTraceOuterBoundary(cornerH, bm, d, avgMS, maxSag, 0, 0, 0, d, -1, 0, stations, left2, dummy);
+            QCTraceOuterBoundary(cornerH, bm, d, avgMS, maxSag, d, 0, d, d, 1, 0, stations, right2, dummy);
+            QCDecodeResult *res = QCTryCurvedCoonsGrid(gray, bm, integ, dim, top2, bottom2, left2, right2, stations, outQuad);
+            if (res != nil) { return res; }
+            QCSmoothPoly(top2, stations, sTop);
+            QCSmoothPoly(bottom2, stations, sBottom);
+            QCSmoothPoly(left2, stations, sLeft);
+            QCSmoothPoly(right2, stations, sRight);
+            res = QCTryCurvedCoonsGrid(gray, bm, integ, dim, sTop, sBottom, sLeft, sRight, stations, outQuad);
+            if (res != nil) { return res; }
+        }
+    }
+
+    top[0] = c00; left[0] = c00;
+    top[stations - 1] = c10; right[0] = c10;
+    bottom[stations - 1] = c11; right[stations - 1] = c11;
+    bottom[0] = c01; left[stations - 1] = c01;
+
+    QCDecodeResult *res = QCTryCurvedCoonsGrid(gray, bm, integ, dim, top, bottom, left, right, stations, outQuad);
+    if (res != nil) { return res; }
+    QCSmoothPoly(top, stations, sTop);
+    QCSmoothPoly(bottom, stations, sBottom);
+    QCSmoothPoly(left, stations, sLeft);
+    QCSmoothPoly(right, stations, sRight);
+    return QCTryCurvedCoonsGrid(gray, bm, integ, dim, sTop, sBottom, sLeft, sRight, stations, outQuad);
+}
+
 /// QCSampleCurvedCoons：二维码检测相关计算。
 /// @param gray 预提取的灰度图像。
 /// @param bm 二值位矩阵。
@@ -303,6 +419,9 @@ QCDecodeResult *QCSampleCurvedCoons(QCGrayImage *gray, QCBitMatrix *bm, QCIntegr
     for (int i = 0; i < refCount; i++) {
         QCQuad quad;
         QCDecodeResult *res = QCSampleCurvedCoonsWithRef(gray, bm, integ, set, dim, refs[i], &quad);
+        if (res == nil) {
+            res = QCSampleCurvedDenseCoonsWithRef(gray, bm, integ, set, dim, refs[i], &quad);
+        }
         if (res != nil) {
             if (!res.mirrored || res.bitErrors <= 10) {
                 if (outQuad) { *outQuad = quad; }

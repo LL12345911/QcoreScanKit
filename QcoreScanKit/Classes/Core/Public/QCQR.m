@@ -193,7 +193,22 @@ QCQRResult *QCQRDecode(CGImageRef image, const QCQROptions *opts, NSError **erro
         return nil;
     }
     QCGrayImage *gray = [QCGrayImage imageFromCGImage:image mode:QCChannelLuma];
-    return QCQRDecodeGray(gray, opts, error);
+    QCQRResult *res = QCQRDecodeGray(gray, opts, error);
+    if (res != nil) { return res; }
+    // Deep 档下亮度通道可能因彩色反光同时过曝，按红/绿/蓝单通道兜底寻找保留对比的通道。
+    if (opts != NULL && opts->effort == QCDetectorEffortDeep) {
+        QCChannelMode modes[3] = { QCChannelRed, QCChannelGreen, QCChannelBlue };
+        for (int i = 0; i < 3; i++) {
+            QCGrayImage *channel = [QCGrayImage imageFromCGImage:image mode:modes[i]];
+            if (channel == nil || channel.width <= 0) { continue; }
+            QCQRResult *r = QCQRDecodeGray(channel, opts, NULL);
+            if (r != nil) {
+                if (error) { *error = nil; }
+                return r;
+            }
+        }
+    }
+    return nil;
 }
 
 /// QCQRDecodeAll：二维码检测与解码公开接口。
@@ -207,7 +222,21 @@ NSArray<QCQRResult *> *QCQRDecodeAll(CGImageRef image, const QCQROptions *opts, 
         return nil;
     }
     QCGrayImage *gray = [QCGrayImage imageFromCGImage:image mode:QCChannelLuma];
-    return QCQRDecodeAllGray(gray, opts, error);
+    NSArray<QCQRResult *> *res = QCQRDecodeAllGray(gray, opts, error);
+    if (res.count > 0) { return res; }
+    if (opts != NULL && opts->effort == QCDetectorEffortDeep) {
+        QCChannelMode modes[3] = { QCChannelRed, QCChannelGreen, QCChannelBlue };
+        for (int i = 0; i < 3; i++) {
+            QCGrayImage *channel = [QCGrayImage imageFromCGImage:image mode:modes[i]];
+            if (channel == nil || channel.width <= 0) { continue; }
+            NSArray<QCQRResult *> *r = QCQRDecodeAllGray(channel, opts, NULL);
+            if (r.count > 0) {
+                if (error) { *error = nil; }
+                return r;
+            }
+        }
+    }
+    return res;
 }
 
 /// QCQRDecodeFile：二维码检测与解码公开接口。

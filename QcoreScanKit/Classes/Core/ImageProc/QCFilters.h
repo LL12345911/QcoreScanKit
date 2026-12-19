@@ -42,6 +42,12 @@ FOUNDATION_EXPORT QCGrayImage *QCMedianFilter5x5(QCGrayImage *g);
 /// @param windowSize 背景估计窗口边长（像素）；< 9 时取 9，自动钳制到图像边长并取奇数。
 /// @return 返回归一化后的新灰度图；灰度以 128 为中心，范围 0..255。
 FOUNDATION_EXPORT QCGrayImage *QCBackgroundNormalize(QCGrayImage *g, int windowSize);
+/// 高光感知局部对比归一化：识别接近饱和的高光像素，用非高光邻域均值估计背景并拉伸局部对比，
+/// 恢复反光标强光周边被洗白的黑白模块对比。
+/// @param g 输入灰度图像；为空或空图时返回空图。
+/// @param windowSize 背景估计窗口边长（像素）；< 9 时取 9，自动钳制到图像边长并取奇数。
+/// @return 返回归一化后的新灰度图，范围 0..255。
+FOUNDATION_EXPORT QCGrayImage *QCGlareNormalize(QCGrayImage *g, int windowSize);
 /// QCUpscaleBicubic：图像处理与特征提取计算。
 /// @param g 参数 g，用于控制当前方法的处理逻辑。
 /// @param scale 缩放比例。

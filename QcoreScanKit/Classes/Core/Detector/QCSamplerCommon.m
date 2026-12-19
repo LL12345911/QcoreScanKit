@@ -395,6 +395,67 @@ static void QCBuildMajorityRepairGrid(const bool *bits, const uint8_t *conf, int
     }
 }
 
+/// 计算已采样网格右下角对齐图案的 5x5 匹配得分（0..25）。
+/// 用于识别版本估计错误导致的“另一合法码字”误判：错误维度网格通常无法命中对齐图案。
+/// @param bits 已采样模块矩阵（行优先，true 表示黑模块）。
+/// @param dim 模块矩阵边长。
+/// @return 返回 0..25 的匹配点数；版本 1 或参数非法返回 -1。
+static int QCAlignmentPatternScore(const bool *bits, int dim) {
+    if (dim < 25 || bits == NULL) { return -1; }
+    int c = dim - 7;
+    if (c < 2 || c + 2 >= dim) { return -1; }
+    int score = 0;
+    for (int dy = -2; dy <= 2; dy++) {
+        for (int dx = -2; dx <= 2; dx++) {
+            int r = abs(dx) > abs(dy) ? abs(dx) : abs(dy);
+            bool expectedDark = (r == 0 || r == 2);
+            bool got = bits[(c + dy) * dim + (c + dx)];
+            if (got == expectedDark) { score++; }
+        }
+    }
+    return score;
+}
+
+/// 计算三个 7x7 定位图案的匹配得分（0..147），用于过滤错误版本或错误尺度网格。
+/// @param bits 已采样模块矩阵（行优先，true 表示黑模块）。
+/// @param dim 模块矩阵边长。
+/// @return 返回 0..147 的匹配点数。
+static int QCFinderPatternScore(const bool *bits, int dim) {
+    if (bits == NULL || dim < 21) { return 0; }
+    int centers[3][2] = { {3, 3}, {dim - 4, 3}, {3, dim - 4} };
+    int score = 0;
+    for (int k = 0; k < 3; k++) {
+        int cx = centers[k][0], cy = centers[k][1];
+        for (int dy = -3; dy <= 3; dy++) {
+            for (int dx = -3; dx <= 3; dx++) {
+                int x = cx + dx, y = cy + dy;
+                if (x < 0 || x >= dim || y < 0 || y >= dim) { continue; }
+                int maxAbs = abs(dx) > abs(dy) ? abs(dx) : abs(dy);
+                bool expectedDark = (maxAbs == 3 || maxAbs <= 1);
+                bool got = bits[y * dim + x];
+                if (got == expectedDark) { score++; }
+            }
+        }
+    }
+    return score;
+}
+
+/// 校验解码结果与采样网格是否结构一致，抑制错误版本网格或过擦除产生的合法但错误码字。
+/// @param res 待校验的解码结果。
+/// @param bits 已采样模块矩阵。
+/// @param dim 模块矩阵边长。
+/// @return 结构可信返回 YES，否则返回 NO。
+static BOOL QCResultPlausibleOnGrid(QCDecodeResult *res, const bool *bits, int dim) {
+    if (res == nil) { return NO; }
+    int limit = (dim <= 21) ? 24 : QCClampInt(dim, 24, 48);
+    if (res.bitErrors <= limit) { return YES; }
+    // 纠错量较大时必须确认采样网格仍命中定位图案/对齐图案，避免错误维度网格经 RS
+    // 恰好纠成另一个合法码字而被误认为有效二维码。
+    if (QCFinderPatternScore(bits, dim) < 115) { return NO; }
+    if (dim < 25) { return YES; }
+    return QCAlignmentPatternScore(bits, dim) >= 18;
+}
+
 /// 对已采样网格执行主解码与遮挡修复候选解码：先正常解码；失败后把灰度平坦区块
 /// 视为可疑遮挡并压低置信度，再尝试低置信度多数修复，全部结果均由 RS 校验。
 /// @param gray 预提取的灰度图像。
@@ -412,7 +473,10 @@ static QCDecodeResult *QCDecodeSampledGridWithRecovery(QCGrayImage *gray, const 
     if (outAltConfChanged) { *outAltConfChanged = 0; }
     NSError *err = nil;
     QCDecodeResult *res = QCDecodeMatrix(bits, conf, dim, &err);
-    if (res != nil) { return res; }
+    if (res != nil) {
+        if (QCResultPlausibleOnGrid(res, bits, dim)) { return res; }
+        res = nil;
+    }
     if (conf == NULL) { return nil; }
 
     uint8_t *altConf = (uint8_t *)malloc((size_t)(dim * dim) * sizeof(uint8_t));
@@ -438,7 +502,11 @@ static QCDecodeResult *QCDecodeSampledGridWithRecovery(QCGrayImage *gray, const 
                         if (v > hi) { hi = v; }
                     }
                 }
-                if (hi - lo < 18.0) {
+                // 平坦遮挡表现为极低极差；强反光洗白区域则整体抬亮且对比被压缩，
+                // 表现为高亮度下的低-中极差，同样应作为可疑遮挡进入擦除候选。
+                BOOL isFlat = (hi - lo < 18.0);
+                BOOL isWashout = (lo >= 145.0 && (hi - lo) < 95.0);
+                if (isFlat || isWashout) {
                     flatMask[r * dim + c] = 1;
                     flatCount++;
                 }
@@ -488,10 +556,11 @@ static QCDecodeResult *QCDecodeSampledGridWithRecovery(QCGrayImage *gray, const 
     // 仅当确实存在成片平坦遮挡候选时才发起第二次 RS 解码，避免对噪声图重复耗时。
     if (changed >= 8) {
         res = QCDecodeMatrix(bits, altConf, dim, &err);
-        if (res != nil) {
+        if (res != nil && QCResultPlausibleOnGrid(res, bits, dim)) {
             if (!outAltConf) { free(altConf); }
             return res;
         }
+        res = nil;
     }
 
     bool *repairBits = (bool *)malloc((size_t)(dim * dim) * sizeof(bool));
@@ -499,6 +568,9 @@ static QCDecodeResult *QCDecodeSampledGridWithRecovery(QCGrayImage *gray, const 
     BOOL repairChanged = memcmp(repairBits, bits, (size_t)(dim * dim) * sizeof(bool)) != 0;
     if (repairChanged) {
         res = QCDecodeMatrix(repairBits, altConf, dim, &err);
+        if (res != nil && !QCResultPlausibleOnGrid(res, repairBits, dim)) {
+            res = nil;
+        }
     }
     free(repairBits);
     if (!outAltConf) { free(altConf); }
@@ -563,6 +635,9 @@ static QCDecodeResult *QCSampleAndDecodeValidatedImpl(QCGrayImage *gray, QCBitMa
         QCSampleProjectedGrid(gray, bm, integ, dim, shifted, flatBits, flatConf, flatLuma);
         NSError *shiftErr = nil;
         res = QCDecodeMatrix(flatBits, flatConf, dim, &shiftErr);
+        if (res != nil && !QCResultPlausibleOnGrid(res, flatBits, dim)) {
+            res = nil;
+        }
         if (res != nil) {
             if (outQuad) {
                 *outQuad = QCQuadMake(proj(0, 0), proj((double)dim, 0), proj((double)dim, (double)dim), proj(0, (double)dim));
@@ -579,8 +654,14 @@ static QCDecodeResult *QCSampleAndDecodeValidatedImpl(QCGrayImage *gray, QCBitMa
         QCBuildMajorityRepairGrid(flatBits, flatConf, dim, repairBits);
         NSError *repairErr = nil;
         res = QCDecodeMatrix(flatBits, altConf, dim, &repairErr);
+        if (res != nil && !QCResultPlausibleOnGrid(res, flatBits, dim)) {
+            res = nil;
+        }
         if (res == nil) {
             res = QCDecodeMatrix(repairBits, altConf, dim, &repairErr);
+            if (res != nil && !QCResultPlausibleOnGrid(res, repairBits, dim)) {
+                res = nil;
+            }
         }
         free(repairBits);
         if (res != nil && outQuad) {
