@@ -41,7 +41,8 @@ QcoreScanKit 提供从 Go qcore 等价迁移的二维码检测/解码核心（ge
   # 通过 +[NSBundle bundleForClass:] 定位并按 bundle 读取，避免与宿主同名图片冲突或找图失败。
   # 页面遮罩、四角取景框与扫描线由 CoreGraphics/CAShapeLayer 绘制，不依赖图片。
   s.resource_bundles = {
-    'QcoreScanKit' => ['QcoreScanKit/Assets/**/*.png']
+    'QcoreScanKit' => ['QcoreScanKit/Assets/**/*.png'],
+    'QcoreScanKit_Privacy' => ['QcoreScanKit/PrivacyInfo.xcprivacy']
   }
 
   s.frameworks       = 'Foundation', 'UIKit', 'AVFoundation', 'CoreMedia', 'CoreVideo',

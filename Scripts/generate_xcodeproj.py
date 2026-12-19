@@ -85,6 +85,9 @@ def main():
         for f in sorted(os.listdir(assets_dir)):
             if f.endswith(".png"):
                 asset_rels.append(os.path.join(ASSETS_ROOT, f))
+    privacy_rel = os.path.join("QcoreScanKit", "PrivacyInfo.xcprivacy")
+    if os.path.isfile(os.path.join(ROOT, privacy_rel)):
+        asset_rels.append(privacy_rel)
 
     # 产品文件引用
     products = {

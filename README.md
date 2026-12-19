@@ -25,11 +25,12 @@ QcoreScanKit/
 │   │       ├── QCScannerOverlayView.h/.m
 │   │       ├── QCScannerResource.h/.m
 │   │       └── UIImage+QCQRCode.h/.m   # UIImage 编解码便捷分类
-│   └── Assets/                         # Pod 图片资源（打进 QcoreScanKit.bundle）
-│       ├── scankit_back.png
-│       ├── light_off.png
-│       ├── light_on.png
-│       └── scankit_album.png
+│   ├── Assets/                         # Pod 图片资源（打进 QcoreScanKit.bundle）
+│   │   ├── scankit_back.png
+│   │   ├── light_off.png
+│   │   ├── light_on.png
+│   │   └── scankit_album.png
+│   └── PrivacyInfo.xcprivacy           # Apple 隐私清单（打进 QcoreScanKit_Privacy.bundle）
 ├── Example/                            # 示例 Demo（不编入 Pod）
 │   ├── Podfile                         # pod 'QcoreScanKit', :path => '../'
 │   └── QcoreScanKitDemo/               # Demo 源码与 Info.plist
@@ -38,7 +39,7 @@ QcoreScanKit/
 └── QcoreScanKit.xcodeproj
 ```
 
-Pod 包含 `QcoreScanKit/Classes` 下的源码与 `QcoreScanKit/Assets` 下的图片资源；资源通过 `resource_bundles` 打包为独立的 `QcoreScanKit.bundle`，不依赖 xib / storyboard。
+Pod 包含 `QcoreScanKit/Classes` 下的源码、`QcoreScanKit/Assets` 下的图片资源与 `QcoreScanKit/PrivacyInfo.xcprivacy` 隐私清单；资源通过 `resource_bundles` 分别打包为 `QcoreScanKit.bundle` 与 `QcoreScanKit_Privacy.bundle`，不依赖 xib / storyboard。
 
 ## 接入方式
 
@@ -92,6 +93,15 @@ pod install
 | 不支持 | 一维条码（EAN / UPC / Code 128 / Code 39 等）、Data Matrix、Aztec、PDF417、Micro QR、汉信码 / 龙贝码等 |
 
 > 解码时输入可以是带条码的整体图片，但识别结果只包含 QR Code。生成 API 始终输出黑白 QR Code、默认四周 4 模块白色静区；静区设为 0 时由调用方自行保证周围留白。
+
+## 隐私与合规
+
+- **不收集数据**：QcoreScanKit 不包含统计、广告、追踪或第三方分析 SDK，不收集、不上传任何用户数据。
+- **相机**：仅在打开 `QCScannerViewController` 并开始扫描时使用相机，画面只在设备内存中实时检测与解码，不录制、不保存、不上传；宿主 `Info.plist` 必须配置 `NSCameraUsageDescription`。
+- **相册**：使用系统 `PHPickerViewController` 选图，无需相册访问权限；选中图片仅在本地内存中解码。若宿主自行保存图片到相册，需自行配置 `NSPhotoLibraryAddUsageDescription`。
+- **本地文件**：仅当宿主显式调用 `QCQRWritePNGDataToFile` / `-[UIImage qc_writePNGToFile:error:]` 时才写入宿主指定路径，SDK 不保存扫描历史。
+- **Apple 隐私清单**：`QcoreScanKit/PrivacyInfo.xcprivacy` 声明 `NSPrivacyTracking = false`、无收集数据类型、无 Accessed API 类型，通过 Pod 资源包 `QcoreScanKit_Privacy` 分发给宿主 App。
+- 完整隐私政策（隐私协议）见 [PRIVACY.md](PRIVACY.md)。
 
 ## 示例 Demo
 
