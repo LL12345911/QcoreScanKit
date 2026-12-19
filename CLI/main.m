@@ -114,7 +114,7 @@ static NSString *QCJSONResult(QCQRResult *r) {
 static NSString *QCJSONOutput(NSString *file, NSArray<QCQRResult *> *results, double elapsedMs,
                               NSString *errorText, BOOL indent) {
     NSMutableString *s = [NSMutableString string];
-    [s appendString:indent ? @"{\n  \"file\": " : @"{"];
+    [s appendString:indent ? @"{\n  \"file\": " : @"{\"file\":"];
     [s appendString:QCJSONEscape(file)];
     [s appendString:indent ? @",\n  \"results\": " : @",\"results\":"];
     if (results.count == 0) {
@@ -343,6 +343,9 @@ int main(int argc, const char *argv[]) {
                 [files addObject:arg];
             }
         }
+
+        // 与 Go filepath.WalkDir 保持一致，按路径字典序输出，避免目录枚举顺序不稳定
+        [files sortUsingSelector:@selector(compare:)];
 
         if (jsonOut) {
             NSMutableString *all = [NSMutableString stringWithString:@"["];
