@@ -441,19 +441,15 @@ int QCDecodeRSSoftBuf(const uint8_t *codewords, int n, const uint8_t *confidence
     }
 
     // 擦除上限 numECCodewords - 2，始终保留至少 2 个校验子验证结果，避免垃圾块 100% 误报。
+    // 逐个递增擦除数量（包含奇数数量），覆盖“1 个错误 + 1 个已知擦除”等原有偶数步长跳过的组合。
     int gammaLen = 1;
-    for (int e = 2; e <= numECCodewords - 2; e += 2) {
-        int idxA = idxBuf[e - 2];
-        int idxB = idxBuf[e - 1];
+    for (int e = 1; e <= numECCodewords - 2; e++) {
+        int idxA = idxBuf[e - 1];
         erasedBuf[idxA] = true;
-        erasedBuf[idxB] = true;
 
         uint8_t XA = QCGFExp[n - 1 - idxA];
-        uint8_t XB = QCGFExp[n - 1 - idxB];
         gammaLen = QCMulLinearInPlace(gammaBuf, gammaLen, XA, 0);
-        gammaLen = QCMulLinearInPlace(gammaBuf, gammaLen, XB, 0);
         QCMulLinearInPlace(modSynBuf, numECCodewords, XA, numECCodewords);
-        QCMulLinearInPlace(modSynBuf, numECCodewords, XB, numECCodewords);
 
         memcpy(dstOut, codewords, (size_t)n);
         nErr = 0;

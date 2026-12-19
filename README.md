@@ -172,7 +172,7 @@ scanner.modalPresentationStyle = UIModalPresentationFullScreen;
 - `backButtonTapHandler`：自定义返回按钮点击行为；设置后替换默认 `closeScanner`，需在回调中自行关闭页面。
 - `torchButtonImage` / `torchButtonOnImage` / `torchButtonTitle`、`albumButtonImage` / `albumButtonTitle`：自定义手电筒与相册按钮图标、下方标题（标题设为空字符串可隐藏）。
 - `buttonBackgroundColor` / `buttonTintColor`：统一设置顶部返回按钮与底部圆形按钮的背景色、图标与文字颜色。
-- `qrOptions`：`QCQROptions` 检测选项（默认单码优先）。
+- `qrOptions`：`QCQROptions` 检测选项（默认单码优先）；其中 `effort` 控制识别强度，扫描页实时视频使用 `QCDetectorEffortFast`，相册选图使用 `QCDetectorEffortDeep`，手动设置扫描页时默认 `QCDetectorEffortBalanced`。
 - `titleText` / `hintText`：标题与提示文案。
 - `scanAreaMaxSide` / `scanAreaHorizontalInset`：取景框尺寸与左右边距。
 - `accentColor`：取景框四角、扫描线与设置按钮强调色。
@@ -287,3 +287,24 @@ if (qrImage != nil) {
 - 参数非法（版本、静区、尺寸、纠错等级越界或文件路径为空）返回 `QCoreErrorInvalidArgument`。
 - 文件写入失败返回 `QCoreErrorImageWrite`。
 - 非 ASCII 文本自动使用 UTF-8 Byte 段并写入 ECI 26，可被本库解码器及其他支持 ECI 的扫码器还原为原文本。
+
+### 识别强度与鲁棒性（斜拍 / 遮挡 / 重污损）
+
+`QCQROptions.effort` 提供三档识别强度，可按场景在速度与鲁棒性之间取舍：
+
+| 档位 | 说明 | 适用场景 |
+| --- | --- | --- |
+| `QCDetectorEffortFast` | 仅启用基础检测与解码链路，不追加恢复任务 | 实时视频帧、低延迟场景 |
+| `QCDetectorEffortBalanced` | 默认档位；在基础链路后追加自适应二值化、Sauvola、去斑（中值滤波）、背景照度归一化等恢复任务，并启用模块多点投票采样、平坦遮挡擦除恢复与网格亚像素平移 | 常规图片、扫描页默认配置 |
+| `QCDetectorEffortDeep` | 在 Balanced 基础上追加 CLAHE 与 USM 锐化恢复任务 | 相册静态图、重污损 / 低对比度图片 |
+
+```objc
+QCQROptions opts = QCQROptionsDefault();
+opts.effort = QCDetectorEffortDeep; // 实时视频可改为 QCDetectorEffortFast
+QCQRResult *result = QCQRDecode(cgImage, &opts, &error);
+```
+
+说明：
+
+- 所有恢复解码结果仍必须通过 Reed-Solomon 校验；对大面积平坦遮挡的激进擦除修复仅在格式信息仍可信（格式信息副本汉明距离 ≤ 1）时启用，避免垃圾图或整片破坏图产生误识别。
+- 默认 `QCQRDecode` / `QCQRDecodeData` 使用 `Balanced`，原有检测顺序、返回结构与 `QCDetectorEffortFast` 基础链路保持不变，不会削弱既有识别能力。

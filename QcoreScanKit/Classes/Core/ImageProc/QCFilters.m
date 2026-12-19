@@ -445,6 +445,97 @@ QCGrayImage *QCMedianFilter3x3(QCGrayImage *g) {
     return out;
 }
 
+/// 5x5 中值滤波（边界复制），用于去除直径 1~3 像素的灰尘、斑点等污渍噪声。
+/// @param g 输入灰度图像；为空或空图时返回空图。
+/// @return 返回滤波后的新灰度图；调用方持有对象。
+QCGrayImage *QCMedianFilter5x5(QCGrayImage *g) {
+    if (!g || g.width <= 0 || g.height <= 0) {
+        return [[QCGrayImage alloc] initWithWidth:0 height:0];
+    }
+    int w = g.width, h = g.height;
+    QCGrayImage *out = [[QCGrayImage alloc] initWithWidth:w height:h];
+    const uint8_t *src = g.pix;
+    uint8_t *dst = out.mutablePix;
+    BOOL par = w * h >= 65536;
+    QCParallelFor(h, par, ^(int y0, int y1) {
+        for (int y = y0; y < y1; y++) {
+            int ys[5] = {
+                QCClampInt(y - 2, 0, h - 1), QCClampInt(y - 1, 0, h - 1), y,
+                QCClampInt(y + 1, 0, h - 1), QCClampInt(y + 2, 0, h - 1)
+            };
+            uint8_t *d = dst + y * w;
+            for (int x = 0; x < w; x++) {
+                int xs[5] = {
+                    QCClampInt(x - 2, 0, w - 1), QCClampInt(x - 1, 0, w - 1), x,
+                    QCClampInt(x + 1, 0, w - 1), QCClampInt(x + 2, 0, w - 1)
+                };
+                uint8_t vals[25];
+                int n = 0;
+                for (int dy = 0; dy < 5; dy++) {
+                    const uint8_t *row = src + ys[dy] * w;
+                    for (int dx = 0; dx < 5; dx++) {
+                        uint8_t v = row[xs[dx]];
+                        // 25 个字节的插入排序在 5x5 小窗口上比通用排序更稳定可控。
+                        int j = n++;
+                        while (j > 0 && vals[j - 1] > v) {
+                            vals[j] = vals[j - 1];
+                            j--;
+                        }
+                        vals[j] = v;
+                    }
+                }
+                d[x] = vals[12];
+            }
+        }
+    });
+    return out;
+}
+
+/// 背景照度归一化：用大窗口局部均值估计背景并做中心化拉伸，压平阴影与明暗渐变。
+/// @param g 输入灰度图像；为空或空图时返回空图。
+/// @param windowSize 背景估计窗口边长（像素）；< 9 时取 9，自动钳制到图像边长并取奇数。
+/// @return 返回归一化后的新灰度图；灰度以 128 为中心，范围 0..255。
+QCGrayImage *QCBackgroundNormalize(QCGrayImage *g, int windowSize) {
+    if (!g || g.width <= 0 || g.height <= 0) {
+        return [[QCGrayImage alloc] initWithWidth:0 height:0];
+    }
+    int w = g.width, h = g.height;
+    int minwh = w < h ? w : h;
+    int win = windowSize;
+    if (win < 9) { win = 9; }
+    if (win > minwh) { win = minwh; }
+    if ((win & 1) == 0) { win++; }
+    if (win > minwh) { win = minwh; }
+    int half = win / 2;
+    QCGrayImage *out = [[QCGrayImage alloc] initWithWidth:w height:h];
+    QCIntegralImage *integ = [[QCIntegralImage alloc] initSumOnlyWithGrayImage:g];
+    const uint8_t *src = g.pix;
+    uint8_t *dst = out.mutablePix;
+    if (!integ.sum) {
+        memcpy(dst, src, (size_t)(w * h));
+        return out;
+    }
+    const uint64_t *sum = integ.sum;
+    int stride = w + 1;
+    for (int y = 0; y < h; y++) {
+        int y0 = y - half < 0 ? 0 : y - half;
+        int y1 = y + half + 1 > h ? h : y + half + 1;
+        for (int x = 0; x < w; x++) {
+            int x0 = x - half < 0 ? 0 : x - half;
+            int x1 = x + half + 1 > w ? w : x + half + 1;
+            uint64_t s = sum[y1 * stride + x1] - sum[y0 * stride + x1] - sum[y1 * stride + x0] + sum[y0 * stride + x0];
+            double bg = (double)s / (double)((x1 - x0) * (y1 - y0));
+            // 以 1.6 倍增益拉回局部对比；阴影是乘性/加性缓变，分块均值可近似照度场。
+            double v = 128.0 + ((double)src[y * w + x] - bg) * 1.6;
+            int iv = (int)lrint(v);
+            if (iv < 0) { iv = 0; }
+            if (iv > 255) { iv = 255; }
+            dst[y * w + x] = (uint8_t)iv;
+        }
+    }
+    return out;
+}
+
 #pragma mark - 缩放
 
 /// QCCatmullRomWeight32：图像处理与特征提取计算。

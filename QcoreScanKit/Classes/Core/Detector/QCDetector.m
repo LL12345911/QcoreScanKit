@@ -997,6 +997,65 @@ static NSArray<QCDetectorResult *> *QCRunCascade(QCGrayImage *gray, QCDetectorOp
         }];
     }
 
+    // 平衡/深度档位追加低对比度、污渍与阴影候选；原有任务顺序与行为保持不变。
+    if (opts.effort >= QCDetectorEffortBalanced) {
+        int minwhForRecovery = w < h ? w : h;
+        double msEst = st.minMSFound;
+        int adaptiveWin = win;
+        if (msEst > 0.0 && msEst < 1e8) {
+            int est = (int)llround(msEst * 8.0);
+            adaptiveWin = QCClampInt(est, 31, 181) | 1;
+        }
+        if (adaptiveWin != win) {
+            int taskWin = adaptiveWin;
+            [tasks addObject:^QCTaskOut(NSArray<QCDetectorResult *> *snap, _Atomic BOOL *abort) {
+                QCBitMatrix *bm = QCAdaptiveMeanBinarizer(gray, integ, taskWin, 0.03);
+                return QCProcessBitMatrixWithAbortDetail((QCCascadeState *)&st, gray, bm, integ, 1.0, 1.0, padOffset, snap,
+                                                         YES, NO, NO, NO, abort, YES);
+            }];
+        }
+        int sauvolaWin = adaptiveWin;
+        [tasks addObject:^QCTaskOut(NSArray<QCDetectorResult *> *snap, _Atomic BOOL *abort) {
+            QCBitMatrix *bm = QCSauvolaBinarizer(gray, integ, sauvolaWin, 0.2);
+            return QCProcessBitMatrixWithAbortDetail((QCCascadeState *)&st, gray, bm, integ, 1.0, 1.0, padOffset, snap,
+                                                     YES, NO, NO, NO, abort, YES);
+        }];
+        // 小模块（<3px）经 5x5 中值会被抹掉，只有估计模块足够大或尚未估计时启用去斑。
+        if (msEst <= 0.0 || msEst >= 3.0) {
+            [tasks addObject:^QCTaskOut(NSArray<QCDetectorResult *> *snap, _Atomic BOOL *abort) {
+                QCGrayImage *med = QCMedianFilter5x5(gray);
+                QCIntegralImage *medInteg = [[QCIntegralImage alloc] initSumOnlyWithGrayImage:med];
+                QCBitMatrix *bm = QCHybridBinarizer(med, 16);
+                return QCProcessBitMatrixWithAbortDetail((QCCascadeState *)&st, med, bm, medInteg, 1.0, 1.0, padOffset, snap,
+                                                         YES, NO, NO, NO, abort, YES);
+            }];
+        }
+        int normWin = QCClampInt(minwhForRecovery / 3, 31, 201) | 1;
+        [tasks addObject:^QCTaskOut(NSArray<QCDetectorResult *> *snap, _Atomic BOOL *abort) {
+            QCGrayImage *norm = QCBackgroundNormalize(gray, normWin);
+            QCIntegralImage *normInteg = [[QCIntegralImage alloc] initSumOnlyWithGrayImage:norm];
+            QCBitMatrix *bm = QCHybridBinarizer(norm, 12);
+            return QCProcessBitMatrixWithAbortDetail((QCCascadeState *)&st, norm, bm, normInteg, 1.0, 1.0, padOffset, snap,
+                                                     YES, NO, NO, NO, abort, YES);
+        }];
+        if (opts.effort >= QCDetectorEffortDeep) {
+            [tasks addObject:^QCTaskOut(NSArray<QCDetectorResult *> *snap, _Atomic BOOL *abort) {
+                QCGrayImage *clahe = QCCLAHE(gray, 8, 2.0);
+                QCIntegralImage *claheInteg = [[QCIntegralImage alloc] initSumOnlyWithGrayImage:clahe];
+                QCBitMatrix *bm = QCAdaptiveMeanBinarizer(clahe, claheInteg, win, 0.04);
+                return QCProcessBitMatrixWithAbortDetail((QCCascadeState *)&st, clahe, bm, claheInteg, 1.0, 1.0, padOffset, snap,
+                                                         YES, NO, NO, NO, abort, YES);
+            }];
+            [tasks addObject:^QCTaskOut(NSArray<QCDetectorResult *> *snap, _Atomic BOOL *abort) {
+                QCGrayImage *sharp = QCUnsharpMask(gray, 1.2);
+                QCBitMatrix *bm = QCHybridBinarizer(sharp, 12);
+                QCIntegralImage *sharpInteg = [[QCIntegralImage alloc] initSumOnlyWithGrayImage:sharp];
+                return QCProcessBitMatrixWithAbortDetail((QCCascadeState *)&st, sharp, bm, sharpInteg, 1.0, 1.0, padOffset, snap,
+                                                         YES, NO, NO, NO, abort, YES);
+            }];
+        }
+    }
+
     // runWavefront（串行等价实现）
     {
         NSArray<QCDetectorResult *> *snap = [st.results copy];

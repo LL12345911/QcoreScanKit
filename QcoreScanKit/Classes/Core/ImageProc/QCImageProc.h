@@ -283,6 +283,17 @@ FOUNDATION_EXPORT QCGrayImage *QCLaplacianSharpen(QCGrayImage *g, double strengt
 /// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
 FOUNDATION_EXPORT QCGrayImage *QCMedianFilter3x3(QCGrayImage *g);
 
+/// 5x5 中值滤波（边界复制），用于去除直径 1~3 像素的灰尘、斑点等污渍噪声。
+/// @param g 输入灰度图像；为空或空图时返回空图。
+/// @return 返回滤波后的新灰度图；调用方持有对象。
+FOUNDATION_EXPORT QCGrayImage *QCMedianFilter5x5(QCGrayImage *g);
+
+/// 背景照度归一化：用大窗口局部均值估计背景并做中心化拉伸，压平阴影与明暗渐变。
+/// @param g 输入灰度图像；为空或空图时返回空图。
+/// @param windowSize 背景估计窗口边长（像素）；< 9 时取 9，自动钳制到图像边长并取奇数。
+/// @return 返回归一化后的新灰度图；灰度以 128 为中心，范围 0..255。
+FOUNDATION_EXPORT QCGrayImage *QCBackgroundNormalize(QCGrayImage *g, int windowSize);
+
 /// Catmull-Rom 双三次可分离放大。
 /// @param g 参数 g，用于控制当前方法的处理逻辑。
 /// @param scale 缩放比例。

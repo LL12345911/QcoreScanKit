@@ -9,6 +9,13 @@
 
 #import "QCSamplerPlanar.h"
 
+/// 平面单应网格平移预算：版本较小时允许最多 4 次，较大版本降为 2 次，避免失败路径耗时膨胀。
+/// @param dim 二维码模块矩阵边长。
+/// @return 返回平移重采样次数（2 或 4）。
+static int QCSamplerPlanarShiftBudget(int dim) {
+    return dim > 57 ? 2 : 4;
+}
+
 typedef struct {
     QCGrayImage *gray;
     QCBitMatrix *bm;
@@ -227,7 +234,7 @@ static QCDecodeResult *QCSamplePlanarTryDim(QCPlanarState *S, int dim, QCQuad *o
                 };
                 QCGridValidateStats stAlign;
                 QCQuad quad;
-                QCDecodeResult *res = QCSampleAndDecodeWithStats(gray, bm, integ, dim, alignProj, &stAlign, &quad);
+                QCDecodeResult *res = QCSampleAndDecodeWithStatsShifts(gray, bm, integ, dim, alignProj, &stAlign, &quad, QCSamplerPlanarShiftBudget(dim));
                 if (res != nil) {
                     if (outQuad) { *outQuad = quad; }
                     return res;
@@ -248,7 +255,7 @@ static QCDecodeResult *QCSamplePlanarTryDim(QCPlanarState *S, int dim, QCQuad *o
                 };
                 QCGridValidateStats stAI;
                 QCQuad quad;
-                QCDecodeResult *res = QCSampleAndDecodeWithStats(gray, bm, integ, dim, aiProj, &stAI, &quad);
+                QCDecodeResult *res = QCSampleAndDecodeWithStatsShifts(gray, bm, integ, dim, aiProj, &stAI, &quad, QCSamplerPlanarShiftBudget(dim));
                 if (res != nil) {
                     if (outQuad) { *outQuad = quad; }
                     return res;
@@ -266,7 +273,7 @@ static QCDecodeResult *QCSamplePlanarTryDim(QCPlanarState *S, int dim, QCQuad *o
                     return QCTransformProject(initH, u, v);
                 };
                 QCQuad quad;
-                QCDecodeResult *res = QCSampleAndDecodeValidated(gray, bm, integ, dim, initProj, &quad);
+                QCDecodeResult *res = QCSampleAndDecodeWithStatsShifts(gray, bm, integ, dim, initProj, NULL, &quad, QCSamplerPlanarShiftBudget(dim));
                 if (res != nil) {
                     if (outQuad) { *outQuad = quad; }
                     return res;
@@ -278,7 +285,7 @@ static QCDecodeResult *QCSamplePlanarTryDim(QCPlanarState *S, int dim, QCQuad *o
             };
             QCGridValidateStats stInit;
             QCQuad quad;
-            QCDecodeResult *res = QCSampleAndDecodeWithStats(gray, bm, integ, dim, initProj, &stInit, &quad);
+            QCDecodeResult *res = QCSampleAndDecodeWithStatsShifts(gray, bm, integ, dim, initProj, &stInit, &quad, QCSamplerPlanarShiftBudget(dim));
             if (res != nil) {
                 if (outQuad) { *outQuad = quad; }
                 return res;
@@ -296,7 +303,7 @@ static QCDecodeResult *QCSamplePlanarTryDim(QCPlanarState *S, int dim, QCQuad *o
         };
         QCGridValidateStats stInt;
         QCQuad quad;
-        QCDecodeResult *res = QCSampleAndDecodeWithStats(gray, bm, integ, dim, interProj, &stInt, &quad);
+        QCDecodeResult *res = QCSampleAndDecodeWithStatsShifts(gray, bm, integ, dim, interProj, &stInt, &quad, QCSamplerPlanarShiftBudget(dim));
         if (res != nil) {
             if (outQuad) { *outQuad = quad; }
             return res;
@@ -312,7 +319,7 @@ static QCDecodeResult *QCSamplePlanarTryDim(QCPlanarState *S, int dim, QCQuad *o
         };
         QCGridValidateStats stExt;
         QCQuad quad;
-        QCDecodeResult *res = QCSampleAndDecodeWithStats(gray, bm, integ, dim, extrapProj, &stExt, &quad);
+        QCDecodeResult *res = QCSampleAndDecodeWithStatsShifts(gray, bm, integ, dim, extrapProj, &stExt, &quad, QCSamplerPlanarShiftBudget(dim));
         if (res != nil) {
             if (outQuad) { *outQuad = quad; }
             return res;

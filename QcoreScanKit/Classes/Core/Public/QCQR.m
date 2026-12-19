@@ -15,7 +15,7 @@ NSErrorDomain const QCoreErrorDomain = @"QCoreErrorDomain";
 /// QCQROptionsDefault：二维码检测与解码公开接口。
 /// @return 返回计算结果结构体。
 QCQROptions QCQROptionsDefault(void) {
-    QCQROptions o = { YES, NO, 0, NO };
+    QCQROptions o = { YES, NO, 0, NO, QCDetectorEffortBalanced };
     return o;
 }
 
@@ -114,6 +114,7 @@ static QCDetectorOptions QCQRToDetectorOptions(const QCQROptions *_Nullable opts
     d.pureBarcode = opts->pureBarcode;
     d.maxResults = opts->maxResults;
     d.returnUnreadableDetections = opts->returnUnreadableDetections;
+    d.effort = opts->effort;
     return d;
 }
 

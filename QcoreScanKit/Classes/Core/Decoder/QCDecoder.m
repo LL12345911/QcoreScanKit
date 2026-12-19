@@ -434,6 +434,24 @@ static QCDecodeResult *QCDecodeOrientation(const bool *matrix, const uint8_t *co
     return nil;
 }
 
+/// 计算已采样矩阵两份格式信息副本的最小汉明距离；用于判断遮挡恢复是否值得信任。
+/// @param matrix 已采样模块矩阵（行优先，true 表示黑模块）。
+/// @param dim 模块矩阵边长（21..177）。
+/// @return 返回 0..15 的最小汉明距离；无有效格式候选或参数非法返回 99。
+int QCFormatHammingDistanceForMatrix(const bool *matrix, int dim) {
+    if (matrix == NULL || dim < 21 || dim > 177) { return 99; }
+    int best = 99;
+    for (int mirrored = 0; mirrored < 2; mirrored++) {
+        uint16_t f1 = 0, f2 = 0;
+        QCReadFormatBitsOriented(matrix, dim, mirrored == 1, &f1, &f2);
+        QCFormatInfo fi;
+        if (QCDecodeFormatInformation(f1, f2, &fi) && fi.hammingDist < best) {
+            best = fi.hammingDist;
+        }
+    }
+    return best;
+}
+
 /// QCDecodeMatrix：二维码解码相关计算。
 /// @param bits 输入比特流或位数据。
 /// @param conf 参数 conf，用于控制当前方法的处理逻辑。

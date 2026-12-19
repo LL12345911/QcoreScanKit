@@ -87,6 +87,12 @@ typedef struct {
 /// [version][ecLevel]，version 1..40，ecLevel 见 QCECLevel。
 extern const QCECBlockSpec QCECBlocks[41][4];
 
+/// 计算已采样矩阵两份格式信息副本的最小汉明距离；用于判断遮挡恢复是否值得信任。
+/// @param matrix 已采样模块矩阵（行优先，true 表示黑模块）。
+/// @param dim 模块矩阵边长（21..177）。
+/// @return 返回 0..15 的最小汉明距离；无有效格式候选或参数非法返回 99。
+FOUNDATION_EXPORT int QCFormatHammingDistanceForMatrix(const bool *_Nonnull matrix, int dim);
+
 #pragma mark - 格式表
 
 typedef struct {

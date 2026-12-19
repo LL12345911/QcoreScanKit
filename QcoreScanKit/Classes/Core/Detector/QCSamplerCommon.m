@@ -7,6 +7,7 @@
 //
 
 #import "QCSamplerCommon.h"
+#import "QCDecoderInternal.h"
 
 #pragma mark - 模块采样
 
@@ -278,7 +279,325 @@ BOOL QCQuickValidateGrid(QCGrayImage *gray, QCBitMatrix *bm, QCIntegralImage *in
 
 #pragma mark - 采样与解码
 
-/// QCSampleAndDecodeValidated：二维码检测相关计算。
+/// 采样单个投影模块：模块投影足够大时沿局部模块基向量取 5 点加权投票，
+/// 降低斜拍/模糊/污渍边界处单点采样误判；投票分歧越大置信度越低，供 RS 擦除排序使用。
+/// @param gray 预提取的灰度图像。
+/// @param bm 二值位矩阵。
+/// @param integ 积分图，用于局部阈值。
+/// @param proj 模块坐标到图像坐标的投影。
+/// @param c 模块列索引。
+/// @param r 模块行索引。
+/// @param outLuma 非空时输出模块中心灰度（用于平坦遮挡区域检测）。
+/// @param outConf 输出采样置信度 1..255，越界为 0。
+/// @return 返回采样位值；完全越界时返回 NO 且 outConf=0。
+static BOOL QCSampleProjectedModule(QCGrayImage *gray, QCBitMatrix *bm, QCIntegralImage *integ,
+                                    QCProjection proj, int c, int r,
+                                    double *outLuma, uint8_t *outConf) {
+    QCPoint p0 = proj((double)c + 0.5, (double)r + 0.5);
+    if (outLuma) {
+        *outLuma = (gray != nil) ? [gray sampleBilinearX:p0.x y:p0.y] : 0.0;
+    }
+    if (gray == nil) {
+        return QCSampleModule(gray, bm, integ, p0, outConf);
+    }
+
+    // 用相邻模块中心差分估计局部模块基向量；单应投影在模块网格外仍解析有效。
+    QCPoint px = proj((double)c + 1.5, (double)r + 0.5);
+    QCPoint py = proj((double)c + 0.5, (double)r + 1.5);
+    QCPoint du = QCPointSub(px, p0);
+    QCPoint dv = QCPointSub(py, p0);
+    double foot = fmax(hypot(du.x, du.y), hypot(dv.x, dv.y));
+    if (foot < 2.4) {
+        return QCSampleModule(gray, bm, integ, p0, outConf);
+    }
+
+    static const double offsets[5][2] = {
+        { 0.0, 0.0 }, { 0.22, 0.0 }, { -0.22, 0.0 }, { 0.0, 0.22 }, { 0.0, -0.22 },
+    };
+    int ones = 0, valid = 0;
+    double confSum = 0.0;
+    BOOL centerBit = NO;
+    for (int i = 0; i < 5; i++) {
+        QCPoint pt = QCPointAdd(p0, QCPointAdd(QCPointMul(du, offsets[i][0]), QCPointMul(dv, offsets[i][1])));
+        uint8_t cf = 0;
+        BOOL bit = QCSampleModule(gray, bm, integ, pt, &cf);
+        if (cf == 0) { continue; }
+        valid++;
+        confSum += (double)cf;
+        if (bit) { ones++; }
+        if (i == 0) { centerBit = bit; }
+    }
+    if (valid == 0) {
+        *outConf = 0;
+        return NO;
+    }
+    BOOL bit = centerBit;
+    if (ones * 2 > valid) {
+        bit = YES;
+    } else if (ones * 2 < valid) {
+        bit = NO;
+    }
+    int agree = bit ? ones : (valid - ones);
+    double ratio = (double)agree / (double)valid;
+    double conf = (confSum / (double)valid) * ratio * ratio;
+    if (valid < 5) { conf *= 0.75; }
+    if (conf > 255.0) { conf = 255.0; }
+    if (conf < 1.0) { conf = 1.0; }
+    *outConf = (uint8_t)lrint(conf);
+    return bit;
+}
+
+/// 用给定投影采样完整模块矩阵并填充位、置信度与中心灰度数组。
+/// @param gray 预提取的灰度图像。
+/// @param bm 二值位矩阵。
+/// @param integ 积分图，用于局部阈值。
+/// @param dim 模块矩阵边长。
+/// @param proj 模块坐标到图像坐标的投影。
+/// @param bits 输出位矩阵，长度 dim*dim。
+/// @param conf 输出置信度矩阵，长度 dim*dim。
+/// @param luma 非空时输出模块中心灰度矩阵，长度 dim*dim。
+static void QCSampleProjectedGrid(QCGrayImage *gray, QCBitMatrix *bm, QCIntegralImage *integ,
+                                  int dim, QCProjection proj,
+                                  bool *bits, uint8_t *conf, double *luma) {
+    for (int r = 0; r < dim; r++) {
+        int off = r * dim;
+        for (int c = 0; c < dim; c++) {
+            bits[off + c] = QCSampleProjectedModule(gray, bm, integ, proj, c, r,
+                                                    luma ? &luma[off + c] : NULL, &conf[off + c]);
+        }
+    }
+}
+
+/// 低置信度模块按 3x3 邻域多数翻转，生成供 RS 验证的修复候选矩阵。
+/// @param bits 输入位矩阵，长度 dim*dim。
+/// @param conf 输入置信度矩阵，长度 dim*dim。
+/// @param dim 模块矩阵边长。
+/// @param outBits 输出候选位矩阵，长度 dim*dim。
+static void QCBuildMajorityRepairGrid(const bool *bits, const uint8_t *conf, int dim, bool *outBits) {
+    memcpy(outBits, bits, (size_t)(dim * dim) * sizeof(bool));
+    for (int r = 1; r < dim - 1; r++) {
+        for (int c = 1; c < dim - 1; c++) {
+            int idx = r * dim + c;
+            if (conf[idx] >= 48) { continue; }
+            int ones = 0;
+            for (int dy = -1; dy <= 1; dy++) {
+                for (int dx = -1; dx <= 1; dx++) {
+                    if (dx == 0 && dy == 0) { continue; }
+                    if (bits[(r + dy) * dim + (c + dx)]) { ones++; }
+                }
+            }
+            if (ones >= 6) {
+                outBits[idx] = YES;
+            } else if (ones <= 2) {
+                outBits[idx] = NO;
+            }
+        }
+    }
+}
+
+/// 对已采样网格执行主解码与遮挡修复候选解码：先正常解码；失败后把灰度平坦区块
+/// 视为可疑遮挡并压低置信度，再尝试低置信度多数修复，全部结果均由 RS 校验。
+/// @param gray 预提取的灰度图像。
+/// @param bits 位矩阵。
+/// @param conf 置信度矩阵。
+/// @param luma 模块中心灰度矩阵；可为 NULL。
+/// @param dim 模块矩阵边长。
+/// @param outAltConf 非空时输出平坦遮挡修正后的置信度数组（长度 dim*dim，调用方 free）。
+/// @param outAltConfChanged 输出平坦遮挡修正的模块数。
+/// @return 解码成功返回结果对象，失败返回 nil。
+static QCDecodeResult *QCDecodeSampledGridWithRecovery(QCGrayImage *gray, const bool *bits,
+                                                       const uint8_t *conf, const double *luma, int dim,
+                                                       uint8_t **outAltConf, int *outAltConfChanged) {
+    if (outAltConf) { *outAltConf = NULL; }
+    if (outAltConfChanged) { *outAltConfChanged = 0; }
+    NSError *err = nil;
+    QCDecodeResult *res = QCDecodeMatrix(bits, conf, dim, &err);
+    if (res != nil) { return res; }
+    if (conf == NULL) { return nil; }
+
+    uint8_t *altConf = (uint8_t *)malloc((size_t)(dim * dim) * sizeof(uint8_t));
+    memcpy(altConf, conf, (size_t)(dim * dim) * sizeof(uint8_t));
+    int changed = 0;
+    if (gray != nil && luma != NULL) {
+        // 真实 QR 数据区相邻模块存在黑白跳变；大面积纯色遮挡内部 5x5 灰度范围很小。
+        // 仅在常规解码失败后启用，避免影响正常路径的置信度排序。
+        int n = dim * dim;
+        uint8_t *flatMask = (uint8_t *)calloc((size_t)n, 1);
+        int flatCount = 0;
+        for (int r = 0; r < dim; r++) {
+            for (int c = 0; c < dim; c++) {
+                int r0 = r - 2 < 0 ? 0 : r - 2;
+                int r1 = r + 2 >= dim ? dim - 1 : r + 2;
+                int c0 = c - 2 < 0 ? 0 : c - 2;
+                int c1 = c + 2 >= dim ? dim - 1 : c + 2;
+                double lo = luma[r * dim + c], hi = lo;
+                for (int rr = r0; rr <= r1; rr++) {
+                    for (int cc = c0; cc <= c1; cc++) {
+                        double v = luma[rr * dim + cc];
+                        if (v < lo) { lo = v; }
+                        if (v > hi) { hi = v; }
+                    }
+                }
+                if (hi - lo < 18.0) {
+                    flatMask[r * dim + c] = 1;
+                    flatCount++;
+                }
+            }
+        }
+        // 外扩 2 个模块，把遮挡边缘的抗锯齿/混合像素以及 5x5 窗口未判为平坦的边界模块
+        // 一并纳入擦除候选；否则边界上的错误码字未被标记会导致擦除位置不准确。
+        if (flatCount >= 4) {
+            uint8_t *dilated = (uint8_t *)calloc((size_t)n, 1);
+            for (int r = 0; r < dim; r++) {
+                for (int c = 0; c < dim; c++) {
+                    if (!flatMask[r * dim + c]) { continue; }
+                    int r0 = r - 2 < 0 ? 0 : r - 2;
+                    int r1 = r + 2 >= dim ? dim - 1 : r + 2;
+                    int c0 = c - 2 < 0 ? 0 : c - 2;
+                    int c1 = c + 2 >= dim ? dim - 1 : c + 2;
+                    for (int rr = r0; rr <= r1; rr++) {
+                        for (int cc = c0; cc <= c1; cc++) {
+                            dilated[rr * dim + cc] = 1;
+                        }
+                    }
+                }
+            }
+            for (int idx = 0; idx < n; idx++) {
+                if (dilated[idx] && altConf[idx] > 4) {
+                    altConf[idx] = 4;
+                    changed++;
+                }
+            }
+            free(dilated);
+        }
+        free(flatMask);
+    }
+    if (outAltConf) {
+        *outAltConf = altConf;
+    }
+    if (outAltConfChanged) { *outAltConfChanged = changed; }
+
+    // 只有格式信息仍可信（汉明距离 <= 1）时才启用激进擦除/多数修复，
+    // 避免大面积破坏或垃圾图被过度擦除解码成另一个合法 RS 码字造成误识别。
+    int fmtHD = QCFormatHammingDistanceForMatrix(bits, dim);
+    if (fmtHD > 1) {
+        if (!outAltConf) { free(altConf); }
+        return nil;
+    }
+
+    // 仅当确实存在成片平坦遮挡候选时才发起第二次 RS 解码，避免对噪声图重复耗时。
+    if (changed >= 8) {
+        res = QCDecodeMatrix(bits, altConf, dim, &err);
+        if (res != nil) {
+            if (!outAltConf) { free(altConf); }
+            return res;
+        }
+    }
+
+    bool *repairBits = (bool *)malloc((size_t)(dim * dim) * sizeof(bool));
+    QCBuildMajorityRepairGrid(bits, altConf, dim, repairBits);
+    BOOL repairChanged = memcmp(repairBits, bits, (size_t)(dim * dim) * sizeof(bool)) != 0;
+    if (repairChanged) {
+        res = QCDecodeMatrix(repairBits, altConf, dim, &err);
+    }
+    free(repairBits);
+    if (!outAltConf) { free(altConf); }
+    return res;
+}
+
+/// 采样并解码，可按 maxShifts 启用亚像素网格平移兜底。
+/// @param gray 预提取的灰度图像。
+/// @param bm 二值位矩阵。
+/// @param integ 积分图，用于局部阈值。
+/// @param dim 模块矩阵边长。
+/// @param proj 模块坐标到图像坐标的投影。
+/// @param outQuad 输出二维码四角；可为 NULL。
+/// @param maxShifts 最大平移重采样次数，0 表示不启用。
+/// @return 返回解码结果；失败返回 nil。
+static QCDecodeResult *QCSampleAndDecodeValidatedImpl(QCGrayImage *gray, QCBitMatrix *bm, QCIntegralImage *integ,
+                                                       int dim, QCProjection proj, QCQuad *outQuad, int maxShifts) {
+    if (dim < 21 || dim > 177 || (dim - 21) % 4 != 0) { return nil; }
+
+    int n = dim * dim;
+    bool *flatBits = (bool *)malloc((size_t)n * sizeof(bool));
+    uint8_t *flatConf = (uint8_t *)malloc((size_t)n * sizeof(uint8_t));
+    double *flatLuma = (gray != nil) ? (double *)malloc((size_t)n * sizeof(double)) : NULL;
+
+    QCSampleProjectedGrid(gray, bm, integ, dim, proj, flatBits, flatConf, flatLuma);
+    uint8_t *altConf = NULL;
+    int altConfChanged = 0;
+    QCDecodeResult *res = QCDecodeSampledGridWithRecovery(gray, flatBits, flatConf, flatLuma, dim,
+                                                          &altConf, &altConfChanged);
+    if (res != nil) {
+        if (outQuad) {
+            *outQuad = QCQuadMake(proj(0, 0), proj((double)dim, 0), proj((double)dim, (double)dim), proj(0, (double)dim));
+        }
+        free(altConf); free(flatBits); free(flatConf); free(flatLuma);
+        return res;
+    }
+
+    BOOL recoveryFormatTrusted = (QCFormatHammingDistanceForMatrix(flatBits, dim) <= 1);
+    // 平移重采样会复用 flatBits/flatConf；若后续需要回到原网格做遮挡修复，
+    // 仅在有平坦遮挡候选时备份一次原采样结果，避免复用到最后一次偏移的网格。
+    bool *origBits = NULL;
+    uint8_t *origConf = NULL;
+    if (altConf != NULL) {
+        origBits = (bool *)malloc((size_t)n * sizeof(bool));
+        origConf = (uint8_t *)malloc((size_t)n * sizeof(uint8_t));
+        memcpy(origBits, flatBits, (size_t)n * sizeof(bool));
+        memcpy(origConf, flatConf, (size_t)n * sizeof(uint8_t));
+    }
+    // 斜拍网格相位误差兜底：调用方按 Tier 给出平移预算，仅尝试直接 RS 解码。
+    static const double shifts[6][2] = {
+        { 0.12, 0.0 }, { -0.12, 0.0 }, { 0.0, 0.12 }, { 0.0, -0.12 },
+        { 0.15, 0.15 }, { -0.15, -0.15 },
+    };
+    if (maxShifts > 6) { maxShifts = 6; }
+    if (maxShifts < 0) { maxShifts = 0; }
+
+    for (int si = 0; si < maxShifts; si++) {
+        double sx = shifts[si][0], sy = shifts[si][1];
+        QCProjection shifted = ^QCPoint(double u, double v) {
+            return proj(u + sx, v + sy);
+        };
+        QCSampleProjectedGrid(gray, bm, integ, dim, shifted, flatBits, flatConf, flatLuma);
+        NSError *shiftErr = nil;
+        res = QCDecodeMatrix(flatBits, flatConf, dim, &shiftErr);
+        if (res != nil) {
+            if (outQuad) {
+                *outQuad = QCQuadMake(proj(0, 0), proj((double)dim, 0), proj((double)dim, (double)dim), proj(0, (double)dim));
+            }
+            break;
+        }
+    }
+
+    // 所有网格偏移失败后，若存在平坦遮挡候选且格式信息可信，再基于原网格试一次擦除修复。
+    if (res == nil && altConf != NULL && altConfChanged >= 8 && recoveryFormatTrusted) {
+        memcpy(flatBits, origBits, (size_t)n * sizeof(bool));
+        memcpy(flatConf, origConf, (size_t)n * sizeof(uint8_t));
+        bool *repairBits = (bool *)malloc((size_t)n * sizeof(bool));
+        QCBuildMajorityRepairGrid(flatBits, flatConf, dim, repairBits);
+        NSError *repairErr = nil;
+        res = QCDecodeMatrix(flatBits, altConf, dim, &repairErr);
+        if (res == nil) {
+            res = QCDecodeMatrix(repairBits, altConf, dim, &repairErr);
+        }
+        free(repairBits);
+        if (res != nil && outQuad) {
+            *outQuad = QCQuadMake(proj(0, 0), proj((double)dim, 0), proj((double)dim, (double)dim), proj(0, (double)dim));
+        }
+    }
+
+    free(origBits);
+    free(origConf);
+    free(altConf);
+    free(flatBits);
+    free(flatConf);
+    free(flatLuma);
+    return res;
+}
+
+/// QCSampleAndDecodeValidated：二维码检测相关计算（不启用网格平移，保持 Tier 2-4 延迟稳定）。
 /// @param gray 预提取的灰度图像。
 /// @param bm 二值位矩阵。
 /// @param integ 参数 integ，用于控制当前方法的处理逻辑。
@@ -288,31 +607,7 @@ BOOL QCQuickValidateGrid(QCGrayImage *gray, QCBitMatrix *bm, QCIntegralImage *in
 /// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
 QCDecodeResult *QCSampleAndDecodeValidated(QCGrayImage *gray, QCBitMatrix *bm, QCIntegralImage *integ,
                                            int dim, QCProjection proj, QCQuad *outQuad) {
-    if (dim < 21 || dim > 177 || (dim - 21) % 4 != 0) { return nil; }
-
-    bool *flatBits = (bool *)calloc((size_t)(dim * dim), sizeof(bool));
-    uint8_t *flatConf = (uint8_t *)calloc((size_t)(dim * dim), sizeof(uint8_t));
-    for (int r = 0; r < dim; r++) {
-        int off = r * dim;
-        double v = (double)r + 0.5;
-        for (int c = 0; c < dim; c++) {
-            QCPoint pt = proj((double)c + 0.5, v);
-            flatBits[off + c] = QCSampleModule(gray, bm, integ, pt, &flatConf[off + c]);
-        }
-    }
-
-    NSError *err = nil;
-    QCDecodeResult *res = QCDecodeMatrix(flatBits, flatConf, dim, &err);
-    free(flatBits);
-    free(flatConf);
-    if (err != nil || res == nil) {
-        return nil;
-    }
-
-    if (outQuad) {
-        *outQuad = QCQuadMake(proj(0, 0), proj((double)dim, 0), proj((double)dim, (double)dim), proj(0, (double)dim));
-    }
-    return res;
+    return QCSampleAndDecodeValidatedImpl(gray, bm, integ, dim, proj, outQuad, 0);
 }
 
 /// QCSampleAndDecode：二维码检测相关计算。
@@ -340,6 +635,22 @@ QCDecodeResult *QCSampleAndDecode(QCGrayImage *gray, QCBitMatrix *bm, QCIntegral
 QCDecodeResult *QCSampleAndDecodeWithStats(QCGrayImage *gray, QCBitMatrix *bm, QCIntegralImage *integ,
                                            int dim, QCProjection proj, QCGridValidateStats *outStats,
                                            QCQuad *outQuad) {
+    return QCSampleAndDecodeWithStatsShifts(gray, bm, integ, dim, proj, outStats, outQuad, 0);
+}
+
+/// QCSampleAndDecodeWithStatsShifts：校验 + 采样解码，可按 maxShifts 启用平面网格平移兜底。
+/// @param gray 预提取的灰度图像。
+/// @param bm 二值位矩阵。
+/// @param integ 积分图，用于局部阈值。
+/// @param dim 二维码模块矩阵边长（模块数）。
+/// @param proj 模块坐标到图像坐标的投影。
+/// @param outStats 输出校验统计；可为 NULL。
+/// @param outQuad 输出二维码四角；可为 NULL。
+/// @param maxShifts 最大亚像素平移重采样次数（0..6）。
+/// @return 返回解码结果对象；校验失败或解码失败返回 nil。
+QCDecodeResult *QCSampleAndDecodeWithStatsShifts(QCGrayImage *gray, QCBitMatrix *bm, QCIntegralImage *integ,
+                                                 int dim, QCProjection proj, QCGridValidateStats *outStats,
+                                                 QCQuad *outQuad, int maxShifts) {
     QCGridValidateStats st;
     memset(&st, 0, sizeof(st));
     if (dim < 21 || dim > 177 || (dim - 21) % 4 != 0) {
@@ -349,7 +660,7 @@ QCDecodeResult *QCSampleAndDecodeWithStats(QCGrayImage *gray, QCBitMatrix *bm, Q
     st = QCQuickValidateGridStats(gray, bm, integ, dim, proj);
     if (outStats) { *outStats = st; }
     if (!st.valid) { return nil; }
-    return QCSampleAndDecodeValidated(gray, bm, integ, dim, proj, outQuad);
+    return QCSampleAndDecodeValidatedImpl(gray, bm, integ, dim, proj, outQuad, maxShifts);
 }
 
 #pragma mark - 模块尺寸与候选维度

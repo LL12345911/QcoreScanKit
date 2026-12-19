@@ -36,18 +36,29 @@ typedef struct {
     double score;
 } QCFinderPatternSet;
 
-/// 检测选项（对应 Go detector.Options）。
+/// 检测识别强度等级：在保证原有路径顺序不变的前提下，按等级追加补偿尝试。
+typedef NS_ENUM(NSInteger, QCDetectorEffort) {
+    /// 实时视频快速路径：保留原有级联与轻量采样增强，不执行图像增强恢复。
+    QCDetectorEffortFast = 0,
+    /// 默认平衡路径（兼容 Go 默认行为）：追加按模块尺寸二值化、Sauvola 与遮挡擦除恢复。
+    QCDetectorEffortBalanced = 1,
+    /// 静态图片深度路径：在平衡路径基础上追加中值去斑、照度归一化、CLAHE 与锐化恢复。
+    QCDetectorEffortDeep = 2,
+};
+
+/// 检测选项（对应 Go detector.Options，并扩展识别强度 effort）。
 typedef struct {
     BOOL multi;                        ///< 尝试解码多个二维码
     BOOL pureBarcode;                  ///< 纯条码模式（输入仅含 QR，无静区）
     int maxResults;                    ///< > 0 时限制返回结果数
     BOOL returnUnreadableDetections;   ///< 返回检测到但无法解码的结果
+    QCDetectorEffort effort;           ///< 识别强度；零值对应 Fast，默认构造返回 Balanced
 } QCDetectorOptions;
 
-/// 默认选项（全 false / 0），与 Go 零值一致。
-/// @return 返回计算结果结构体。
+/// 默认选项（multi/pureBarcode/returnUnreadableDetections 为 NO，maxResults 为 0，默认 Balanced 识别强度）。
+/// @return 返回检测选项结构体。
 static inline QCDetectorOptions QCDetectorOptionsDefault(void) {
-    QCDetectorOptions o = { NO, NO, 0, NO };
+    QCDetectorOptions o = { NO, NO, 0, NO, QCDetectorEffortBalanced };
     return o;
 }
 

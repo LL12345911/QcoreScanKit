@@ -87,6 +87,21 @@ FOUNDATION_EXPORT QCDecodeResult *_Nullable QCSampleAndDecodeWithStats(QCGrayIma
                                                                        QCProjection proj, QCGridValidateStats *_Nullable outStats,
                                                                        QCQuad *_Nullable outQuad);
 
+/// 校验 + 采样解码，并按 maxShifts 启用平面网格亚像素平移兜底（仅 Tier 1 使用）。
+/// @param gray 预提取的灰度图像。
+/// @param bm 二值位矩阵。
+/// @param integ 积分图，用于局部阈值。
+/// @param dim 二维码模块矩阵边长（模块数）。
+/// @param proj 模块坐标到图像坐标的投影。
+/// @param outStats 输出校验统计；可为 NULL。
+/// @param outQuad 输出二维码四角；可为 NULL。
+/// @param maxShifts 最大平移重采样次数（0..6），0 表示不启用。
+/// @return 返回解码结果对象；校验失败或失败返回 nil。
+FOUNDATION_EXPORT QCDecodeResult *_Nullable QCSampleAndDecodeWithStatsShifts(QCGrayImage *_Nullable gray, QCBitMatrix *_Nullable bm,
+                                                                             QCIntegralImage *_Nullable integ, int dim,
+                                                                             QCProjection proj, QCGridValidateStats *_Nullable outStats,
+                                                                             QCQuad *_Nullable outQuad, int maxShifts);
+
 /// 沿 a->b 射线读取对称 1:1:3:1:1 图案估算模块尺寸。
 /// @param bm 二值位矩阵。
 /// @param a 参数 a（几何点、图形或标量输入）。

@@ -11,6 +11,7 @@
 #import <CoreGraphics/CoreGraphics.h>
 #import "QCGeom.h"
 #import "QCImage.h"
+#import "QCDetector.h"
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -22,12 +23,13 @@ typedef struct {
     double y;
 } QCQRPoint;
 
-/// QR 检测 / 解码选项（对应 Go qore.Options）。
+/// QR 检测 / 解码选项（对应 Go qore.Options，并扩展识别强度 effort）。
 typedef struct {
     BOOL multi;                        ///< 尝试解码多个二维码
     BOOL pureBarcode;                  ///< 纯条码模式（输入仅含 QR，无静区）
     int maxResults;                    ///< > 0 时限制返回结果数
     BOOL returnUnreadableDetections;   ///< 返回检测到但无法解码的结果
+    QCDetectorEffort effort;           ///< 识别强度；默认 Balanced，实时视频可设 Fast，相册静态图可设 Deep
 } QCQROptions;
 
 /// 推荐默认选项：仅 multi = YES（对应 Go DefaultOptions）。

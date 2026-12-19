@@ -330,10 +330,12 @@ static CGImageRef _Nullable QCScannerCreateNormalizedCGImage(UIImage *image) {
     _scanAreaMaxSide = 280.0;
     _scanAreaHorizontalInset = 40.0;
     _accentColor = [UIColor colorWithRed:0.24 green:0.82 blue:1.0 alpha:1.0];
+    _qrOptions = QCQROptionsDefault();
     _qrOptions.multi = NO;
     _qrOptions.pureBarcode = NO;
     _qrOptions.maxResults = 1;
     _qrOptions.returnUnreadableDetections = NO;
+    _qrOptions.effort = QCDetectorEffortBalanced;
     _sessionQueue = dispatch_queue_create(kQCScannerSessionQueueName.UTF8String, DISPATCH_QUEUE_SERIAL);
     _videoOutputQueue = dispatch_queue_create(kQCScannerVideoQueueName.UTF8String, DISPATCH_QUEUE_SERIAL);
     self.modalPresentationStyle = UIModalPresentationFullScreen;
@@ -794,6 +796,10 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
         return;
     }
     QCQROptions options = self.qrOptions;
+    // 视频帧按 Fast 路径实时识别，保留原有速度；相册静态图使用深度恢复路径。
+    if (options.effort != QCDetectorEffortDeep) {
+        options.effort = QCDetectorEffortFast;
+    }
     NSError *error = nil;
     QCQRResult *result = QCQRDecodeGray(gray, &options, &error);
     if (!result || !result.decoded) {
@@ -1090,6 +1096,7 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
 - (void)decodeAlbumImage:(UIImage *)image {
     QCQROptions options = self.qrOptions;
     __weak typeof(self) weakSelf = self;
+    options.effort = QCDetectorEffortDeep;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         CGImageRef cgImage = QCScannerCreateNormalizedCGImage(image);
         QCQRResult *result = nil;
