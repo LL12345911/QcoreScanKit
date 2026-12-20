@@ -184,7 +184,9 @@
 
 - (void)testGenerateErrorCases {
     NSError *error = nil;
-    XCTAssertTrue(QCQRCreateImage(@"", NULL, &error) == NULL);
+    CGImageRef image = QCQRCreateImage(@"", NULL, &error);
+    XCTAssertTrue(image == NULL);
+    if (image) { CGImageRelease(image); }
     XCTAssertEqualObjects(error.domain, QCoreErrorDomain);
     XCTAssertEqual(error.code, QCoreErrorInvalidArgument);
 
@@ -195,25 +197,33 @@
     QCQRGenerateOptions opts = QCQRGenerateOptionsDefault();
     opts.version = 41;
     error = nil;
-    XCTAssertTrue(QCQRCreateImage(@"x", &opts, &error) == NULL);
+    image = QCQRCreateImage(@"x", &opts, &error);
+    XCTAssertTrue(image == NULL);
+    if (image) { CGImageRelease(image); }
     XCTAssertEqual(error.code, QCoreErrorInvalidArgument);
 
     opts = QCQRGenerateOptionsDefault();
     opts.pixelSize = 0;
     error = nil;
-    XCTAssertTrue(QCQRCreateImage(@"x", &opts, &error) == NULL);
+    image = QCQRCreateImage(@"x", &opts, &error);
+    XCTAssertTrue(image == NULL);
+    if (image) { CGImageRelease(image); }
     XCTAssertEqual(error.code, QCoreErrorInvalidArgument);
 
     opts = QCQRGenerateOptionsDefault();
     opts.quietZone = -1;
     error = nil;
-    XCTAssertTrue(QCQRCreateImage(@"x", &opts, &error) == NULL);
+    image = QCQRCreateImage(@"x", &opts, &error);
+    XCTAssertTrue(image == NULL);
+    if (image) { CGImageRelease(image); }
     XCTAssertEqual(error.code, QCoreErrorInvalidArgument);
 
     opts = QCQRGenerateOptionsDefault();
     opts.errorCorrectionLevel = (QCQRErrorCorrectionLevel)99;
     error = nil;
-    XCTAssertTrue(QCQRCreateImage(@"x", &opts, &error) == NULL);
+    image = QCQRCreateImage(@"x", &opts, &error);
+    XCTAssertTrue(image == NULL);
+    if (image) { CGImageRelease(image); }
     XCTAssertEqual(error.code, QCoreErrorInvalidArgument);
 
     opts = QCQRGenerateOptionsDefault();
@@ -221,7 +231,9 @@
     error = nil;
     NSMutableString *tooLong = [NSMutableString string];
     while (tooLong.length < 1000) { [tooLong appendString:@"A"]; }
-    XCTAssertTrue(QCQRCreateImage(tooLong, &opts, &error) == NULL);
+    image = QCQRCreateImage(tooLong, &opts, &error);
+    XCTAssertTrue(image == NULL);
+    if (image) { CGImageRelease(image); }
     XCTAssertEqual(error.code, QCoreErrorEncodeTooLong);
 }
 

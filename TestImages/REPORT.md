@@ -5,7 +5,7 @@
 ## 结论摘要
 
 - 文件 API、内存数据 API、CGImage API 在清单标注的推荐档位下全部按预期解码或拒绝。
-- 58 个单元测试全部通过；`xcodebuild analyze` 成功，仅剩 `Tests/` 内 7 条既有测试代码警告。
+- 58 个单元测试全部通过；`xcodebuild analyze` 成功且 0 警告。
 - macOS `QCore`、`QCoreKit`、`qore` 与 iOS Simulator `QCoreScanner` 均构建成功。
 - CLI `qore --json` 对含 emoji（非 BMP 字符）的 UTF-8 文本输出合法 JSON，可正常解析。
 - 负样本（空白、噪声、一维条码、超纠错破坏码）无任何误识别。

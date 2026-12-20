@@ -135,17 +135,24 @@ static bool *QCTransposeBoolMatrix(const bool *m, int dim) {
         for (int e = 0; e <= nEC; e++) {
             int maxT = (nEC - e) / 2;
             for (int trial = 0; trial < 5; trial++) {
-                int perm[512];
+                // 全量零初始化，避免静态分析器无法追踪洗牌写入而报数组下标未初始化。
+                int perm[512] = {0};
                 QCTestRNGPerm(&rng, perm, n);
-                uint8_t corrupted[512];
+                uint8_t corrupted[512] = {0};
                 memcpy(corrupted, cw, (size_t)n);
                 int expectedDiffs = 0;
                 for (int k = 0; k < e; k++) {
-                    corrupted[perm[k]] ^= (uint8_t)(QCTestRNGIntn(&rng, 255) + 1);
+                    int idx = perm[k];
+                    if (idx >= 0 && idx < n) {
+                        corrupted[idx] ^= (uint8_t)(QCTestRNGIntn(&rng, 255) + 1);
+                    }
                     expectedDiffs++;
                 }
                 for (int k = 0; k < maxT; k++) {
-                    corrupted[perm[e + k]] ^= (uint8_t)(QCTestRNGIntn(&rng, 255) + 1);
+                    int idx = perm[e + k];
+                    if (idx >= 0 && idx < n) {
+                        corrupted[idx] ^= (uint8_t)(QCTestRNGIntn(&rng, 255) + 1);
+                    }
                     expectedDiffs++;
                 }
                 uint8_t out[512];
@@ -158,13 +165,19 @@ static bool *QCTransposeBoolMatrix(const bool *m, int dim) {
         }
 
         if (nEC >= 4) {
-            int perm[512];
+            int perm[512] = {0};
             QCTestRNGPerm(&rng, perm, n);
-            uint8_t corrupted[512];
+            uint8_t corrupted[512] = {0};
             memcpy(corrupted, cw, (size_t)n);
-            for (int k = 0; k < 2; k++) { corrupted[perm[k]] ^= 0xA5; }
+            for (int k = 0; k < 2; k++) {
+                int idx = perm[k];
+                if (idx >= 0 && idx < n) { corrupted[idx] ^= 0xA5; }
+            }
             int errCount = (nEC - 2) / 2 + 1;
-            for (int k = 0; k < errCount; k++) { corrupted[perm[2 + k]] ^= 0x5A; }
+            for (int k = 0; k < errCount; k++) {
+                int idx = perm[2 + k];
+                if (idx >= 0 && idx < n) { corrupted[idx] ^= 0x5A; }
+            }
             uint8_t out[512];
             int nErr = 0;
             XCTAssertFalse(QCDecodeRS(corrupted, n, nEC, perm, 2, out, &nErr),

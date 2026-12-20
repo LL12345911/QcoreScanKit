@@ -872,7 +872,8 @@ static QCGrayImage *QCPadWhiteBorder(QCGrayImage *g, int pad) {
 /// @return 返回重映射后的结果对象。
 static QCDetectorResult *QCRemapROIResult(QCDetectorResult *r, double scale, double originX, double originY, double padOffset) {
     QCQuad q = r.quad;
-    QCQuad out;
+    // 零初始化避免部分编译器在循环赋值后仍报 -Wconditional-uninitialized。
+    QCQuad out = {0};
     for (int i = 0; i < 4; i++) {
         double x = q.p[i].x / scale + originX - padOffset;
         double y = q.p[i].y / scale + originY - padOffset;
