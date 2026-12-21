@@ -1380,37 +1380,42 @@ static NSArray<QCDetectorResult *> *QCRunCascade(QCGrayImage *gray, QCDetectorOp
         int maxConcurrent = cpu > 0 ? cpu - 1 : 1;
         if (maxConcurrent < 1) { maxConcurrent = 1; }
         if (maxConcurrent > 4) { maxConcurrent = 4; }
-        dispatch_semaphore_t sem = dispatch_semaphore_create(maxConcurrent);
-        // 与调用线程保持 User-initiated QoS，避免高优先级线程等待低 QoS 队列触发
-        // Xcode Thread Performance Checker 的 priority inversion 警告。
+        // 与调用线程保持 User-initiated QoS，并按 wave 分批提交任务限制并发数：
+        // 不使用信号量阻塞工作线程，避免 Xcode Thread Performance Checker 判定
+        // “高 QoS 线程等待无 QoS 线程”的 priority inversion 警告，同时控制峰值内存。
         dispatch_queue_attr_t parallelAttr = dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_CONCURRENT,
                                                                                      QOS_CLASS_USER_INITIATED,
                                                                                      0);
         dispatch_queue_t queue = dispatch_queue_create("com.qcore.cascade.parallel", parallelAttr);
-        dispatch_group_t group = dispatch_group_create();
-        for (int i = 0; i < nTasks; i++) {
-            int idx = i;
-            dispatch_group_async(group, queue, ^{
-                dispatch_semaphore_wait(sem, DISPATCH_TIME_FOREVER);
-                uint64_t previousDeadline = QCDetectorDeadlineNanos;
-                QCDetectorDeadlineNanos = savedDeadline;
-                @autoreleasepool {
-                    if (QCDetectorTimedOut() || (useStop && atomic_load(stopPtr))) {
-                        outs[idx] = QCTaskOutEmpty();
-                        outs[idx].rem = INT32_MAX;
-                    } else {
-                        QCTaskOut o = tasks[idx](snap, useStop ? stopPtr : NULL);
-                        outs[idx] = o;
-                        if (useStop && (QCCountDecoded(o.decoded) > 0 || QCDetectorTimedOut())) {
-                            atomic_store(stopPtr, YES);
+        for (int waveStart = 0; waveStart < nTasks; waveStart += maxConcurrent) {
+            if (useStop && atomic_load(stopPtr)) {
+                break;
+            }
+            int waveEnd = waveStart + maxConcurrent;
+            if (waveEnd > nTasks) { waveEnd = nTasks; }
+            dispatch_group_t group = dispatch_group_create();
+            for (int i = waveStart; i < waveEnd; i++) {
+                int idx = i;
+                dispatch_group_async(group, queue, ^{
+                    uint64_t previousDeadline = QCDetectorDeadlineNanos;
+                    QCDetectorDeadlineNanos = savedDeadline;
+                    @autoreleasepool {
+                        if (QCDetectorTimedOut() || (useStop && atomic_load(stopPtr))) {
+                            outs[idx] = QCTaskOutEmpty();
+                            outs[idx].rem = INT32_MAX;
+                        } else {
+                            QCTaskOut o = tasks[idx](snap, useStop ? stopPtr : NULL);
+                            outs[idx] = o;
+                            if (useStop && (QCCountDecoded(o.decoded) > 0 || QCDetectorTimedOut())) {
+                                atomic_store(stopPtr, YES);
+                            }
                         }
                     }
-                }
-                QCDetectorDeadlineNanos = previousDeadline;
-                dispatch_semaphore_signal(sem);
-            });
+                    QCDetectorDeadlineNanos = previousDeadline;
+                });
+            }
+            dispatch_group_wait(group, DISPATCH_TIME_FOREVER);
         }
-        dispatch_group_wait(group, DISPATCH_TIME_FOREVER);
 
         int minRem = INT32_MAX;
         for (int i = 0; i < nTasks; i++) {

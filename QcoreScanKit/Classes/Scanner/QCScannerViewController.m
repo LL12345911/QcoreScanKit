@@ -146,6 +146,89 @@ static inline uint8_t QCScannerClampByte(int value) {
     return (uint8_t)value;
 }
 
+/// 判断相机帧是否存在明显的色度对比（Cb/Cr 或 R/G/B 差异），用于决定 Deep 失败后是否尝试彩色通道。
+/// 纯灰度画面的 Cb/Cr 近似恒定，跳过可避免无意义的额外通道检测；彩色反光/互补色码会返回 YES。
+/// @param pixelBuffer 相机输出的像素缓冲区。
+/// @return YES 表示存在可用于恢复二维码对比的色度信息。
+static BOOL QCScannerPixelBufferHasChromaContrast(CVPixelBufferRef pixelBuffer) {
+    if (!pixelBuffer) {
+        return NO;
+    }
+    OSType format = CVPixelBufferGetPixelFormatType(pixelBuffer);
+    BOOL is420 = (format == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange ||
+                  format == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange);
+    BOOL isBGRA = (format == kCVPixelFormatType_32BGRA);
+    if (!is420 && !isBGRA) {
+        return NO;
+    }
+    if (CVPixelBufferLockBaseAddress(pixelBuffer, kCVPixelBufferLock_ReadOnly) != kCVReturnSuccess) {
+        return NO;
+    }
+    BOOL hasContrast = NO;
+    if (is420) {
+        int width = (int)CVPixelBufferGetWidth(pixelBuffer);
+        int height = (int)CVPixelBufferGetHeight(pixelBuffer);
+        int planeCount = (int)CVPixelBufferGetPlaneCount(pixelBuffer);
+        int minCb = 255, maxCb = 0, minCr = 255, maxCr = 0;
+        int step = 8;
+        if (planeCount >= 3) {
+            const uint8_t *cbBase = (const uint8_t *)CVPixelBufferGetBaseAddressOfPlane(pixelBuffer, 1);
+            const uint8_t *crBase = (const uint8_t *)CVPixelBufferGetBaseAddressOfPlane(pixelBuffer, 2);
+            size_t cbStride = CVPixelBufferGetBytesPerRowOfPlane(pixelBuffer, 1);
+            size_t crStride = CVPixelBufferGetBytesPerRowOfPlane(pixelBuffer, 2);
+            if (cbBase && crBase) {
+                for (int y = 0; y < height; y += step * 2) {
+                    const uint8_t *cbRow = cbBase + (size_t)(y >> 1) * cbStride;
+                    const uint8_t *crRow = crBase + (size_t)(y >> 1) * crStride;
+                    for (int x = 0; x < width; x += step * 2) {
+                        int cb = cbRow[x >> 1];
+                        int cr = crRow[x >> 1];
+                        if (cb < minCb) minCb = cb; if (cb > maxCb) maxCb = cb;
+                        if (cr < minCr) minCr = cr; if (cr > maxCr) maxCr = cr;
+                    }
+                }
+            }
+        } else if (planeCount >= 2) {
+            const uint8_t *uvBase = (const uint8_t *)CVPixelBufferGetBaseAddressOfPlane(pixelBuffer, 1);
+            size_t uvStride = CVPixelBufferGetBytesPerRowOfPlane(pixelBuffer, 1);
+            if (uvBase) {
+                for (int y = 0; y < height; y += step * 2) {
+                    const uint8_t *uvRow = uvBase + (size_t)(y >> 1) * uvStride;
+                    for (int x = 0; x < width; x += step * 2) {
+                        int idx = (x >> 1) * 2;
+                        int cb = uvRow[idx];
+                        int cr = uvRow[idx + 1];
+                        if (cb < minCb) minCb = cb; if (cb > maxCb) maxCb = cb;
+                        if (cr < minCr) minCr = cr; if (cr > maxCr) maxCr = cr;
+                    }
+                }
+            }
+        }
+        hasContrast = ((maxCb - minCb) >= 12 || (maxCr - minCr) >= 12);
+    } else {
+        const uint8_t *src = (const uint8_t *)CVPixelBufferGetBaseAddress(pixelBuffer);
+        size_t stride = CVPixelBufferGetBytesPerRow(pixelBuffer);
+        int width = (int)CVPixelBufferGetWidth(pixelBuffer);
+        int height = (int)CVPixelBufferGetHeight(pixelBuffer);
+        int minR = 255, maxR = 0, minG = 255, maxG = 0, minB = 255, maxB = 0;
+        if (src) {
+            for (int y = 0; y < height; y += 16) {
+                const uint8_t *row = src + (size_t)y * stride;
+                for (int x = 0; x < width; x += 16) {
+                    const uint8_t *p = row + (size_t)x * 4;
+                    int b = p[0], g = p[1], r = p[2];
+                    if (r < minR) minR = r; if (r > maxR) maxR = r;
+                    if (g < minG) minG = g; if (g > maxG) maxG = g;
+                    if (b < minB) minB = b; if (b > maxB) maxB = b;
+                }
+            }
+        }
+        hasContrast = ((maxR - minR) >= 12 || (maxG - minG) >= 12 || (maxB - minB) >= 12);
+    }
+    CVPixelBufferUnlockBaseAddress(pixelBuffer, kCVPixelBufferLock_ReadOnly);
+    return hasContrast;
+}
+
 /// 从相机 CVPixelBuffer 提取指定 R/G/B 单通道灰度图（复用缓冲避免逐帧分配）。
 /// 用于亮度通道因彩色反光/互补色而对比度丢失时，在 Deep 档通过彩色通道恢复二维码对比。
 /// 支持 420YpCbCr8BiPlanarFullRange/VideoRange（双平面 UV 交错或三平面）与 32BGRA。
@@ -668,6 +751,8 @@ static void QCScannerApplyPreferredFrameRate(AVCaptureDevice *device, NSInteger 
     _qrOptions.timeBudgetMs = 0.0;
     _liveScanMode = QCScannerLiveScanModeAuto;
     _liveFrameTimeBudget = 0.15;
+    _liveDeepFrameTimeBudget = 0.30;
+    _multiCodeStrategy = QCScannerMultiCodeStrategyNearestCenter;
     _liveROIReuseEnabled = YES;
     _captureSessionPreset = AVCaptureSessionPresetHigh;
     _preferredFramesPerSecond = 30;
@@ -1397,6 +1482,63 @@ static void QCScannerApplyPreferredFrameRate(AVCaptureDevice *device, NSInteger 
     }
 }
 
+/// 从检测结果中按 multiCodeStrategy 选出唯一可解码结果；多码模式才可能返回多个候选。
+/// 默认优先离画面中心最近的二维码，距离相同取包围盒面积更大的结果；保证同帧结果选择稳定、可复现。
+/// @param results 检测结果数组（可能包含未解码候选）。
+/// @param width 当前图像宽度（像素）。
+/// @param height 当前图像高度（像素）。
+/// @return 选中的可解码结果；没有可解码结果时返回 nil。
+- (nullable QCQRResult *)preferredDecodedResultFromResults:(nullable NSArray<QCQRResult *> *)results
+                                               imageWidth:(int)width
+                                                   height:(int)height {
+    if (results.count == 0) {
+        return nil;
+    }
+    double cx = (double)width * 0.5;
+    double cy = (double)height * 0.5;
+    QCQRResult *best = nil;
+    double bestDist2 = 0.0;
+    double bestArea = 0.0;
+    for (QCQRResult *r in results) {
+        if (!r.decoded) {
+            continue;
+        }
+        QCBBox box = QCQuadBoundingBox(r.quad);
+        double bw = MAX(0.0, box.maxX - box.minX);
+        double bh = MAX(0.0, box.maxY - box.minY);
+        double area = bw * bh;
+        double dx = (box.minX + box.maxX) * 0.5 - cx;
+        double dy = (box.minY + box.maxY) * 0.5 - cy;
+        double dist2 = dx * dx + dy * dy;
+        if (!best) {
+            best = r;
+            bestDist2 = dist2;
+            bestArea = area;
+            continue;
+        }
+        BOOL better = NO;
+        if (self.multiCodeStrategy == QCScannerMultiCodeStrategyLargest) {
+            if (area > bestArea + 1e-6) {
+                better = YES;
+            } else if (fabs(area - bestArea) <= 1e-6 && dist2 < bestDist2 - 1e-6) {
+                better = YES;
+            }
+        } else {
+            if (dist2 < bestDist2 - 1e-6) {
+                better = YES;
+            } else if (fabs(dist2 - bestDist2) <= 1e-6 && area > bestArea + 1e-6) {
+                better = YES;
+            }
+        }
+        if (better) {
+            best = r;
+            bestDist2 = dist2;
+            bestArea = area;
+        }
+    }
+    return best;
+}
+
 #pragma mark - AVCaptureVideoDataOutputSampleBufferDelegate
 
 /// 接收相机视频帧并执行二维码识别。
@@ -1432,7 +1574,13 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     }
     BOOL autoMode = self.liveScanMode == QCScannerLiveScanModeAuto;
     NSProcessInfoThermalState thermalState = [self currentThermalState];
+    QCQROptions options = [self applyThermalPolicyToLiveOptions:[self liveOptionsForCurrentFrame]
+                                                   thermalState:thermalState];
     NSTimeInterval budgetSeconds = self.liveFrameTimeBudget > 0.0 ? self.liveFrameTimeBudget : 0.15;
+    // Auto 模式的 Deep 帧需要更多时间完成小码/反光/遮挡等恢复链路；固定 150ms 会在同一位置反复超时导致长期无法识别。
+    if (autoMode && options.effort == QCDetectorEffortDeep && self.liveDeepFrameTimeBudget > 0.0) {
+        budgetSeconds = MAX(budgetSeconds, self.liveDeepFrameTimeBudget);
+    }
     BOOL thermalCritical = self.thermalThrottlingEnabled &&
         thermalState >= NSProcessInfoThermalStateCritical &&
         self.liveScanMode != QCScannerLiveScanModeFixed;
@@ -1444,8 +1592,6 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
         }
     }
     double totalBudgetMs = budgetSeconds * 1000.0;
-    QCQROptions options = [self applyThermalPolicyToLiveOptions:[self liveOptionsForCurrentFrame]
-                                                   thermalState:thermalState];
     QCQRResult *result = nil;
     BOOL triedROI = autoMode && self.liveROIReuseEnabled && !thermalCritical &&
         self.consecutiveMissCount >= 1 && self.cachedROITracks.count > 0;
@@ -1475,15 +1621,14 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
             options.timeBudgetMs = remainingMs;
             NSError *error = nil;
             NSArray<QCQRResult *> *allResults = QCQRDecodeAllGray(gray, &options, &error);
-            for (QCQRResult *candidate in allResults) {
-                if (candidate.decoded) {
-                    result = candidate;
-                    break;
-                }
-            }
+            result = [self preferredDecodedResultFromResults:allResults imageWidth:gray.width height:gray.height];
             if (!result) {
                 [self updateROICacheWithResults:allResults gray:gray];
             }
+        } else if (options.multi) {
+            NSError *error = nil;
+            NSArray<QCQRResult *> *allResults = QCQRDecodeAllGray(gray, &options, &error);
+            result = [self preferredDecodedResultFromResults:allResults imageWidth:gray.width height:gray.height];
         } else {
             NSError *error = nil;
             result = QCQRDecodeGray(gray, &options, &error);
@@ -1493,26 +1638,28 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     }
     // Deep 档亮度通道失败后，按 R/G/B 单通道从 CVPixelBuffer 直接恢复对比度，
     // 覆盖彩色反光/互补色导致亮度平坦的场景；Auto 档在连续失败升级到 Deep 帧时生效。
-    if ((!result || !result.decoded) && options.effort == QCDetectorEffortDeep) {
-        double elapsedMs = (CFAbsoluteTimeGetCurrent() - frameStart) * 1000.0;
-        if (elapsedMs < totalBudgetMs) {
-            QCChannelMode modes[3] = { QCChannelRed, QCChannelGreen, QCChannelBlue };
-            QCQROptions colorOptions = options;
-            NSError *colorError = nil;
-            for (int i = 0; i < 3; i++) {
-                elapsedMs = (CFAbsoluteTimeGetCurrent() - frameStart) * 1000.0;
-                double remainingMs = totalBudgetMs - elapsedMs;
-                if (remainingMs <= 0.0) { break; }
-                QCGrayImage *channel = QCScannerColorChannelFromPixelBuffer(pixelBuffer, modes[i], self.colorChannelBuffer);
-                if (!channel || channel.width <= 0 || channel.height <= 0) { continue; }
-                self.colorChannelBuffer = channel;
-                colorOptions.timeBudgetMs = MAX(25.0, remainingMs);
-                colorOptions.returnUnreadableDetections = NO;
-                QCQRResult *colorResult = QCQRDecodeGray(channel, &colorOptions, &colorError);
-                if (colorResult != nil && colorResult.decoded) {
-                    result = colorResult;
-                    break;
-                }
+    // 亮度深搜可能已耗尽当前帧预算，因此为彩色兜底保留独立短预算（仅在帧确实存在色度对比时执行），
+    // 避免彩色码每次 Deep 帧都因剩余预算为 0 被跳过而长期无法识别。
+    if ((!result || !result.decoded) && options.effort == QCDetectorEffortDeep &&
+        QCScannerPixelBufferHasChromaContrast(pixelBuffer)) {
+        double colorBudgetMs = MIN(180.0, MAX(90.0, totalBudgetMs * 0.6));
+        CFAbsoluteTime colorStart = CFAbsoluteTimeGetCurrent();
+        QCChannelMode modes[3] = { QCChannelRed, QCChannelGreen, QCChannelBlue };
+        QCQROptions colorOptions = options;
+        NSError *colorError = nil;
+        for (int i = 0; i < 3; i++) {
+            double elapsedMs = (CFAbsoluteTimeGetCurrent() - colorStart) * 1000.0;
+            double remainingMs = colorBudgetMs - elapsedMs;
+            if (remainingMs <= 0.0) { break; }
+            QCGrayImage *channel = QCScannerColorChannelFromPixelBuffer(pixelBuffer, modes[i], self.colorChannelBuffer);
+            if (!channel || channel.width <= 0 || channel.height <= 0) { continue; }
+            self.colorChannelBuffer = channel;
+            colorOptions.timeBudgetMs = MAX(25.0, remainingMs);
+            colorOptions.returnUnreadableDetections = NO;
+            QCQRResult *colorResult = QCQRDecodeGray(channel, &colorOptions, &colorError);
+            if (colorResult != nil && colorResult.decoded) {
+                result = colorResult;
+                break;
             }
         }
     }

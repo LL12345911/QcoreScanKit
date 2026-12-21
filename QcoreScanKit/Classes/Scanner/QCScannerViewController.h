@@ -28,6 +28,14 @@ typedef NS_ENUM(NSInteger, QCScannerLiveScanMode) {
     QCScannerLiveScanModeFixed = 2,
 };
 
+/// 同一帧存在多个可解码二维码时的选择策略。
+typedef NS_ENUM(NSInteger, QCScannerMultiCodeStrategy) {
+    /// 优先选择离画面中心最近的二维码；距离相同时取包围盒面积更大的结果（默认）。
+    QCScannerMultiCodeStrategyNearestCenter = 0,
+    /// 优先选择包围盒面积最大的二维码；面积相同时取离画面中心更近的结果。
+    QCScannerMultiCodeStrategyLargest = 1,
+};
+
 /// 扫描页代理回调，均在主线程执行。
 @protocol QCScannerViewControllerDelegate <NSObject>
 
@@ -113,6 +121,16 @@ typedef NS_ENUM(NSInteger, QCScannerLiveScanMode) {
 /// Auto / Fast 模式下单帧检测时间预算（秒），默认 0.15；小于等于 0 时按 0.15 处理。
 /// Fixed 模式不使用该值，而是使用 qrOptions.timeBudgetMs。
 @property (nonatomic, assign) NSTimeInterval liveFrameTimeBudget;
+
+/// Auto 模式下连续未识别后触发的 Deep 帧时间预算（秒），默认 0.30；小于等于 0 时沿用 liveFrameTimeBudget。
+/// 用于给远距离小码、彩色反光码、遮挡等需要多阶段恢复的场景留出完整检测时间，避免每帧都在固定 150ms 处被截断；
+/// 仍受 thermalThrottlingEnabled 的热降级策略约束。
+@property (nonatomic, assign) NSTimeInterval liveDeepFrameTimeBudget;
+
+/// 多码结果选择策略，默认 QCScannerMultiCodeStrategyNearestCenter。
+/// 仅在 qrOptions.multi = YES 且检测返回多个可解码结果时生效；默认单码模式（multi = NO、maxResults = 1）
+/// 会直接返回首个可解码结果以保证实时首帧延迟最低。
+@property (nonatomic, assign) QCScannerMultiCodeStrategy multiCodeStrategy;
 
 /// Auto 模式下是否启用跨帧候选 ROI 复用与跟踪，默认 YES。
 /// 上一帧检测到但未解码的候选区域会按 IoU 关联并做 EMA 位置/尺寸平滑、帧间速度预测与置信度衰减，

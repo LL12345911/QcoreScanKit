@@ -127,6 +127,12 @@ static UIButton *QCDemoMakeButton(NSString *title, UIColor *backgroundColor) {
     scanner.showsBackButton = YES;
     scanner.backButtonTitle = @"返回";
     scanner.showsTorchButton = YES;
+    // qrOptions 是结构体属性，需先取出副本修改后再整体赋回，不能直接对属性返回值链式赋值。
+    QCQROptions qrOptions = scanner.qrOptions;
+    qrOptions.multi = YES;
+    qrOptions.maxResults = 0; // 或不小于候选数量
+    scanner.qrOptions = qrOptions;
+    scanner.multiCodeStrategy = QCScannerMultiCodeStrategyNearestCenter;
     scanner.showsAlbumButton = YES;
     scanner.modalPresentationStyle = UIModalPresentationFullScreen;
 
