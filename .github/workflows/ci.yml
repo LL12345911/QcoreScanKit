@@ -1,0 +1,31 @@
+name: CI
+
+on:
+  push:
+    branches: [ master, main ]
+  pull_request:
+
+jobs:
+  pod-lint:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install CocoaPods
+        run: gem install cocoapods --no-document
+      - name: Lint podspec
+        run: pod lib lint QcoreScanKit.podspec --allow-warnings --skip-tests --verbose
+
+  tests:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run macOS core tests
+        run: |
+          xcodebuild -project QcoreScanKit.xcodeproj -scheme QCoreTests \
+            -configuration Debug -destination 'platform=macOS' \
+            -derivedDataPath build/DerivedData test
+      - name: Build iOS simulator scanner
+        run: |
+          xcodebuild -project QcoreScanKit.xcodeproj -scheme QCoreScanner \
+            -configuration Debug -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build/DerivedDataScanner build

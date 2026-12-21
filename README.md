@@ -71,6 +71,35 @@ pod install
 
 然后打开 `.xcworkspace` 构建。
 
+### Subspec 按需接入
+
+Pod 已拆分为 `Core` 与 `Scanner` 两个 subspec，默认同时安装，既有 `pod 'QcoreScanKit'` 接入方式保持不变：
+
+```ruby
+# 仅使用图片编解码/生成引擎，不引入相机扫描页（不依赖 UIKit / AVFoundation）
+pod 'QcoreScanKit/Core', :path => '../QcoreScanKit'
+
+# 同时使用核心引擎与标准扫描页面（等价于默认 pod 'QcoreScanKit'）
+pod 'QcoreScanKit/Scanner', :path => '../QcoreScanKit'
+```
+
+### Swift Package Manager
+
+仓库根目录提供 `Package.swift`（iOS 15+），可直接作为本地或远程 Swift Package 引入，资源通过 `Bundle.module` 自动加载：
+
+```swift
+import QcoreScanKit
+
+let result = try QcoreScanKit.decodeFile(path, options: nil)
+let png = try QcoreScanKit.makePNGData("hello", options: nil)
+```
+
+公开 C API 已通过 `NS_SWIFT_NAME` 提供 Swift 友好方法名（如 `decode(_:options:error:)`、`makePNGData(_:options:error:)`），扫描页相关类可通过 `import QcoreScanKit` 直接使用（SwiftPM 聚合头为 `QCoreScanner.h`）。
+
+### CI
+
+`.github/workflows/ci.yml` 配置了 macOS Runner 上的 `pod lib lint QcoreScanKit.podspec --allow-warnings --skip-tests`、`QCoreTests` 单元测试与 `QCoreScanner` iOS Simulator 构建。
+
 > 宿主工程 `Info.plist` 必须配置相机权限说明：`NSCameraUsageDescription`，例如“用于扫描二维码”。
 > 相册选图使用 `PHPickerViewController`，无需配置相册权限。
 

@@ -52,7 +52,8 @@ FOUNDATION_EXPORT QCQRGenerateOptions QCQRGenerateOptionsDefault(void);
 /// @return 第一个成功解码的结果；失败返回 nil。
 FOUNDATION_EXPORT QCQRResult *_Nullable QCQRDecodeData(NSData *data,
                                                        const QCQROptions *_Nullable opts,
-                                                       NSError *_Nullable *_Nullable error);
+                                                       NSError *_Nullable *_Nullable error)
+    NS_SWIFT_NAME(decodeData(_:options:error:));
 
 /// 从内存图片数据检测并解码全部二维码。
 /// 支持按 JPEG EXIF Orientation 自动校正方向。
@@ -63,7 +64,8 @@ FOUNDATION_EXPORT QCQRResult *_Nullable QCQRDecodeData(NSData *data,
 /// @return 解码结果数组；无结果时为空数组，图片读取失败时返回 nil。
 FOUNDATION_EXPORT NSArray<QCQRResult *> *_Nullable QCQRDecodeAllData(NSData *data,
                                                                     const QCQROptions *_Nullable opts,
-                                                                    NSError *_Nullable *_Nullable error);
+                                                                    NSError *_Nullable *_Nullable error)
+    NS_SWIFT_NAME(decodeAllData(_:options:error:));
 
 #pragma mark - 码图生成 API
 
@@ -76,7 +78,8 @@ FOUNDATION_EXPORT NSArray<QCQRResult *> *_Nullable QCQRDecodeAllData(NSData *dat
 /// @return 新创建的 CGImageRef（所有权已转移给调用方，需 CGImageRelease）；失败返回 NULL。
 FOUNDATION_EXPORT CGImageRef _Nullable QCQRCreateImage(NSString *text,
                                                        const QCQRGenerateOptions *_Nullable opts,
-                                                       NSError *_Nullable *_Nullable error) CF_RETURNS_RETAINED;
+                                                       NSError *_Nullable *_Nullable error) CF_RETURNS_RETAINED
+    NS_SWIFT_NAME(makeImage(_:options:error:));
 
 /// 根据文本生成 QR Code 的 PNG 图片数据，便于保存或网络传输。
 /// 编码模式、版本与纠错能力规则同 QCQRCreateImage。
@@ -87,7 +90,8 @@ FOUNDATION_EXPORT CGImageRef _Nullable QCQRCreateImage(NSString *text,
 /// @return PNG 图片数据；失败返回 nil。
 FOUNDATION_EXPORT NSData *_Nullable QCQRGeneratePNGData(NSString *text,
                                                         const QCQRGenerateOptions *_Nullable opts,
-                                                        NSError *_Nullable *_Nullable error);
+                                                        NSError *_Nullable *_Nullable error)
+    NS_SWIFT_NAME(makePNGData(_:options:error:));
 
 /// 根据文本直接生成 QR Code 图片并保存为 PNG 文件，图片大小由 opts.pixelSize 控制。
 /// 采用原子写入；目标目录必须已存在，已存在的同名文件会被覆盖。
@@ -100,6 +104,7 @@ FOUNDATION_EXPORT NSData *_Nullable QCQRGeneratePNGData(NSString *text,
 FOUNDATION_EXPORT BOOL QCQRWritePNGDataToFile(NSString *text,
                                               NSString *filePath,
                                               const QCQRGenerateOptions *_Nullable opts,
-                                              NSError *_Nullable *_Nullable error);
+                                              NSError *_Nullable *_Nullable error)
+    NS_SWIFT_NAME(writePNGData(_:to:options:error:));
 
 NS_ASSUME_NONNULL_END

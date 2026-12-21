@@ -124,7 +124,8 @@ typedef NS_ENUM(NSInteger, QCoreErrorCode) {
 /// @return 解码结果，失败返回 nil。
 FOUNDATION_EXPORT QCQRResult *_Nullable QCQRDecode(CGImageRef _Nullable image,
                                                    const QCQROptions *_Nullable opts,
-                                                   NSError *_Nullable *_Nullable error);
+                                                   NSError *_Nullable *_Nullable error)
+    NS_SWIFT_NAME(decode(_:options:error:));
 
 /// 检测并解码全部二维码（对应 Go DecodeAll）。
 /// opts 为 NULL 时仅 multi = YES。
@@ -134,7 +135,8 @@ FOUNDATION_EXPORT QCQRResult *_Nullable QCQRDecode(CGImageRef _Nullable image,
 /// @return 返回结果数组；未找到二维码时返回空数组，输入无效或读取失败时返回 nil。
 FOUNDATION_EXPORT NSArray<QCQRResult *> *_Nullable QCQRDecodeAll(CGImageRef _Nullable image,
                                                                  const QCQROptions *_Nullable opts,
-                                                                 NSError *_Nullable *_Nullable error);
+                                                                 NSError *_Nullable *_Nullable error)
+    NS_SWIFT_NAME(decodeAll(_:options:error:));
 
 /// 从文件读取图像（按 JPEG EXIF 方向校正）并解码全部二维码（对应 Go DecodeFile）。
 /// @param path 文件路径。
@@ -143,7 +145,8 @@ FOUNDATION_EXPORT NSArray<QCQRResult *> *_Nullable QCQRDecodeAll(CGImageRef _Nul
 /// @return 返回结果数组；未找到二维码时返回空数组，输入无效或读取失败时返回 nil。
 FOUNDATION_EXPORT NSArray<QCQRResult *> *_Nullable QCQRDecodeFile(NSString *path,
                                                                   const QCQROptions *_Nullable opts,
-                                                                  NSError *_Nullable *_Nullable error);
+                                                                  NSError *_Nullable *_Nullable error)
+    NS_SWIFT_NAME(decodeFile(_:options:error:));
 
 /// 从文件读取图像但不做 EXIF 方向校正，并解码全部二维码（对应 Go DecodeRawFile）。
 /// @param path 文件路径。
@@ -152,7 +155,8 @@ FOUNDATION_EXPORT NSArray<QCQRResult *> *_Nullable QCQRDecodeFile(NSString *path
 /// @return 返回结果数组；未找到二维码时返回空数组，输入无效或读取失败时返回 nil。
 FOUNDATION_EXPORT NSArray<QCQRResult *> *_Nullable QCQRDecodeRawFile(NSString *path,
                                                                      const QCQROptions *_Nullable opts,
-                                                                     NSError *_Nullable *_Nullable error);
+                                                                     NSError *_Nullable *_Nullable error)
+    NS_SWIFT_NAME(decodeRawFile(_:options:error:));
 
 #pragma mark - 灰度图入口（供测试与内部复用）
 
@@ -163,7 +167,8 @@ FOUNDATION_EXPORT NSArray<QCQRResult *> *_Nullable QCQRDecodeRawFile(NSString *p
 /// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
 FOUNDATION_EXPORT QCQRResult *_Nullable QCQRDecodeGray(QCGrayImage *_Nullable gray,
                                                        const QCQROptions *_Nullable opts,
-                                                       NSError *_Nullable *_Nullable error);
+                                                       NSError *_Nullable *_Nullable error)
+    NS_SWIFT_NAME(decodeGray(_:options:error:));
 
 /// 对预提取的灰度图执行 DecodeAll 语义。gray 为 nil 时报 QCoreErrorNilImage。
 /// @param gray 预提取的灰度图像。
@@ -172,6 +177,7 @@ FOUNDATION_EXPORT QCQRResult *_Nullable QCQRDecodeGray(QCGrayImage *_Nullable gr
 /// @return 返回结果数组；未找到二维码时返回空数组，输入无效或读取失败时返回 nil。
 FOUNDATION_EXPORT NSArray<QCQRResult *> *_Nullable QCQRDecodeAllGray(QCGrayImage *_Nullable gray,
                                                                      const QCQROptions *_Nullable opts,
-                                                                     NSError *_Nullable *_Nullable error);
+                                                                     NSError *_Nullable *_Nullable error)
+    NS_SWIFT_NAME(decodeAllGray(_:options:error:));
 
 NS_ASSUME_NONNULL_END

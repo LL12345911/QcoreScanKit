@@ -17,36 +17,49 @@ QcoreScanKit 提供从 Go qcore 等价迁移的二维码检测/解码核心（ge
   s.requires_arc     = true
   s.module_name      = 'QcoreScanKit'
 
-  # 标准 Pod 库结构：QcoreScanKit/Classes 下集中存放全部源码。
-  s.source_files     = 'QcoreScanKit/Classes/**/*.{h,m}'
+  # 标准 Pod 库结构：按 Core（纯检测/解码/生成引擎）与 Scanner（标准扫描页）拆分 subspec；
+  # 默认同时安装两个 subspec，保持 pod 'QcoreScanKit' 的既有接入方式不变。
+  s.default_subspecs = 'Core', 'Scanner'
 
-  # 公开头文件：核心公共 API、扫描页面与伞形头。其余内部头文件由 CocoaPods 作为私有头处理。
-  s.public_header_files = [
-    'QcoreScanKit/Classes/QcoreScanKit.h',
-    'QcoreScanKit/Classes/Core/Public/QCore.h',
-    'QcoreScanKit/Classes/Core/Public/QCQR.h',
-    'QcoreScanKit/Classes/Core/Public/QCQRCodec.h',
-    'QcoreScanKit/Classes/Core/Geom/QCGeom.h',
-    'QcoreScanKit/Classes/Core/Geom/QCGeomCurve.h',
-    'QcoreScanKit/Classes/Core/ImageProc/QCImage.h',
-    'QcoreScanKit/Classes/Core/ImageProc/QCImageProc.h',
-    'QcoreScanKit/Classes/Core/Decoder/QCDecoder.h',
-    'QcoreScanKit/Classes/Core/Detector/QCDetector.h',
-    'QcoreScanKit/Classes/Scanner/QCScannerViewController.h',
-    'QcoreScanKit/Classes/Scanner/QCScannerOverlayView.h',
-    'QcoreScanKit/Classes/Scanner/UIImage+QCQRCode.h'
-  ]
+  s.subspec 'Core' do |core|
+    core.source_files = 'QcoreScanKit/Classes/Core/**/*.{h,m}'
+    core.public_header_files = [
+      'QcoreScanKit/Classes/Core/Public/QCore.h',
+      'QcoreScanKit/Classes/Core/Public/QCQR.h',
+      'QcoreScanKit/Classes/Core/Public/QCQRCodec.h',
+      'QcoreScanKit/Classes/Core/Geom/QCGeom.h',
+      'QcoreScanKit/Classes/Core/Geom/QCGeomCurve.h',
+      'QcoreScanKit/Classes/Core/ImageProc/QCImage.h',
+      'QcoreScanKit/Classes/Core/ImageProc/QCImageProc.h',
+      'QcoreScanKit/Classes/Core/Decoder/QCDecoder.h',
+      'QcoreScanKit/Classes/Core/Detector/QCDetector.h'
+    ]
+    core.frameworks = 'Foundation', 'CoreGraphics', 'ImageIO', 'Accelerate'
+    core.resource_bundles = {
+      'QcoreScanKit_Privacy' => ['QcoreScanKit/PrivacyInfo.xcprivacy']
+    }
+  end
 
-  # 标准 Pod 资源：图片统一放入独立资源 bundle（QcoreScanKit.bundle），
-  # 通过 +[NSBundle bundleForClass:] 定位并按 bundle 读取，避免与宿主同名图片冲突或找图失败。
-  # 页面遮罩、四角取景框与扫描线由 CoreGraphics/CAShapeLayer 绘制，不依赖图片。
-  s.resource_bundles = {
-    'QcoreScanKit' => ['QcoreScanKit/Assets/**/*.png'],
-    'QcoreScanKit_Privacy' => ['QcoreScanKit/PrivacyInfo.xcprivacy']
-  }
-
-  s.frameworks       = 'Foundation', 'UIKit', 'AVFoundation', 'CoreMedia', 'CoreVideo',
-                       'CoreGraphics', 'ImageIO', 'PhotosUI', 'QuartzCore', 'Accelerate'
+  s.subspec 'Scanner' do |scanner|
+    scanner.source_files = [
+      'QcoreScanKit/Classes/QcoreScanKit.h',
+      'QcoreScanKit/Classes/Scanner/**/*.{h,m}'
+    ]
+    scanner.public_header_files = [
+      'QcoreScanKit/Classes/QcoreScanKit.h',
+      'QcoreScanKit/Classes/Scanner/QCScannerViewController.h',
+      'QcoreScanKit/Classes/Scanner/QCScannerOverlayView.h',
+      'QcoreScanKit/Classes/Scanner/UIImage+QCQRCode.h'
+    ]
+    scanner.frameworks = 'UIKit', 'AVFoundation', 'CoreMedia', 'CoreVideo', 'PhotosUI', 'QuartzCore'
+    scanner.dependency 'QcoreScanKit/Core'
+    # 标准 Pod 资源：图片统一放入独立资源 bundle（QcoreScanKit.bundle），
+    # 通过 +[NSBundle bundleForClass:] 定位并按 bundle 读取，避免与宿主同名图片冲突或找图失败。
+    # 页面遮罩、四角取景框与扫描线由 CoreGraphics/CAShapeLayer 绘制，不依赖图片。
+    scanner.resource_bundles = {
+      'QcoreScanKit' => ['QcoreScanKit/Assets/**/*.png']
+    }
+  end
 
   s.pod_target_xcconfig = {
     'WARNING_CFLAGS' => '$(inherited) -Wall -Wextra -Wno-unused-parameter'
