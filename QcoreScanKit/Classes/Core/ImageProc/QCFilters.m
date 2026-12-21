@@ -9,6 +9,7 @@
 #import <math.h>
 #import <stdlib.h>
 #import <string.h>
+#import <Accelerate/Accelerate.h>
 
 /// QCClampByteInt：图像处理与特征提取计算。
 /// @param v 参数 v，用于控制当前方法的处理逻辑。
@@ -213,45 +214,39 @@ QCGrayImage *QCGaussianBlur3x3(QCGrayImage *g) {
     QCGrayImage *out = [[QCGrayImage alloc] initWithWidth:w height:h];
     const uint8_t *src = g.pix;
     uint8_t *dst = out.mutablePix;
-
-    if (w < 3 || h < 3) {
-        for (int y = 0; y < h; y++) {
-            const uint8_t *r0 = src + QCMaxInt(0, y - 1) * w;
-            const uint8_t *r1 = src + y * w;
-            const uint8_t *r2 = src + QCMinInt(h - 1, y + 1) * w;
-            uint8_t *d = dst + y * w;
-            for (int x = 0; x < w; x++) {
-                int xm = QCMaxInt(0, x - 1);
-                int xp = QCMinInt(w - 1, x + 1);
-                int sum = (int)r0[xm] + 2 * (int)r0[x] + (int)r0[xp] +
-                          2 * (int)r1[xm] + 4 * (int)r1[x] + 2 * (int)r1[xp] +
-                          (int)r2[xm] + 2 * (int)r2[x] + (int)r2[xp];
-                d[x] = (uint8_t)((sum + 8) >> 4);
-            }
+    if (w >= 3 && h >= 3) {
+        // vImage 向量化卷积：3x3 高斯核 [1 2 1; 2 4 2; 1 2 1] / 16，边界复制，输出与原手写核一致。
+        vImage_Buffer srcBuf;
+        srcBuf.data = (void *)src;
+        srcBuf.height = (vImagePixelCount)h;
+        srcBuf.width = (vImagePixelCount)w;
+        srcBuf.rowBytes = (size_t)w;
+        vImage_Buffer dstBuf;
+        dstBuf.data = (void *)dst;
+        dstBuf.height = (vImagePixelCount)h;
+        dstBuf.width = (vImagePixelCount)w;
+        dstBuf.rowBytes = (size_t)w;
+        static const int16_t kKernel[9] = { 1, 2, 1, 2, 4, 2, 1, 2, 1 };
+        vImage_Error err = vImageConvolve_Planar8(&srcBuf, &dstBuf, NULL, 0, 0, kKernel, 3, 3, 16, 0, kvImageEdgeExtend);
+        if (err == kvImageNoError) {
+            return out;
         }
-        return out;
     }
 
-    BOOL par = w * h >= 131072;
-    QCParallelFor(h, par, ^(int y0, int y1) {
-        for (int y = y0; y < y1; y++) {
-            const uint8_t *r0 = src + QCMaxInt(0, y - 1) * w;
-            const uint8_t *r1 = src + y * w;
-            const uint8_t *r2 = src + QCMinInt(h - 1, y + 1) * w;
-            uint8_t *d = dst + y * w;
-            d[0] = (uint8_t)((3 * (int)r0[0] + (int)r0[1] + 6 * (int)r1[0] + 2 * (int)r1[1] +
-                              3 * (int)r2[0] + (int)r2[1] + 8) >> 4);
-            for (int x = 1; x < w - 1; x++) {
-                int sum = (int)r0[x - 1] + 2 * (int)r0[x] + (int)r0[x + 1] +
-                          2 * (int)r1[x - 1] + 4 * (int)r1[x] + 2 * (int)r1[x + 1] +
-                          (int)r2[x - 1] + 2 * (int)r2[x] + (int)r2[x + 1];
-                d[x] = (uint8_t)((sum + 8) >> 4);
-            }
-            int last = w - 1;
-            d[last] = (uint8_t)(((int)r0[last - 1] + 3 * (int)r0[last] + 2 * (int)r1[last - 1] +
-                                 6 * (int)r1[last] + (int)r2[last - 1] + 3 * (int)r2[last] + 8) >> 4);
+    for (int y = 0; y < h; y++) {
+        const uint8_t *r0 = src + QCMaxInt(0, y - 1) * w;
+        const uint8_t *r1 = src + y * w;
+        const uint8_t *r2 = src + QCMinInt(h - 1, y + 1) * w;
+        uint8_t *d = dst + y * w;
+        for (int x = 0; x < w; x++) {
+            int xm = QCMaxInt(0, x - 1);
+            int xp = QCMinInt(w - 1, x + 1);
+            int sum = (int)r0[xm] + 2 * (int)r0[x] + (int)r0[xp] +
+                      2 * (int)r1[xm] + 4 * (int)r1[x] + 2 * (int)r1[xp] +
+                      (int)r2[xm] + 2 * (int)r2[x] + (int)r2[xp];
+            d[x] = (uint8_t)((sum + 8) >> 4);
         }
-    });
+    }
     return out;
 }
 
@@ -265,55 +260,22 @@ QCGrayImage *QCUnsharpMask(QCGrayImage *g, double amount) {
     }
     if (amount == 0.0) { return [g clone]; }
     int w = g.width, h = g.height;
+    QCGrayImage *blurImg = QCGaussianBlur3x3(g);
+    if (!blurImg || blurImg.width != w || blurImg.height != h) {
+        return [g clone];
+    }
     QCGrayImage *out = [[QCGrayImage alloc] initWithWidth:w height:h];
     const uint8_t *src = g.pix;
+    const uint8_t *blur = blurImg.pix;
     uint8_t *dst = out.mutablePix;
     int32_t amtFP = (int32_t)round(amount * 256.0);
-
-    if (w < 3 || h < 3) {
-        for (int y = 0; y < h; y++) {
-            const uint8_t *r0 = src + QCMaxInt(0, y - 1) * w;
-            const uint8_t *r1 = src + y * w;
-            const uint8_t *r2 = src + QCMinInt(h - 1, y + 1) * w;
-            uint8_t *d = dst + y * w;
-            for (int x = 0; x < w; x++) {
-                int xm = QCMaxInt(0, x - 1);
-                int xp = QCMinInt(w - 1, x + 1);
-                int32_t sum = (int32_t)r0[xm] + 2 * (int32_t)r0[x] + (int32_t)r0[xp] +
-                              2 * (int32_t)r1[xm] + 4 * (int32_t)r1[x] + (int32_t)r1[xp] +
-                              (int32_t)r2[xm] + 2 * (int32_t)r2[x] + (int32_t)r2[xp];
-                int32_t blur = (sum + 8) >> 4;
-                int32_t p = r1[x];
-                d[x] = QCClampByteInt(p + ((amtFP * (p - blur) + 128) >> 8));
-            }
-        }
-        return out;
-    }
-
-    BOOL par = w * h >= 131072;
-    QCParallelFor(h, par, ^(int y0, int y1) {
-        for (int y = y0; y < y1; y++) {
-            const uint8_t *r0 = src + QCMaxInt(0, y - 1) * w;
-            const uint8_t *r1 = src + y * w;
-            const uint8_t *r2 = src + QCMinInt(h - 1, y + 1) * w;
-            uint8_t *d = dst + y * w;
-            int32_t p0 = r1[0];
-            int32_t b0 = (3 * (int32_t)r0[0] + (int32_t)r0[1] + 6 * p0 + 2 * (int32_t)r1[1] +
-                          3 * (int32_t)r2[0] + (int32_t)r2[1] + 8) >> 4;
-            d[0] = QCClampByteInt(p0 + ((amtFP * (p0 - b0) + 128) >> 8));
-            for (int x = 1; x < w - 1; x++) {
-                int32_t p = r1[x];
-                int32_t sum = (int32_t)r0[x - 1] + 2 * (int32_t)r0[x] + (int32_t)r0[x + 1] +
-                              2 * (int32_t)r1[x - 1] + 4 * p + 2 * (int32_t)r1[x + 1] +
-                              (int32_t)r2[x - 1] + 2 * (int32_t)r2[x] + (int32_t)r2[x + 1];
-                int32_t blur = (sum + 8) >> 4;
-                d[x] = QCClampByteInt(p + ((amtFP * (p - blur) + 128) >> 8));
-            }
-            int last = w - 1;
-            int32_t pl = r1[last];
-            int32_t bl = ((int32_t)r0[last - 1] + 3 * (int32_t)r0[last] + 2 * (int32_t)r1[last - 1] +
-                          6 * pl + (int32_t)r2[last - 1] + 3 * (int32_t)r2[last] + 8) >> 4;
-            d[last] = QCClampByteInt(pl + ((amtFP * (pl - bl) + 128) >> 8));
+    int n = w * h;
+    BOOL par = n >= 131072;
+    QCParallelFor(n, par, ^(int s0, int s1) {
+        for (int i = s0; i < s1; i++) {
+            int32_t p = src[i];
+            int32_t b = blur[i];
+            dst[i] = QCClampByteInt(p + ((amtFP * (p - b) + 128) >> 8));
         }
     });
     return out;
@@ -536,22 +498,29 @@ QCGrayImage *QCBackgroundNormalize(QCGrayImage *g, int windowSize) {
     }
     const uint64_t *sum = integ.sum;
     int stride = w + 1;
-    for (int y = 0; y < h; y++) {
-        int y0 = y - half < 0 ? 0 : y - half;
-        int y1 = y + half + 1 > h ? h : y + half + 1;
-        for (int x = 0; x < w; x++) {
-            int x0 = x - half < 0 ? 0 : x - half;
-            int x1 = x + half + 1 > w ? w : x + half + 1;
-            uint64_t s = sum[y1 * stride + x1] - sum[y0 * stride + x1] - sum[y1 * stride + x0] + sum[y0 * stride + x0];
-            double bg = (double)s / (double)((x1 - x0) * (y1 - y0));
-            // 以 1.6 倍增益拉回局部对比；阴影是乘性/加性缓变，分块均值可近似照度场。
-            double v = 128.0 + ((double)src[y * w + x] - bg) * 1.6;
-            int iv = (int)lrint(v);
-            if (iv < 0) { iv = 0; }
-            if (iv > 255) { iv = 255; }
-            dst[y * w + x] = (uint8_t)iv;
+    BOOL par = w * h >= 131072;
+    QCParallelFor(h, par, ^(int yStart, int yEnd) {
+        for (int y = yStart; y < yEnd; y++) {
+            int y0 = y - half < 0 ? 0 : y - half;
+            int y1 = y + half + 1 > h ? h : y + half + 1;
+            const uint64_t *sumTop = sum + (size_t)y0 * (size_t)stride;
+            const uint64_t *sumBot = sum + (size_t)y1 * (size_t)stride;
+            const uint8_t *srcRow = src + (size_t)y * (size_t)w;
+            uint8_t *dstRow = dst + (size_t)y * (size_t)w;
+            for (int x = 0; x < w; x++) {
+                int x0 = x - half < 0 ? 0 : x - half;
+                int x1 = x + half + 1 > w ? w : x + half + 1;
+                uint64_t s = sumBot[x1] - sumTop[x1] - sumBot[x0] + sumTop[x0];
+                double bg = (double)s / (double)((x1 - x0) * (y1 - y0));
+                // 以 1.6 倍增益拉回局部对比；阴影是乘性/加性缓变，分块均值可近似照度场。
+                double v = 128.0 + ((double)srcRow[x] - bg) * 1.6;
+                int iv = (int)lrint(v);
+                if (iv < 0) { iv = 0; }
+                if (iv > 255) { iv = 255; }
+                dstRow[x] = (uint8_t)iv;
+            }
         }
-    }
+    });
     return out;
 }
 

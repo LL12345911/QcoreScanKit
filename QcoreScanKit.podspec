@@ -46,7 +46,7 @@ QcoreScanKit 提供从 Go qcore 等价迁移的二维码检测/解码核心（ge
   }
 
   s.frameworks       = 'Foundation', 'UIKit', 'AVFoundation', 'CoreMedia', 'CoreVideo',
-                       'CoreGraphics', 'ImageIO', 'PhotosUI', 'QuartzCore'
+                       'CoreGraphics', 'ImageIO', 'PhotosUI', 'QuartzCore', 'Accelerate'
 
   s.pod_target_xcconfig = {
     'WARNING_CFLAGS' => '$(inherited) -Wall -Wextra -Wno-unused-parameter'

@@ -10,19 +10,7 @@
 #import <stdlib.h>
 #import <string.h>
 #import <dispatch/dispatch.h>
-
-/// QCBinWorkerCount：图像处理与特征提取计算。
-/// @param n 元素数量或迭代次数。
-/// @param enable 布尔开关 enable，控制对应行为是否启用。
-/// @return 返回计算结果。
-static int QCBinWorkerCount(int n, BOOL enable) {
-    if (!enable || n <= 1) { return 1; }
-    int workers = (int)NSProcessInfo.processInfo.activeProcessorCount;
-    if (workers <= 1) { return 1; }
-    if (workers > 8) { workers = 8; }
-    if (workers > n) { workers = n; }
-    return workers;
-}
+#import <Accelerate/Accelerate.h>
 
 /// QCBinMin：图像处理与特征提取计算。
 /// @param a 参数 a（几何点、图形或标量输入）。
@@ -563,32 +551,22 @@ QCBitMatrix *QCGlobalOtsuBinarizer(QCGrayImage *g) {
     const uint8_t *pix = g.pix;
     int n = g.width * g.height;
     BOOL par = n >= 131072;
-    int workers = QCBinWorkerCount(n, par);
-
-    static const int kMaxWorkers = 8;
-    int *partHists = (int *)calloc((size_t)kMaxWorkers * 256, sizeof(int));
-    if (!partHists) {
-        return [[QCBitMatrix alloc] initWithWidth:0 height:0];
-    }
-    if (workers == 1) {
-        int *h0 = partHists;
-        for (int i = 0; i < n; i++) { h0[pix[i]]++; }
-    } else {
-        dispatch_apply((size_t)workers, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^(size_t w) {
-            int s0 = (int)(w * (size_t)n / (size_t)workers);
-            int s1 = (int)((w + 1) * (size_t)n / (size_t)workers);
-            int *h = partHists + w * 256;
-            for (int i = s0; i < s1; i++) { h[pix[i]]++; }
-        });
-    }
-
     int hist[256];
     memset(hist, 0, sizeof(hist));
-    double sumAll = 0.0;
-    for (int w = 0; w < workers; w++) {
-        const int *srcH = partHists + w * 256;
-        for (int b = 0; b < 256; b++) { hist[b] += srcH[b]; }
+    vImagePixelCount vHist[256];
+    memset(vHist, 0, sizeof(vHist));
+    vImage_Buffer buf;
+    buf.data = (void *)pix;
+    buf.height = (vImagePixelCount)g.height;
+    buf.width = (vImagePixelCount)g.width;
+    buf.rowBytes = (size_t)g.width;
+    vImage_Error histErr = vImageHistogramCalculation_Planar8(&buf, vHist, kvImageNoFlags);
+    if (histErr == kvImageNoError) {
+        for (int b = 0; b < 256; b++) { hist[b] = (int)vHist[b]; }
+    } else {
+        for (int i = 0; i < n; i++) { hist[pix[i]]++; }
     }
+    double sumAll = 0.0;
     for (int b = 0; b < 256; b++) { sumAll += (double)(b * hist[b]); }
 
     double sumB = 0.0;
@@ -615,8 +593,6 @@ QCBitMatrix *QCGlobalOtsuBinarizer(QCGrayImage *g) {
             bestCount++;
         }
     }
-    free(partHists);
-
     uint8_t thresh = 127;
     if (bestCount > 0) { thresh = (uint8_t)(bestSum / bestCount); }
 
