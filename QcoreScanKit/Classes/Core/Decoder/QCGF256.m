@@ -37,6 +37,10 @@ __attribute__((constructor)) static void QCGF256InitTable(void) {
 uint8_t *QCGFPolyAdd(const uint8_t *a, int aLen, const uint8_t *b, int bLen, int *outLen) {
     int n = aLen > bLen ? aLen : bLen;
     uint8_t *out = (uint8_t *)calloc((size_t)(n > 0 ? n : 1), 1);
+    if (!out) {
+        if (outLen) { *outLen = 0; }
+        return NULL;
+    }
     if (aLen > 0) { memcpy(out, a, (size_t)aLen); }
     for (int i = 0; i < bLen; i++) {
         out[i] ^= b[i];
@@ -53,6 +57,10 @@ uint8_t *QCGFPolyAdd(const uint8_t *a, int aLen, const uint8_t *b, int bLen, int
 /// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
 uint8_t *QCGFPolyScale(const uint8_t *p, int len, uint8_t s, int *outLen) {
     uint8_t *out = (uint8_t *)calloc((size_t)(len > 0 ? len : 1), 1);
+    if (!out) {
+        if (outLen) { *outLen = 0; }
+        return NULL;
+    }
     if (s != 0) {
         for (int i = 0; i < len; i++) {
             out[i] = QCGFMul(p[i], s);
@@ -76,6 +84,10 @@ uint8_t *QCGFPolyMul(const uint8_t *a, int aLen, const uint8_t *b, int bLen, int
     }
     int n = aLen + bLen - 1;
     uint8_t *out = (uint8_t *)calloc((size_t)n, 1);
+    if (!out) {
+        if (outLen) { *outLen = 0; }
+        return NULL;
+    }
     for (int i = 0; i < aLen; i++) {
         uint8_t av = a[i];
         if (av == 0) { continue; }

@@ -19,6 +19,10 @@
 /// @param outConf 输出参数 outConf，用于接收处理结果。
 /// @return YES 表示成功或条件成立，NO 表示失败或条件不成立。
 BOOL QCSampleModule(QCGrayImage *gray, QCBitMatrix *bm, QCIntegralImage *integ, QCPoint pt, uint8_t *outConf) {
+    if (!isfinite(pt.x) || !isfinite(pt.y)) {
+        *outConf = 0;
+        return NO;
+    }
     if (bm != nil) {
         if (pt.x < 0 || pt.y < 0) {
             *outConf = 0;
@@ -294,6 +298,11 @@ static BOOL QCSampleProjectedModule(QCGrayImage *gray, QCBitMatrix *bm, QCIntegr
                                     QCProjection proj, int c, int r,
                                     double *outLuma, uint8_t *outConf) {
     QCPoint p0 = proj((double)c + 0.5, (double)r + 0.5);
+    if (!isfinite(p0.x) || !isfinite(p0.y)) {
+        if (outLuma) { *outLuma = 0.0; }
+        *outConf = 0;
+        return NO;
+    }
     if (outLuma) {
         *outLuma = (gray != nil) ? [gray sampleBilinearX:p0.x y:p0.y] : 0.0;
     }
@@ -480,6 +489,7 @@ static QCDecodeResult *QCDecodeSampledGridWithRecovery(QCGrayImage *gray, const 
     if (conf == NULL) { return nil; }
 
     uint8_t *altConf = (uint8_t *)malloc((size_t)(dim * dim) * sizeof(uint8_t));
+    if (!altConf) { return nil; }
     memcpy(altConf, conf, (size_t)(dim * dim) * sizeof(uint8_t));
     int changed = 0;
     if (gray != nil && luma != NULL) {
@@ -487,6 +497,10 @@ static QCDecodeResult *QCDecodeSampledGridWithRecovery(QCGrayImage *gray, const 
         // 仅在常规解码失败后启用，避免影响正常路径的置信度排序。
         int n = dim * dim;
         uint8_t *flatMask = (uint8_t *)calloc((size_t)n, 1);
+        if (!flatMask) {
+            free(altConf);
+            return nil;
+        }
         int flatCount = 0;
         for (int r = 0; r < dim; r++) {
             for (int c = 0; c < dim; c++) {
@@ -516,6 +530,11 @@ static QCDecodeResult *QCDecodeSampledGridWithRecovery(QCGrayImage *gray, const 
         // 一并纳入擦除候选；否则边界上的错误码字未被标记会导致擦除位置不准确。
         if (flatCount >= 4) {
             uint8_t *dilated = (uint8_t *)calloc((size_t)n, 1);
+            if (!dilated) {
+                free(flatMask);
+                free(altConf);
+                return nil;
+            }
             for (int r = 0; r < dim; r++) {
                 for (int c = 0; c < dim; c++) {
                     if (!flatMask[r * dim + c]) { continue; }
@@ -564,15 +583,17 @@ static QCDecodeResult *QCDecodeSampledGridWithRecovery(QCGrayImage *gray, const 
     }
 
     bool *repairBits = (bool *)malloc((size_t)(dim * dim) * sizeof(bool));
-    QCBuildMajorityRepairGrid(bits, altConf, dim, repairBits);
-    BOOL repairChanged = memcmp(repairBits, bits, (size_t)(dim * dim) * sizeof(bool)) != 0;
-    if (repairChanged) {
-        res = QCDecodeMatrix(repairBits, altConf, dim, &err);
-        if (res != nil && !QCResultPlausibleOnGrid(res, repairBits, dim)) {
-            res = nil;
+    if (repairBits) {
+        QCBuildMajorityRepairGrid(bits, altConf, dim, repairBits);
+        BOOL repairChanged = memcmp(repairBits, bits, (size_t)(dim * dim) * sizeof(bool)) != 0;
+        if (repairChanged) {
+            res = QCDecodeMatrix(repairBits, altConf, dim, &err);
+            if (res != nil && !QCResultPlausibleOnGrid(res, repairBits, dim)) {
+                res = nil;
+            }
         }
+        free(repairBits);
     }
-    free(repairBits);
     if (!outAltConf) { free(altConf); }
     return res;
 }
@@ -594,6 +615,10 @@ static QCDecodeResult *QCSampleAndDecodeValidatedImpl(QCGrayImage *gray, QCBitMa
     bool *flatBits = (bool *)malloc((size_t)n * sizeof(bool));
     uint8_t *flatConf = (uint8_t *)malloc((size_t)n * sizeof(uint8_t));
     double *flatLuma = (gray != nil) ? (double *)malloc((size_t)n * sizeof(double)) : NULL;
+    if (!flatBits || !flatConf || (gray != nil && !flatLuma)) {
+        free(flatBits); free(flatConf); free(flatLuma);
+        return nil;
+    }
 
     QCSampleProjectedGrid(gray, bm, integ, dim, proj, flatBits, flatConf, flatLuma);
     uint8_t *altConf = NULL;
@@ -616,8 +641,13 @@ static QCDecodeResult *QCSampleAndDecodeValidatedImpl(QCGrayImage *gray, QCBitMa
     if (altConf != NULL) {
         origBits = (bool *)malloc((size_t)n * sizeof(bool));
         origConf = (uint8_t *)malloc((size_t)n * sizeof(uint8_t));
-        memcpy(origBits, flatBits, (size_t)n * sizeof(bool));
-        memcpy(origConf, flatConf, (size_t)n * sizeof(uint8_t));
+        if (origBits && origConf) {
+            memcpy(origBits, flatBits, (size_t)n * sizeof(bool));
+            memcpy(origConf, flatConf, (size_t)n * sizeof(uint8_t));
+        } else {
+            free(origBits); origBits = NULL;
+            free(origConf); origConf = NULL;
+        }
     }
     // 斜拍网格相位误差兜底：调用方按 Tier 给出平移预算，仅尝试直接 RS 解码。
     static const double shifts[6][2] = {
@@ -648,16 +678,18 @@ static QCDecodeResult *QCSampleAndDecodeValidatedImpl(QCGrayImage *gray, QCBitMa
 
     // 所有网格偏移失败后，若存在平坦遮挡候选且格式信息可信，再基于原网格试一次擦除修复。
     if (res == nil && altConf != NULL && altConfChanged >= 8 && recoveryFormatTrusted) {
-        memcpy(flatBits, origBits, (size_t)n * sizeof(bool));
-        memcpy(flatConf, origConf, (size_t)n * sizeof(uint8_t));
+        if (origBits && origConf) {
+            memcpy(flatBits, origBits, (size_t)n * sizeof(bool));
+            memcpy(flatConf, origConf, (size_t)n * sizeof(uint8_t));
+        }
         bool *repairBits = (bool *)malloc((size_t)n * sizeof(bool));
-        QCBuildMajorityRepairGrid(flatBits, flatConf, dim, repairBits);
         NSError *repairErr = nil;
         res = QCDecodeMatrix(flatBits, altConf, dim, &repairErr);
         if (res != nil && !QCResultPlausibleOnGrid(res, flatBits, dim)) {
             res = nil;
         }
-        if (res == nil) {
+        if (res == nil && repairBits) {
+            QCBuildMajorityRepairGrid(flatBits, flatConf, dim, repairBits);
             res = QCDecodeMatrix(repairBits, altConf, dim, &repairErr);
             if (res != nil && !QCResultPlausibleOnGrid(res, repairBits, dim)) {
                 res = nil;
@@ -810,6 +842,7 @@ int *_Nullable QCGuessCandidateDims(QCBitMatrix *bm, QCFinderPatternSet set, int
     int dimLeft = QCSnapDim(rawLeft);
 
     int *dims = (int *)malloc(8 * sizeof(int));
+    if (!dims) { return NULL; }
     int n = 0;
     BOOL seen[178];
     memset(seen, 0, sizeof(seen));

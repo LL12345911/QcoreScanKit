@@ -303,6 +303,10 @@ static uint8_t *QCDecodeRSBlocksFast(const bool *matrix, const uint8_t *conf, in
     }
 
     uint8_t *dataBytes = (uint8_t *)calloc((size_t)(totalData > 0 ? totalData : 1), 1);
+    if (!dataBytes) {
+        if (outError) { *outError = QCDecoderMakeError(@"decoder: out of memory"); }
+        return NULL;
+    }
     memcpy(dataBytes, corrBuf, (size_t)g1Data);
     int totalBitErrors = 0;
     for (int i = 0; i < b0Len; i++) {
@@ -393,6 +397,10 @@ static QCDecodeResult *QCDecodeOrientation(const bool *matrix, const uint8_t *co
     }
 
     const QCVersionLayout *layout = QCGetVersionLayout(version);
+    if (layout == NULL) {
+        if (outError) { *outError = QCDecoderMakeError(@"decoder: version layout unavailable"); }
+        return nil;
+    }
     NSError *firstErr = nil;
 
     for (int idx = 0; idx < numCands; idx++) {

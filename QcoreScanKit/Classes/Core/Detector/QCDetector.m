@@ -882,9 +882,11 @@ static QCGrayImage *QCPadWhiteBorder(QCGrayImage *g, int pad) {
     int nw = g.width + 2 * pad;
     int nh = g.height + 2 * pad;
     QCGrayImage *out = [[QCGrayImage alloc] initWithWidth:nw height:nh];
-    memset(out.mutablePix, 255, (size_t)(nw * nh));
+    uint8_t *dst = out.mutablePix;
+    if (!dst) { return [[QCGrayImage alloc] initWithWidth:0 height:0]; }
+    memset(dst, 255, (size_t)(nw * nh));
     for (int y = 0; y < g.height; y++) {
-        memcpy(out.mutablePix + (size_t)((y + pad) * nw + pad),
+        memcpy(dst + (size_t)((y + pad) * nw + pad),
                g.pix + (size_t)(y * g.width),
                (size_t)g.width);
     }
@@ -1329,6 +1331,7 @@ static NSArray<QCDetectorResult *> *QCRunCascade(QCGrayImage *gray, QCDetectorOp
         NSArray<QCDetectorResult *> *snap = [st.results copy];
         int nTasks = (int)tasks.count;
         QCTaskOut *outs = (QCTaskOut *)calloc((size_t)nTasks, sizeof(QCTaskOut));
+        if (!outs) { return QCTrimResults(st.results, opts); }
         _Atomic BOOL stopFlag = NO;
         _Atomic BOOL *stopPtr = &stopFlag;
         BOOL useStop = (!opts.multi || opts.maxResults == 1);

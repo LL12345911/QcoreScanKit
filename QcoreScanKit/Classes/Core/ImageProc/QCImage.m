@@ -238,8 +238,10 @@ static QCGrayImage *QCExtractFromRGBA(const uint8_t *rgba, int w, int h, QCChann
 /// @return 返回计算结果。
 - (double)sampleBilinearX:(double)x y:(double)y {
     if (!_buffer || _width <= 0 || _height <= 0) { return 0.0; }
+    if (!isfinite(x) || !isfinite(y)) { return 0.0; }
     int w = _width, h = _height;
-    if (x >= 0.0 && y >= 0.0) {
+    // 先限定范围再取整，避免 +inf / 超大坐标在 fcvtzs 后溢出导致越界读取
+    if (x >= 0.0 && y >= 0.0 && x < (double)w && y < (double)h) {
         int ix = (int)x;
         int iy = (int)y;
         if (ix + 1 < w && iy + 1 < h) {
@@ -262,6 +264,8 @@ static QCGrayImage *QCExtractFromRGBA(const uint8_t *rgba, int w, int h, QCChann
 
     int x0 = (int)floor(x);
     int y0 = (int)floor(y);
+    if (x0 < 0) { x0 = 0; } else if (x0 >= w) { x0 = w - 1; }
+    if (y0 < 0) { y0 = 0; } else if (y0 >= h) { y0 = h - 1; }
     int x1 = x0 + 1;
     if (x1 >= w) { x1 = w - 1; }
     int y1 = y0 + 1;
@@ -285,6 +289,7 @@ static QCGrayImage *QCExtractFromRGBA(const uint8_t *rgba, int w, int h, QCChann
     }
     QCGrayImage *out = [[QCGrayImage alloc] initWithWidth:_width height:_height];
     uint8_t *dst = out.mutablePix;
+    if (!dst) { return [[QCGrayImage alloc] initWithWidth:0 height:0]; }
     int n = _width * _height;
     for (int i = 0; i < n; i++) {
         dst[i] = (uint8_t)(255 - _buffer[i]);
@@ -321,6 +326,7 @@ static QCGrayImage *QCExtractFromRGBA(const uint8_t *rgba, int w, int h, QCChann
     int cw = x1 - x0, ch = y1 - y0;
     QCGrayImage *out = [[QCGrayImage alloc] initWithWidth:cw height:ch];
     uint8_t *dst = out.mutablePix;
+    if (!dst) { return [[QCGrayImage alloc] initWithWidth:0 height:0]; }
     for (int y = 0; y < ch; y++) {
         memcpy(dst + y * cw, _buffer + (y0 + y) * _width + x0, (size_t)cw);
     }

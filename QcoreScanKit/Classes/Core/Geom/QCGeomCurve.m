@@ -61,15 +61,23 @@ typedef struct {
         _fallbackOK = QCTransformIsValid(fallback);
         if (m > 0 && apM) {
             _apM = (int *)malloc((size_t)m * sizeof(int));
-            memcpy(_apM, apM, (size_t)m * sizeof(int));
+            if (_apM) {
+                memcpy(_apM, apM, (size_t)m * sizeof(int));
+            } else {
+                _m = 0;
+            }
         }
-        if (m > 0 && apP) {
-            size_t n = (size_t)m * (size_t)m;
+        if (_m > 0 && apP) {
+            size_t n = (size_t)_m * (size_t)_m;
             _apP = (QCPoint *)malloc(n * sizeof(QCPoint));
-            memcpy(_apP, apP, n * sizeof(QCPoint));
-            if (valid) {
-                _valid = (BOOL *)malloc(n * sizeof(BOOL));
-                memcpy(_valid, valid, n * sizeof(BOOL));
+            if (_apP) {
+                memcpy(_apP, apP, n * sizeof(QCPoint));
+                if (valid) {
+                    _valid = (BOOL *)malloc(n * sizeof(BOOL));
+                    if (_valid) {
+                        memcpy(_valid, valid, n * sizeof(BOOL));
+                    }
+                }
             }
         }
         [self buildCache];
@@ -117,6 +125,7 @@ static int QCGeomFindTileIndex(const int *coords, int m, double val) {
     int gridDim = m - 1;
     _gridDim = gridDim;
     _tiles = (QCTileEntry *)calloc((size_t)gridDim * (size_t)gridDim, sizeof(QCTileEntry));
+    if (!_tiles) { _gridDim = 0; return; }
 
     for (int iy = 0; iy < gridDim; iy++) {
         double v0 = (double)_apM[iy];
@@ -165,10 +174,14 @@ static int QCGeomFindTileIndex(const int *coords, int m, double val) {
     if (_apM[0] >= 0 && gridDim <= 255) {
         int maxCoord = _apM[m - 2];
         if (maxCoord >= 0 && maxCoord <= 4096) {
-            _tileLUTLen = maxCoord + 1;
-            _tileLUT = (uint8_t *)malloc((size_t)_tileLUTLen);
-            for (int c = 0; c <= maxCoord; c++) {
-                _tileLUT[c] = (uint8_t)QCGeomFindTileIndex(_apM, m, (double)c);
+            int lutLen = maxCoord + 1;
+            uint8_t *lut = (uint8_t *)malloc((size_t)lutLen);
+            if (lut) {
+                for (int c = 0; c <= maxCoord; c++) {
+                    lut[c] = (uint8_t)QCGeomFindTileIndex(_apM, m, (double)c);
+                }
+                _tileLUT = lut;
+                _tileLUTLen = lutLen;
             }
         }
     }
@@ -379,6 +392,14 @@ static QCPoint QCBlendCorner(const QCPoint *polyA, int nA, BOOL endA,
         _botLUT = (QCPoint *)malloc((size_t)lutN * sizeof(QCPoint));
         _leftLUT = (QCPoint *)malloc((size_t)lutN * sizeof(QCPoint));
         _rightLUT = (QCPoint *)malloc((size_t)lutN * sizeof(QCPoint));
+        if (!_topLUT || !_botLUT || !_leftLUT || !_rightLUT) {
+            free(_topLUT); _topLUT = NULL;
+            free(_botLUT); _botLUT = NULL;
+            free(_leftLUT); _leftLUT = NULL;
+            free(_rightLUT); _rightLUT = NULL;
+            _dim = 0;
+            return self;
+        }
 
         double invSteps = 1.0 / (double)lutSteps;
         for (int i = 0; i <= lutSteps; i++) {

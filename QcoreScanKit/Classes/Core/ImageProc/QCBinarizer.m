@@ -218,6 +218,7 @@ QCBitMatrix *QCHybridBinarizer(QCGrayImage *g, int minDynamicRange) {
 
     QCBitMatrix *out = [[QCBitMatrix alloc] initWithWidth:w height:h];
     uint8_t *dstBits = out.mutableBits;
+    if (!dstBits) { return [[QCBitMatrix alloc] initWithWidth:0 height:0]; }
 
     // blackPoints 的二维前缀和，使任意 5x5 块均值只需 4 次查表。
     int bpStride = subW + 1;
@@ -338,10 +339,12 @@ QCBitMatrix *QCAdaptiveMeanBinarizer(QCGrayImage *g, QCIntegralImage *integ, int
     int half = windowSize / 2;
     QCBitMatrix *out = [[QCBitMatrix alloc] initWithWidth:w height:h];
     uint8_t *dstBits = out.mutableBits;
+    if (!dstBits) { return [[QCBitMatrix alloc] initWithWidth:0 height:0]; }
     const uint8_t *pix = g.pix;
     double scale = 1.0 - bias;
     int stride = w + 1;
     const uint64_t *sumBuf = integ.sum;
+    if (!sumBuf) { return [[QCBitMatrix alloc] initWithWidth:0 height:0]; }
 
     int ixStart = half;
     int ixEnd = w - windowSize + half + 1;
@@ -445,10 +448,12 @@ QCBitMatrix *QCSauvolaBinarizer(QCGrayImage *g, QCIntegralImage *integ, int wind
     int w = g.width, h = g.height;
     QCBitMatrix *out = [[QCBitMatrix alloc] initWithWidth:w height:h];
     uint8_t *dstBits = out.mutableBits;
+    if (!dstBits) { return [[QCBitMatrix alloc] initWithWidth:0 height:0]; }
     const uint8_t *pix = g.pix;
     int stride = w + 1;
     const uint64_t *sumBuf = integ.sum;
     const uint64_t *sqBuf = integ.sqSum;
+    if (!sumBuf || !sqBuf) { return [[QCBitMatrix alloc] initWithWidth:0 height:0]; }
 
     int ixStart = half;
     int ixEnd = w - windowSize + half + 1;
@@ -598,6 +603,7 @@ QCBitMatrix *QCGlobalOtsuBinarizer(QCGrayImage *g) {
 
     QCBitMatrix *out = [[QCBitMatrix alloc] initWithWidth:g.width height:g.height];
     uint8_t *dst = out.mutableBits;
+    if (!dst) { return [[QCBitMatrix alloc] initWithWidth:0 height:0]; }
     int32_t t = (int32_t)thresh + 1;
     QCParallelFor(n, par, ^(int s0, int s1) {
         for (int i = s0; i < s1; i++) {

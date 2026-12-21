@@ -163,6 +163,7 @@ QCGrayImage *QCCLAHE(QCGrayImage *g, int tileGrid, double clipLimit) {
 
     QCGrayImage *out = [[QCGrayImage alloc] initWithWidth:w height:h];
     uint8_t *dstPix = out.mutablePix;
+    if (!dstPix) { return [[QCGrayImage alloc] initWithWidth:0 height:0]; }
     QCParallelFor(h, par, ^(int y0, int y1) {
         for (int y = y0; y < y1; y++) {
             double fy = (double)y;
@@ -214,6 +215,7 @@ QCGrayImage *QCGaussianBlur3x3(QCGrayImage *g) {
     QCGrayImage *out = [[QCGrayImage alloc] initWithWidth:w height:h];
     const uint8_t *src = g.pix;
     uint8_t *dst = out.mutablePix;
+    if (!dst) { return [[QCGrayImage alloc] initWithWidth:0 height:0]; }
     if (w >= 3 && h >= 3) {
         // vImage 向量化卷积：3x3 高斯核 [1 2 1; 2 4 2; 1 2 1] / 16，边界复制，输出与原手写核一致。
         vImage_Buffer srcBuf;
@@ -268,6 +270,7 @@ QCGrayImage *QCUnsharpMask(QCGrayImage *g, double amount) {
     const uint8_t *src = g.pix;
     const uint8_t *blur = blurImg.pix;
     uint8_t *dst = out.mutablePix;
+    if (!dst) { return [[QCGrayImage alloc] initWithWidth:0 height:0]; }
     int32_t amtFP = (int32_t)round(amount * 256.0);
     int n = w * h;
     BOOL par = n >= 131072;
@@ -294,6 +297,7 @@ QCGrayImage *QCLaplacianSharpen(QCGrayImage *g, double strength) {
     QCGrayImage *out = [[QCGrayImage alloc] initWithWidth:w height:h];
     const uint8_t *src = g.pix;
     uint8_t *dst = out.mutablePix;
+    if (!dst) { return [[QCGrayImage alloc] initWithWidth:0 height:0]; }
     int32_t strFP = (int32_t)round(strength * 256.0);
 
     if (w < 3 || h < 3) {
@@ -388,6 +392,7 @@ QCGrayImage *QCMedianFilter3x3(QCGrayImage *g) {
     QCGrayImage *out = [[QCGrayImage alloc] initWithWidth:w height:h];
     const uint8_t *src = g.pix;
     uint8_t *dst = out.mutablePix;
+    if (!dst) { return [[QCGrayImage alloc] initWithWidth:0 height:0]; }
 
     if (w < 3 || h < 3) {
         for (int y = 0; y < h; y++) {
@@ -437,6 +442,7 @@ QCGrayImage *QCMedianFilter5x5(QCGrayImage *g) {
     QCGrayImage *out = [[QCGrayImage alloc] initWithWidth:w height:h];
     const uint8_t *src = g.pix;
     uint8_t *dst = out.mutablePix;
+    if (!dst) { return [[QCGrayImage alloc] initWithWidth:0 height:0]; }
     BOOL par = w * h >= 65536;
     QCParallelFor(h, par, ^(int y0, int y1) {
         for (int y = y0; y < y1; y++) {
@@ -492,6 +498,7 @@ QCGrayImage *QCBackgroundNormalize(QCGrayImage *g, int windowSize) {
     QCIntegralImage *integ = [[QCIntegralImage alloc] initSumOnlyWithGrayImage:g];
     const uint8_t *src = g.pix;
     uint8_t *dst = out.mutablePix;
+    if (!dst) { return [[QCGrayImage alloc] initWithWidth:0 height:0]; }
     if (!integ.sum) {
         memcpy(dst, src, (size_t)(w * h));
         return out;
@@ -543,6 +550,7 @@ QCGrayImage *QCGlareNormalize(QCGrayImage *g, int windowSize) {
     QCGrayImage *out = [[QCGrayImage alloc] initWithWidth:w height:h];
     const uint8_t *src = g.pix;
     uint8_t *dst = out.mutablePix;
+    if (!dst) { return [[QCGrayImage alloc] initWithWidth:0 height:0]; }
     // 仅使用 O(width) 的列滑窗数组维护当前窗口内“非高光”像素和与计数，
     // 避免整图积分图带来的高内存占用。
     uint64_t *colSum = (uint64_t *)calloc((size_t)w, sizeof(uint64_t));
@@ -724,6 +732,7 @@ QCGrayImage *QCUpscaleBicubic(QCGrayImage *g, double scale) {
 
     QCGrayImage *out = [[QCGrayImage alloc] initWithWidth:dstW height:dstH];
     uint8_t *dst = out.mutablePix;
+    if (!dst) { return [[QCGrayImage alloc] initWithWidth:0 height:0]; }
     double ratioY = (double)srcH / (double)dstH;
     QCParallelFor(dstH, par, ^(int dy0, int dy1) {
         for (int dy = dy0; dy < dy1; dy++) {
@@ -776,6 +785,7 @@ QCGrayImage *QCDownscaleArea(QCGrayImage *g, double scale) {
     if (srcW == dstW * 2 && srcH == dstH * 2) {
         QCGrayImage *out = [[QCGrayImage alloc] initWithWidth:dstW height:dstH];
         uint8_t *dst = out.mutablePix;
+        if (!dst) { return [[QCGrayImage alloc] initWithWidth:0 height:0]; }
         QCParallelFor(dstH, par, ^(int dy0, int dy1) {
             for (int dy = dy0; dy < dy1; dy++) {
                 const uint8_t *r0 = src + (dy * 2) * srcW;
@@ -798,6 +808,7 @@ QCGrayImage *QCDownscaleArea(QCGrayImage *g, double scale) {
         uint32_t halfArea = area >> 1;
         QCGrayImage *out = [[QCGrayImage alloc] initWithWidth:dstW height:dstH];
         uint8_t *dst = out.mutablePix;
+        if (!dst) { return [[QCGrayImage alloc] initWithWidth:0 height:0]; }
         QCParallelFor(dstH, par, ^(int dy0, int dy1) {
             for (int dy = dy0; dy < dy1; dy++) {
                 int sy0 = dy * ky;
@@ -874,6 +885,7 @@ QCGrayImage *QCDownscaleArea(QCGrayImage *g, double scale) {
 
     QCGrayImage *out = [[QCGrayImage alloc] initWithWidth:dstW height:dstH];
     uint8_t *dst = out.mutablePix;
+    if (!dst) { return [[QCGrayImage alloc] initWithWidth:0 height:0]; }
     QCParallelFor(dstH, par, ^(int dy0, int dy1) {
         float *acc = (float *)malloc((size_t)dstW * sizeof(float));
         if (!acc) {

@@ -227,10 +227,14 @@ const QCVersionLayout *QCGetVersionLayout(int version) {
     dispatch_once(&kVersionLayoutOnce[version], ^{
         int dim = 17 + 4 * version;
         bool *fnMask = (bool *)calloc((size_t)(dim * dim), sizeof(bool));
-        QCBuildRawFunctionMask(version, dim, fnMask);
         int totalCodewords = QCECBlocks[version][QCECLevelL].totalCodewords;
-
         uint8_t (*bitCoords)[8][2] = (uint8_t (*)[8][2])calloc((size_t)totalCodewords, sizeof(*bitCoords));
+        if (!fnMask || !bitCoords) {
+            free(fnMask);
+            free(bitCoords);
+            return;
+        }
+        QCBuildRawFunctionMask(version, dim, fnMask);
         int count = 0;
         int bitCount = 0;
         uint8_t cur[8][2];
@@ -262,6 +266,11 @@ const QCVersionLayout *QCGetVersionLayout(int version) {
         }
 
         uint8_t *maskXor = (uint8_t *)calloc((size_t)(8 * totalCodewords), 1);
+        if (!maskXor) {
+            free(fnMask);
+            free(bitCoords);
+            return;
+        }
         for (int m = 0; m < 8; m++) {
             uint8_t *xorSlice = maskXor + (size_t)m * (size_t)totalCodewords;
             for (int cw = 0; cw < totalCodewords; cw++) {
@@ -277,6 +286,12 @@ const QCVersionLayout *QCGetVersionLayout(int version) {
         }
 
         QCVersionLayout *layout = (QCVersionLayout *)calloc(1, sizeof(QCVersionLayout));
+        if (!layout) {
+            free(fnMask);
+            free(bitCoords);
+            free(maskXor);
+            return;
+        }
         layout->fnMask = fnMask;
         layout->dim = dim;
         layout->totalCodewords = totalCodewords;

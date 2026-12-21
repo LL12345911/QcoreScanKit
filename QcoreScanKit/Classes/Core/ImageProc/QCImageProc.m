@@ -147,6 +147,7 @@ void QCParallelFor(int n, BOOL enable, void (^body)(int start, int end)) {
         return [[QCBitMatrix alloc] initWithWidth:0 height:0];
     }
     QCBitMatrix *out = [[QCBitMatrix alloc] initWithWidth:_width height:_height];
+    if (!out->_bits) { return [[QCBitMatrix alloc] initWithWidth:0 height:0]; }
     memcpy(out->_bits, _bits, (size_t)_width * (size_t)_height);
     return out;
 }
