@@ -176,7 +176,7 @@ scanner.modalPresentationStyle = UIModalPresentationFullScreen;
 - `qrOptions`：`QCQROptions` 检测选项（默认单码优先）；其中 `effort` 控制识别强度，相册选图默认直接使用该配置（Demo 中为 `QCDetectorEffortDeep`）。
 - `liveScanMode`：实时相机帧识别策略，默认 `QCScannerLiveScanModeAuto`（前 2 帧 `Fast`，连续未识别后升级 `Balanced`，持续失败时按帧周期尝试 `Deep`）；也可设为 `QCScannerLiveScanModeFast` 固定低延迟，或 `QCScannerLiveScanModeFixed` 严格沿用 `qrOptions`。
 - `liveFrameTimeBudget`：`Auto` / `Fast` 模式下单帧检测时间预算（秒），默认 `0.15`；超时后放弃当前帧剩余任务并返回已得结果，避免复杂背景或负样本拖慢实时画面。
-- `liveROIReuseEnabled`：`Auto` 模式下是否启用跨帧候选 ROI 复用，默认 `YES`；上一帧检测到的不可读候选区域会在后续帧优先裁剪并以至少 `Balanced` 档增强识别，结果坐标自动映射回原始帧，连续 3 帧无新候选后缓存自动失效。
+- `liveROIReuseEnabled`：`Auto` 模式下是否启用跨帧候选 ROI 复用与跟踪，默认 `YES`；上一帧检测到的不可读候选区域会按 IoU 与已有跟踪关联，使用 EMA 平滑位置/尺寸并估计帧间速度，未命中时按速度外推并衰减置信度，后续帧按置信度优先裁剪（至少 `Balanced` 档，并按运动速度追加安全边距）增强识别，结果坐标自动映射回原始帧；连续丢失超过阈值或连续 3 帧无新候选后自动淘汰。
 - `captureSessionPreset`：相机采集预设，默认 `AVCaptureSessionPresetHigh`；可设为 `AVCaptureSessionPreset1280x720` 等降低实时像素处理量，设备不支持时回退 `High`（需在首次打开扫描页前设置）。
 - `preferredFramesPerSecond`：相机目标帧率上限，默认 `30`；设为 `<= 0` 使用设备默认帧率。
 - `adaptiveFrameSkippingEnabled`：上一帧处理耗时超过预算一定比例时自动跳过后续帧，默认 `YES`。

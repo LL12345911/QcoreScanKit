@@ -114,8 +114,9 @@ typedef NS_ENUM(NSInteger, QCScannerLiveScanMode) {
 /// Fixed 模式不使用该值，而是使用 qrOptions.timeBudgetMs。
 @property (nonatomic, assign) NSTimeInterval liveFrameTimeBudget;
 
-/// Auto 模式下是否启用跨帧候选 ROI 复用，默认 YES。
-/// 上一帧检测到但未解码的候选区域会被缓存，后续帧优先裁剪并增强识别；连续无候选后自动失效。
+/// Auto 模式下是否启用跨帧候选 ROI 复用与跟踪，默认 YES。
+/// 上一帧检测到但未解码的候选区域会按 IoU 关联并做 EMA 位置/尺寸平滑、帧间速度预测与置信度衰减，
+/// 后续帧按置信度优先裁剪并增强识别；连续无候选或丢失超过阈值后自动淘汰。
 @property (nonatomic, assign) BOOL liveROIReuseEnabled;
 
 /// 相机采集会话预设，默认 AVCaptureSessionPresetHigh；需在首次打开扫描页前设置。

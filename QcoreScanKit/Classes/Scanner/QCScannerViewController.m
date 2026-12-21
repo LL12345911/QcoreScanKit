@@ -230,6 +230,47 @@ static NSArray<NSValue *> *QCScannerNormalizedROIsFromResults(NSArray<QCQRResult
     return rects;
 }
 
+/// 将归一化矩形裁剪到 [0, 1] 范围内。
+/// @param rect 归一化坐标矩形。
+/// @return 裁剪后的矩形。
+static CGRect QCScannerClampNormalizedRect(CGRect rect) {
+    CGFloat x0 = MAX((CGFloat)0.0, CGRectGetMinX(rect));
+    CGFloat y0 = MAX((CGFloat)0.0, CGRectGetMinY(rect));
+    CGFloat x1 = MIN((CGFloat)1.0, CGRectGetMaxX(rect));
+    CGFloat y1 = MIN((CGFloat)1.0, CGRectGetMaxY(rect));
+    if (x1 <= x0 || y1 <= y0) {
+        return CGRectZero;
+    }
+    return CGRectMake(x0, y0, x1 - x0, y1 - y0);
+}
+
+/// 按归一化边距外扩矩形，并裁剪到 [0, 1]。
+/// @param rect 归一化坐标矩形。
+/// @param margin 四边外扩的归一化边距。
+/// @return 外扩并裁剪后的矩形。
+static CGRect QCScannerExpandNormalizedRect(CGRect rect, CGFloat margin) {
+    return QCScannerClampNormalizedRect(CGRectInset(rect, -margin, -margin));
+}
+
+/// 计算两个归一化矩形的交并比（IoU），用于候选与已有跟踪条目关联。
+/// @param a 矩形 A。
+/// @param b 矩形 B。
+/// @return IoU，范围 0..1。
+static double QCScannerRectIoU(CGRect a, CGRect b) {
+    CGRect inter = CGRectIntersection(a, b);
+    if (CGRectIsNull(inter) || CGRectIsEmpty(inter)) {
+        return 0.0;
+    }
+    double interArea = (double)inter.size.width * (double)inter.size.height;
+    double areaA = (double)a.size.width * (double)a.size.height;
+    double areaB = (double)b.size.width * (double)b.size.height;
+    double unionArea = areaA + areaB - interArea;
+    if (unionArea <= 1e-12) {
+        return 0.0;
+    }
+    return interArea / unionArea;
+}
+
 /// 将设备采集帧率限制到目标上限；仅在设备支持范围内生效。
 /// @param device 相机设备。
 /// @param fps 目标帧率上限；<= 0 时不处理。
@@ -267,6 +308,23 @@ static void QCScannerApplyPreferredFrameRate(AVCaptureDevice *device, NSInteger 
     }
 }
 
+/// 跨帧 ROI 跟踪条目：保存归一化区域、帧间速度、置信度与连续命中/丢失次数。
+@interface QCScannerROITrack : NSObject
+/// 归一化坐标下的预测区域（x/y/w/h 均在 0..1）。
+@property (nonatomic, assign) CGRect rect;
+/// 归一化坐标下每帧中心位移速度（EMA 平滑）。
+@property (nonatomic, assign) CGPoint velocity;
+/// 跟踪置信度，范围 0..1；命中递增、丢失衰减。
+@property (nonatomic, assign) double confidence;
+/// 连续命中次数。
+@property (nonatomic, assign) NSUInteger hitCount;
+/// 连续丢失次数；达到上限后淘汰该跟踪条目。
+@property (nonatomic, assign) NSUInteger missCount;
+@end
+
+@implementation QCScannerROITrack
+@end
+
 @interface QCScannerViewController () <AVCaptureVideoDataOutputSampleBufferDelegate, PHPickerViewControllerDelegate>
 
 @property (nonatomic, strong) UIView *previewContainer;
@@ -301,7 +359,7 @@ static void QCScannerApplyPreferredFrameRate(AVCaptureDevice *device, NSInteger 
 @property (nonatomic, assign) CGSize lastLayoutSize;
 @property (nonatomic, strong, nullable) id rotationCoordinator;
 @property (atomic, assign) NSUInteger consecutiveMissCount;
-@property (nonatomic, strong) NSMutableArray<NSValue *> *cachedROIRects;
+@property (nonatomic, strong) NSMutableArray<QCScannerROITrack *> *cachedROITracks;
 @property (nonatomic, assign) NSUInteger roiMissFrameCount;
 @property (nonatomic, strong, nullable) QCGrayImage *grayBuffer;
 @property (atomic, assign) NSUInteger framesToSkip;
@@ -481,7 +539,7 @@ static void QCScannerApplyPreferredFrameRate(AVCaptureDevice *device, NSInteger 
     _framesToSkip = 0;
     _lastFrameProcessingDuration = 0.0;
     _consecutiveMissCount = 0;
-    _cachedROIRects = [NSMutableArray array];
+    _cachedROITracks = [NSMutableArray array];
     _roiMissFrameCount = 0;
     _sessionQueue = dispatch_queue_create(kQCScannerSessionQueueName.UTF8String, DISPATCH_QUEUE_SERIAL);
     _videoOutputQueue = dispatch_queue_create(kQCScannerVideoQueueName.UTF8String, DISPATCH_QUEUE_SERIAL);
@@ -1021,7 +1079,7 @@ static void QCScannerApplyPreferredFrameRate(AVCaptureDevice *device, NSInteger 
                            baseOptions:(QCQROptions)baseOptions
                             frameStart:(CFAbsoluteTime)frameStart
                         totalBudgetMs:(double)totalBudgetMs {
-    if (gray.width <= 0 || gray.height <= 0 || self.cachedROIRects.count == 0) {
+    if (gray.width <= 0 || gray.height <= 0 || self.cachedROITracks.count == 0) {
         return nil;
     }
     double elapsedMs = (CFAbsoluteTimeGetCurrent() - frameStart) * 1000.0;
@@ -1042,13 +1100,29 @@ static void QCScannerApplyPreferredFrameRate(AVCaptureDevice *device, NSInteger 
     if (roiOptions.effort == QCDetectorEffortFast) {
         roiOptions.effort = QCDetectorEffortBalanced;
     }
-    NSArray<NSValue *> *rects = [self.cachedROIRects copy];
-    for (NSValue *value in rects) {
+    // 按置信度从高到低尝试；高置信/连续命中候选优先占用有限的 ROI 时间预算。
+    NSArray<QCScannerROITrack *> *tracks = [self.cachedROITracks sortedArrayUsingComparator:^NSComparisonResult(QCScannerROITrack *a, QCScannerROITrack *b) {
+        if (a.confidence > b.confidence) { return NSOrderedAscending; }
+        if (a.confidence < b.confidence) { return NSOrderedDescending; }
+        if (a.hitCount > b.hitCount) { return NSOrderedAscending; }
+        if (a.hitCount < b.hitCount) { return NSOrderedDescending; }
+        return NSOrderedSame;
+    }];
+    for (QCScannerROITrack *track in tracks) {
         double leftMs = (roiDeadline - CFAbsoluteTimeGetCurrent()) * 1000.0;
         if (leftMs <= 2.0) {
             break;
         }
-        CGRect norm = value.CGRectValue;
+        // 根据运动速度追加安全边距，覆盖帧间位移与倾斜变化；限制在 3%~12% 避免引入过多背景。
+        double speed = hypot(track.velocity.x, track.velocity.y);
+        CGFloat margin = (CGFloat)fmin(0.12, fmax(0.03, speed * 1.5));
+        if (track.missCount > 0) {
+            margin = (CGFloat)fmin(0.16, margin + 0.03 * (double)track.missCount);
+        }
+        CGRect norm = QCScannerExpandNormalizedRect(track.rect, margin);
+        if (CGRectIsEmpty(norm)) {
+            continue;
+        }
         int x0 = (int)floor(norm.origin.x * (double)gray.width);
         int y0 = (int)floor(norm.origin.y * (double)gray.height);
         int x1 = (int)ceil((norm.origin.x + norm.size.width) * (double)gray.width);
@@ -1079,17 +1153,91 @@ static void QCScannerApplyPreferredFrameRate(AVCaptureDevice *device, NSInteger 
 /// @param gray 当前帧灰度图像。
 - (void)updateROICacheWithResults:(NSArray<QCQRResult *> *)results gray:(QCGrayImage *)gray {
     NSArray<NSValue *> *candidates = QCScannerNormalizedROIsFromResults(results, gray);
-    if (candidates.count > 0) {
-        self.cachedROIRects = [candidates mutableCopy];
-        self.roiMissFrameCount = 0;
-        return;
+    NSMutableArray<QCScannerROITrack *> *unmatched = [self.cachedROITracks mutableCopy];
+    NSMutableArray<QCScannerROITrack *> *updated = [NSMutableArray array];
+
+    // 1. 将当前帧候选与已有跟踪按 IoU 关联：命中则 EMA 平滑位置/尺寸并更新速度与置信度。
+    for (NSValue *value in candidates) {
+        CGRect cand = value.CGRectValue;
+        QCScannerROITrack *best = nil;
+        double bestIoU = 0.0;
+        for (QCScannerROITrack *track in unmatched) {
+            double iou = QCScannerRectIoU(cand, track.rect);
+            if (iou > bestIoU) {
+                bestIoU = iou;
+                best = track;
+            }
+        }
+        if (best != nil && bestIoU >= 0.12) {
+            CGRect old = best.rect;
+            CGFloat oldCx = CGRectGetMidX(old), oldCy = CGRectGetMidY(old);
+            CGFloat newCx = CGRectGetMidX(cand), newCy = CGRectGetMidY(cand);
+            // 位置与尺寸 EMA 平滑，抑制单帧抖动；速度按中心位移做 EMA 平滑并限幅。
+            CGFloat alpha = 0.45;
+            CGFloat cx = oldCx + (newCx - oldCx) * alpha;
+            CGFloat cy = oldCy + (newCy - oldCy) * alpha;
+            CGFloat w = old.size.width + (cand.size.width - old.size.width) * alpha;
+            CGFloat h = old.size.height + (cand.size.height - old.size.height) * alpha;
+            best.rect = QCScannerClampNormalizedRect(CGRectMake(cx - w * 0.5, cy - h * 0.5, w, h));
+            CGFloat vx = best.velocity.x * 0.55 + (newCx - oldCx) * 0.45;
+            CGFloat vy = best.velocity.y * 0.55 + (newCy - oldCy) * 0.45;
+            vx = MAX((CGFloat)-0.08, MIN((CGFloat)0.08, vx));
+            vy = MAX((CGFloat)-0.08, MIN((CGFloat)0.08, vy));
+            best.velocity = CGPointMake(vx, vy);
+            best.confidence = MIN(1.0, best.confidence + 0.18 + 0.10 * bestIoU);
+            best.hitCount += 1;
+            best.missCount = 0;
+            [updated addObject:best];
+            [unmatched removeObjectIdenticalTo:best];
+        } else {
+            QCScannerROITrack *track = [[QCScannerROITrack alloc] init];
+            track.rect = cand;
+            track.velocity = CGPointZero;
+            track.confidence = 0.45;
+            track.hitCount = 1;
+            track.missCount = 0;
+            [updated addObject:track];
+        }
     }
-    if (self.cachedROIRects.count > 0) {
+
+    // 2. 未命中的条目按速度做一帧运动外推并衰减置信度；连续丢失超过 2 帧后淘汰。
+    for (QCScannerROITrack *track in unmatched) {
+        track.missCount += 1;
+        CGFloat vx = MAX((CGFloat)-0.06, MIN((CGFloat)0.06, track.velocity.x));
+        CGFloat vy = MAX((CGFloat)-0.06, MIN((CGFloat)0.06, track.velocity.y));
+        CGRect predicted = track.rect;
+        predicted.origin.x += vx;
+        predicted.origin.y += vy;
+        track.rect = QCScannerClampNormalizedRect(predicted);
+        track.velocity = CGPointMake(vx, vy);
+        track.confidence *= 0.82;
+        if (track.missCount <= 2 && track.confidence >= 0.15 && !CGRectIsEmpty(track.rect)) {
+            [updated addObject:track];
+        }
+    }
+
+    // 3. 保留置信度最高的最多 3 个候选区域，避免 ROI 尝试发散。
+    [updated sortUsingComparator:^NSComparisonResult(QCScannerROITrack *a, QCScannerROITrack *b) {
+        if (a.confidence > b.confidence) { return NSOrderedAscending; }
+        if (a.confidence < b.confidence) { return NSOrderedDescending; }
+        if (a.hitCount > b.hitCount) { return NSOrderedAscending; }
+        if (a.hitCount < b.hitCount) { return NSOrderedDescending; }
+        return NSOrderedSame;
+    }];
+    while (updated.count > 3) {
+        [updated removeLastObject];
+    }
+    self.cachedROITracks = updated;
+    if (candidates.count > 0) {
+        self.roiMissFrameCount = 0;
+    } else if (self.cachedROITracks.count > 0) {
         self.roiMissFrameCount += 1;
         if (self.roiMissFrameCount >= 3) {
-            [self.cachedROIRects removeAllObjects];
+            [self.cachedROITracks removeAllObjects];
             self.roiMissFrameCount = 0;
         }
+    } else {
+        self.roiMissFrameCount = 0;
     }
 }
 
@@ -1122,8 +1270,8 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
         return;
     }
     self.grayBuffer = gray;
-    if (self.consecutiveMissCount == 0 && self.cachedROIRects.count > 0) {
-        [self.cachedROIRects removeAllObjects];
+    if (self.consecutiveMissCount == 0 && self.cachedROITracks.count > 0) {
+        [self.cachedROITracks removeAllObjects];
         self.roiMissFrameCount = 0;
     }
     BOOL autoMode = self.liveScanMode == QCScannerLiveScanModeAuto;
@@ -1144,7 +1292,7 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
                                                    thermalState:thermalState];
     QCQRResult *result = nil;
     BOOL triedROI = autoMode && self.liveROIReuseEnabled && !thermalCritical &&
-        self.consecutiveMissCount >= 1 && self.cachedROIRects.count > 0;
+        self.consecutiveMissCount >= 1 && self.cachedROITracks.count > 0;
     if (triedROI) {
         result = [self decodeCachedROIsForGray:gray
                                   baseOptions:options
@@ -1187,7 +1335,7 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     }
     [self recordFrameDurationFromStart:frameStart budgetSeconds:budgetSeconds];
     self.consecutiveMissCount = 0;
-    [self.cachedROIRects removeAllObjects];
+    [self.cachedROITracks removeAllObjects];
     self.roiMissFrameCount = 0;
     self.scanning = NO;
     __weak typeof(self) weakSelf = self;
