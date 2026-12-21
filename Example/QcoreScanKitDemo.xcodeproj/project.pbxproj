@@ -108,30 +108,9 @@
 		FDDFBD011913A927E7E34CCE /* QCDecoderInternal.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = QCDecoderInternal.h; path = ../QcoreScanKit/Classes/Core/Decoder/QCDecoderInternal.h; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
-/* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
-		A11000000000000000000002 /* Exceptions for "QcoreScanKitDemo" folder in "QcoreScanKitDemo" target */ = {
-			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
-			membershipExceptions = (
-				Info.plist,
-			);
-			target = 6D130DB67EB7325289242802 /* QcoreScanKitDemo */;
-		};
-		A11000000000000000000003 /* Exceptions for "QcoreScanKitDemo" folder in "QcoreScanKitStandaloneDemo" target */ = {
-			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
-			membershipExceptions = (
-				Info.plist,
-			);
-			target = 2C9C9B0F144F22F26C87684E /* QcoreScanKitStandaloneDemo */;
-		};
-/* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
-
 /* Begin PBXFileSystemSynchronizedRootGroup section */
 		A11000000000000000000001 /* QcoreScanKitDemo */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
-			exceptions = (
-				A11000000000000000000002 /* Exceptions for "QcoreScanKitDemo" folder in "QcoreScanKitDemo" target */,
-				A11000000000000000000003 /* Exceptions for "QcoreScanKitDemo" folder in "QcoreScanKitStandaloneDemo" target */,
-			);
 			path = QcoreScanKitDemo;
 			sourceTree = "<group>";
 		};
@@ -464,6 +443,15 @@
 				CLANG_ENABLE_OBJC_ARC = YES;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = QcoreScanKit;
+				INFOPLIST_KEY_NSCameraUsageDescription = "用于扫描二维码";
+				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "保存图片到相册";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				SDKROOT = iphoneos;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
@@ -477,7 +465,6 @@
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
-				GENERATE_INFOPLIST_FILE = NO;
 				HEADER_SEARCH_PATHS = (
 					"$(SRCROOT)/Headers",
 					"$(SRCROOT)/../QcoreScanKit/Classes",
@@ -488,7 +475,6 @@
 					"$(SRCROOT)/../QcoreScanKit/Classes/Core/Public",
 					"$(SRCROOT)/../QcoreScanKit/Classes/Scanner",
 				);
-				INFOPLIST_FILE = QcoreScanKitDemo/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -537,7 +523,6 @@
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
-				GENERATE_INFOPLIST_FILE = NO;
 				HEADER_SEARCH_PATHS = (
 					"$(SRCROOT)/Headers",
 					"$(SRCROOT)/../QcoreScanKit/Classes",
@@ -548,7 +533,6 @@
 					"$(SRCROOT)/../QcoreScanKit/Classes/Core/Public",
 					"$(SRCROOT)/../QcoreScanKit/Classes/Scanner",
 				);
-				INFOPLIST_FILE = QcoreScanKitDemo/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -599,6 +583,15 @@
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_TESTABILITY = YES;
 				GCC_OPTIMIZATION_LEVEL = 0;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = QcoreScanKit;
+				INFOPLIST_KEY_NSCameraUsageDescription = "用于扫描二维码";
+				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "保存图片到相册";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				ONLY_ACTIVE_ARCH = YES;
 				SDKROOT = iphoneos;
@@ -613,8 +606,6 @@
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = 2RLJST5GN7;
-				GENERATE_INFOPLIST_FILE = NO;
-				INFOPLIST_FILE = QcoreScanKitDemo/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -663,8 +654,6 @@
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = 2RLJST5GN7;
-				GENERATE_INFOPLIST_FILE = NO;
-				INFOPLIST_FILE = QcoreScanKitDemo/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
