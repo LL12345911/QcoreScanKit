@@ -79,7 +79,7 @@ static NSString *QCEffortName(QCDetectorEffort effort) {
 int main(int argc, const char *argv[]) {
     @autoreleasepool {
         NSString *dir = (argc > 1) ? [NSString stringWithUTF8String:argv[1]]
-                                   : @"/Users/mars/Desktop/CarolApp/QcoreScanKit/TestImages";
+                                   : @"/Users/mars/Desktop/CarolApp/General-Library/QcoreScanKit/TestImages";
         NSString *manifestPath = [dir stringByAppendingPathComponent:@"manifest.json"];
         NSData *raw = [NSData dataWithContentsOfFile:manifestPath];
         if (raw == nil) {

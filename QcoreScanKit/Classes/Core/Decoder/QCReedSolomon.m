@@ -440,10 +440,19 @@ int QCDecodeRSSoftBuf(const uint8_t *codewords, int n, const uint8_t *confidence
         idxBuf[j + 1] = key;
     }
 
-    // 擦除上限 numECCodewords - 2，始终保留至少 2 个校验子验证结果，避免垃圾块 100% 误报。
-    // 逐个递增擦除数量（包含奇数数量），覆盖“1 个错误 + 1 个已知擦除”等原有偶数步长跳过的组合。
+    // 软擦除是启发式置信度而非精确已知擦除位置；擦除数接近校验子数量时，
+    // 剩余未知错误位置搜索空间大，噪声块可能被“纠”成另一个合法 RS 码字而输出乱码。
+    // - 中等及以上冗余（EC >= 12）：上限放宽到校验子的 3/4，至少保留 1/4 校验子约束未知错误；
+    //   遮挡测试（Version 4 / EC H，每块 EC=16）需要擦除 10 个低置信字节才能恢复。
+    // - 小冗余码块（EC < 12）：校验子数量少，3/4 上限会让噪声中的伪网格被误纠成合法码字
+    //   （3600 轮噪声+模糊扰动 fuzz 中出现过 v1-L / EC=7 擦除 5 字节后输出错误单字节），
+    //   因此回退为不超过 1/2 校验子。
+    // 逐个递增擦除数量（包含奇数数量），覆盖“1 个错误 + 1 个已知擦除”等组合。
+    int maxSoftErasures = (numECCodewords >= 12) ? ((numECCodewords * 3) / 4) : (numECCodewords / 2);
+    if (maxSoftErasures < 1) { maxSoftErasures = 1; }
+    if (maxSoftErasures > n - 1) { maxSoftErasures = n - 1; }
     int gammaLen = 1;
-    for (int e = 1; e <= numECCodewords - 2; e++) {
+    for (int e = 1; e <= maxSoftErasures; e++) {
         int idxA = idxBuf[e - 1];
         erasedBuf[idxA] = true;
 

@@ -137,6 +137,125 @@ static QCGrayImage * _Nullable QCScannerGrayImageFromPixelBuffer(CVPixelBufferRe
     return success ? gray : nil;
 }
 
+/// 将 YCbCr/RGB 像素值钳制到 0..255。
+/// @param value 整数像素值。
+/// @return 钳制后的字节值。
+static inline uint8_t QCScannerClampByte(int value) {
+    if (value < 0) { return 0; }
+    if (value > 255) { return 255; }
+    return (uint8_t)value;
+}
+
+/// 从相机 CVPixelBuffer 提取指定 R/G/B 单通道灰度图（复用缓冲避免逐帧分配）。
+/// 用于亮度通道因彩色反光/互补色而对比度丢失时，在 Deep 档通过彩色通道恢复二维码对比。
+/// 支持 420YpCbCr8BiPlanarFullRange/VideoRange（双平面 UV 交错或三平面）与 32BGRA。
+/// @param pixelBuffer 相机输出像素缓冲区。
+/// @param mode 需要提取的通道（仅支持红/绿/蓝）。
+/// @param reusable 上一帧复用的通道灰度图；可为 nil。
+/// @return 成功返回通道灰度图（可能为新对象）；失败返回 nil。
+static QCGrayImage * _Nullable QCScannerColorChannelFromPixelBuffer(CVPixelBufferRef pixelBuffer,
+                                                                   QCChannelMode mode,
+                                                                   QCGrayImage * _Nullable reusable) {
+    if (!pixelBuffer || (mode != QCChannelRed && mode != QCChannelGreen && mode != QCChannelBlue)) {
+        return nil;
+    }
+    int width = (int)CVPixelBufferGetWidth(pixelBuffer);
+    int height = (int)CVPixelBufferGetHeight(pixelBuffer);
+    if (width <= 0 || height <= 0) {
+        return nil;
+    }
+    OSType format = CVPixelBufferGetPixelFormatType(pixelBuffer);
+    BOOL is420 = (format == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange ||
+                  format == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange);
+    BOOL isBGRA = (format == kCVPixelFormatType_32BGRA);
+    if (!is420 && !isBGRA) {
+        return nil;
+    }
+    if (CVPixelBufferLockBaseAddress(pixelBuffer, kCVPixelBufferLock_ReadOnly) != kCVReturnSuccess) {
+        return nil;
+    }
+    QCGrayImage *out = reusable;
+    if (out == nil || out.width != width || out.height != height) {
+        out = [[QCGrayImage alloc] initWithWidth:width height:height];
+    }
+    uint8_t *dst = out.mutablePix;
+    if (!dst) {
+        CVPixelBufferUnlockBaseAddress(pixelBuffer, kCVPixelBufferLock_ReadOnly);
+        return nil;
+    }
+    BOOL success = NO;
+    if (is420) {
+        int planeCount = (int)CVPixelBufferGetPlaneCount(pixelBuffer);
+        const uint8_t *yBase = (const uint8_t *)CVPixelBufferGetBaseAddressOfPlane(pixelBuffer, 0);
+        size_t yStride = CVPixelBufferGetBytesPerRowOfPlane(pixelBuffer, 0);
+        const uint8_t *uvBase = (planeCount >= 2) ? (const uint8_t *)CVPixelBufferGetBaseAddressOfPlane(pixelBuffer, 1) : NULL;
+        size_t uvStride = (planeCount >= 2) ? CVPixelBufferGetBytesPerRowOfPlane(pixelBuffer, 1) : 0;
+        BOOL planarChroma = (planeCount >= 3);
+        const uint8_t *cbBase = planarChroma ? (const uint8_t *)CVPixelBufferGetBaseAddressOfPlane(pixelBuffer, 1) : NULL;
+        size_t cbStride = planarChroma ? CVPixelBufferGetBytesPerRowOfPlane(pixelBuffer, 1) : 0;
+        const uint8_t *crBase = planarChroma ? (const uint8_t *)CVPixelBufferGetBaseAddressOfPlane(pixelBuffer, 2) : NULL;
+        size_t crStride = planarChroma ? CVPixelBufferGetBytesPerRowOfPlane(pixelBuffer, 2) : 0;
+        BOOL videoRange = (format == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange);
+        if (yBase && (uvBase || (cbBase && crBase))) {
+            for (int y = 0; y < height; y++) {
+                const uint8_t *yRow = yBase + (size_t)y * yStride;
+                const uint8_t *uvRow = uvBase ? (uvBase + (size_t)(y >> 1) * uvStride) : NULL;
+                const uint8_t *cbRow = cbBase ? (cbBase + (size_t)(y >> 1) * cbStride) : NULL;
+                const uint8_t *crRow = crBase ? (crBase + (size_t)(y >> 1) * crStride) : NULL;
+                uint8_t *dstRow = dst + (size_t)y * (size_t)width;
+                for (int x = 0; x < width; x++) {
+                    int yy = yRow[x];
+                    int cb, cr;
+                    if (planarChroma) {
+                        cb = cbRow[x >> 1];
+                        cr = crRow[x >> 1];
+                    } else {
+                        const uint8_t *uv = uvRow + (size_t)(x >> 1) * 2;
+                        cb = uv[0];
+                        cr = uv[1];
+                    }
+                    int r, g, b;
+                    if (videoRange) {
+                        int yv = (298 * (yy - 16) + 128) >> 8;
+                        int cbD = cb - 128;
+                        int crD = cr - 128;
+                        r = yv + ((409 * crD + 128) >> 8);
+                        g = yv - ((100 * cbD + 208 * crD + 128) >> 8);
+                        b = yv + ((516 * cbD + 128) >> 8);
+                    } else {
+                        int cbD = cb - 128;
+                        int crD = cr - 128;
+                        r = yy + ((1436 * crD + 512) >> 10);
+                        g = yy - ((352 * cbD + 731 * crD + 512) >> 10);
+                        b = yy + ((1815 * cbD + 512) >> 10);
+                    }
+                    int value = (mode == QCChannelRed) ? r : ((mode == QCChannelGreen) ? g : b);
+                    dstRow[x] = QCScannerClampByte(value);
+                }
+            }
+            success = YES;
+        }
+    } else {
+        const uint8_t *src = (const uint8_t *)CVPixelBufferGetBaseAddress(pixelBuffer);
+        size_t stride = CVPixelBufferGetBytesPerRow(pixelBuffer);
+        if (src) {
+            for (int y = 0; y < height; y++) {
+                const uint8_t *srcRow = src + (size_t)y * stride;
+                uint8_t *dstRow = dst + (size_t)y * (size_t)width;
+                for (int x = 0; x < width; x++) {
+                    const uint8_t *pixel = srcRow + (size_t)x * 4;
+                    // BGRA 内存顺序：B、G、R、A。
+                    int value = (mode == QCChannelRed) ? pixel[2] : ((mode == QCChannelGreen) ? pixel[1] : pixel[0]);
+                    dstRow[x] = QCScannerClampByte(value);
+                }
+            }
+            success = YES;
+        }
+    }
+    CVPixelBufferUnlockBaseAddress(pixelBuffer, kCVPixelBufferLock_ReadOnly);
+    return success ? out : nil;
+}
+
 /// 将 UIImage 按 imageOrientation 归一化为正方向 CGImage（返回对象由调用方 CGImageRelease）。
 /// @param image 输入图像。
 /// @return 返回 CGImageRef 图像对象；失败时返回 NULL，调用方负责释放。
@@ -354,6 +473,10 @@ static void QCScannerApplyPreferredFrameRate(AVCaptureDevice *device, NSInteger 
 @property (nonatomic, strong) UILabel *messageLabel;
 @property (nonatomic, strong) UIButton *settingsButton;
 @property (nonatomic, strong) UILabel *toastLabel;
+@property (nonatomic, strong) UIView *loadingView;
+@property (nonatomic, strong) UIView *loadingPanel;
+@property (nonatomic, strong) UIActivityIndicatorView *loadingIndicator;
+@property (nonatomic, strong) UILabel *loadingLabel;
 
 @property (atomic, strong, nullable) AVCaptureSession *captureSession;
 @property (nonatomic, strong, nullable) AVCaptureDeviceInput *videoInput;
@@ -374,6 +497,7 @@ static void QCScannerApplyPreferredFrameRate(AVCaptureDevice *device, NSInteger 
 @property (nonatomic, strong) NSMutableArray<QCScannerROITrack *> *cachedROITracks;
 @property (nonatomic, assign) NSUInteger roiMissFrameCount;
 @property (nonatomic, strong, nullable) QCGrayImage *grayBuffer;
+@property (nonatomic, strong, nullable) QCGrayImage *colorChannelBuffer;
 @property (atomic, assign) NSUInteger framesToSkip;
 @property (atomic, assign, readwrite) CFTimeInterval lastFrameProcessingDuration;
 
@@ -461,6 +585,7 @@ static void QCScannerApplyPreferredFrameRate(AVCaptureDevice *device, NSInteger 
     [self restoreNavigationBarIfNeededForAnimated:animated];
     self.viewVisible = NO;
     self.pendingStart = NO;
+    [self hideAlbumDecodingState];
     [self.scanOverlayView stopScanLineAnimation];
     [self stopScanning];
     [self setTorchOn:NO completion:nil];
@@ -574,6 +699,7 @@ static void QCScannerApplyPreferredFrameRate(AVCaptureDevice *device, NSInteger 
     [self.view addSubview:self.albumLabel];
     [self.view addSubview:self.messageView];
     [self.view addSubview:self.toastLabel];
+    [self.view addSubview:self.loadingView];
     self.scanOverlayView.accentColor = self.accentColor;
     self.settingsButton.backgroundColor = self.accentColor;
     [self applyButtonAppearance];
@@ -710,6 +836,21 @@ static void QCScannerApplyPreferredFrameRate(AVCaptureDevice *device, NSInteger 
     self.scanOverlayView.hidden = !self.messageView.hidden;
     [self layoutMessageViewWithBounds:bounds scanRect:scanRect safeInsets:safeInsets];
     [self layoutToastWithBounds:bounds safeInsets:safeInsets];
+    self.loadingView.frame = bounds;
+    if (!self.loadingView.hidden) {
+        CGFloat panelWidth = MIN(148.0, MAX(120.0, safeWidth - 64.0));
+        CGFloat panelHeight = 112.0;
+        self.loadingPanel.frame = CGRectMake(round(safeLeft + (safeWidth - panelWidth) * 0.5),
+                                             round(safeTop + (safeHeight - panelHeight) * 0.5),
+                                             panelWidth,
+                                             panelHeight);
+        CGFloat indicatorSize = 36.0;
+        self.loadingIndicator.frame = CGRectMake(round((panelWidth - indicatorSize) * 0.5),
+                                                 20.0,
+                                                 indicatorSize,
+                                                 indicatorSize);
+        self.loadingLabel.frame = CGRectMake(10.0, 66.0, panelWidth - 20.0, 20.0);
+    }
 
     if (boundsUpdate && !CGSizeEqualToSize(self.lastLayoutSize, bounds.size)) {
         self.lastLayoutSize = bounds.size;
@@ -1350,6 +1491,31 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
         os_signpost_interval_end(spLog, spID, "FullDecode", "mode=%s decoded=%d",
                                  autoMode ? "auto" : "fixed", result != nil ? 1 : 0);
     }
+    // Deep 档亮度通道失败后，按 R/G/B 单通道从 CVPixelBuffer 直接恢复对比度，
+    // 覆盖彩色反光/互补色导致亮度平坦的场景；Auto 档在连续失败升级到 Deep 帧时生效。
+    if ((!result || !result.decoded) && options.effort == QCDetectorEffortDeep) {
+        double elapsedMs = (CFAbsoluteTimeGetCurrent() - frameStart) * 1000.0;
+        if (elapsedMs < totalBudgetMs) {
+            QCChannelMode modes[3] = { QCChannelRed, QCChannelGreen, QCChannelBlue };
+            QCQROptions colorOptions = options;
+            NSError *colorError = nil;
+            for (int i = 0; i < 3; i++) {
+                elapsedMs = (CFAbsoluteTimeGetCurrent() - frameStart) * 1000.0;
+                double remainingMs = totalBudgetMs - elapsedMs;
+                if (remainingMs <= 0.0) { break; }
+                QCGrayImage *channel = QCScannerColorChannelFromPixelBuffer(pixelBuffer, modes[i], self.colorChannelBuffer);
+                if (!channel || channel.width <= 0 || channel.height <= 0) { continue; }
+                self.colorChannelBuffer = channel;
+                colorOptions.timeBudgetMs = MAX(25.0, remainingMs);
+                colorOptions.returnUnreadableDetections = NO;
+                QCQRResult *colorResult = QCQRDecodeGray(channel, &colorOptions, &colorError);
+                if (colorResult != nil && colorResult.decoded) {
+                    result = colorResult;
+                    break;
+                }
+            }
+        }
+    }
     if (!result || !result.decoded) {
         self.consecutiveMissCount = self.consecutiveMissCount + 1;
         [self recordFrameDurationFromStart:frameStart budgetSeconds:budgetSeconds];
@@ -1600,6 +1766,9 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
 
 /// 处理 handleAlbumButtonTap 对应的交互、通知或业务事件。
 - (void)handleAlbumButtonTap {
+    if (!self.loadingView.hidden) {
+        return;
+    }
     [self stopScanning];
     PHPickerConfiguration *configuration = [[PHPickerConfiguration alloc] init];
     configuration.filter = [PHPickerFilter imagesFilter];
@@ -1619,38 +1788,51 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
         }];
         return;
     }
-    [picker dismissViewControllerAnimated:YES completion:nil];
     NSItemProvider *provider = results.firstObject.itemProvider;
-    if (![provider canLoadObjectOfClass:[UIImage class]]) {
-        [self showToast:@"无法读取所选图片"];
-        [self resumeAfterAlbumWithoutResult];
-        return;
-    }
     __weak typeof(self) weakSelf = self;
-    [provider loadObjectOfClass:[UIImage class] completionHandler:^(__kindof id<NSItemProviderReading> _Nullable object, NSError * _Nullable error) {
-        (void)error;
-        UIImage *image = [object isKindOfClass:[UIImage class]] ? (UIImage *)object : nil;
-        dispatch_async(dispatch_get_main_queue(), ^{
-            __strong typeof(weakSelf) strongSelf = weakSelf;
-            if (!strongSelf) {
-                return;
-            }
-            if (!image) {
-                [strongSelf showToast:@"无法读取所选图片"];
-                [strongSelf resumeAfterAlbumWithoutResult];
-                return;
-            }
-            [strongSelf decodeAlbumImage:image];
-        });
+    [picker dismissViewControllerAnimated:YES completion:^{
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (!strongSelf) {
+            return;
+        }
+        if (![provider canLoadObjectOfClass:[UIImage class]]) {
+            [strongSelf showToast:@"无法读取所选图片"];
+            [strongSelf resumeAfterAlbumWithoutResult];
+            return;
+        }
+        [strongSelf showAlbumDecodingState];
+        [provider loadObjectOfClass:[UIImage class] completionHandler:^(__kindof id<NSItemProviderReading> _Nullable object, NSError * _Nullable error) {
+            (void)error;
+            UIImage *image = [object isKindOfClass:[UIImage class]] ? (UIImage *)object : nil;
+            dispatch_async(dispatch_get_main_queue(), ^{
+                __strong typeof(weakSelf) strongSelf = weakSelf;
+                if (!strongSelf) {
+                    return;
+                }
+                if (!image) {
+                    [strongSelf hideAlbumDecodingState];
+                    [strongSelf showToast:@"无法读取所选图片"];
+                    [strongSelf resumeAfterAlbumWithoutResult];
+                    return;
+                }
+                [strongSelf decodeAlbumImage:image];
+            });
+        }];
     }];
 }
 
 /// 对输入图像执行二维码解码流程。
 /// @param image 输入图像。
 - (void)decodeAlbumImage:(UIImage *)image {
+    [self showAlbumDecodingState];
     QCQROptions options = self.qrOptions;
-    __weak typeof(self) weakSelf = self;
+    // 扫描页只回调单个结果：相册静态图强制单码路径，避免 multi=YES 在已识别后继续全图
+    // 多码恢复导致普通照片耗时从数十毫秒增加到数秒。
+    options.multi = NO;
+    options.maxResults = 1;
+    options.returnUnreadableDetections = NO;
     options.effort = QCDetectorEffortDeep;
+    __weak typeof(self) weakSelf = self;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         CGImageRef cgImage = QCScannerCreateNormalizedCGImage(image);
         QCQRResult *result = nil;
@@ -1664,6 +1846,7 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
             if (!strongSelf) {
                 return;
             }
+            [strongSelf hideAlbumDecodingState];
             if (result && result.decoded) {
                 [strongSelf deliverResult:result];
             } else {
@@ -1672,6 +1855,27 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
             }
         });
     });
+}
+
+/// 显示相册图片识别中的加载遮罩与状态文案，同时拦截重复点击。
+- (void)showAlbumDecodingState {
+    if (!self.isViewLoaded) {
+        return;
+    }
+    [self.view bringSubviewToFront:self.loadingView];
+    self.loadingView.hidden = NO;
+    [self.loadingIndicator startAnimating];
+    [self.view setNeedsLayout];
+}
+
+/// 隐藏相册图片识别加载遮罩并停止指示器动画。
+- (void)hideAlbumDecodingState {
+    if (!self.isViewLoaded) {
+        return;
+    }
+    [self.loadingIndicator stopAnimating];
+    self.loadingView.hidden = YES;
+    [self.view setNeedsLayout];
 }
 
 /// 恢复之前暂停或中断的流程。
@@ -2206,6 +2410,60 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
         [_settingsButton addTarget:self action:@selector(handleSettingsButtonTap) forControlEvents:UIControlEventTouchUpInside];
     }
     return _settingsButton;
+}
+
+/// 相册识别加载遮罩（覆盖全屏并拦截触摸，避免解码过程中重复操作）。
+/// @return 加载遮罩视图。
+- (UIView *)loadingView {
+    if (!_loadingView) {
+        _loadingView = [[UIView alloc] initWithFrame:CGRectZero];
+        _loadingView.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.32];
+        _loadingView.hidden = YES;
+        _loadingView.userInteractionEnabled = YES;
+        _loadingView.accessibilityLabel = @"正在识别二维码";
+        _loadingView.accessibilityViewIsModal = YES;
+        [_loadingView addSubview:self.loadingPanel];
+        [_loadingPanel addSubview:self.loadingIndicator];
+        [_loadingPanel addSubview:self.loadingLabel];
+    }
+    return _loadingView;
+}
+
+/// 加载状态中央卡片，承载指示器与状态文案。
+/// @return 加载卡片视图。
+- (UIView *)loadingPanel {
+    if (!_loadingPanel) {
+        _loadingPanel = [[UIView alloc] initWithFrame:CGRectZero];
+        _loadingPanel.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.86];
+        _loadingPanel.layer.cornerRadius = 14.0;
+        _loadingPanel.layer.masksToBounds = YES;
+        _loadingPanel.userInteractionEnabled = NO;
+    }
+    return _loadingPanel;
+}
+
+/// 加载状态旋转指示器。
+/// @return 指示器视图。
+- (UIActivityIndicatorView *)loadingIndicator {
+    if (!_loadingIndicator) {
+        _loadingIndicator = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleLarge];
+        _loadingIndicator.color = [UIColor whiteColor];
+        _loadingIndicator.hidesWhenStopped = YES;
+    }
+    return _loadingIndicator;
+}
+
+/// 加载状态提示文案。
+/// @return 状态文本标签。
+- (UILabel *)loadingLabel {
+    if (!_loadingLabel) {
+        _loadingLabel = [[UILabel alloc] initWithFrame:CGRectZero];
+        _loadingLabel.font = [UIFont systemFontOfSize:13.0];
+        _loadingLabel.textColor = [UIColor whiteColor];
+        _loadingLabel.textAlignment = NSTextAlignmentCenter;
+        _loadingLabel.text = @"正在识别二维码…";
+    }
+    return _loadingLabel;
 }
 
 /// 执行 toastLabel 对应的业务逻辑。

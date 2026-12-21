@@ -748,6 +748,40 @@ static BOOL QCCascadeDone(QCCascadeState *st) {
     return NO;
 }
 
+/// QCHasOppositePolarityCandidate：多码模式正向码提前结束时，快速检查反色图中是否还有
+/// 位于已解码码区之外的定位图案候选；仅用于决定是否继续进入 Pass 2 反色/恢复任务，
+/// 避免单张正常码场景因强制跑完全部恢复任务而明显变慢。
+/// @param gray 原始灰度图。
+/// @param decoded 已解码结果集合。
+/// @return YES 表示反色图存在至少 3 个未归属定位图案候选。
+static BOOL QCHasOppositePolarityCandidate(QCGrayImage *gray, NSArray<QCDetectorResult *> *decoded) {
+    if (gray == nil || QCDetectorTimedOut()) { return NO; }
+    QCGrayImage *invGray = [gray invertedImage];
+    QCBitMatrix *bmInv = QCHybridBinarizer(invGray, 16);
+    int pc = 0;
+    QCConcentricPattern *pats = QCFindPatterns(bmInv, NO, NO, &pc);
+    int outside = 0;
+    if (pats != NULL) {
+        for (int i = 0; i < pc; i++) {
+            if (!QCPointInsideAnyDecoded(pats[i].center, decoded)) { outside++; }
+        }
+    }
+    free(pats);
+    return outside >= 3;
+}
+
+/// QCShouldContinueMultiAfterResidual：多码无结果数上限时，判断是否因可能存在反色/低对比度码
+/// 而继续执行后续恢复任务。
+/// @param gray 原始灰度图。
+/// @param st 当前级联状态。
+/// @param rem 当前正向定位图案剩余数。
+/// @return YES 表示应继续，NO 表示允许按原逻辑提前返回。
+static BOOL QCShouldContinueMultiAfterResidual(QCGrayImage *gray, QCCascadeState *st, int rem) {
+    if (!(st->opts.multi && st->opts.maxResults <= 0)) { return NO; }
+    if (rem > 1 || QCCountDecoded(st->results) < 1) { return NO; }
+    return QCHasOppositePolarityCandidate(gray, st->results);
+}
+
 /// QCRecordDecoded：二维码检测相关计算。
 /// @param st 参数 st，用于控制当前方法的处理逻辑。
 /// @param dec 参数 dec，用于控制当前方法的处理逻辑。
@@ -1153,7 +1187,9 @@ static NSArray<QCDetectorResult *> *QCRunCascade(QCGrayImage *gray, QCDetectorOp
             }
             rem = r;
         }
-        if (rem <= 1) {
+        // 多码模式且未限制结果数时，正向定位图案不足不能证明没有反色/低对比度码，
+        // 继续进入 Pass 2 的反色与恢复任务，避免混合极性场景漏检第二张码。
+        if (rem <= 1 && !QCShouldContinueMultiAfterResidual(gray, &st, rem)) {
             free(pats1);
             return QCTrimResults(st.results, opts);
         }
@@ -1172,7 +1208,7 @@ static NSArray<QCDetectorResult *> *QCRunCascade(QCGrayImage *gray, QCDetectorOp
         integ50 = [[QCIntegralImage alloc] initWithGrayImage:down50];
         QCBitMatrix *bmDown50 = QCHybridBinarizer(down50, 20);
         int rem50 = QCTryPass(&st, down50, integ50, bmDown50, sx50, sy50, padOffset, YES, NO, NO);
-        if (QCCascadeDone(&st) || (QCCountDecoded(st.results) >= 1 && rem50 <= 1 && !bm1NeedsFullRes())) {
+        if (QCCascadeDone(&st) || (QCCountDecoded(st.results) >= 1 && rem50 <= 1 && !bm1NeedsFullRes() && !QCShouldContinueMultiAfterResidual(gray, &st, rem50))) {
             free(pats1);
             return QCTrimResults(st.results, opts);
         }
@@ -1183,7 +1219,7 @@ static NSArray<QCDetectorResult *> *QCRunCascade(QCGrayImage *gray, QCDetectorOp
             QCIntegralImage *integ25 = [[QCIntegralImage alloc] initWithGrayImage:down25];
             QCBitMatrix *bmDown25 = QCHybridBinarizer(down25, 20);
             int rem25 = QCTryPass(&st, down25, integ25, bmDown25, sx25, sy25, padOffset, YES, NO, NO);
-            if (QCCascadeDone(&st) || (QCCountDecoded(st.results) >= 1 && rem25 <= 1 && !bm1NeedsFullRes())) {
+            if (QCCascadeDone(&st) || (QCCountDecoded(st.results) >= 1 && rem25 <= 1 && !bm1NeedsFullRes() && !QCShouldContinueMultiAfterResidual(gray, &st, rem25))) {
                 free(pats1);
                 return QCTrimResults(st.results, opts);
             }
@@ -1345,7 +1381,12 @@ static NSArray<QCDetectorResult *> *QCRunCascade(QCGrayImage *gray, QCDetectorOp
         if (maxConcurrent < 1) { maxConcurrent = 1; }
         if (maxConcurrent > 4) { maxConcurrent = 4; }
         dispatch_semaphore_t sem = dispatch_semaphore_create(maxConcurrent);
-        dispatch_queue_t queue = dispatch_queue_create("com.qcore.cascade.parallel", DISPATCH_QUEUE_CONCURRENT);
+        // 与调用线程保持 User-initiated QoS，避免高优先级线程等待低 QoS 队列触发
+        // Xcode Thread Performance Checker 的 priority inversion 警告。
+        dispatch_queue_attr_t parallelAttr = dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_CONCURRENT,
+                                                                                     QOS_CLASS_USER_INITIATED,
+                                                                                     0);
+        dispatch_queue_t queue = dispatch_queue_create("com.qcore.cascade.parallel", parallelAttr);
         dispatch_group_t group = dispatch_group_create();
         for (int i = 0; i < nTasks; i++) {
             int idx = i;
@@ -1401,7 +1442,7 @@ static NSArray<QCDetectorResult *> *QCRunCascade(QCGrayImage *gray, QCDetectorOp
         if (minRem != INT32_MAX) { rem = minRem; }
     }
 
-    if (QCCascadeDone(&st) || (QCCountDecoded(st.results) >= 1 && rem <= 1) || QCDetectorTimedOut()) {
+    if (QCCascadeDone(&st) || (QCCountDecoded(st.results) >= 1 && rem <= 1 && !QCShouldContinueMultiAfterResidual(gray, &st, rem)) || QCDetectorTimedOut()) {
         return QCTrimResults(st.results, opts);
     }
     // 单码模式在 Balanced 起允许继续进入小码 ROI/放大兜底；Fast 与已解码场景保持原有提前返回。

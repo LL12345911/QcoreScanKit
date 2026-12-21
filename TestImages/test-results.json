@@ -1,6 +1,6 @@
 {
   "failed_checks" : 0,
-  "image_count" : 40,
+  "image_count" : 52,
   "items" : [
     {
       "category" : "基础编解码",
@@ -10,12 +10,12 @@
           "data_decoded" : [
             "0123456789012345"
           ],
-          "data_ms" : 2.5,
+          "data_ms" : 2.73,
           "data_ok" : true,
           "multi_decoded" : [
             "0123456789012345"
           ],
-          "multi_ms" : 2.7599999999999998,
+          "multi_ms" : 3.0600000000000001,
           "multi_ok" : true,
           "required" : true
         },
@@ -23,7 +23,7 @@
           "multi_decoded" : [
             "0123456789012345"
           ],
-          "multi_ms" : 2.4100000000000001,
+          "multi_ms" : 2.7200000000000002,
           "multi_ok" : true,
           "required" : true
         },
@@ -31,7 +31,7 @@
           "multi_decoded" : [
             "0123456789012345"
           ],
-          "multi_ms" : 16.030000000000001,
+          "multi_ms" : 10.82,
           "multi_ok" : true,
           "required" : true
         }
@@ -47,21 +47,21 @@
           "decoded" : [
             "0123456789012345"
           ],
-          "ms" : 2.6200000000000001,
+          "ms" : 2.3700000000000001,
           "ok" : true
         },
         "Deep" : {
           "decoded" : [
             "0123456789012345"
           ],
-          "ms" : 2.3700000000000001,
+          "ms" : 2.2200000000000002,
           "ok" : true
         },
         "Fast" : {
           "decoded" : [
             "0123456789012345"
           ],
-          "ms" : 2.7599999999999998,
+          "ms" : 2.2799999999999998,
           "ok" : true
         }
       }
@@ -74,12 +74,12 @@
           "data_decoded" : [
             "HELLO-QR-2026"
           ],
-          "data_ms" : 1.78,
+          "data_ms" : 2.2799999999999998,
           "data_ok" : true,
           "multi_decoded" : [
             "HELLO-QR-2026"
           ],
-          "multi_ms" : 1.8400000000000001,
+          "multi_ms" : 2.2599999999999998,
           "multi_ok" : true,
           "required" : true
         },
@@ -87,7 +87,7 @@
           "multi_decoded" : [
             "HELLO-QR-2026"
           ],
-          "multi_ms" : 1.79,
+          "multi_ms" : 2.2000000000000002,
           "multi_ok" : true,
           "required" : true
         },
@@ -95,7 +95,7 @@
           "multi_decoded" : [
             "HELLO-QR-2026"
           ],
-          "multi_ms" : 2.2999999999999998,
+          "multi_ms" : 2.5600000000000001,
           "multi_ok" : true,
           "required" : true
         }
@@ -111,21 +111,21 @@
           "decoded" : [
             "HELLO-QR-2026"
           ],
-          "ms" : 1.8500000000000001,
+          "ms" : 1.8600000000000001,
           "ok" : true
         },
         "Deep" : {
           "decoded" : [
             "HELLO-QR-2026"
           ],
-          "ms" : 1.8,
+          "ms" : 2.1699999999999999,
           "ok" : true
         },
         "Fast" : {
           "decoded" : [
             "HELLO-QR-2026"
           ],
-          "ms" : 1.8300000000000001,
+          "ms" : 2,
           "ok" : true
         }
       }
@@ -138,12 +138,12 @@
           "data_decoded" : [
             "https:\/\/example.com\/qcore\/scan?id=2026"
           ],
-          "data_ms" : 2.6099999999999999,
+          "data_ms" : 3.4900000000000002,
           "data_ok" : true,
           "multi_decoded" : [
             "https:\/\/example.com\/qcore\/scan?id=2026"
           ],
-          "multi_ms" : 2.6299999999999999,
+          "multi_ms" : 3.3399999999999999,
           "multi_ok" : true,
           "required" : true
         },
@@ -151,7 +151,7 @@
           "multi_decoded" : [
             "https:\/\/example.com\/qcore\/scan?id=2026"
           ],
-          "multi_ms" : 2.7200000000000002,
+          "multi_ms" : 3.3399999999999999,
           "multi_ok" : true,
           "required" : true
         },
@@ -159,7 +159,7 @@
           "multi_decoded" : [
             "https:\/\/example.com\/qcore\/scan?id=2026"
           ],
-          "multi_ms" : 2.9399999999999999,
+          "multi_ms" : 3.5,
           "multi_ok" : true,
           "required" : true
         }
@@ -175,21 +175,21 @@
           "decoded" : [
             "https:\/\/example.com\/qcore\/scan?id=2026"
           ],
-          "ms" : 2.6499999999999999,
+          "ms" : 2.9100000000000001,
           "ok" : true
         },
         "Deep" : {
           "decoded" : [
             "https:\/\/example.com\/qcore\/scan?id=2026"
           ],
-          "ms" : 2.5899999999999999,
+          "ms" : 2.6600000000000001,
           "ok" : true
         },
         "Fast" : {
           "decoded" : [
             "https:\/\/example.com\/qcore\/scan?id=2026"
           ],
-          "ms" : 2.6699999999999999,
+          "ms" : 2.8399999999999999,
           "ok" : true
         }
       }
@@ -202,12 +202,12 @@
           "data_decoded" : [
             "扫码识别测试-豆包办公-2026"
           ],
-          "data_ms" : 2.2599999999999998,
+          "data_ms" : 2.4900000000000002,
           "data_ok" : true,
           "multi_decoded" : [
             "扫码识别测试-豆包办公-2026"
           ],
-          "multi_ms" : 1.96,
+          "multi_ms" : 2.5899999999999999,
           "multi_ok" : true,
           "required" : true
         },
@@ -215,7 +215,7 @@
           "multi_decoded" : [
             "扫码识别测试-豆包办公-2026"
           ],
-          "multi_ms" : 2.1299999999999999,
+          "multi_ms" : 2.5899999999999999,
           "multi_ok" : true,
           "required" : true
         },
@@ -223,7 +223,7 @@
           "multi_decoded" : [
             "扫码识别测试-豆包办公-2026"
           ],
-          "multi_ms" : 2.0800000000000001,
+          "multi_ms" : 2.52,
           "multi_ok" : true,
           "required" : true
         }
@@ -239,21 +239,21 @@
           "decoded" : [
             "扫码识别测试-豆包办公-2026"
           ],
-          "ms" : 2.0800000000000001,
+          "ms" : 2,
           "ok" : true
         },
         "Deep" : {
           "decoded" : [
             "扫码识别测试-豆包办公-2026"
           ],
-          "ms" : 2.0099999999999998,
+          "ms" : 2.1800000000000002,
           "ok" : true
         },
         "Fast" : {
           "decoded" : [
             "扫码识别测试-豆包办公-2026"
           ],
-          "ms" : 1.9299999999999999,
+          "ms" : 2.2799999999999998,
           "ok" : true
         }
       }
@@ -266,12 +266,12 @@
           "data_decoded" : [
             "EC-LEVEL-L-2026"
           ],
-          "data_ms" : 2.1000000000000001,
+          "data_ms" : 2.5800000000000001,
           "data_ok" : true,
           "multi_decoded" : [
             "EC-LEVEL-L-2026"
           ],
-          "multi_ms" : 2.1400000000000001,
+          "multi_ms" : 2.7000000000000002,
           "multi_ok" : true,
           "required" : true
         },
@@ -279,7 +279,7 @@
           "multi_decoded" : [
             "EC-LEVEL-L-2026"
           ],
-          "multi_ms" : 2.1299999999999999,
+          "multi_ms" : 2.9700000000000002,
           "multi_ok" : true,
           "required" : true
         },
@@ -287,7 +287,7 @@
           "multi_decoded" : [
             "EC-LEVEL-L-2026"
           ],
-          "multi_ms" : 2.4100000000000001,
+          "multi_ms" : 3.0499999999999998,
           "multi_ok" : true,
           "required" : true
         }
@@ -303,21 +303,21 @@
           "decoded" : [
             "EC-LEVEL-L-2026"
           ],
-          "ms" : 2.23,
+          "ms" : 2.1699999999999999,
           "ok" : true
         },
         "Deep" : {
           "decoded" : [
             "EC-LEVEL-L-2026"
           ],
-          "ms" : 2.1200000000000001,
+          "ms" : 2.2400000000000002,
           "ok" : true
         },
         "Fast" : {
           "decoded" : [
             "EC-LEVEL-L-2026"
           ],
-          "ms" : 2.1200000000000001,
+          "ms" : 2.21,
           "ok" : true
         }
       }
@@ -330,12 +330,12 @@
           "data_decoded" : [
             "EC-LEVEL-Q-2026"
           ],
-          "data_ms" : 18.609999999999999,
+          "data_ms" : 20.170000000000002,
           "data_ok" : true,
           "multi_decoded" : [
             "EC-LEVEL-Q-2026"
           ],
-          "multi_ms" : 18.07,
+          "multi_ms" : 20.059999999999999,
           "multi_ok" : true,
           "required" : true
         },
@@ -343,7 +343,7 @@
           "multi_decoded" : [
             "EC-LEVEL-Q-2026"
           ],
-          "multi_ms" : 18.32,
+          "multi_ms" : 20.52,
           "multi_ok" : true,
           "required" : true
         },
@@ -351,7 +351,7 @@
           "multi_decoded" : [
             "EC-LEVEL-Q-2026"
           ],
-          "multi_ms" : 18.640000000000001,
+          "multi_ms" : 20.59,
           "multi_ok" : true,
           "required" : true
         }
@@ -367,21 +367,21 @@
           "decoded" : [
             "EC-LEVEL-Q-2026"
           ],
-          "ms" : 18.609999999999999,
+          "ms" : 19.91,
           "ok" : true
         },
         "Deep" : {
           "decoded" : [
             "EC-LEVEL-Q-2026"
           ],
-          "ms" : 18.43,
+          "ms" : 19.68,
           "ok" : true
         },
         "Fast" : {
           "decoded" : [
             "EC-LEVEL-Q-2026"
           ],
-          "ms" : 18.370000000000001,
+          "ms" : 19.84,
           "ok" : true
         }
       }
@@ -394,12 +394,12 @@
           "data_decoded" : [
             "EC-LEVEL-H-2026"
           ],
-          "data_ms" : 2.4199999999999999,
+          "data_ms" : 2.9199999999999999,
           "data_ok" : true,
           "multi_decoded" : [
             "EC-LEVEL-H-2026"
           ],
-          "multi_ms" : 2.3100000000000001,
+          "multi_ms" : 2.9300000000000002,
           "multi_ok" : true,
           "required" : true
         },
@@ -407,7 +407,7 @@
           "multi_decoded" : [
             "EC-LEVEL-H-2026"
           ],
-          "multi_ms" : 2.2999999999999998,
+          "multi_ms" : 3.3300000000000001,
           "multi_ok" : true,
           "required" : true
         },
@@ -415,7 +415,7 @@
           "multi_decoded" : [
             "EC-LEVEL-H-2026"
           ],
-          "multi_ms" : 2.6000000000000001,
+          "multi_ms" : 3.4100000000000001,
           "multi_ok" : true,
           "required" : true
         }
@@ -431,21 +431,21 @@
           "decoded" : [
             "EC-LEVEL-H-2026"
           ],
-          "ms" : 2.3300000000000001,
+          "ms" : 2.3399999999999999,
           "ok" : true
         },
         "Deep" : {
           "decoded" : [
             "EC-LEVEL-H-2026"
           ],
-          "ms" : 2.27,
+          "ms" : 2.3999999999999999,
           "ok" : true
         },
         "Fast" : {
           "decoded" : [
             "EC-LEVEL-H-2026"
           ],
-          "ms" : 2.3100000000000001,
+          "ms" : 2.3999999999999999,
           "ok" : true
         }
       }
@@ -458,12 +458,12 @@
           "data_decoded" : [
             "https:\/\/example.com\/v40-dense\/seg00-abcdefghijklmnopqrstuvwxyz0123456789\/seg01-abcdefghijklmnopqrstuvwxyz0123456789\/seg02-abcdefghijklmnopqrstuvwxyz0123456789\/seg03-abcdefghijklmnopqrstuvwxyz0123456789\/seg04-abcdefghijklmnopqrstuvwxyz0123456789\/seg05-abcdefghijklmnopqrstuvwxyz0123456789\/seg06-abcdefghijklmnopqrstuvwxyz0123456789\/seg07-abcdefghijklmnopqrstuvwxyz0123456789\/seg08-abcdefghijklmnopqrstuvwxyz0123456789\/seg09-abcdefghijklmnopqrstuvwxyz0123456789\/seg10-abcdefghijklmnopqrstuvwxyz0123456789\/seg11-abcdefghijklmnopqrstuvwxyz0123456789\/seg12-abcdefghijklmnopqrstuvwxyz0123456789\/seg13-abcdefghijklmnopqrstuvwxyz0123456789\/seg14-abcdefghijklmnopqrstuvwxyz0123456789\/seg15-abcdefghijklmnopqrstuvwxyz0123456789\/seg16-abcdefghijklmnopqrstuvwxyz0123456789\/seg17-abcdefghijklmnopqrstuvwxyz0123456789\/seg18-abcdefghijklmnopqrstuvwxyz0123456789\/seg19-abcdefghijklmnopqrstuvwxyz0123456789\/seg20-abcdefghijklmnopqrstuvwxyz0123456789\/seg21-abcdefghijklmnopqrstuvwxyz0123456789\/seg22-abcdefghijklmnopqrstuvwxyz0123456789\/seg23-abcdefghijklmnopqrstuvwxyz0123456789\/seg24-abcdefghijklmnopqrstuvwxyz0123456789\/"
           ],
-          "data_ms" : 24.280000000000001,
+          "data_ms" : 28.68,
           "data_ok" : true,
           "multi_decoded" : [
             "https:\/\/example.com\/v40-dense\/seg00-abcdefghijklmnopqrstuvwxyz0123456789\/seg01-abcdefghijklmnopqrstuvwxyz0123456789\/seg02-abcdefghijklmnopqrstuvwxyz0123456789\/seg03-abcdefghijklmnopqrstuvwxyz0123456789\/seg04-abcdefghijklmnopqrstuvwxyz0123456789\/seg05-abcdefghijklmnopqrstuvwxyz0123456789\/seg06-abcdefghijklmnopqrstuvwxyz0123456789\/seg07-abcdefghijklmnopqrstuvwxyz0123456789\/seg08-abcdefghijklmnopqrstuvwxyz0123456789\/seg09-abcdefghijklmnopqrstuvwxyz0123456789\/seg10-abcdefghijklmnopqrstuvwxyz0123456789\/seg11-abcdefghijklmnopqrstuvwxyz0123456789\/seg12-abcdefghijklmnopqrstuvwxyz0123456789\/seg13-abcdefghijklmnopqrstuvwxyz0123456789\/seg14-abcdefghijklmnopqrstuvwxyz0123456789\/seg15-abcdefghijklmnopqrstuvwxyz0123456789\/seg16-abcdefghijklmnopqrstuvwxyz0123456789\/seg17-abcdefghijklmnopqrstuvwxyz0123456789\/seg18-abcdefghijklmnopqrstuvwxyz0123456789\/seg19-abcdefghijklmnopqrstuvwxyz0123456789\/seg20-abcdefghijklmnopqrstuvwxyz0123456789\/seg21-abcdefghijklmnopqrstuvwxyz0123456789\/seg22-abcdefghijklmnopqrstuvwxyz0123456789\/seg23-abcdefghijklmnopqrstuvwxyz0123456789\/seg24-abcdefghijklmnopqrstuvwxyz0123456789\/"
           ],
-          "multi_ms" : 24.43,
+          "multi_ms" : 29.809999999999999,
           "multi_ok" : true,
           "required" : true
         },
@@ -471,7 +471,7 @@
           "multi_decoded" : [
             "https:\/\/example.com\/v40-dense\/seg00-abcdefghijklmnopqrstuvwxyz0123456789\/seg01-abcdefghijklmnopqrstuvwxyz0123456789\/seg02-abcdefghijklmnopqrstuvwxyz0123456789\/seg03-abcdefghijklmnopqrstuvwxyz0123456789\/seg04-abcdefghijklmnopqrstuvwxyz0123456789\/seg05-abcdefghijklmnopqrstuvwxyz0123456789\/seg06-abcdefghijklmnopqrstuvwxyz0123456789\/seg07-abcdefghijklmnopqrstuvwxyz0123456789\/seg08-abcdefghijklmnopqrstuvwxyz0123456789\/seg09-abcdefghijklmnopqrstuvwxyz0123456789\/seg10-abcdefghijklmnopqrstuvwxyz0123456789\/seg11-abcdefghijklmnopqrstuvwxyz0123456789\/seg12-abcdefghijklmnopqrstuvwxyz0123456789\/seg13-abcdefghijklmnopqrstuvwxyz0123456789\/seg14-abcdefghijklmnopqrstuvwxyz0123456789\/seg15-abcdefghijklmnopqrstuvwxyz0123456789\/seg16-abcdefghijklmnopqrstuvwxyz0123456789\/seg17-abcdefghijklmnopqrstuvwxyz0123456789\/seg18-abcdefghijklmnopqrstuvwxyz0123456789\/seg19-abcdefghijklmnopqrstuvwxyz0123456789\/seg20-abcdefghijklmnopqrstuvwxyz0123456789\/seg21-abcdefghijklmnopqrstuvwxyz0123456789\/seg22-abcdefghijklmnopqrstuvwxyz0123456789\/seg23-abcdefghijklmnopqrstuvwxyz0123456789\/seg24-abcdefghijklmnopqrstuvwxyz0123456789\/"
           ],
-          "multi_ms" : 24.379999999999999,
+          "multi_ms" : 28.18,
           "multi_ok" : true,
           "required" : true
         },
@@ -479,7 +479,7 @@
           "multi_decoded" : [
             "https:\/\/example.com\/v40-dense\/seg00-abcdefghijklmnopqrstuvwxyz0123456789\/seg01-abcdefghijklmnopqrstuvwxyz0123456789\/seg02-abcdefghijklmnopqrstuvwxyz0123456789\/seg03-abcdefghijklmnopqrstuvwxyz0123456789\/seg04-abcdefghijklmnopqrstuvwxyz0123456789\/seg05-abcdefghijklmnopqrstuvwxyz0123456789\/seg06-abcdefghijklmnopqrstuvwxyz0123456789\/seg07-abcdefghijklmnopqrstuvwxyz0123456789\/seg08-abcdefghijklmnopqrstuvwxyz0123456789\/seg09-abcdefghijklmnopqrstuvwxyz0123456789\/seg10-abcdefghijklmnopqrstuvwxyz0123456789\/seg11-abcdefghijklmnopqrstuvwxyz0123456789\/seg12-abcdefghijklmnopqrstuvwxyz0123456789\/seg13-abcdefghijklmnopqrstuvwxyz0123456789\/seg14-abcdefghijklmnopqrstuvwxyz0123456789\/seg15-abcdefghijklmnopqrstuvwxyz0123456789\/seg16-abcdefghijklmnopqrstuvwxyz0123456789\/seg17-abcdefghijklmnopqrstuvwxyz0123456789\/seg18-abcdefghijklmnopqrstuvwxyz0123456789\/seg19-abcdefghijklmnopqrstuvwxyz0123456789\/seg20-abcdefghijklmnopqrstuvwxyz0123456789\/seg21-abcdefghijklmnopqrstuvwxyz0123456789\/seg22-abcdefghijklmnopqrstuvwxyz0123456789\/seg23-abcdefghijklmnopqrstuvwxyz0123456789\/seg24-abcdefghijklmnopqrstuvwxyz0123456789\/"
           ],
-          "multi_ms" : 25.489999999999998,
+          "multi_ms" : 29.489999999999998,
           "multi_ok" : true,
           "required" : false
         }
@@ -495,21 +495,21 @@
           "decoded" : [
             "https:\/\/example.com\/v40-dense\/seg00-abcdefghijklmnopqrstuvwxyz0123456789\/seg01-abcdefghijklmnopqrstuvwxyz0123456789\/seg02-abcdefghijklmnopqrstuvwxyz0123456789\/seg03-abcdefghijklmnopqrstuvwxyz0123456789\/seg04-abcdefghijklmnopqrstuvwxyz0123456789\/seg05-abcdefghijklmnopqrstuvwxyz0123456789\/seg06-abcdefghijklmnopqrstuvwxyz0123456789\/seg07-abcdefghijklmnopqrstuvwxyz0123456789\/seg08-abcdefghijklmnopqrstuvwxyz0123456789\/seg09-abcdefghijklmnopqrstuvwxyz0123456789\/seg10-abcdefghijklmnopqrstuvwxyz0123456789\/seg11-abcdefghijklmnopqrstuvwxyz0123456789\/seg12-abcdefghijklmnopqrstuvwxyz0123456789\/seg13-abcdefghijklmnopqrstuvwxyz0123456789\/seg14-abcdefghijklmnopqrstuvwxyz0123456789\/seg15-abcdefghijklmnopqrstuvwxyz0123456789\/seg16-abcdefghijklmnopqrstuvwxyz0123456789\/seg17-abcdefghijklmnopqrstuvwxyz0123456789\/seg18-abcdefghijklmnopqrstuvwxyz0123456789\/seg19-abcdefghijklmnopqrstuvwxyz0123456789\/seg20-abcdefghijklmnopqrstuvwxyz0123456789\/seg21-abcdefghijklmnopqrstuvwxyz0123456789\/seg22-abcdefghijklmnopqrstuvwxyz0123456789\/seg23-abcdefghijklmnopqrstuvwxyz0123456789\/seg24-abcdefghijklmnopqrstuvwxyz0123456789\/"
           ],
-          "ms" : 13.16,
+          "ms" : 14.199999999999999,
           "ok" : true
         },
         "Deep" : {
           "decoded" : [
             "https:\/\/example.com\/v40-dense\/seg00-abcdefghijklmnopqrstuvwxyz0123456789\/seg01-abcdefghijklmnopqrstuvwxyz0123456789\/seg02-abcdefghijklmnopqrstuvwxyz0123456789\/seg03-abcdefghijklmnopqrstuvwxyz0123456789\/seg04-abcdefghijklmnopqrstuvwxyz0123456789\/seg05-abcdefghijklmnopqrstuvwxyz0123456789\/seg06-abcdefghijklmnopqrstuvwxyz0123456789\/seg07-abcdefghijklmnopqrstuvwxyz0123456789\/seg08-abcdefghijklmnopqrstuvwxyz0123456789\/seg09-abcdefghijklmnopqrstuvwxyz0123456789\/seg10-abcdefghijklmnopqrstuvwxyz0123456789\/seg11-abcdefghijklmnopqrstuvwxyz0123456789\/seg12-abcdefghijklmnopqrstuvwxyz0123456789\/seg13-abcdefghijklmnopqrstuvwxyz0123456789\/seg14-abcdefghijklmnopqrstuvwxyz0123456789\/seg15-abcdefghijklmnopqrstuvwxyz0123456789\/seg16-abcdefghijklmnopqrstuvwxyz0123456789\/seg17-abcdefghijklmnopqrstuvwxyz0123456789\/seg18-abcdefghijklmnopqrstuvwxyz0123456789\/seg19-abcdefghijklmnopqrstuvwxyz0123456789\/seg20-abcdefghijklmnopqrstuvwxyz0123456789\/seg21-abcdefghijklmnopqrstuvwxyz0123456789\/seg22-abcdefghijklmnopqrstuvwxyz0123456789\/seg23-abcdefghijklmnopqrstuvwxyz0123456789\/seg24-abcdefghijklmnopqrstuvwxyz0123456789\/"
           ],
-          "ms" : 13.539999999999999,
+          "ms" : 13.84,
           "ok" : true
         },
         "Fast" : {
           "decoded" : [
             "https:\/\/example.com\/v40-dense\/seg00-abcdefghijklmnopqrstuvwxyz0123456789\/seg01-abcdefghijklmnopqrstuvwxyz0123456789\/seg02-abcdefghijklmnopqrstuvwxyz0123456789\/seg03-abcdefghijklmnopqrstuvwxyz0123456789\/seg04-abcdefghijklmnopqrstuvwxyz0123456789\/seg05-abcdefghijklmnopqrstuvwxyz0123456789\/seg06-abcdefghijklmnopqrstuvwxyz0123456789\/seg07-abcdefghijklmnopqrstuvwxyz0123456789\/seg08-abcdefghijklmnopqrstuvwxyz0123456789\/seg09-abcdefghijklmnopqrstuvwxyz0123456789\/seg10-abcdefghijklmnopqrstuvwxyz0123456789\/seg11-abcdefghijklmnopqrstuvwxyz0123456789\/seg12-abcdefghijklmnopqrstuvwxyz0123456789\/seg13-abcdefghijklmnopqrstuvwxyz0123456789\/seg14-abcdefghijklmnopqrstuvwxyz0123456789\/seg15-abcdefghijklmnopqrstuvwxyz0123456789\/seg16-abcdefghijklmnopqrstuvwxyz0123456789\/seg17-abcdefghijklmnopqrstuvwxyz0123456789\/seg18-abcdefghijklmnopqrstuvwxyz0123456789\/seg19-abcdefghijklmnopqrstuvwxyz0123456789\/seg20-abcdefghijklmnopqrstuvwxyz0123456789\/seg21-abcdefghijklmnopqrstuvwxyz0123456789\/seg22-abcdefghijklmnopqrstuvwxyz0123456789\/seg23-abcdefghijklmnopqrstuvwxyz0123456789\/seg24-abcdefghijklmnopqrstuvwxyz0123456789\/"
           ],
-          "ms" : 13.18,
+          "ms" : 13.83,
           "ok" : true
         }
       }
@@ -522,12 +522,12 @@
           "data_decoded" : [
             "INVERTED-QR-2026"
           ],
-          "data_ms" : 10.56,
+          "data_ms" : 6.96,
           "data_ok" : true,
           "multi_decoded" : [
             "INVERTED-QR-2026"
           ],
-          "multi_ms" : 10.800000000000001,
+          "multi_ms" : 7.4100000000000001,
           "multi_ok" : true,
           "required" : true
         },
@@ -535,7 +535,7 @@
           "multi_decoded" : [
             "INVERTED-QR-2026"
           ],
-          "multi_ms" : 15.26,
+          "multi_ms" : 7.5099999999999998,
           "multi_ok" : true,
           "required" : true
         },
@@ -543,7 +543,7 @@
           "multi_decoded" : [
             "INVERTED-QR-2026"
           ],
-          "multi_ms" : 4.5899999999999999,
+          "multi_ms" : 4.4100000000000001,
           "multi_ok" : true,
           "required" : false
         }
@@ -559,21 +559,21 @@
           "decoded" : [
             "INVERTED-QR-2026"
           ],
-          "ms" : 63.520000000000003,
+          "ms" : 3.8999999999999999,
           "ok" : true
         },
         "Deep" : {
           "decoded" : [
             "INVERTED-QR-2026"
           ],
-          "ms" : 68,
+          "ms" : 3.8900000000000001,
           "ok" : true
         },
         "Fast" : {
           "decoded" : [
             "INVERTED-QR-2026"
           ],
-          "ms" : 6.2999999999999998,
+          "ms" : 5.5599999999999996,
           "ok" : true
         }
       }
@@ -586,12 +586,12 @@
           "data_decoded" : [
             "MIRRORED-QR-2026"
           ],
-          "data_ms" : 1.9099999999999999,
+          "data_ms" : 2.5099999999999998,
           "data_ok" : true,
           "multi_decoded" : [
             "MIRRORED-QR-2026"
           ],
-          "multi_ms" : 1.9299999999999999,
+          "multi_ms" : 2.3100000000000001,
           "multi_ok" : true,
           "required" : true
         },
@@ -599,7 +599,7 @@
           "multi_decoded" : [
             "MIRRORED-QR-2026"
           ],
-          "multi_ms" : 1.9099999999999999,
+          "multi_ms" : 2.3199999999999998,
           "multi_ok" : true,
           "required" : true
         },
@@ -607,7 +607,7 @@
           "multi_decoded" : [
             "MIRRORED-QR-2026"
           ],
-          "multi_ms" : 4.2300000000000004,
+          "multi_ms" : 2.3900000000000001,
           "multi_ok" : true,
           "required" : false
         }
@@ -623,7 +623,7 @@
           "decoded" : [
             "MIRRORED-QR-2026"
           ],
-          "ms" : 2.1000000000000001,
+          "ms" : 1.9299999999999999,
           "ok" : true
         },
         "Deep" : {
@@ -637,7 +637,7 @@
           "decoded" : [
             "MIRRORED-QR-2026"
           ],
-          "ms" : 1.9199999999999999,
+          "ms" : 1.9399999999999999,
           "ok" : true
         }
       }
@@ -650,12 +650,12 @@
           "data_decoded" : [
             "ROTATED-23-DEGREES-2026"
           ],
-          "data_ms" : 3.0800000000000001,
+          "data_ms" : 3.4900000000000002,
           "data_ok" : true,
           "multi_decoded" : [
             "ROTATED-23-DEGREES-2026"
           ],
-          "multi_ms" : 4.3399999999999999,
+          "multi_ms" : 3.6600000000000001,
           "multi_ok" : true,
           "required" : true
         },
@@ -663,7 +663,7 @@
           "multi_decoded" : [
             "ROTATED-23-DEGREES-2026"
           ],
-          "multi_ms" : 3.1099999999999999,
+          "multi_ms" : 3.4500000000000002,
           "multi_ok" : true,
           "required" : true
         },
@@ -671,7 +671,7 @@
           "multi_decoded" : [
             "ROTATED-23-DEGREES-2026"
           ],
-          "multi_ms" : 3.52,
+          "multi_ms" : 3.54,
           "multi_ok" : true,
           "required" : true
         }
@@ -687,21 +687,21 @@
           "decoded" : [
             "ROTATED-23-DEGREES-2026"
           ],
-          "ms" : 2.04,
+          "ms" : 2.0499999999999998,
           "ok" : true
         },
         "Deep" : {
           "decoded" : [
             "ROTATED-23-DEGREES-2026"
           ],
-          "ms" : 2.2599999999999998,
+          "ms" : 2.0099999999999998,
           "ok" : true
         },
         "Fast" : {
           "decoded" : [
             "ROTATED-23-DEGREES-2026"
           ],
-          "ms" : 2.98,
+          "ms" : 2,
           "ok" : true
         }
       }
@@ -714,12 +714,12 @@
           "data_decoded" : [
             "ROTATED-180-DEGREES"
           ],
-          "data_ms" : 1.71,
+          "data_ms" : 2.02,
           "data_ok" : true,
           "multi_decoded" : [
             "ROTATED-180-DEGREES"
           ],
-          "multi_ms" : 1.74,
+          "multi_ms" : 2.04,
           "multi_ok" : true,
           "required" : true
         },
@@ -727,7 +727,7 @@
           "multi_decoded" : [
             "ROTATED-180-DEGREES"
           ],
-          "multi_ms" : 1.72,
+          "multi_ms" : 2.0499999999999998,
           "multi_ok" : true,
           "required" : true
         },
@@ -735,7 +735,7 @@
           "multi_decoded" : [
             "ROTATED-180-DEGREES"
           ],
-          "multi_ms" : 1.8999999999999999,
+          "multi_ms" : 2.3799999999999999,
           "multi_ok" : true,
           "required" : true
         }
@@ -751,21 +751,21 @@
           "decoded" : [
             "ROTATED-180-DEGREES"
           ],
-          "ms" : 1.73,
+          "ms" : 1.72,
           "ok" : true
         },
         "Deep" : {
           "decoded" : [
             "ROTATED-180-DEGREES"
           ],
-          "ms" : 1.8100000000000001,
+          "ms" : 1.6899999999999999,
           "ok" : true
         },
         "Fast" : {
           "decoded" : [
             "ROTATED-180-DEGREES"
           ],
-          "ms" : 1.72,
+          "ms" : 1.74,
           "ok" : true
         }
       }
@@ -778,12 +778,12 @@
           "data_decoded" : [
             "TIGHT-QUIET-ZONE-2"
           ],
-          "data_ms" : 1.77,
+          "data_ms" : 2.0899999999999999,
           "data_ok" : true,
           "multi_decoded" : [
             "TIGHT-QUIET-ZONE-2"
           ],
-          "multi_ms" : 1.8,
+          "multi_ms" : 2.1200000000000001,
           "multi_ok" : true,
           "required" : true
         },
@@ -791,7 +791,7 @@
           "multi_decoded" : [
             "TIGHT-QUIET-ZONE-2"
           ],
-          "multi_ms" : 1.77,
+          "multi_ms" : 2.1299999999999999,
           "multi_ok" : true,
           "required" : true
         },
@@ -799,7 +799,7 @@
           "multi_decoded" : [
             "TIGHT-QUIET-ZONE-2"
           ],
-          "multi_ms" : 2.1000000000000001,
+          "multi_ms" : 2.3599999999999999,
           "multi_ok" : true,
           "required" : false
         }
@@ -815,21 +815,21 @@
           "decoded" : [
             "TIGHT-QUIET-ZONE-2"
           ],
-          "ms" : 1.78,
+          "ms" : 1.8100000000000001,
           "ok" : true
         },
         "Deep" : {
           "decoded" : [
             "TIGHT-QUIET-ZONE-2"
           ],
-          "ms" : 1.72,
+          "ms" : 1.8700000000000001,
           "ok" : true
         },
         "Fast" : {
           "decoded" : [
             "TIGHT-QUIET-ZONE-2"
           ],
-          "ms" : 1.8200000000000001,
+          "ms" : 1.8600000000000001,
           "ok" : true
         }
       }
@@ -842,12 +842,12 @@
           "data_decoded" : [
             "PERSPECTIVE-OBLIQUE-2026"
           ],
-          "data_ms" : 6.5,
+          "data_ms" : 7.5800000000000001,
           "data_ok" : true,
           "multi_decoded" : [
             "PERSPECTIVE-OBLIQUE-2026"
           ],
-          "multi_ms" : 6.7300000000000004,
+          "multi_ms" : 7.6900000000000004,
           "multi_ok" : true,
           "required" : true
         },
@@ -855,7 +855,7 @@
           "multi_decoded" : [
             "PERSPECTIVE-OBLIQUE-2026"
           ],
-          "multi_ms" : 6.7400000000000002,
+          "multi_ms" : 7.4000000000000004,
           "multi_ok" : true,
           "required" : true
         },
@@ -863,7 +863,7 @@
           "multi_decoded" : [
             "PERSPECTIVE-OBLIQUE-2026"
           ],
-          "multi_ms" : 7.0499999999999998,
+          "multi_ms" : 7.8300000000000001,
           "multi_ok" : true,
           "required" : false
         }
@@ -879,21 +879,21 @@
           "decoded" : [
             "PERSPECTIVE-OBLIQUE-2026"
           ],
-          "ms" : 3.3599999999999999,
+          "ms" : 3.3799999999999999,
           "ok" : true
         },
         "Deep" : {
           "decoded" : [
             "PERSPECTIVE-OBLIQUE-2026"
           ],
-          "ms" : 3.3199999999999998,
+          "ms" : 3.5600000000000001,
           "ok" : true
         },
         "Fast" : {
           "decoded" : [
             "PERSPECTIVE-OBLIQUE-2026"
           ],
-          "ms" : 3.4100000000000001,
+          "ms" : 3.3300000000000001,
           "ok" : true
         }
       }
@@ -906,12 +906,12 @@
           "data_decoded" : [
             "PERSPECTIVE-SMALL-2026"
           ],
-          "data_ms" : 2.1899999999999999,
+          "data_ms" : 2.9399999999999999,
           "data_ok" : true,
           "multi_decoded" : [
             "PERSPECTIVE-SMALL-2026"
           ],
-          "multi_ms" : 2.2400000000000002,
+          "multi_ms" : 2.7400000000000002,
           "multi_ok" : true,
           "required" : true
         },
@@ -919,7 +919,7 @@
           "multi_decoded" : [
             "PERSPECTIVE-SMALL-2026"
           ],
-          "multi_ms" : 2.23,
+          "multi_ms" : 2.7599999999999998,
           "multi_ok" : true,
           "required" : true
         },
@@ -927,7 +927,7 @@
           "multi_decoded" : [
             "PERSPECTIVE-SMALL-2026"
           ],
-          "multi_ms" : 2.46,
+          "multi_ms" : 2.8799999999999999,
           "multi_ok" : true,
           "required" : false
         }
@@ -943,21 +943,21 @@
           "decoded" : [
             "PERSPECTIVE-SMALL-2026"
           ],
-          "ms" : 2.2200000000000002,
+          "ms" : 2.29,
           "ok" : true
         },
         "Deep" : {
           "decoded" : [
             "PERSPECTIVE-SMALL-2026"
           ],
-          "ms" : 2.27,
+          "ms" : 2.25,
           "ok" : true
         },
         "Fast" : {
           "decoded" : [
             "PERSPECTIVE-SMALL-2026"
           ],
-          "ms" : 2.4300000000000002,
+          "ms" : 2.3199999999999998,
           "ok" : true
         }
       }
@@ -970,12 +970,12 @@
           "data_decoded" : [
             "CURVED-SURFACE-QR-2026"
           ],
-          "data_ms" : 4.4400000000000004,
+          "data_ms" : 4.9299999999999997,
           "data_ok" : true,
           "multi_decoded" : [
             "CURVED-SURFACE-QR-2026"
           ],
-          "multi_ms" : 4.2999999999999998,
+          "multi_ms" : 4.7999999999999998,
           "multi_ok" : true,
           "required" : true
         },
@@ -983,7 +983,7 @@
           "multi_decoded" : [
             "CURVED-SURFACE-QR-2026"
           ],
-          "multi_ms" : 4.3700000000000001,
+          "multi_ms" : 4.7199999999999998,
           "multi_ok" : true,
           "required" : true
         },
@@ -991,7 +991,7 @@
           "multi_decoded" : [
             "CURVED-SURFACE-QR-2026"
           ],
-          "multi_ms" : 4.7000000000000002,
+          "multi_ms" : 4.8300000000000001,
           "multi_ok" : true,
           "required" : false
         }
@@ -1007,21 +1007,21 @@
           "decoded" : [
             "CURVED-SURFACE-QR-2026"
           ],
-          "ms" : 4.5899999999999999,
+          "ms" : 4.3200000000000003,
           "ok" : true
         },
         "Deep" : {
           "decoded" : [
             "CURVED-SURFACE-QR-2026"
           ],
-          "ms" : 4.5199999999999996,
+          "ms" : 4.3300000000000001,
           "ok" : true
         },
         "Fast" : {
           "decoded" : [
             "CURVED-SURFACE-QR-2026"
           ],
-          "ms" : 4.3799999999999999,
+          "ms" : 4.6799999999999997,
           "ok" : true
         }
       }
@@ -1034,12 +1034,12 @@
           "data_decoded" : [
             "OCCLUSION-WHITE-2026"
           ],
-          "data_ms" : 4.0300000000000002,
+          "data_ms" : 4.8899999999999997,
           "data_ok" : true,
           "multi_decoded" : [
             "OCCLUSION-WHITE-2026"
           ],
-          "multi_ms" : 4.1200000000000001,
+          "multi_ms" : 4.5800000000000001,
           "multi_ok" : true,
           "required" : true
         },
@@ -1047,7 +1047,7 @@
           "multi_decoded" : [
             "OCCLUSION-WHITE-2026"
           ],
-          "multi_ms" : 4.0199999999999996,
+          "multi_ms" : 4.5800000000000001,
           "multi_ok" : true,
           "required" : true
         },
@@ -1055,7 +1055,7 @@
           "multi_decoded" : [
             "OCCLUSION-WHITE-2026"
           ],
-          "multi_ms" : 4.2699999999999996,
+          "multi_ms" : 4.9299999999999997,
           "multi_ok" : true,
           "required" : false
         }
@@ -1078,14 +1078,14 @@
           "decoded" : [
             "OCCLUSION-WHITE-2026"
           ],
-          "ms" : 2.29,
+          "ms" : 2.21,
           "ok" : true
         },
         "Fast" : {
           "decoded" : [
             "OCCLUSION-WHITE-2026"
           ],
-          "ms" : 2.1600000000000001,
+          "ms" : 2.23,
           "ok" : true
         }
       }
@@ -1098,12 +1098,12 @@
           "data_decoded" : [
             "OCCLUSION-BLACK-2026"
           ],
-          "data_ms" : 4.3600000000000003,
+          "data_ms" : 5.1399999999999997,
           "data_ok" : true,
           "multi_decoded" : [
             "OCCLUSION-BLACK-2026"
           ],
-          "multi_ms" : 4.0199999999999996,
+          "multi_ms" : 4.5899999999999999,
           "multi_ok" : true,
           "required" : true
         },
@@ -1111,7 +1111,7 @@
           "multi_decoded" : [
             "OCCLUSION-BLACK-2026"
           ],
-          "multi_ms" : 4.0499999999999998,
+          "multi_ms" : 4.7400000000000002,
           "multi_ok" : true,
           "required" : true
         },
@@ -1119,7 +1119,7 @@
           "multi_decoded" : [
             "OCCLUSION-BLACK-2026"
           ],
-          "multi_ms" : 4.2400000000000002,
+          "multi_ms" : 4.9100000000000001,
           "multi_ok" : true,
           "required" : false
         }
@@ -1135,21 +1135,21 @@
           "decoded" : [
             "OCCLUSION-BLACK-2026"
           ],
-          "ms" : 2.0899999999999999,
+          "ms" : 2.1800000000000002,
           "ok" : true
         },
         "Deep" : {
           "decoded" : [
             "OCCLUSION-BLACK-2026"
           ],
-          "ms" : 2.0800000000000001,
+          "ms" : 2.21,
           "ok" : true
         },
         "Fast" : {
           "decoded" : [
             "OCCLUSION-BLACK-2026"
           ],
-          "ms" : 2.0299999999999998,
+          "ms" : 2.2200000000000002,
           "ok" : true
         }
       }
@@ -1162,12 +1162,12 @@
           "data_decoded" : [
             "SHADOW-GRADIENT-QR-2026"
           ],
-          "data_ms" : 2.2200000000000002,
+          "data_ms" : 2.7999999999999998,
           "data_ok" : true,
           "multi_decoded" : [
             "SHADOW-GRADIENT-QR-2026"
           ],
-          "multi_ms" : 2.3199999999999998,
+          "multi_ms" : 2.8199999999999998,
           "multi_ok" : true,
           "required" : true
         },
@@ -1175,7 +1175,7 @@
           "multi_decoded" : [
             "SHADOW-GRADIENT-QR-2026"
           ],
-          "multi_ms" : 2.23,
+          "multi_ms" : 2.7799999999999998,
           "multi_ok" : true,
           "required" : true
         },
@@ -1183,7 +1183,7 @@
           "multi_decoded" : [
             "SHADOW-GRADIENT-QR-2026"
           ],
-          "multi_ms" : 2.4500000000000002,
+          "multi_ms" : 2.8900000000000001,
           "multi_ok" : true,
           "required" : false
         }
@@ -1199,21 +1199,21 @@
           "decoded" : [
             "SHADOW-GRADIENT-QR-2026"
           ],
-          "ms" : 2.29,
+          "ms" : 2.2999999999999998,
           "ok" : true
         },
         "Deep" : {
           "decoded" : [
             "SHADOW-GRADIENT-QR-2026"
           ],
-          "ms" : 2.27,
+          "ms" : 2.5,
           "ok" : true
         },
         "Fast" : {
           "decoded" : [
             "SHADOW-GRADIENT-QR-2026"
           ],
-          "ms" : 2.4900000000000002,
+          "ms" : 2.6099999999999999,
           "ok" : true
         }
       }
@@ -1226,12 +1226,12 @@
           "data_decoded" : [
             "LOW-CONTRAST-NOISE-2026"
           ],
-          "data_ms" : 633.14999999999998,
+          "data_ms" : 646.95000000000005,
           "data_ok" : true,
           "multi_decoded" : [
             "LOW-CONTRAST-NOISE-2026"
           ],
-          "multi_ms" : 636.99000000000001,
+          "multi_ms" : 618.44000000000005,
           "multi_ok" : true,
           "required" : true
         },
@@ -1239,7 +1239,7 @@
           "multi_decoded" : [
             "LOW-CONTRAST-NOISE-2026"
           ],
-          "multi_ms" : 1178.95,
+          "multi_ms" : 718.87,
           "multi_ok" : true,
           "required" : true
         },
@@ -1247,7 +1247,7 @@
           "multi_decoded" : [
             "LOW-CONTRAST-NOISE-2026"
           ],
-          "multi_ms" : 69.629999999999995,
+          "multi_ms" : 97.459999999999994,
           "multi_ok" : true,
           "required" : false
         }
@@ -1263,21 +1263,21 @@
           "decoded" : [
             "LOW-CONTRAST-NOISE-2026"
           ],
-          "ms" : 12.880000000000001,
+          "ms" : 21.34,
           "ok" : true
         },
         "Deep" : {
           "decoded" : [
             "LOW-CONTRAST-NOISE-2026"
           ],
-          "ms" : 12.56,
+          "ms" : 20.559999999999999,
           "ok" : true
         },
         "Fast" : {
           "decoded" : [
             "LOW-CONTRAST-NOISE-2026"
           ],
-          "ms" : 12.529999999999999,
+          "ms" : 11.42,
           "ok" : true
         }
       }
@@ -1290,12 +1290,12 @@
           "data_decoded" : [
             "DEFOCUS-BLUR-QR-2026"
           ],
-          "data_ms" : 0.81999999999999995,
+          "data_ms" : 1.4099999999999999,
           "data_ok" : true,
           "multi_decoded" : [
             "DEFOCUS-BLUR-QR-2026"
           ],
-          "multi_ms" : 0.87,
+          "multi_ms" : 1.53,
           "multi_ok" : true,
           "required" : true
         },
@@ -1303,7 +1303,7 @@
           "multi_decoded" : [
             "DEFOCUS-BLUR-QR-2026"
           ],
-          "multi_ms" : 0.83999999999999997,
+          "multi_ms" : 1.27,
           "multi_ok" : true,
           "required" : true
         },
@@ -1311,7 +1311,7 @@
           "multi_decoded" : [
             "DEFOCUS-BLUR-QR-2026"
           ],
-          "multi_ms" : 4.6600000000000001,
+          "multi_ms" : 1.76,
           "multi_ok" : true,
           "required" : false
         }
@@ -1327,21 +1327,21 @@
           "decoded" : [
             "DEFOCUS-BLUR-QR-2026"
           ],
-          "ms" : 0.83999999999999997,
+          "ms" : 1.3400000000000001,
           "ok" : true
         },
         "Deep" : {
           "decoded" : [
             "DEFOCUS-BLUR-QR-2026"
           ],
-          "ms" : 0.83999999999999997,
+          "ms" : 1.3100000000000001,
           "ok" : true
         },
         "Fast" : {
           "decoded" : [
             "DEFOCUS-BLUR-QR-2026"
           ],
-          "ms" : 0.98999999999999999,
+          "ms" : 1.47,
           "ok" : true
         }
       }
@@ -1354,12 +1354,12 @@
           "data_decoded" : [
             "MOTION-BLUR-QR-2026"
           ],
-          "data_ms" : 1.5600000000000001,
+          "data_ms" : 2.5899999999999999,
           "data_ok" : true,
           "multi_decoded" : [
             "MOTION-BLUR-QR-2026"
           ],
-          "multi_ms" : 1.53,
+          "multi_ms" : 2.77,
           "multi_ok" : true,
           "required" : true
         },
@@ -1367,7 +1367,7 @@
           "multi_decoded" : [
             "MOTION-BLUR-QR-2026"
           ],
-          "multi_ms" : 1.71,
+          "multi_ms" : 2.6000000000000001,
           "multi_ok" : true,
           "required" : true
         },
@@ -1375,7 +1375,7 @@
           "multi_decoded" : [
             "MOTION-BLUR-QR-2026"
           ],
-          "multi_ms" : 1.71,
+          "multi_ms" : 2.79,
           "multi_ok" : true,
           "required" : false
         }
@@ -1391,21 +1391,21 @@
           "decoded" : [
             "MOTION-BLUR-QR-2026"
           ],
-          "ms" : 1.54,
+          "ms" : 2.0499999999999998,
           "ok" : true
         },
         "Deep" : {
           "decoded" : [
             "MOTION-BLUR-QR-2026"
           ],
-          "ms" : 1.5600000000000001,
+          "ms" : 2.2400000000000002,
           "ok" : true
         },
         "Fast" : {
           "decoded" : [
             "MOTION-BLUR-QR-2026"
           ],
-          "ms" : 1.53,
+          "ms" : 2.2599999999999998,
           "ok" : true
         }
       }
@@ -1418,12 +1418,12 @@
           "data_decoded" : [
             "SPECULAR-GLARE-DATA-2026"
           ],
-          "data_ms" : 64.209999999999994,
+          "data_ms" : 70.329999999999998,
           "data_ok" : true,
           "multi_decoded" : [
             "SPECULAR-GLARE-DATA-2026"
           ],
-          "multi_ms" : 63.950000000000003,
+          "multi_ms" : 65.379999999999995,
           "multi_ok" : true,
           "required" : true
         },
@@ -1431,7 +1431,7 @@
           "multi_decoded" : [
             "SPECULAR-GLARE-DATA-2026"
           ],
-          "multi_ms" : 85.579999999999998,
+          "multi_ms" : 68.170000000000002,
           "multi_ok" : true,
           "required" : true
         },
@@ -1439,7 +1439,7 @@
           "multi_decoded" : [
             "SPECULAR-GLARE-DATA-2026"
           ],
-          "multi_ms" : 54.450000000000003,
+          "multi_ms" : 64.379999999999995,
           "multi_ok" : true,
           "required" : false
         }
@@ -1455,21 +1455,21 @@
           "decoded" : [
             "SPECULAR-GLARE-DATA-2026"
           ],
-          "ms" : 35.939999999999998,
+          "ms" : 64.980000000000004,
           "ok" : true
         },
         "Deep" : {
           "decoded" : [
             "SPECULAR-GLARE-DATA-2026"
           ],
-          "ms" : 35.939999999999998,
+          "ms" : 62.229999999999997,
           "ok" : true
         },
         "Fast" : {
           "decoded" : [
             "SPECULAR-GLARE-DATA-2026"
           ],
-          "ms" : 35.939999999999998,
+          "ms" : 49.880000000000003,
           "ok" : true
         }
       }
@@ -1482,12 +1482,12 @@
           "data_decoded" : [
             "SPECULAR-GLARE-FINDER-2026"
           ],
-          "data_ms" : 1.9399999999999999,
+          "data_ms" : 3.3999999999999999,
           "data_ok" : true,
           "multi_decoded" : [
             "SPECULAR-GLARE-FINDER-2026"
           ],
-          "multi_ms" : 1.97,
+          "multi_ms" : 3.3900000000000001,
           "multi_ok" : true,
           "required" : false
         },
@@ -1495,7 +1495,7 @@
           "multi_decoded" : [
             "SPECULAR-GLARE-FINDER-2026"
           ],
-          "multi_ms" : 1.9399999999999999,
+          "multi_ms" : 3.21,
           "multi_ok" : true,
           "required" : true
         },
@@ -1503,7 +1503,7 @@
           "multi_decoded" : [
             "SPECULAR-GLARE-FINDER-2026"
           ],
-          "multi_ms" : 2.27,
+          "multi_ms" : 3.27,
           "multi_ok" : true,
           "required" : false
         }
@@ -1519,21 +1519,21 @@
           "decoded" : [
             "SPECULAR-GLARE-FINDER-2026"
           ],
-          "ms" : 2.1299999999999999,
+          "ms" : 2.3799999999999999,
           "ok" : true
         },
         "Deep" : {
           "decoded" : [
             "SPECULAR-GLARE-FINDER-2026"
           ],
-          "ms" : 1.96,
+          "ms" : 2.5600000000000001,
           "ok" : true
         },
         "Fast" : {
           "decoded" : [
             "SPECULAR-GLARE-FINDER-2026"
           ],
-          "ms" : 2.0099999999999998,
+          "ms" : 2.8900000000000001,
           "ok" : true
         }
       }
@@ -1544,27 +1544,27 @@
       "efforts" : {
         "Balanced" : {
           "data_decoded" : [
-
+            "COLOR-CHANNEL-GLARE-2026"
           ],
-          "data_ms" : 26.93,
-          "data_ok" : false,
+          "data_ms" : 28.960000000000001,
+          "data_ok" : true,
           "multi_decoded" : [
-
+            "COLOR-CHANNEL-GLARE-2026"
           ],
-          "multi_ms" : 27.699999999999999,
-          "multi_ok" : false,
+          "multi_ms" : 33.710000000000001,
+          "multi_ok" : true,
           "required" : false
         },
         "Deep" : {
           "cgimage_decoded" : [
             "COLOR-CHANNEL-GLARE-2026"
           ],
-          "cgimage_ms" : 33.280000000000001,
+          "cgimage_ms" : 32.729999999999997,
           "cgimage_ok" : true,
           "multi_decoded" : [
             "COLOR-CHANNEL-GLARE-2026"
           ],
-          "multi_ms" : 33.289999999999999,
+          "multi_ms" : 29.18,
           "multi_ok" : true,
           "required" : true
         },
@@ -1572,7 +1572,7 @@
           "multi_decoded" : [
 
           ],
-          "multi_ms" : 24.699999999999999,
+          "multi_ms" : 29.890000000000001,
           "multi_ok" : false,
           "required" : false
         }
@@ -1586,23 +1586,23 @@
       "single_mode" : {
         "Balanced" : {
           "decoded" : [
-
+            "COLOR-CHANNEL-GLARE-2026"
           ],
-          "ms" : 27.579999999999998,
-          "ok" : false
+          "ms" : 29.420000000000002,
+          "ok" : true
         },
         "Deep" : {
           "decoded" : [
             "COLOR-CHANNEL-GLARE-2026"
           ],
-          "ms" : 32.329999999999998,
+          "ms" : 29.239999999999998,
           "ok" : true
         },
         "Fast" : {
           "decoded" : [
 
           ],
-          "ms" : 2.1200000000000001,
+          "ms" : 2.1600000000000001,
           "ok" : false
         }
       }
@@ -1615,12 +1615,12 @@
           "data_decoded" : [
             "WRINKLE-CREASE-ROBUSTNESS-2026"
           ],
-          "data_ms" : 15.91,
+          "data_ms" : 16.699999999999999,
           "data_ok" : true,
           "multi_decoded" : [
             "WRINKLE-CREASE-ROBUSTNESS-2026"
           ],
-          "multi_ms" : 15.83,
+          "multi_ms" : 17.77,
           "multi_ok" : true,
           "required" : false
         },
@@ -1628,7 +1628,7 @@
           "multi_decoded" : [
             "WRINKLE-CREASE-ROBUSTNESS-2026"
           ],
-          "multi_ms" : 15.460000000000001,
+          "multi_ms" : 16.890000000000001,
           "multi_ok" : true,
           "required" : true
         },
@@ -1636,7 +1636,7 @@
           "multi_decoded" : [
             "WRINKLE-CREASE-ROBUSTNESS-2026"
           ],
-          "multi_ms" : 16.34,
+          "multi_ms" : 17.350000000000001,
           "multi_ok" : true,
           "required" : false
         }
@@ -1652,21 +1652,21 @@
           "decoded" : [
             "WRINKLE-CREASE-ROBUSTNESS-2026"
           ],
-          "ms" : 15.57,
+          "ms" : 15.94,
           "ok" : true
         },
         "Deep" : {
           "decoded" : [
             "WRINKLE-CREASE-ROBUSTNESS-2026"
           ],
-          "ms" : 15.35,
+          "ms" : 16.079999999999998,
           "ok" : true
         },
         "Fast" : {
           "decoded" : [
             "WRINKLE-CREASE-ROBUSTNESS-2026"
           ],
-          "ms" : 16,
+          "ms" : 17.25,
           "ok" : true
         }
       }
@@ -1679,12 +1679,12 @@
           "data_decoded" : [
             "DISTANT-SMALL-QR-2026"
           ],
-          "data_ms" : 22.82,
+          "data_ms" : 1192.46,
           "data_ok" : true,
           "multi_decoded" : [
             "DISTANT-SMALL-QR-2026"
           ],
-          "multi_ms" : 23.219999999999999,
+          "multi_ms" : 1255.1199999999999,
           "multi_ok" : true,
           "required" : true
         },
@@ -1692,7 +1692,7 @@
           "multi_decoded" : [
             "DISTANT-SMALL-QR-2026"
           ],
-          "multi_ms" : 22.82,
+          "multi_ms" : 1800.9100000000001,
           "multi_ok" : true,
           "required" : true
         },
@@ -1700,7 +1700,7 @@
           "multi_decoded" : [
             "DISTANT-SMALL-QR-2026"
           ],
-          "multi_ms" : 25.829999999999998,
+          "multi_ms" : 1134.4400000000001,
           "multi_ok" : true,
           "required" : false
         }
@@ -1716,21 +1716,21 @@
           "decoded" : [
             "DISTANT-SMALL-QR-2026"
           ],
-          "ms" : 20.02,
+          "ms" : 20.870000000000001,
           "ok" : true
         },
         "Deep" : {
           "decoded" : [
             "DISTANT-SMALL-QR-2026"
           ],
-          "ms" : 19.82,
+          "ms" : 19.649999999999999,
           "ok" : true
         },
         "Fast" : {
           "decoded" : [
             "DISTANT-SMALL-QR-2026"
           ],
-          "ms" : 20.16,
+          "ms" : 21.850000000000001,
           "ok" : true
         }
       }
@@ -1743,12 +1743,12 @@
           "data_decoded" : [
             "DISTANT-SMALL-BLUR-2026"
           ],
-          "data_ms" : 14.35,
+          "data_ms" : 16.199999999999999,
           "data_ok" : true,
           "multi_decoded" : [
             "DISTANT-SMALL-BLUR-2026"
           ],
-          "multi_ms" : 13.75,
+          "multi_ms" : 16.48,
           "multi_ok" : true,
           "required" : false
         },
@@ -1756,7 +1756,7 @@
           "multi_decoded" : [
             "DISTANT-SMALL-BLUR-2026"
           ],
-          "multi_ms" : 13.970000000000001,
+          "multi_ms" : 16.84,
           "multi_ok" : true,
           "required" : true
         },
@@ -1764,7 +1764,7 @@
           "multi_decoded" : [
             "DISTANT-SMALL-BLUR-2026"
           ],
-          "multi_ms" : 16.440000000000001,
+          "multi_ms" : 16.59,
           "multi_ok" : true,
           "required" : false
         }
@@ -1780,21 +1780,21 @@
           "decoded" : [
             "DISTANT-SMALL-BLUR-2026"
           ],
-          "ms" : 10.039999999999999,
+          "ms" : 9.8200000000000003,
           "ok" : true
         },
         "Deep" : {
           "decoded" : [
             "DISTANT-SMALL-BLUR-2026"
           ],
-          "ms" : 10.69,
+          "ms" : 9.6699999999999999,
           "ok" : true
         },
         "Fast" : {
           "decoded" : [
             "DISTANT-SMALL-BLUR-2026"
           ],
-          "ms" : 10.699999999999999,
+          "ms" : 9.9100000000000001,
           "ok" : true
         }
       }
@@ -1808,13 +1808,13 @@
             "FAR-LEFT-2026",
             "FAR-RIGHT-2026"
           ],
-          "data_ms" : 19.77,
+          "data_ms" : 24.059999999999999,
           "data_ok" : true,
           "multi_decoded" : [
             "FAR-LEFT-2026",
             "FAR-RIGHT-2026"
           ],
-          "multi_ms" : 19.260000000000002,
+          "multi_ms" : 24.149999999999999,
           "multi_ok" : true,
           "required" : true
         },
@@ -1823,7 +1823,7 @@
             "FAR-LEFT-2026",
             "FAR-RIGHT-2026"
           ],
-          "multi_ms" : 19.690000000000001,
+          "multi_ms" : 24.289999999999999,
           "multi_ok" : true,
           "required" : true
         },
@@ -1832,7 +1832,7 @@
             "FAR-LEFT-2026",
             "FAR-RIGHT-2026"
           ],
-          "multi_ms" : 22.120000000000001,
+          "multi_ms" : 23.199999999999999,
           "multi_ok" : true,
           "required" : false
         }
@@ -1856,7 +1856,7 @@
             "MULTI-BL",
             "MULTI-TR"
           ],
-          "data_ms" : 6224.2200000000003,
+          "data_ms" : 6156.3999999999996,
           "data_ok" : true,
           "multi_decoded" : [
             "MULTI-BR",
@@ -1864,7 +1864,7 @@
             "MULTI-BL",
             "MULTI-TR"
           ],
-          "multi_ms" : 6035.8400000000001,
+          "multi_ms" : 6451.2399999999998,
           "multi_ok" : true,
           "required" : true
         },
@@ -1875,7 +1875,7 @@
             "MULTI-BL",
             "MULTI-TR"
           ],
-          "multi_ms" : 6139.8800000000001,
+          "multi_ms" : 6237.4200000000001,
           "multi_ok" : true,
           "required" : true
         },
@@ -1886,7 +1886,7 @@
             "MULTI-BL",
             "MULTI-TR"
           ],
-          "multi_ms" : 6067.0699999999997,
+          "multi_ms" : 6159.5200000000004,
           "multi_ok" : true,
           "required" : false
         }
@@ -1910,13 +1910,13 @@
             "MIXED-UPRIGHT-2026",
             "MIXED-ROTATED-2026"
           ],
-          "data_ms" : 3.8300000000000001,
+          "data_ms" : 5.2800000000000002,
           "data_ok" : true,
           "multi_decoded" : [
             "MIXED-UPRIGHT-2026",
             "MIXED-ROTATED-2026"
           ],
-          "multi_ms" : 3.79,
+          "multi_ms" : 4.8600000000000003,
           "multi_ok" : true,
           "required" : true
         },
@@ -1925,7 +1925,7 @@
             "MIXED-UPRIGHT-2026",
             "MIXED-ROTATED-2026"
           ],
-          "multi_ms" : 3.6600000000000001,
+          "multi_ms" : 5.3499999999999996,
           "multi_ok" : true,
           "required" : true
         },
@@ -1934,7 +1934,7 @@
             "MIXED-UPRIGHT-2026",
             "MIXED-ROTATED-2026"
           ],
-          "multi_ms" : 6.2699999999999996,
+          "multi_ms" : 5.6799999999999997,
           "multi_ok" : true,
           "required" : false
         }
@@ -1955,12 +1955,12 @@
           "data_decoded" : [
 
           ],
-          "data_ms" : 13.34,
+          "data_ms" : 38.530000000000001,
           "data_ok" : true,
           "multi_decoded" : [
 
           ],
-          "multi_ms" : 13.539999999999999,
+          "multi_ms" : 39.710000000000001,
           "multi_ok" : true,
           "raw_decoded_count" : 0,
           "required" : true,
@@ -1970,7 +1970,7 @@
           "multi_decoded" : [
 
           ],
-          "multi_ms" : 70.109999999999999,
+          "multi_ms" : 40.939999999999998,
           "multi_ok" : true,
           "required" : true
         },
@@ -1978,7 +1978,7 @@
           "multi_decoded" : [
 
           ],
-          "multi_ms" : 7.8899999999999997,
+          "multi_ms" : 7.7400000000000002,
           "multi_ok" : true,
           "required" : true
         }
@@ -1998,22 +1998,22 @@
           "data_decoded" : [
 
           ],
-          "data_ms" : 11599.58,
+          "data_ms" : 6.7599999999999998,
           "data_ok" : true,
           "multi_decoded" : [
 
           ],
-          "multi_ms" : 11500.34,
+          "multi_ms" : 7.1399999999999997,
           "multi_ok" : true,
           "raw_decoded_count" : 0,
           "required" : true,
-          "unreadable_detections" : 14
+          "unreadable_detections" : 0
         },
         "Deep" : {
           "multi_decoded" : [
 
           ],
-          "multi_ms" : 85024.020000000004,
+          "multi_ms" : 6.9500000000000002,
           "multi_ok" : true,
           "required" : true
         },
@@ -2021,7 +2021,7 @@
           "multi_decoded" : [
 
           ],
-          "multi_ms" : 6748.54,
+          "multi_ms" : 2.1499999999999999,
           "multi_ok" : true,
           "required" : true
         }
@@ -2041,12 +2041,12 @@
           "data_decoded" : [
 
           ],
-          "data_ms" : 66.109999999999999,
+          "data_ms" : 240.84,
           "data_ok" : true,
           "multi_decoded" : [
 
           ],
-          "multi_ms" : 67.150000000000006,
+          "multi_ms" : 241.94,
           "multi_ok" : true,
           "raw_decoded_count" : 0,
           "required" : true,
@@ -2056,7 +2056,7 @@
           "multi_decoded" : [
 
           ],
-          "multi_ms" : 289.06999999999999,
+          "multi_ms" : 271.27999999999997,
           "multi_ok" : true,
           "required" : true
         },
@@ -2064,7 +2064,7 @@
           "multi_decoded" : [
 
           ],
-          "multi_ms" : 64.590000000000003,
+          "multi_ms" : 58.390000000000001,
           "multi_ok" : true,
           "required" : true
         }
@@ -2084,12 +2084,12 @@
           "data_decoded" : [
 
           ],
-          "data_ms" : 400.10000000000002,
+          "data_ms" : 1486.25,
           "data_ok" : true,
           "multi_decoded" : [
 
           ],
-          "multi_ms" : 410.00999999999999,
+          "multi_ms" : 1476.25,
           "multi_ok" : true,
           "raw_decoded_count" : 0,
           "required" : true,
@@ -2099,7 +2099,7 @@
           "multi_decoded" : [
 
           ],
-          "multi_ms" : 2018.9200000000001,
+          "multi_ms" : 1647.7,
           "multi_ok" : true,
           "required" : true
         },
@@ -2107,7 +2107,7 @@
           "multi_decoded" : [
 
           ],
-          "multi_ms" : 244.99000000000001,
+          "multi_ms" : 243.83000000000001,
           "multi_ok" : true,
           "required" : true
         }
@@ -2127,12 +2127,12 @@
           "data_decoded" : [
             "JPEG-COMPRESSION-Q60-2026"
           ],
-          "data_ms" : 1.55,
+          "data_ms" : 1.8899999999999999,
           "data_ok" : true,
           "multi_decoded" : [
             "JPEG-COMPRESSION-Q60-2026"
           ],
-          "multi_ms" : 1.5700000000000001,
+          "multi_ms" : 2.1499999999999999,
           "multi_ok" : true,
           "required" : true
         },
@@ -2140,7 +2140,7 @@
           "multi_decoded" : [
             "JPEG-COMPRESSION-Q60-2026"
           ],
-          "multi_ms" : 1.52,
+          "multi_ms" : 2.1000000000000001,
           "multi_ok" : true,
           "required" : true
         },
@@ -2148,7 +2148,7 @@
           "multi_decoded" : [
             "JPEG-COMPRESSION-Q60-2026"
           ],
-          "multi_ms" : 4.0899999999999999,
+          "multi_ms" : 4.9500000000000002,
           "multi_ok" : true,
           "required" : false
         }
@@ -2164,21 +2164,21 @@
           "decoded" : [
             "JPEG-COMPRESSION-Q60-2026"
           ],
-          "ms" : 1.72,
+          "ms" : 1.73,
           "ok" : true
         },
         "Deep" : {
           "decoded" : [
             "JPEG-COMPRESSION-Q60-2026"
           ],
-          "ms" : 1.46,
+          "ms" : 1.6399999999999999,
           "ok" : true
         },
         "Fast" : {
           "decoded" : [
             "JPEG-COMPRESSION-Q60-2026"
           ],
-          "ms" : 2.46,
+          "ms" : 1.8899999999999999,
           "ok" : true
         }
       }
@@ -2191,12 +2191,12 @@
           "data_decoded" : [
             "JPEG-EXIF-ORIENTATION-2026"
           ],
-          "data_ms" : 1.8500000000000001,
+          "data_ms" : 2.02,
           "data_ok" : true,
           "multi_decoded" : [
             "JPEG-EXIF-ORIENTATION-2026"
           ],
-          "multi_ms" : 1.6799999999999999,
+          "multi_ms" : 2.0600000000000001,
           "multi_ok" : true,
           "required" : true
         },
@@ -2204,7 +2204,7 @@
           "multi_decoded" : [
             "JPEG-EXIF-ORIENTATION-2026"
           ],
-          "multi_ms" : 1.72,
+          "multi_ms" : 2.2599999999999998,
           "multi_ok" : true,
           "required" : true
         },
@@ -2212,7 +2212,7 @@
           "multi_decoded" : [
             "JPEG-EXIF-ORIENTATION-2026"
           ],
-          "multi_ms" : 1.97,
+          "multi_ms" : 2.6299999999999999,
           "multi_ok" : true,
           "required" : false
         }
@@ -2228,21 +2228,21 @@
           "decoded" : [
             "JPEG-EXIF-ORIENTATION-2026"
           ],
-          "ms" : 1.6899999999999999,
+          "ms" : 1.7,
           "ok" : true
         },
         "Deep" : {
           "decoded" : [
             "JPEG-EXIF-ORIENTATION-2026"
           ],
-          "ms" : 1.7,
+          "ms" : 2.0800000000000001,
           "ok" : true
         },
         "Fast" : {
           "decoded" : [
             "JPEG-EXIF-ORIENTATION-2026"
           ],
-          "ms" : 1.7,
+          "ms" : 1.78,
           "ok" : true
         }
       }
@@ -2255,12 +2255,12 @@
           "data_decoded" : [
             "PURE-BARCODE-MODE-2026"
           ],
-          "data_ms" : 1.8,
+          "data_ms" : 2.1099999999999999,
           "data_ok" : true,
           "multi_decoded" : [
             "PURE-BARCODE-MODE-2026"
           ],
-          "multi_ms" : 1.6299999999999999,
+          "multi_ms" : 2,
           "multi_ok" : true,
           "required" : true
         },
@@ -2268,7 +2268,7 @@
           "multi_decoded" : [
             "PURE-BARCODE-MODE-2026"
           ],
-          "multi_ms" : 1.6599999999999999,
+          "multi_ms" : 2.1400000000000001,
           "multi_ok" : true,
           "required" : true
         },
@@ -2276,7 +2276,7 @@
           "multi_decoded" : [
             "PURE-BARCODE-MODE-2026"
           ],
-          "multi_ms" : 1.8700000000000001,
+          "multi_ms" : 2.3300000000000001,
           "multi_ok" : true,
           "required" : false
         }
@@ -2292,21 +2292,21 @@
           "decoded" : [
             "PURE-BARCODE-MODE-2026"
           ],
-          "ms" : 1.6299999999999999,
+          "ms" : 1.6399999999999999,
           "ok" : true
         },
         "Deep" : {
           "decoded" : [
             "PURE-BARCODE-MODE-2026"
           ],
-          "ms" : 1.6499999999999999,
+          "ms" : 1.9399999999999999,
           "ok" : true
         },
         "Fast" : {
           "decoded" : [
             "PURE-BARCODE-MODE-2026"
           ],
-          "ms" : 1.7,
+          "ms" : 1.6899999999999999,
           "ok" : true
         }
       }
@@ -2319,12 +2319,12 @@
           "data_decoded" : [
             "扫码😀-QCore-2026"
           ],
-          "data_ms" : 2.6899999999999999,
+          "data_ms" : 3.4700000000000002,
           "data_ok" : true,
           "multi_decoded" : [
             "扫码😀-QCore-2026"
           ],
-          "multi_ms" : 2.7200000000000002,
+          "multi_ms" : 3.6600000000000001,
           "multi_ok" : true,
           "required" : true
         },
@@ -2332,7 +2332,7 @@
           "multi_decoded" : [
             "扫码😀-QCore-2026"
           ],
-          "multi_ms" : 2.7599999999999998,
+          "multi_ms" : 3.5099999999999998,
           "multi_ok" : true,
           "required" : true
         },
@@ -2340,7 +2340,7 @@
           "multi_decoded" : [
             "扫码😀-QCore-2026"
           ],
-          "multi_ms" : 2.9199999999999999,
+          "multi_ms" : 3.73,
           "multi_ok" : true,
           "required" : true
         }
@@ -2356,21 +2356,21 @@
           "decoded" : [
             "扫码😀-QCore-2026"
           ],
-          "ms" : 2.8900000000000001,
+          "ms" : 3.0800000000000001,
           "ok" : true
         },
         "Deep" : {
           "decoded" : [
             "扫码😀-QCore-2026"
           ],
-          "ms" : 2.77,
+          "ms" : 2.8999999999999999,
           "ok" : true
         },
         "Fast" : {
           "decoded" : [
             "扫码😀-QCore-2026"
           ],
-          "ms" : 2.7000000000000002,
+          "ms" : 2.7400000000000002,
           "ok" : true
         }
       }
@@ -2383,12 +2383,12 @@
           "data_decoded" : [
             "MIRRORED-V10-2026"
           ],
-          "data_ms" : 2.9500000000000002,
+          "data_ms" : 4.0599999999999996,
           "data_ok" : true,
           "multi_decoded" : [
             "MIRRORED-V10-2026"
           ],
-          "multi_ms" : 3.0299999999999998,
+          "multi_ms" : 3.96,
           "multi_ok" : true,
           "required" : true
         },
@@ -2396,7 +2396,7 @@
           "multi_decoded" : [
             "MIRRORED-V10-2026"
           ],
-          "multi_ms" : 3.1800000000000002,
+          "multi_ms" : 3.8500000000000001,
           "multi_ok" : true,
           "required" : true
         },
@@ -2404,7 +2404,7 @@
           "multi_decoded" : [
             "MIRRORED-V10-2026"
           ],
-          "multi_ms" : 3.23,
+          "multi_ms" : 4.3499999999999996,
           "multi_ok" : true,
           "required" : false
         }
@@ -2420,26 +2420,776 @@
           "decoded" : [
             "MIRRORED-V10-2026"
           ],
-          "ms" : 2.96,
+          "ms" : 3.1499999999999999,
           "ok" : true
         },
         "Deep" : {
           "decoded" : [
             "MIRRORED-V10-2026"
           ],
-          "ms" : 3.02,
+          "ms" : 3.0899999999999999,
           "ok" : true
         },
         "Fast" : {
           "decoded" : [
             "MIRRORED-V10-2026"
           ],
-          "ms" : 3.1299999999999999,
+          "ms" : 3.0800000000000001,
+          "ok" : true
+        }
+      }
+    },
+    {
+      "category" : "真实场景",
+      "cgimage_only" : false,
+      "efforts" : {
+        "Balanced" : {
+          "data_decoded" : [
+            "INVERTED-CAMERA-1080P-2026"
+          ],
+          "data_ms" : 49.780000000000001,
+          "data_ok" : true,
+          "multi_decoded" : [
+            "INVERTED-CAMERA-1080P-2026"
+          ],
+          "multi_ms" : 48.549999999999997,
+          "multi_ok" : true,
+          "required" : true
+        },
+        "Deep" : {
+          "multi_decoded" : [
+            "INVERTED-CAMERA-1080P-2026"
+          ],
+          "multi_ms" : 65.290000000000006,
+          "multi_ok" : true,
+          "required" : true
+        },
+        "Fast" : {
+          "multi_decoded" : [
+            "INVERTED-CAMERA-1080P-2026"
+          ],
+          "multi_ms" : 20.379999999999999,
+          "multi_ok" : true,
+          "required" : false
+        }
+      },
+      "expect_no_decode" : false,
+      "expected" : [
+        "INVERTED-CAMERA-1080P-2026"
+      ],
+      "file" : "41_inverted_camera_1080p.png",
+      "scenario" : "inverted_camera_frame_1080p",
+      "single_mode" : {
+        "Balanced" : {
+          "decoded" : [
+            "INVERTED-CAMERA-1080P-2026"
+          ],
+          "ms" : 42.68,
+          "ok" : true
+        },
+        "Deep" : {
+          "decoded" : [
+            "INVERTED-CAMERA-1080P-2026"
+          ],
+          "ms" : 43.530000000000001,
+          "ok" : true
+        },
+        "Fast" : {
+          "decoded" : [
+            "INVERTED-CAMERA-1080P-2026"
+          ],
+          "ms" : 22.25,
+          "ok" : true
+        }
+      }
+    },
+    {
+      "category" : "方向与极性",
+      "cgimage_only" : false,
+      "efforts" : {
+        "Balanced" : {
+          "data_decoded" : [
+            "INVERTED-ROTATED-23-2026"
+          ],
+          "data_ms" : 5.6600000000000001,
+          "data_ok" : true,
+          "multi_decoded" : [
+            "INVERTED-ROTATED-23-2026"
+          ],
+          "multi_ms" : 5.96,
+          "multi_ok" : true,
+          "required" : true
+        },
+        "Deep" : {
+          "multi_decoded" : [
+            "INVERTED-ROTATED-23-2026"
+          ],
+          "multi_ms" : 7.7300000000000004,
+          "multi_ok" : true,
+          "required" : true
+        },
+        "Fast" : {
+          "multi_decoded" : [
+            "INVERTED-ROTATED-23-2026"
+          ],
+          "multi_ms" : 3.75,
+          "multi_ok" : true,
+          "required" : false
+        }
+      },
+      "expect_no_decode" : false,
+      "expected" : [
+        "INVERTED-ROTATED-23-2026"
+      ],
+      "file" : "42_inverted_rotated_23deg.png",
+      "scenario" : "inverted_rotated_23deg",
+      "single_mode" : {
+        "Balanced" : {
+          "decoded" : [
+            "INVERTED-ROTATED-23-2026"
+          ],
+          "ms" : 5.3399999999999999,
+          "ok" : true
+        },
+        "Deep" : {
+          "decoded" : [
+            "INVERTED-ROTATED-23-2026"
+          ],
+          "ms" : 4.5800000000000001,
+          "ok" : true
+        },
+        "Fast" : {
+          "decoded" : [
+            "INVERTED-ROTATED-23-2026"
+          ],
+          "ms" : 3.2200000000000002,
+          "ok" : true
+        }
+      }
+    },
+    {
+      "category" : "几何变形",
+      "cgimage_only" : false,
+      "efforts" : {
+        "Balanced" : {
+          "data_decoded" : [
+            "INVERTED-PERSPECTIVE-2026"
+          ],
+          "data_ms" : 11.94,
+          "data_ok" : true,
+          "multi_decoded" : [
+            "INVERTED-PERSPECTIVE-2026"
+          ],
+          "multi_ms" : 11.369999999999999,
+          "multi_ok" : true,
+          "required" : true
+        },
+        "Deep" : {
+          "multi_decoded" : [
+            "INVERTED-PERSPECTIVE-2026"
+          ],
+          "multi_ms" : 13.77,
+          "multi_ok" : true,
+          "required" : true
+        },
+        "Fast" : {
+          "multi_decoded" : [
+            "INVERTED-PERSPECTIVE-2026"
+          ],
+          "multi_ms" : 5.9900000000000002,
+          "multi_ok" : true,
+          "required" : false
+        }
+      },
+      "expect_no_decode" : false,
+      "expected" : [
+        "INVERTED-PERSPECTIVE-2026"
+      ],
+      "file" : "43_inverted_perspective_oblique.png",
+      "scenario" : "inverted_perspective_oblique",
+      "single_mode" : {
+        "Balanced" : {
+          "decoded" : [
+            "INVERTED-PERSPECTIVE-2026"
+          ],
+          "ms" : 8.8000000000000007,
+          "ok" : true
+        },
+        "Deep" : {
+          "decoded" : [
+            "INVERTED-PERSPECTIVE-2026"
+          ],
+          "ms" : 8.9800000000000004,
+          "ok" : true
+        },
+        "Fast" : {
+          "decoded" : [
+            "INVERTED-PERSPECTIVE-2026"
+          ],
+          "ms" : 6.9800000000000004,
+          "ok" : true
+        }
+      }
+    },
+    {
+      "category" : "遮挡与污损",
+      "cgimage_only" : false,
+      "efforts" : {
+        "Balanced" : {
+          "data_decoded" : [
+            "INVERTED-LOW-CONTRAST-2026"
+          ],
+          "data_ms" : 1614.02,
+          "data_ok" : true,
+          "multi_decoded" : [
+            "INVERTED-LOW-CONTRAST-2026"
+          ],
+          "multi_ms" : 1638.48,
+          "multi_ok" : true,
+          "required" : true
+        },
+        "Deep" : {
+          "multi_decoded" : [
+            "INVERTED-LOW-CONTRAST-2026"
+          ],
+          "multi_ms" : 1605.6400000000001,
+          "multi_ok" : true,
+          "required" : true
+        },
+        "Fast" : {
+          "multi_decoded" : [
+            "INVERTED-LOW-CONTRAST-2026"
+          ],
+          "multi_ms" : 6.1399999999999997,
+          "multi_ok" : true,
+          "required" : false
+        }
+      },
+      "expect_no_decode" : false,
+      "expected" : [
+        "INVERTED-LOW-CONTRAST-2026"
+      ],
+      "file" : "44_inverted_lowcontrast_noise.png",
+      "scenario" : "inverted_lowcontrast_noise",
+      "single_mode" : {
+        "Balanced" : {
+          "decoded" : [
+            "INVERTED-LOW-CONTRAST-2026"
+          ],
+          "ms" : 5.2800000000000002,
+          "ok" : true
+        },
+        "Deep" : {
+          "decoded" : [
+            "INVERTED-LOW-CONTRAST-2026"
+          ],
+          "ms" : 11.1,
+          "ok" : true
+        },
+        "Fast" : {
+          "decoded" : [
+            "INVERTED-LOW-CONTRAST-2026"
+          ],
+          "ms" : 5.75,
+          "ok" : true
+        }
+      }
+    },
+    {
+      "category" : "遮挡与污损",
+      "cgimage_only" : false,
+      "efforts" : {
+        "Balanced" : {
+          "data_decoded" : [
+            "INVERTED-SHADOW-GRADIENT-2026"
+          ],
+          "data_ms" : 151.63999999999999,
+          "data_ok" : true,
+          "multi_decoded" : [
+            "INVERTED-SHADOW-GRADIENT-2026"
+          ],
+          "multi_ms" : 153.31999999999999,
+          "multi_ok" : true,
+          "required" : true
+        },
+        "Deep" : {
+          "multi_decoded" : [
+            "INVERTED-SHADOW-GRADIENT-2026"
+          ],
+          "multi_ms" : 154.03,
+          "multi_ok" : true,
+          "required" : true
+        },
+        "Fast" : {
+          "multi_decoded" : [
+            "INVERTED-SHADOW-GRADIENT-2026"
+          ],
+          "multi_ms" : 155.69,
+          "multi_ok" : true,
+          "required" : false
+        }
+      },
+      "expect_no_decode" : false,
+      "expected" : [
+        "INVERTED-SHADOW-GRADIENT-2026"
+      ],
+      "file" : "45_inverted_shadow_gradient.png",
+      "scenario" : "inverted_shadow_gradient",
+      "single_mode" : {
+        "Balanced" : {
+          "decoded" : [
+            "INVERTED-SHADOW-GRADIENT-2026"
+          ],
+          "ms" : 141,
+          "ok" : true
+        },
+        "Deep" : {
+          "decoded" : [
+            "INVERTED-SHADOW-GRADIENT-2026"
+          ],
+          "ms" : 139.37,
+          "ok" : true
+        },
+        "Fast" : {
+          "decoded" : [
+            "INVERTED-SHADOW-GRADIENT-2026"
+          ],
+          "ms" : 5.9900000000000002,
+          "ok" : true
+        }
+      }
+    },
+    {
+      "category" : "遮挡与污损",
+      "cgimage_only" : false,
+      "efforts" : {
+        "Balanced" : {
+          "data_decoded" : [
+            "INVERTED-OCCLUSION-WHITE-2026"
+          ],
+          "data_ms" : 91.859999999999999,
+          "data_ok" : true,
+          "multi_decoded" : [
+            "INVERTED-OCCLUSION-WHITE-2026"
+          ],
+          "multi_ms" : 92.519999999999996,
+          "multi_ok" : true,
+          "required" : true
+        },
+        "Deep" : {
+          "multi_decoded" : [
+            "INVERTED-OCCLUSION-WHITE-2026"
+          ],
+          "multi_ms" : 93.290000000000006,
+          "multi_ok" : true,
+          "required" : true
+        },
+        "Fast" : {
+          "multi_decoded" : [
+            "INVERTED-OCCLUSION-WHITE-2026"
+          ],
+          "multi_ms" : 4.3799999999999999,
+          "multi_ok" : true,
+          "required" : false
+        }
+      },
+      "expect_no_decode" : false,
+      "expected" : [
+        "INVERTED-OCCLUSION-WHITE-2026"
+      ],
+      "file" : "46_inverted_occlusion_white.png",
+      "scenario" : "inverted_occlusion_center_white",
+      "single_mode" : {
+        "Balanced" : {
+          "decoded" : [
+            "INVERTED-OCCLUSION-WHITE-2026"
+          ],
+          "ms" : 5.2300000000000004,
+          "ok" : true
+        },
+        "Deep" : {
+          "decoded" : [
+            "INVERTED-OCCLUSION-WHITE-2026"
+          ],
+          "ms" : 5.0800000000000001,
+          "ok" : true
+        },
+        "Fast" : {
+          "decoded" : [
+            "INVERTED-OCCLUSION-WHITE-2026"
+          ],
+          "ms" : 25.690000000000001,
+          "ok" : true
+        }
+      }
+    },
+    {
+      "category" : "遮挡与污损",
+      "cgimage_only" : false,
+      "efforts" : {
+        "Balanced" : {
+          "data_decoded" : [
+            "INVERTED-OCCLUSION-BLACK-2026"
+          ],
+          "data_ms" : 21.219999999999999,
+          "data_ok" : true,
+          "multi_decoded" : [
+            "INVERTED-OCCLUSION-BLACK-2026"
+          ],
+          "multi_ms" : 22.210000000000001,
+          "multi_ok" : true,
+          "required" : true
+        },
+        "Deep" : {
+          "multi_decoded" : [
+            "INVERTED-OCCLUSION-BLACK-2026"
+          ],
+          "multi_ms" : 23.379999999999999,
+          "multi_ok" : true,
+          "required" : true
+        },
+        "Fast" : {
+          "multi_decoded" : [
+            "INVERTED-OCCLUSION-BLACK-2026"
+          ],
+          "multi_ms" : 3.6600000000000001,
+          "multi_ok" : true,
+          "required" : false
+        }
+      },
+      "expect_no_decode" : false,
+      "expected" : [
+        "INVERTED-OCCLUSION-BLACK-2026"
+      ],
+      "file" : "47_inverted_occlusion_black.png",
+      "scenario" : "inverted_occlusion_center_black",
+      "single_mode" : {
+        "Balanced" : {
+          "decoded" : [
+            "INVERTED-OCCLUSION-BLACK-2026"
+          ],
+          "ms" : 5.0499999999999998,
+          "ok" : true
+        },
+        "Deep" : {
+          "decoded" : [
+            "INVERTED-OCCLUSION-BLACK-2026"
+          ],
+          "ms" : 5.0300000000000002,
+          "ok" : true
+        },
+        "Fast" : {
+          "decoded" : [
+            "INVERTED-OCCLUSION-BLACK-2026"
+          ],
+          "ms" : 28.600000000000001,
+          "ok" : true
+        }
+      }
+    },
+    {
+      "category" : "模糊",
+      "cgimage_only" : false,
+      "efforts" : {
+        "Balanced" : {
+          "data_decoded" : [
+            "INVERTED-DEFOCUS-BLUR-2026"
+          ],
+          "data_ms" : 3.98,
+          "data_ok" : true,
+          "multi_decoded" : [
+            "INVERTED-DEFOCUS-BLUR-2026"
+          ],
+          "multi_ms" : 4.4900000000000002,
+          "multi_ok" : true,
+          "required" : true
+        },
+        "Deep" : {
+          "multi_decoded" : [
+            "INVERTED-DEFOCUS-BLUR-2026"
+          ],
+          "multi_ms" : 4.1399999999999997,
+          "multi_ok" : true,
+          "required" : true
+        },
+        "Fast" : {
+          "multi_decoded" : [
+            "INVERTED-DEFOCUS-BLUR-2026"
+          ],
+          "multi_ms" : 1.74,
+          "multi_ok" : true,
+          "required" : false
+        }
+      },
+      "expect_no_decode" : false,
+      "expected" : [
+        "INVERTED-DEFOCUS-BLUR-2026"
+      ],
+      "file" : "48_inverted_defocus_blur.png",
+      "scenario" : "inverted_defocus_blur",
+      "single_mode" : {
+        "Balanced" : {
+          "decoded" : [
+            "INVERTED-DEFOCUS-BLUR-2026"
+          ],
+          "ms" : 3.3599999999999999,
+          "ok" : true
+        },
+        "Deep" : {
+          "decoded" : [
+            "INVERTED-DEFOCUS-BLUR-2026"
+          ],
+          "ms" : 3.3599999999999999,
+          "ok" : true
+        },
+        "Fast" : {
+          "decoded" : [
+            "INVERTED-DEFOCUS-BLUR-2026"
+          ],
+          "ms" : 1.8700000000000001,
+          "ok" : true
+        }
+      }
+    },
+    {
+      "category" : "图片格式",
+      "cgimage_only" : false,
+      "efforts" : {
+        "Balanced" : {
+          "data_decoded" : [
+            "INVERTED-JPEG-Q60-2026"
+          ],
+          "data_ms" : 86.209999999999994,
+          "data_ok" : true,
+          "multi_decoded" : [
+            "INVERTED-JPEG-Q60-2026"
+          ],
+          "multi_ms" : 88.129999999999995,
+          "multi_ok" : true,
+          "required" : true
+        },
+        "Deep" : {
+          "multi_decoded" : [
+            "INVERTED-JPEG-Q60-2026"
+          ],
+          "multi_ms" : 87.239999999999995,
+          "multi_ok" : true,
+          "required" : true
+        },
+        "Fast" : {
+          "multi_decoded" : [
+            "INVERTED-JPEG-Q60-2026"
+          ],
+          "multi_ms" : 2.8399999999999999,
+          "multi_ok" : true,
+          "required" : false
+        }
+      },
+      "expect_no_decode" : false,
+      "expected" : [
+        "INVERTED-JPEG-Q60-2026"
+      ],
+      "file" : "49_inverted_jpeg_q60.jpg",
+      "scenario" : "inverted_jpeg_compression_q60",
+      "single_mode" : {
+        "Balanced" : {
+          "decoded" : [
+            "INVERTED-JPEG-Q60-2026"
+          ],
+          "ms" : 12.26,
+          "ok" : true
+        },
+        "Deep" : {
+          "decoded" : [
+            "INVERTED-JPEG-Q60-2026"
+          ],
+          "ms" : 12.279999999999999,
+          "ok" : true
+        },
+        "Fast" : {
+          "decoded" : [
+            "INVERTED-JPEG-Q60-2026"
+          ],
+          "ms" : 21.25,
+          "ok" : true
+        }
+      }
+    },
+    {
+      "category" : "多码",
+      "cgimage_only" : false,
+      "efforts" : {
+        "Balanced" : {
+          "data_decoded" : [
+            "MIXED-NORMAL-POLARITY-2026",
+            "MIXED-INVERTED-POLARITY-2026"
+          ],
+          "data_ms" : 52.5,
+          "data_ok" : true,
+          "multi_decoded" : [
+            "MIXED-NORMAL-POLARITY-2026",
+            "MIXED-INVERTED-POLARITY-2026"
+          ],
+          "multi_ms" : 51.990000000000002,
+          "multi_ok" : true,
+          "required" : true
+        },
+        "Deep" : {
+          "multi_decoded" : [
+            "MIXED-NORMAL-POLARITY-2026",
+            "MIXED-INVERTED-POLARITY-2026"
+          ],
+          "multi_ms" : 57.130000000000003,
+          "multi_ok" : true,
+          "required" : true
+        },
+        "Fast" : {
+          "multi_decoded" : [
+            "MIXED-NORMAL-POLARITY-2026",
+            "MIXED-INVERTED-POLARITY-2026"
+          ],
+          "multi_ms" : 8.5600000000000005,
+          "multi_ok" : true,
+          "required" : false
+        }
+      },
+      "expect_no_decode" : false,
+      "expected" : [
+        "MIXED-NORMAL-POLARITY-2026",
+        "MIXED-INVERTED-POLARITY-2026"
+      ],
+      "file" : "50_mixed_polarity_multi_2codes.png",
+      "scenario" : "multi_mixed_polarity_two_codes"
+    },
+    {
+      "category" : "远距离小码",
+      "cgimage_only" : false,
+      "efforts" : {
+        "Balanced" : {
+          "data_decoded" : [
+            "FAR-INVERTED-1080P-2026"
+          ],
+          "data_ms" : 1990.24,
+          "data_ok" : true,
+          "multi_decoded" : [
+            "FAR-INVERTED-1080P-2026"
+          ],
+          "multi_ms" : 1564.46,
+          "multi_ok" : true,
+          "required" : true
+        },
+        "Deep" : {
+          "multi_decoded" : [
+            "FAR-INVERTED-1080P-2026"
+          ],
+          "multi_ms" : 2361.2800000000002,
+          "multi_ok" : true,
+          "required" : true
+        },
+        "Fast" : {
+          "multi_decoded" : [
+            "FAR-INVERTED-1080P-2026"
+          ],
+          "multi_ms" : 1248.1400000000001,
+          "multi_ok" : true,
+          "required" : false
+        }
+      },
+      "expect_no_decode" : false,
+      "expected" : [
+        "FAR-INVERTED-1080P-2026"
+      ],
+      "file" : "51_inverted_far_small_1080p.png",
+      "scenario" : "inverted_far_small_1080p",
+      "single_mode" : {
+        "Balanced" : {
+          "decoded" : [
+            "FAR-INVERTED-1080P-2026"
+          ],
+          "ms" : 159.65000000000001,
+          "ok" : true
+        },
+        "Deep" : {
+          "decoded" : [
+            "FAR-INVERTED-1080P-2026"
+          ],
+          "ms" : 41.579999999999998,
+          "ok" : true
+        },
+        "Fast" : {
+          "decoded" : [
+            "FAR-INVERTED-1080P-2026"
+          ],
+          "ms" : 175.46000000000001,
+          "ok" : true
+        }
+      }
+    },
+    {
+      "category" : "真实场景",
+      "cgimage_only" : false,
+      "efforts" : {
+        "Balanced" : {
+          "data_decoded" : [
+            "NORMAL-ON-DARK-SCENE-2026"
+          ],
+          "data_ms" : 27.98,
+          "data_ok" : true,
+          "multi_decoded" : [
+            "NORMAL-ON-DARK-SCENE-2026"
+          ],
+          "multi_ms" : 28.129999999999999,
+          "multi_ok" : true,
+          "required" : true
+        },
+        "Deep" : {
+          "multi_decoded" : [
+            "NORMAL-ON-DARK-SCENE-2026"
+          ],
+          "multi_ms" : 27.77,
+          "multi_ok" : true,
+          "required" : true
+        },
+        "Fast" : {
+          "multi_decoded" : [
+            "NORMAL-ON-DARK-SCENE-2026"
+          ],
+          "multi_ms" : 28.379999999999999,
+          "multi_ok" : true,
+          "required" : true
+        }
+      },
+      "expect_no_decode" : false,
+      "expected" : [
+        "NORMAL-ON-DARK-SCENE-2026"
+      ],
+      "file" : "52_normal_on_dark_scene_1080p.png",
+      "scenario" : "normal_qr_on_dark_scene_1080p",
+      "single_mode" : {
+        "Balanced" : {
+          "decoded" : [
+            "NORMAL-ON-DARK-SCENE-2026"
+          ],
+          "ms" : 19.550000000000001,
+          "ok" : true
+        },
+        "Deep" : {
+          "decoded" : [
+            "NORMAL-ON-DARK-SCENE-2026"
+          ],
+          "ms" : 19.260000000000002,
+          "ok" : true
+        },
+        "Fast" : {
+          "decoded" : [
+            "NORMAL-ON-DARK-SCENE-2026"
+          ],
+          "ms" : 19.690000000000001,
           "ok" : true
         }
       }
     }
   ],
-  "passed_checks" : 199,
-  "total_checks" : 199
+  "passed_checks" : 259,
+  "total_checks" : 259
 }

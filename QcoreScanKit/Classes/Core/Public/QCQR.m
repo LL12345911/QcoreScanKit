@@ -248,8 +248,8 @@ QCQRResult *QCQRDecode(CGImageRef image, const QCQROptions *opts, NSError **erro
     QCGrayImage *gray = [QCGrayImage imageFromCGImage:image mode:QCChannelLuma];
     QCQRResult *res = QCQRDecodeGray(gray, attemptOptions, error);
     if (res != nil) { return res; }
-    // Deep 档下亮度通道可能因彩色反光同时过曝，按红/绿/蓝单通道兜底寻找保留对比的通道。
-    if (opts != NULL && opts->effort == QCDetectorEffortDeep) {
+    // 亮度通道可能因彩色反光/互补色同时过曝；非 Fast 档（含默认 Balanced/Deep）按红/绿/蓝单通道兜底寻找保留对比的通道。
+    if (opts == NULL || opts->effort != QCDetectorEffortFast) {
         QCChannelMode modes[3] = { QCChannelRed, QCChannelGreen, QCChannelBlue };
         for (int i = 0; i < 3; i++) {
             if (!QCQRPrepareAttemptOptions(opts, deadline, &scratch, &attemptOptions)) { break; }
@@ -284,7 +284,7 @@ NSArray<QCQRResult *> *QCQRDecodeAll(CGImageRef image, const QCQROptions *opts, 
     QCGrayImage *gray = [QCGrayImage imageFromCGImage:image mode:QCChannelLuma];
     NSArray<QCQRResult *> *res = QCQRDecodeAllGray(gray, attemptOptions, error);
     if (res.count > 0) { return res; }
-    if (opts != NULL && opts->effort == QCDetectorEffortDeep) {
+    if (opts == NULL || opts->effort != QCDetectorEffortFast) {
         QCChannelMode modes[3] = { QCChannelRed, QCChannelGreen, QCChannelBlue };
         for (int i = 0; i < 3; i++) {
             if (!QCQRPrepareAttemptOptions(opts, deadline, &scratch, &attemptOptions)) { break; }
@@ -307,12 +307,13 @@ NSArray<QCQRResult *> *QCQRDecodeAll(CGImageRef image, const QCQROptions *opts, 
 /// @return 返回结果数组；未找到二维码时返回空数组，输入无效或读取失败时返回 nil。
 NSArray<QCQRResult *> *QCQRDecodeFile(NSString *path, const QCQROptions *opts, NSError **error) {
     double deadline = QCQRDeadlineFromOptions(opts);
-    BOOL deep = opts != NULL && opts->effort == QCDetectorEffortDeep;
+    // 非 Fast 档需要保留通道源，亮度失败后按需提取 R/G/B；Fast 档保持单通道快速路径。
+    BOOL useChannelFallback = (opts == NULL || opts->effort != QCDetectorEffortFast);
     NSError *readErr = nil;
     QCGrayChannelSource *channelSource = nil;
     QCGrayImage *gray = nil;
-    if (deep) {
-        // Deep 档只解码文件一次，先提取亮度通道；仅在亮度失败时按需提取 R/G/B 单通道兜底。
+    if (useChannelFallback) {
+        // 只解码文件一次，先提取亮度通道；仅在亮度失败时按需提取 R/G/B 单通道兜底。
         channelSource = QCGrayChannelSourceReadFile(path, YES, &readErr);
         if (channelSource != nil) {
             gray = [channelSource grayImageForChannel:QCChannelLuma error:&readErr];
@@ -330,7 +331,7 @@ NSArray<QCQRResult *> *QCQRDecodeFile(NSString *path, const QCQROptions *opts, N
         return @[];
     }
     NSArray<QCQRResult *> *res = QCQRDecodeAllGray(gray, attemptOptions, error);
-    if (res.count == 0 && deep && channelSource != nil) {
+    if (res.count == 0 && useChannelFallback && channelSource != nil) {
         QCChannelMode fallbackModes[3] = { QCChannelRed, QCChannelGreen, QCChannelBlue };
         for (int i = 0; i < 3; i++) {
             if (!QCQRPrepareAttemptOptions(opts, deadline, &scratch, &attemptOptions)) { break; }
@@ -353,10 +354,10 @@ NSArray<QCQRResult *> *QCQRDecodeFile(NSString *path, const QCQROptions *opts, N
 /// @return 返回结果数组；未找到二维码时返回空数组，输入无效或读取失败时返回 nil。
 NSArray<QCQRResult *> *QCQRDecodeRawFile(NSString *path, const QCQROptions *opts, NSError **error) {
     double deadline = QCQRDeadlineFromOptions(opts);
-    BOOL deep = opts != NULL && opts->effort == QCDetectorEffortDeep;
+    BOOL useChannelFallback = (opts == NULL || opts->effort != QCDetectorEffortFast);
     QCGrayChannelSource *channelSource = nil;
     QCGrayImage *gray = nil;
-    if (deep) {
+    if (useChannelFallback) {
         channelSource = QCGrayChannelSourceReadFile(path, NO, error);
         if (channelSource != nil) {
             gray = [channelSource grayImageForChannel:QCChannelLuma error:error];
@@ -373,7 +374,7 @@ NSArray<QCQRResult *> *QCQRDecodeRawFile(NSString *path, const QCQROptions *opts
         return @[];
     }
     NSArray<QCQRResult *> *res = QCQRDecodeAllGray(gray, attemptOptions, error);
-    if (res.count == 0 && deep && channelSource != nil) {
+    if (res.count == 0 && useChannelFallback && channelSource != nil) {
         QCChannelMode fallbackModes[3] = { QCChannelRed, QCChannelGreen, QCChannelBlue };
         for (int i = 0; i < 3; i++) {
             if (!QCQRPrepareAttemptOptions(opts, deadline, &scratch, &attemptOptions)) { break; }

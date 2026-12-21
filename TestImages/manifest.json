@@ -523,5 +523,162 @@
     "pure_barcode" : false,
     "recommended_efforts" : "Balanced,Deep",
     "scenario" : "mirrored_version_10"
+  },
+  {
+    "category" : "真实场景",
+    "cgimage_only" : false,
+    "expect_no_decode" : false,
+    "expected" : [
+      "INVERTED-CAMERA-1080P-2026"
+    ],
+    "file" : "41_inverted_camera_1080p.png",
+    "notes" : "1080x1920 白色相机取景画面中央放置暗底亮码（296x296），模拟实时扫描 Auto 升级单码路径。",
+    "pure_barcode" : false,
+    "recommended_efforts" : "Balanced,Deep",
+    "scenario" : "inverted_camera_frame_1080p"
+  },
+  {
+    "category" : "方向与极性",
+    "cgimage_only" : false,
+    "expect_no_decode" : false,
+    "expected" : [
+      "INVERTED-ROTATED-23-2026"
+    ],
+    "file" : "42_inverted_rotated_23deg.png",
+    "notes" : "暗底亮码顺时针旋转 23 度，验证反色恢复与任意角度采样组合。",
+    "pure_barcode" : false,
+    "recommended_efforts" : "Balanced,Deep",
+    "scenario" : "inverted_rotated_23deg"
+  },
+  {
+    "category" : "几何变形",
+    "cgimage_only" : false,
+    "expect_no_decode" : false,
+    "expected" : [
+      "INVERTED-PERSPECTIVE-2026"
+    ],
+    "file" : "43_inverted_perspective_oblique.png",
+    "notes" : "600x520 中等透视梯形反色码，验证暗底亮码的透视采样恢复。",
+    "pure_barcode" : false,
+    "recommended_efforts" : "Balanced,Deep",
+    "scenario" : "inverted_perspective_oblique"
+  },
+  {
+    "category" : "遮挡与污损",
+    "cgimage_only" : false,
+    "expect_no_decode" : false,
+    "expected" : [
+      "INVERTED-LOW-CONTRAST-2026"
+    ],
+    "file" : "44_inverted_lowcontrast_noise.png",
+    "notes" : "暗底亮码低对比度（背景 60 \/ 模块 170）+ ±8 噪声，验证反色低对比度恢复。",
+    "pure_barcode" : false,
+    "recommended_efforts" : "Balanced,Deep",
+    "scenario" : "inverted_lowcontrast_noise"
+  },
+  {
+    "category" : "遮挡与污损",
+    "cgimage_only" : false,
+    "expect_no_decode" : false,
+    "expected" : [
+      "INVERTED-SHADOW-GRADIENT-2026"
+    ],
+    "file" : "45_inverted_shadow_gradient.png",
+    "notes" : "暗底亮码叠加从左上到右下的阴影梯度，验证反色码在单侧背光下的恢复。",
+    "pure_barcode" : false,
+    "recommended_efforts" : "Balanced,Deep",
+    "scenario" : "inverted_shadow_gradient"
+  },
+  {
+    "category" : "遮挡与污损",
+    "cgimage_only" : false,
+    "expect_no_decode" : false,
+    "expected" : [
+      "INVERTED-OCCLUSION-WHITE-2026"
+    ],
+    "file" : "46_inverted_occlusion_white.png",
+    "notes" : "Version 4 \/ EC H 反色码中心 16x16 模块白色遮挡，验证暗底亮码的遮挡擦除恢复。",
+    "pure_barcode" : false,
+    "recommended_efforts" : "Balanced,Deep",
+    "scenario" : "inverted_occlusion_center_white"
+  },
+  {
+    "category" : "遮挡与污损",
+    "cgimage_only" : false,
+    "expect_no_decode" : false,
+    "expected" : [
+      "INVERTED-OCCLUSION-BLACK-2026"
+    ],
+    "file" : "47_inverted_occlusion_black.png",
+    "notes" : "Version 4 \/ EC H 反色码中心 16x16 模块黑色遮挡，验证暗底亮码的遮挡擦除恢复。",
+    "pure_barcode" : false,
+    "recommended_efforts" : "Balanced,Deep",
+    "scenario" : "inverted_occlusion_center_black"
+  },
+  {
+    "category" : "模糊",
+    "cgimage_only" : false,
+    "expect_no_decode" : false,
+    "expected" : [
+      "INVERTED-DEFOCUS-BLUR-2026"
+    ],
+    "file" : "48_inverted_defocus_blur.png",
+    "notes" : "4 像素模块暗底亮码 + 3x3 失焦模糊，验证反色码模糊恢复。",
+    "pure_barcode" : false,
+    "recommended_efforts" : "Balanced,Deep",
+    "scenario" : "inverted_defocus_blur"
+  },
+  {
+    "category" : "图片格式",
+    "cgimage_only" : false,
+    "expect_no_decode" : false,
+    "expected" : [
+      "INVERTED-JPEG-Q60-2026"
+    ],
+    "file" : "49_inverted_jpeg_q60.jpg",
+    "notes" : "暗底亮码 PNG 转 JPEG（质量 0.60），验证反色码有损压缩容忍度。",
+    "pure_barcode" : false,
+    "recommended_efforts" : "Balanced,Deep",
+    "scenario" : "inverted_jpeg_compression_q60"
+  },
+  {
+    "category" : "多码",
+    "cgimage_only" : false,
+    "expect_no_decode" : false,
+    "expected" : [
+      "MIXED-NORMAL-POLARITY-2026",
+      "MIXED-INVERTED-POLARITY-2026"
+    ],
+    "file" : "50_mixed_polarity_multi_2codes.png",
+    "notes" : "900x420 画幅左侧正向码 + 右侧暗底亮码，验证多码模式同时识别两种极性。",
+    "pure_barcode" : false,
+    "recommended_efforts" : "Balanced,Deep",
+    "scenario" : "multi_mixed_polarity_two_codes"
+  },
+  {
+    "category" : "远距离小码",
+    "cgimage_only" : false,
+    "expect_no_decode" : false,
+    "expected" : [
+      "FAR-INVERTED-1080P-2026"
+    ],
+    "file" : "51_inverted_far_small_1080p.png",
+    "notes" : "1920x1080 亮色画面中央约 99px 暗底亮码 + ±5 噪声，模拟远距离拍摄反色码。",
+    "pure_barcode" : false,
+    "recommended_efforts" : "Balanced,Deep",
+    "scenario" : "inverted_far_small_1080p"
+  },
+  {
+    "category" : "真实场景",
+    "cgimage_only" : false,
+    "expect_no_decode" : false,
+    "expected" : [
+      "NORMAL-ON-DARK-SCENE-2026"
+    ],
+    "file" : "52_normal_on_dark_scene_1080p.png",
+    "notes" : "1080x1920 暗色环境（背景 30）中放置正常亮底二维码卡片，验证暗场亮码识别。",
+    "pure_barcode" : false,
+    "recommended_efforts" : "Fast,Balanced,Deep",
+    "scenario" : "normal_qr_on_dark_scene_1080p"
   }
 ]

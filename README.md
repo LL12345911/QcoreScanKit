@@ -216,7 +216,7 @@ scanner.modalPresentationStyle = UIModalPresentationFullScreen;
 - `backButtonTapHandler`：自定义返回按钮点击行为；设置后替换默认 `closeScanner`，需在回调中自行关闭页面。
 - `torchButtonImage` / `torchButtonOnImage` / `torchButtonTitle`、`albumButtonImage` / `albumButtonTitle`：自定义手电筒与相册按钮图标、下方标题（标题设为空字符串可隐藏）。
 - `buttonBackgroundColor` / `buttonTintColor`：统一设置顶部返回按钮与底部圆形按钮的背景色、图标与文字颜色。
-- `qrOptions`：`QCQROptions` 检测选项（默认单码优先）；其中 `effort` 控制识别强度，相册选图默认直接使用该配置（Demo 中为 `QCDetectorEffortDeep`）。
+- `qrOptions`：`QCQROptions` 检测选项（默认单码优先）；其中 `effort` 控制识别强度。相册选图固定使用单码路径（`multi=NO`、`maxResults=1`）和 `Deep` 档，避免已识别后继续多码扫描导致耗时拉长；读取与解码期间显示“正在识别二维码…”加载遮罩与指示器并拦截重复点击，结果返回后自动隐藏。
 - `liveScanMode`：实时相机帧识别策略，默认 `QCScannerLiveScanModeAuto`（前 2 帧 `Fast`，连续未识别后升级 `Balanced`，持续失败时按帧周期尝试 `Deep`）；也可设为 `QCScannerLiveScanModeFast` 固定低延迟，或 `QCScannerLiveScanModeFixed` 严格沿用 `qrOptions`。
 - `liveFrameTimeBudget`：`Auto` / `Fast` 模式下单帧检测时间预算（秒），默认 `0.15`；超时后放弃当前帧剩余任务并返回已得结果，避免复杂背景或负样本拖慢实时画面。
 - `liveROIReuseEnabled`：`Auto` 模式下是否启用跨帧候选 ROI 复用与跟踪，默认 `YES`；上一帧检测到的不可读候选区域会按 IoU 与已有跟踪关联，使用 EMA 平滑位置/尺寸并估计帧间速度，未命中时按速度外推并衰减置信度，后续帧按置信度优先裁剪（至少 `Balanced` 档，并按运动速度追加安全边距）增强识别，结果坐标自动映射回原始帧；连续丢失超过阈值或连续 3 帧无新候选后自动淘汰。
@@ -570,7 +570,7 @@ if (qrImage != nil) {
 | --- | --- | --- |
 | `QCDetectorEffortFast` | 仅启用基础检测与解码链路，不追加恢复任务 | 实时视频帧、低延迟场景 |
 | `QCDetectorEffortBalanced` | 默认档位；在基础链路后追加自适应二值化、Sauvola、去斑（中值滤波）、背景照度归一化等恢复任务；启用模块多点投票采样、平坦/反光洗白遮挡擦除恢复、网格亚像素平移；反光场景增加高光归一化与开放外圈定位扫描；褶皱场景增加高密度外边 Coons 兜底；单码模式支持小码整图放大与候选 ROI 裁剪放大 | 常规图片、扫描页默认配置 |
-| `QCDetectorEffortDeep` | 在 Balanced 基础上追加 CLAHE、USM 锐化、高光自适应阈值、小窗口折痕阴影归一化；`CGImage` 彩色反光影按红/绿/蓝单通道兜底；大图无定位图案时执行 2x2 分块放大检索远距离小码；ROI 放大支持更高倍率与额外二值化候选 | 相册静态图、重污损 / 低对比度 / 反光 / 褶皱 / 远距离小码图片 |
+| `QCDetectorEffortDeep` | 在 Balanced 基础上追加 CLAHE、USM 锐化、高光自适应阈值、小窗口折痕阴影归一化；大图无定位图案时执行 2x2 分块放大检索远距离小码；ROI 放大支持更高倍率与额外二值化候选。亮度通道因彩色反光/互补色失真时，静态图片入口（默认/Balanced/Deep）按红/绿/蓝单通道兜底，实时扫描页的 Deep 帧会从相机 NV12 缓冲重建 R/G/B 通道并复用单帧预算 | 相册静态图、重污损 / 低对比度 / 反光 / 褶皱 / 远距离小码图片 |
 
 ```objc
 QCQROptions opts = QCQROptionsDefault();
@@ -579,7 +579,7 @@ opts.timeBudgetMs = 150.0;          // 可选：本次检测时间预算（毫�
 QCQRResult *result = QCQRDecode(cgImage, &opts, &error);
 ```
 
-`QCQROptions.timeBudgetMs`（对应 `QCDetectorOptions.timeBudgetMs`）用于限制单次检测耗时：检测器会在定位图案处理、级联任务、ROI 救援、放大/分块救援与 Otsu 回退等检查点判断截止时间，超时后尽快返回当前已识别结果；文件/图像/数据入口在 Deep 档彩色通道兜底时会共享同一份总预算，预算耗尽后不再继续尝试剩余通道；Deep 档文件/内存数据入口只解码一次图片，先提取亮度通道，亮度未解码时再按需懒加载红/绿/蓝单通道，避免重复 ImageIO 解码与不必要的四通道提取。默认值为 `0`（不限制），相册静态图可保持默认。检测入口会先做一次低成本的纯噪声预筛（按 64x64 全分辨率窗口检查局部平滑区域，并结合整体平滑比例、平均差分与直方图集中度联合判断），仅当整图不存在任何局部结构时才判定为均匀随机噪声并直接返回空结果，避免 `Deep` 档在无结构噪声上执行大量无效候选恢复任务，同时不会误杀噪声背景上的局部二维码；`Balanced` / `Deep` 档相互独立的二值化与恢复任务（自适应阈值、Sauvola、去斑、背景归一化、反光/CLAHE/锐化/折痕恢复等）会按 CPU 核心数并行执行（最多 4 路），再按固定任务顺序合并结果，保持既有输出确定性，并同步传播时间预算与取消标记。图像处理底层接入 Accelerate/vImage：3x3 高斯模糊使用 `vImageConvolve_Planar8` 向量化卷积，USM 锐化复用该模糊结果，全局 Otsu 直方图使用 `vImageHistogramCalculation_Planar8`；背景照度归一化按行并行执行，并已在 podspec 中声明 `Accelerate` 系统框架依赖。扫描页通过 `os_signpost`（Points of Interest 日志）记录 `FrameProcessed`、`ROIDecode`、`FullDecode` 事件，并公开只读属性 `lastFrameProcessingDuration` 便于业务方监控耗时；测试套件包含 1920x1080 与 4000x3000（12MP）大图 Fast 解码耗时及物理内存增量回归测试。
+`QCQROptions.timeBudgetMs`（对应 `QCDetectorOptions.timeBudgetMs`）用于限制单次检测耗时：检测器会在定位图案处理、级联任务、ROI 救援、放大/分块救援与 Otsu 回退等检查点判断截止时间，超时后尽快返回当前已识别结果；文件/图像/数据入口在彩色通道兜底时会共享同一份总预算，预算耗尽后不再继续尝试剩余通道；非 Fast 档（默认/Balanced/Deep）文件/内存数据入口只解码一次图片，先提取亮度通道，亮度未解码时再按需懒加载红/绿/蓝单通道，避免重复 ImageIO 解码与不必要的四通道提取；Fast 档保持单通道快速路径。实时扫描页面在 Deep 帧亮度解码失败后，再按 R/G/B 单通道尝试恢复（复用通道缓冲并受单帧时间预算约束）。默认值为 `0`（不限制），相册静态图可保持默认。检测入口会先做一次低成本的纯噪声预筛（按 64x64 全分辨率窗口检查局部平滑区域，并结合整体平滑比例、平均差分与直方图集中度联合判断），仅当整图不存在任何局部结构时才判定为均匀随机噪声并直接返回空结果，避免 `Deep` 档在无结构噪声上执行大量无效候选恢复任务，同时不会误杀噪声背景上的局部二维码；`Balanced` / `Deep` 档相互独立的二值化与恢复任务（自适应阈值、Sauvola、去斑、背景归一化、反光/CLAHE/锐化/折痕恢复等）会按 CPU 核心数并行执行（最多 4 路），再按固定任务顺序合并结果，保持既有输出确定性，并同步传播时间预算与取消标记。图像处理底层接入 Accelerate/vImage：3x3 高斯模糊使用 `vImageConvolve_Planar8` 向量化卷积，USM 锐化复用该模糊结果，全局 Otsu 直方图使用 `vImageHistogramCalculation_Planar8`；背景照度归一化按行并行执行，并已在 podspec 中声明 `Accelerate` 系统框架依赖。扫描页通过 `os_signpost`（Points of Interest 日志）记录 `FrameProcessed`、`ROIDecode`、`FullDecode` 事件，并公开只读属性 `lastFrameProcessingDuration` 便于业务方监控耗时；测试套件包含 1920x1080 与 4000x3000（12MP）大图 Fast 解码耗时及物理内存增量回归测试。
 
 说明：
 

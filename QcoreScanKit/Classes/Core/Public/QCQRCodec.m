@@ -730,12 +730,13 @@ QCQRResult *QCQRDecodeData(NSData *data, const QCQROptions *opts, NSError **erro
         return nil;
     }
     double deadline = QCQRCodecDeadlineFromOptions(opts);
-    BOOL deep = opts != NULL && opts->effort == QCDetectorEffortDeep;
+    // 非 Fast 档保留通道源用于彩色通道兜底；Fast 档保持单通道快速路径。
+    BOOL useChannelFallback = (opts == NULL || opts->effort != QCDetectorEffortFast);
     NSError *readError = nil;
     QCGrayChannelSource *channelSource = nil;
     QCGrayImage *gray = nil;
-    if (deep) {
-        // Deep 档只解码图片数据一次，先提取亮度通道；仅在失败时按需提取 R/G/B。
+    if (useChannelFallback) {
+        // 只解码图片数据一次，先提取亮度通道；仅在失败时按需提取 R/G/B。
         channelSource = QCGrayChannelSourceReadData(data, YES, &readError);
         if (channelSource != nil) {
             gray = [channelSource grayImageForChannel:QCChannelLuma error:&readError];
@@ -761,7 +762,7 @@ QCQRResult *QCQRDecodeData(NSData *data, const QCQROptions *opts, NSError **erro
         return nil;
     }
     QCQRResult *result = QCQRDecodeGray(gray, attemptOptions, error);
-    if (result != nil || !deep || channelSource == nil) {
+    if (result != nil || !useChannelFallback || channelSource == nil) {
         return result;
     }
     QCChannelMode fallbackModes[3] = { QCChannelRed, QCChannelGreen, QCChannelBlue };
@@ -789,11 +790,12 @@ NSArray<QCQRResult *> *QCQRDecodeAllData(NSData *data, const QCQROptions *opts, 
         return nil;
     }
     double deadline = QCQRCodecDeadlineFromOptions(opts);
-    BOOL deep = opts != NULL && opts->effort == QCDetectorEffortDeep;
+    // 非 Fast 档保留通道源用于彩色通道兜底；Fast 档保持单通道快速路径。
+    BOOL useChannelFallback = (opts == NULL || opts->effort != QCDetectorEffortFast);
     NSError *readError = nil;
     QCGrayChannelSource *channelSource = nil;
     QCGrayImage *gray = nil;
-    if (deep) {
+    if (useChannelFallback) {
         channelSource = QCGrayChannelSourceReadData(data, YES, &readError);
         if (channelSource != nil) {
             gray = [channelSource grayImageForChannel:QCChannelLuma error:&readError];
@@ -819,7 +821,7 @@ NSArray<QCQRResult *> *QCQRDecodeAllData(NSData *data, const QCQROptions *opts, 
         return @[];
     }
     NSArray<QCQRResult *> *res = QCQRDecodeAllGray(gray, attemptOptions, error);
-    if (res.count > 0 || !deep || channelSource == nil) {
+    if (res.count > 0 || !useChannelFallback || channelSource == nil) {
         return res;
     }
     QCChannelMode fallbackModes[3] = { QCChannelRed, QCChannelGreen, QCChannelBlue };

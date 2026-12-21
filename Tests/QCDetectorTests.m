@@ -253,6 +253,64 @@ static QCDetectorOptions QCDetectorTestDefaultOpts(void) {
     XCTAssertTrue([got containsObject:p3], @"multi-QR missed GAMMA");
 }
 
+- (void)testDetectAndDecodeMultiMixedPolarity {
+    NSString *normalPayload = @"MIXED-NORMAL-TEST";
+    NSString *invertedPayload = @"MIXED-INVERTED-TEST";
+    NSData *normalData = [normalPayload dataUsingEncoding:NSUTF8StringEncoding];
+    NSData *invertedData = [invertedPayload dataUsingEncoding:NSUTF8StringEncoding];
+    int version = 2;
+    int dim = 17 + 4 * version;
+    bool *normalMat = QCEncodeTestQR(version, QCECLevelM, 1, ^(QCBitWriter *bw, int ver) {
+        QCWriteByteSegment(bw, ver, normalData);
+    });
+    bool *invertedMat = QCEncodeTestQR(version, QCECLevelM, 2, ^(QCBitWriter *bw, int ver) {
+        QCWriteByteSegment(bw, ver, invertedData);
+    });
+    XCTAssertTrue(normalMat != NULL && invertedMat != NULL, @"encode mixed polarity matrices");
+
+    // 左侧正向码（亮底暗码），右侧反色码（暗底亮码），验证多码无上限模式
+    // 在正向码提前结束后仍能通过反色候选检测找回第二张码。
+    int ms = 5;
+    int quiet = 4;
+    int block = (dim + 2 * quiet) * ms;
+    double pad = (double)(quiet * ms);
+    QCGrayImage *normalBlock = QCRenderQRToGray(block, block, 245, 15, normalMat, dim, ^QCPoint(double x, double y) {
+        return QCPointMake((x - pad) / (double)ms, (y - pad) / (double)ms);
+    });
+    QCGrayImage *invertedBlock = QCRenderQRToGray(block, block, 20, 235, invertedMat, dim, ^QCPoint(double x, double y) {
+        return QCPointMake((x - pad) / (double)ms, (y - pad) / (double)ms);
+    });
+
+    int w = 760, h = 360;
+    QCGrayImage *canvas = [[QCGrayImage alloc] initWithWidth:w height:h];
+    XCTAssertTrue(canvas.mutablePix != NULL, @"mixed polarity canvas allocated");
+    memset(canvas.mutablePix, 245, (size_t)w * (size_t)h);
+    int y0 = (h - block) / 2;
+    int nx0 = 100;
+    int ix0 = w - 100 - block;
+    for (int row = 0; row < block; row++) {
+        memcpy(canvas.mutablePix + (size_t)(y0 + row) * (size_t)w + (size_t)nx0,
+               normalBlock.pix + (size_t)row * (size_t)block, (size_t)block);
+        memcpy(canvas.mutablePix + (size_t)(y0 + row) * (size_t)w + (size_t)ix0,
+               invertedBlock.pix + (size_t)row * (size_t)block, (size_t)block);
+    }
+
+    for (int effort = QCDetectorEffortBalanced; effort <= QCDetectorEffortDeep; effort++) {
+        QCDetectorOptions opts = QCDetectorTestDefaultOpts();
+        opts.multi = YES;
+        opts.effort = (QCDetectorEffort)effort;
+        NSArray<QCDetectorResult *> *res = QCDetectAndDecodeGray(canvas, opts);
+        NSMutableSet<NSString *> *got = [NSMutableSet set];
+        for (QCDetectorResult *r in res) {
+            if (r.decoded) { [got addObject:r.text]; }
+        }
+        XCTAssertTrue([got containsObject:normalPayload], @"mixed polarity effort=%d missed normal code", effort);
+        XCTAssertTrue([got containsObject:invertedPayload], @"mixed polarity effort=%d missed inverted code", effort);
+    }
+    free(normalMat);
+    free(invertedMat);
+}
+
 - (void)testDetectAndDecodeSynthesizeMissingFinder {
     NSString *payload = @"SYNTH-FINDER";
     NSData *payloadData = [payload dataUsingEncoding:NSUTF8StringEncoding];

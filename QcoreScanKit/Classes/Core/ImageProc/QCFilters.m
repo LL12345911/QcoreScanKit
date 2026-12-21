@@ -163,7 +163,11 @@ QCGrayImage *QCCLAHE(QCGrayImage *g, int tileGrid, double clipLimit) {
 
     QCGrayImage *out = [[QCGrayImage alloc] initWithWidth:w height:h];
     uint8_t *dstPix = out.mutablePix;
-    if (!dstPix) { return [[QCGrayImage alloc] initWithWidth:0 height:0]; }
+    if (!dstPix) {
+        // 输出缓冲分配失败时释放已分配的辅助表，避免内存泄漏。
+        free(xBounds); free(yBounds); free(luts); free(cx); free(cy); free(xMap);
+        return [[QCGrayImage alloc] initWithWidth:0 height:0];
+    }
     QCParallelFor(h, par, ^(int y0, int y1) {
         for (int y = y0; y < y1; y++) {
             double fy = (double)y;

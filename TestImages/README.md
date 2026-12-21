@@ -1,6 +1,6 @@
 # QcoreScanKit 测试图片集
 
-本目录包含 40 张自动生成的二维码测试图与清单，覆盖基础编解码、方向极性、几何变形、反光、模糊、遮挡污损、多码、远距离小码、图片格式及负样本等场景。
+本目录包含 52 张自动生成的二维码测试图与清单（12 个类别），覆盖基础编解码、方向极性、几何变形、反光、模糊、遮挡污损、多码、远距离小码、图片格式、真实场景及负样本等场景。
 
 ## 文件说明
 
@@ -20,12 +20,12 @@
 ## 重新生成与验证
 
 ```bash
-cd /Users/mars/Desktop/CarolApp/QcoreScanKit
+cd /Users/mars/Desktop/CarolApp/General-Library/QcoreScanKit
 xcodebuild -project QcoreScanKit.xcodeproj -scheme QCoreKit -configuration Debug \
   -destination 'platform=macOS' -derivedDataPath /tmp/qcore-robust-tests build
 # 编译命令见 Scripts/generate_test_images.m 与 Scripts/run_test_images.m 头部注释
 DYLD_FRAMEWORK_PATH=/tmp/qcore-robust-tests/Build/Products/Debug \
-  /tmp/generate_test_images /Users/mars/Desktop/CarolApp/QcoreScanKit/TestImages
+  /tmp/generate_test_images /Users/mars/Desktop/CarolApp/General-Library/QcoreScanKit/TestImages
 DYLD_FRAMEWORK_PATH=/tmp/qcore-robust-tests/Build/Products/Debug \
-  /tmp/run_test_images /Users/mars/Desktop/CarolApp/QcoreScanKit/TestImages
+  /tmp/run_test_images /Users/mars/Desktop/CarolApp/General-Library/QcoreScanKit/TestImages
 ```

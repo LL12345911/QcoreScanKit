@@ -549,7 +549,7 @@ static BOOL QCSaveGray(NSString *file, const uint8_t *pix, int w, int h) {
 int main(int argc, const char *argv[]) {
     @autoreleasepool {
         gOutDir = (argc > 1) ? [NSString stringWithUTF8String:argv[1]]
-                             : @"/Users/mars/Desktop/CarolApp/QcoreScanKit/TestImages";
+                             : @"/Users/mars/Desktop/CarolApp/General-Library/QcoreScanKit/TestImages";
         gManifest = [NSMutableArray array];
 
         // ---------- 1. 基础编解码 ----------
@@ -1284,6 +1284,249 @@ int main(int argc, const char *argv[]) {
                 }
             }
             free(p); free(m);
+        }
+
+        // ---------- 12. 更多真实场景：反色组合 / 混合极性 / 相机取景 ----------
+        {
+            int dim = 0;
+            NSString *payload = @"INVERTED-CAMERA-1080P-2026";
+            uint8_t *m = QCMakeMatrix(payload, 3, QCQRErrorCorrectionLevelM, &dim);
+            int qw = 0, qh = 0;
+            uint8_t *qr = (m != NULL) ? QCRenderPlanar(m, dim, 8, 4, 20, 235, &qw, &qh) : NULL;
+            int cw = 1080, ch = 1920;
+            uint8_t *canvas = QCGrayBufCreate(cw, ch, 245);
+            if (canvas && qr && qw <= cw && qh <= ch) {
+                int ox = (cw - qw) / 2;
+                int oy = (ch - qh) / 2;
+                for (int y = 0; y < qh; y++) {
+                    memcpy(canvas + (size_t)(oy + y) * (size_t)cw + (size_t)ox,
+                           qr + (size_t)y * (size_t)qw, (size_t)qw);
+                }
+                if (QCSaveGray(@"41_inverted_camera_1080p.png", canvas, cw, ch)) {
+                    QCAddEntry(@"41_inverted_camera_1080p.png", @"真实场景", @"inverted_camera_frame_1080p",
+                               @"1080x1920 白色相机取景画面中央放置暗底亮码（296x296），模拟实时扫描 Auto 升级单码路径。",
+                               @[payload], NO, @"Balanced,Deep", NO, NO);
+                }
+            }
+            free(canvas); free(qr); free(m);
+        }
+        {
+            int dim = 0;
+            NSString *payload = @"INVERTED-ROTATED-23-2026";
+            uint8_t *m = QCMakeMatrix(payload, 3, QCQRErrorCorrectionLevelM, &dim);
+            int w = 0, h = 0;
+            uint8_t *p = (m != NULL) ? QCRenderRotated(m, dim, 4, 6, 23.0, 420, 20, 235, &w, &h) : NULL;
+            if (p && QCSaveGray(@"42_inverted_rotated_23deg.png", p, w, h)) {
+                QCAddEntry(@"42_inverted_rotated_23deg.png", @"方向与极性", @"inverted_rotated_23deg",
+                           @"暗底亮码顺时针旋转 23 度，验证反色恢复与任意角度采样组合。",
+                           @[payload], NO, @"Balanced,Deep", NO, NO);
+            }
+            free(p); free(m);
+        }
+        {
+            int dim = 0;
+            NSString *payload = @"INVERTED-PERSPECTIVE-2026";
+            uint8_t *m = QCMakeMatrix(payload, 3, QCQRErrorCorrectionLevelM, &dim);
+            QCQuad quad = QCQuadMake(QCPointMake(120, 35), QCPointMake(470, 75),
+                                     QCPointMake(540, 450), QCPointMake(30, 405));
+            uint8_t *p = (m != NULL) ? QCRenderProjective(m, dim, 600, 520, quad, 20, 235) : NULL;
+            if (p && QCSaveGray(@"43_inverted_perspective_oblique.png", p, 600, 520)) {
+                QCAddEntry(@"43_inverted_perspective_oblique.png", @"几何变形", @"inverted_perspective_oblique",
+                           @"600x520 中等透视梯形反色码，验证暗底亮码的透视采样恢复。",
+                           @[payload], NO, @"Balanced,Deep", NO, NO);
+            }
+            free(p); free(m);
+        }
+        {
+            int dim = 0;
+            NSString *payload = @"INVERTED-LOW-CONTRAST-2026";
+            uint8_t *m = QCMakeMatrix(payload, 3, QCQRErrorCorrectionLevelM, &dim);
+            int w = 0, h = 0;
+            uint8_t *p = (m != NULL) ? QCRenderPlanar(m, dim, 8, 4, 60, 170, &w, &h) : NULL;
+            if (p) {
+                QCAddNoise(p, w, h, 0x2468ACE1u, 8);
+                if (QCSaveGray(@"44_inverted_lowcontrast_noise.png", p, w, h)) {
+                    QCAddEntry(@"44_inverted_lowcontrast_noise.png", @"遮挡与污损", @"inverted_lowcontrast_noise",
+                               @"暗底亮码低对比度（背景 60 / 模块 170）+ ±8 噪声，验证反色低对比度恢复。",
+                               @[payload], NO, @"Balanced,Deep", NO, NO);
+                }
+            }
+            free(p); free(m);
+        }
+        {
+            int dim = 0;
+            NSString *payload = @"INVERTED-SHADOW-GRADIENT-2026";
+            uint8_t *m = QCMakeMatrix(payload, 3, QCQRErrorCorrectionLevelM, &dim);
+            int w = 0, h = 0;
+            uint8_t *p = (m != NULL) ? QCRenderPlanar(m, dim, 8, 4, 20, 235, &w, &h) : NULL;
+            if (p) {
+                for (int y = 0; y < h; y++) {
+                    for (int x = 0; x < w; x++) {
+                        double t = ((double)x / (double)w) * 0.65 + ((double)y / (double)w) * 0.25;
+                        double factor = 0.32 + 0.68 * (1.0 - fmin(1.0, t));
+                        double v = 20.0 + ((double)p[(size_t)y * (size_t)w + (size_t)x] - 20.0) * factor;
+                        int iv = (int)lrint(v);
+                        if (iv < 0) { iv = 0; }
+                        if (iv > 255) { iv = 255; }
+                        p[(size_t)y * (size_t)w + (size_t)x] = (uint8_t)iv;
+                    }
+                }
+                if (QCSaveGray(@"45_inverted_shadow_gradient.png", p, w, h)) {
+                    QCAddEntry(@"45_inverted_shadow_gradient.png", @"遮挡与污损", @"inverted_shadow_gradient",
+                               @"暗底亮码叠加从左上到右下的阴影梯度，验证反色码在单侧背光下的恢复。",
+                               @[payload], NO, @"Balanced,Deep", NO, NO);
+                }
+            }
+            free(p); free(m);
+        }
+        {
+            int dim = 0;
+            NSString *payload = @"INVERTED-OCCLUSION-WHITE-2026";
+            uint8_t *m = QCMakeMatrix(payload, 4, QCQRErrorCorrectionLevelH, &dim);
+            int w = 0, h = 0;
+            uint8_t *p = (m != NULL) ? QCRenderPlanar(m, dim, 10, 4, 20, 235, &w, &h) : NULL;
+            if (p) {
+                int start = (dim - 16) / 2;
+                int x0 = (4 + start) * 10;
+                QCFillRect(p, w, h, x0, x0, x0 + 160, x0 + 160, 240);
+                if (QCSaveGray(@"46_inverted_occlusion_white.png", p, w, h)) {
+                    QCAddEntry(@"46_inverted_occlusion_white.png", @"遮挡与污损", @"inverted_occlusion_center_white",
+                               @"Version 4 / EC H 反色码中心 16x16 模块白色遮挡，验证暗底亮码的遮挡擦除恢复。",
+                               @[payload], NO, @"Balanced,Deep", NO, NO);
+                }
+            }
+            free(p); free(m);
+        }
+        {
+            int dim = 0;
+            NSString *payload = @"INVERTED-OCCLUSION-BLACK-2026";
+            uint8_t *m = QCMakeMatrix(payload, 4, QCQRErrorCorrectionLevelH, &dim);
+            int w = 0, h = 0;
+            uint8_t *p = (m != NULL) ? QCRenderPlanar(m, dim, 10, 4, 20, 235, &w, &h) : NULL;
+            if (p) {
+                int start = (dim - 16) / 2;
+                int x0 = (4 + start) * 10;
+                QCFillRect(p, w, h, x0, x0, x0 + 160, x0 + 160, 15);
+                if (QCSaveGray(@"47_inverted_occlusion_black.png", p, w, h)) {
+                    QCAddEntry(@"47_inverted_occlusion_black.png", @"遮挡与污损", @"inverted_occlusion_center_black",
+                               @"Version 4 / EC H 反色码中心 16x16 模块黑色遮挡，验证暗底亮码的遮挡擦除恢复。",
+                               @[payload], NO, @"Balanced,Deep", NO, NO);
+                }
+            }
+            free(p); free(m);
+        }
+        {
+            int dim = 0;
+            NSString *payload = @"INVERTED-DEFOCUS-BLUR-2026";
+            uint8_t *m = QCMakeMatrix(payload, 3, QCQRErrorCorrectionLevelM, &dim);
+            int w = 0, h = 0;
+            uint8_t *p = (m != NULL) ? QCRenderPlanar(m, dim, 4, 4, 20, 235, &w, &h) : NULL;
+            if (p) {
+                uint8_t *b = QCGrayBlur3x3(p, w, h);
+                free(p);
+                p = b;
+                if (p && QCSaveGray(@"48_inverted_defocus_blur.png", p, w, h)) {
+                    QCAddEntry(@"48_inverted_defocus_blur.png", @"模糊", @"inverted_defocus_blur",
+                               @"4 像素模块暗底亮码 + 3x3 失焦模糊，验证反色码模糊恢复。",
+                               @[payload], NO, @"Balanced,Deep", NO, NO);
+                }
+                free(p);
+            }
+            free(m);
+        }
+        {
+            int dim = 0;
+            NSString *payload = @"INVERTED-JPEG-Q60-2026";
+            uint8_t *m = QCMakeMatrix(payload, 4, QCQRErrorCorrectionLevelM, &dim);
+            int w = 0, h = 0;
+            uint8_t *p = (m != NULL) ? QCRenderPlanar(m, dim, 5, 4, 20, 235, &w, &h) : NULL;
+            if (p && QCWriteGrayJPEG([gOutDir stringByAppendingPathComponent:@"49_inverted_jpeg_q60.jpg"],
+                                     p, w, h, 0.60, 0)) {
+                QCAddEntry(@"49_inverted_jpeg_q60.jpg", @"图片格式", @"inverted_jpeg_compression_q60",
+                           @"暗底亮码 PNG 转 JPEG（质量 0.60），验证反色码有损压缩容忍度。",
+                           @[payload], NO, @"Balanced,Deep", NO, NO);
+            }
+            free(p); free(m);
+        }
+        {
+            int dimN = 0, dimI = 0;
+            NSString *normalPayload = @"MIXED-NORMAL-POLARITY-2026";
+            NSString *invertedPayload = @"MIXED-INVERTED-POLARITY-2026";
+            uint8_t *mN = QCMakeMatrix(normalPayload, 4, QCQRErrorCorrectionLevelM, &dimN);
+            uint8_t *mI = QCMakeMatrix(invertedPayload, 4, QCQRErrorCorrectionLevelM, &dimI);
+            int nw = 0, nh = 0, iw = 0, ih = 0;
+            uint8_t *pn = (mN != NULL) ? QCRenderPlanar(mN, dimN, 5, 4, 245, 15, &nw, &nh) : NULL;
+            uint8_t *pi = (mI != NULL) ? QCRenderPlanar(mI, dimI, 5, 4, 20, 235, &iw, &ih) : NULL;
+            int cw = 900, ch = 420;
+            uint8_t *canvas = QCGrayBufCreate(cw, ch, 245);
+            if (canvas && pn && pi && nw <= cw && iw <= cw) {
+                int ny = (ch - nh) / 2;
+                int iy = (ch - ih) / 2;
+                int nx = 120;
+                int ix = cw - 120 - iw;
+                for (int y = 0; y < nh; y++) {
+                    memcpy(canvas + (size_t)(ny + y) * (size_t)cw + (size_t)nx,
+                           pn + (size_t)y * (size_t)nw, (size_t)nw);
+                }
+                for (int y = 0; y < ih; y++) {
+                    memcpy(canvas + (size_t)(iy + y) * (size_t)cw + (size_t)ix,
+                           pi + (size_t)y * (size_t)iw, (size_t)iw);
+                }
+                if (QCSaveGray(@"50_mixed_polarity_multi_2codes.png", canvas, cw, ch)) {
+                    QCAddEntry(@"50_mixed_polarity_multi_2codes.png", @"多码", @"multi_mixed_polarity_two_codes",
+                               @"900x420 画幅左侧正向码 + 右侧暗底亮码，验证多码模式同时识别两种极性。",
+                               @[normalPayload, invertedPayload], NO, @"Balanced,Deep", NO, NO);
+                }
+            }
+            free(canvas); free(pn); free(pi); free(mN); free(mI);
+        }
+        {
+            int dim = 0;
+            NSString *payload = @"FAR-INVERTED-1080P-2026";
+            uint8_t *m = QCMakeMatrix(payload, 2, QCQRErrorCorrectionLevelM, &dim);
+            int qw = 0, qh = 0;
+            uint8_t *qr = (m != NULL) ? QCRenderPlanar(m, dim, 3, 4, 20, 235, &qw, &qh) : NULL;
+            int cw = 1920, ch = 1080;
+            uint8_t *canvas = QCGrayBufCreate(cw, ch, 235);
+            if (canvas && qr && qw <= cw && qh <= ch) {
+                int ox = (cw - qw) / 2;
+                int oy = (ch - qh) / 2;
+                for (int y = 0; y < qh; y++) {
+                    memcpy(canvas + (size_t)(oy + y) * (size_t)cw + (size_t)ox,
+                           qr + (size_t)y * (size_t)qw, (size_t)qw);
+                }
+                QCAddNoise(canvas, cw, ch, 0xA5A5F00Du, 5);
+                if (QCSaveGray(@"51_inverted_far_small_1080p.png", canvas, cw, ch)) {
+                    QCAddEntry(@"51_inverted_far_small_1080p.png", @"远距离小码", @"inverted_far_small_1080p",
+                               @"1920x1080 亮色画面中央约 99px 暗底亮码 + ±5 噪声，模拟远距离拍摄反色码。",
+                               @[payload], NO, @"Balanced,Deep", NO, NO);
+                }
+            }
+            free(canvas); free(qr); free(m);
+        }
+        {
+            int dim = 0;
+            NSString *payload = @"NORMAL-ON-DARK-SCENE-2026";
+            uint8_t *m = QCMakeMatrix(payload, 3, QCQRErrorCorrectionLevelM, &dim);
+            int qw = 0, qh = 0;
+            uint8_t *qr = (m != NULL) ? QCRenderPlanar(m, dim, 8, 4, 245, 15, &qw, &qh) : NULL;
+            int cw = 1080, ch = 1920;
+            uint8_t *canvas = QCGrayBufCreate(cw, ch, 30);
+            if (canvas && qr && qw <= cw && qh <= ch) {
+                int ox = (cw - qw) / 2;
+                int oy = (ch - qh) / 2;
+                for (int y = 0; y < qh; y++) {
+                    memcpy(canvas + (size_t)(oy + y) * (size_t)cw + (size_t)ox,
+                           qr + (size_t)y * (size_t)qw, (size_t)qw);
+                }
+                QCAddNoise(canvas, cw, ch, 0x5A5A1234u, 4);
+                if (QCSaveGray(@"52_normal_on_dark_scene_1080p.png", canvas, cw, ch)) {
+                    QCAddEntry(@"52_normal_on_dark_scene_1080p.png", @"真实场景", @"normal_qr_on_dark_scene_1080p",
+                               @"1080x1920 暗色环境（背景 30）中放置正常亮底二维码卡片，验证暗场亮码识别。",
+                               @[payload], NO, @"Fast,Balanced,Deep", NO, NO);
+                }
+            }
+            free(canvas); free(qr); free(m);
         }
 
         // 写出清单

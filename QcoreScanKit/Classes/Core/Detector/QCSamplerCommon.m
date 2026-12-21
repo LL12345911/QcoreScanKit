@@ -517,9 +517,11 @@ static QCDecodeResult *QCDecodeSampledGridWithRecovery(QCGrayImage *gray, const 
                     }
                 }
                 // 平坦遮挡表现为极低极差；强反光洗白区域则整体抬亮且对比被压缩，
-                // 表现为高亮度下的低-中极差，同样应作为可疑遮挡进入擦除候选。
+                // 表现为接近饱和高亮下的低-中极差，同样应作为可疑遮挡进入擦除候选。
+                // 阈值需明显高于普通低对比码（如亮模块 140±噪声），否则会把正常亮模块
+                // 误判为反光洗白并触发过度擦除，导致 RS 解出合法但错误的“乱码”码字。
                 BOOL isFlat = (hi - lo < 18.0);
-                BOOL isWashout = (lo >= 145.0 && (hi - lo) < 95.0);
+                BOOL isWashout = (lo >= 190.0 && (hi - lo) < 95.0);
                 if (isFlat || isWashout) {
                     flatMask[r * dim + c] = 1;
                     flatCount++;
