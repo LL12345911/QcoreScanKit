@@ -55,12 +55,12 @@ target 'YourApp' do
 end
 ```
 
-### Git / 私有源 Pod
+### Git 源 Pod
 
-将仓库推送到你的 Git 地址，并把 `QcoreScanKit.podspec` 中的 `homepage` / `source` 替换为实际地址后：
+远程仓库地址：`https://github.com/LL12345911/QcoreScanKit.git`（`QcoreScanKit.podspec` 中的 `homepage` 与 `source` 已同步指向该地址）：
 
 ```ruby
-pod 'QcoreScanKit', :git => 'https://your.git.server/QcoreScanKit.git', :tag => '1.0.0'
+pod 'QcoreScanKit', :git => 'https://github.com/LL12345911/QcoreScanKit.git', :tag => '1.0.0'
 ```
 
 执行：

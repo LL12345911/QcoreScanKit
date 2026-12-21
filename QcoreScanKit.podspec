@@ -8,10 +8,10 @@ QcoreScanKit 提供从 Go qcore 等价迁移的二维码检测/解码核心（ge
 相册选图与相机权限引导。扫描图标随 Pod 独立资源包 QcoreScanKit.bundle 分发并支持 SF Symbols 回退，
 遮罩、取景框与扫描线均由代码绘制。
                        DESC
-  s.homepage         = 'https://github.com/your-org/QcoreScanKit'
+  s.homepage         = 'https://github.com/LL12345911/QcoreScanKit'
   s.license          = { :type => 'MIT', :file => 'LICENSE' }
   s.author           = { 'QcoreScanKit' => 'dev@example.com' }
-  s.source           = { :git => 'https://github.com/your-org/QcoreScanKit.git', :tag => s.version.to_s }
+  s.source           = { :git => 'https://github.com/LL12345911/QcoreScanKit.git', :tag => s.version.to_s }
 
   s.platform         = :ios, '15.0'
   s.requires_arc     = true
