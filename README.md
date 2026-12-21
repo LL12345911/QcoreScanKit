@@ -43,6 +43,28 @@ Pod 包含 `QcoreScanKit/Classes` 下的源码、`QcoreScanKit/Assets` 下的图
 
 ## 接入方式
 
+> **发布状态说明**：CocoaPods 官方 Trunk 已于 2026-12-02 转为只读，不再接受新的 Podspec。`QcoreScanKit` 未发布到官方 Trunk，直接写 `pod 'QcoreScanKit'` 无法安装；请使用下方 **Git 源 Pod**、**本地路径 Pod** 或 **Swift Package Manager** 接入。
+
+### Git 源 Pod（CocoaPods 项目推荐）
+
+远程仓库地址：`https://github.com/LL12345911/QcoreScanKit.git`（`QcoreScanKit.podspec` 中的 `homepage` 与 `source` 已同步指向该地址，版本 `1.0.0` 对应仓库标签 `1.0.0`）。在宿主工程 `Podfile` 中：
+
+```ruby
+platform :ios, '15.0'
+
+target 'YourApp' do
+  pod 'QcoreScanKit', :git => 'https://github.com/LL12345911/QcoreScanKit.git', :tag => '1.0.0'
+end
+```
+
+执行：
+
+```bash
+pod install
+```
+
+然后打开 `.xcworkspace` 构建。
+
 ### 本地路径 Pod
 
 在宿主工程 `Podfile` 中：
@@ -54,22 +76,6 @@ target 'YourApp' do
   pod 'QcoreScanKit', :path => '../QcoreScanKit'
 end
 ```
-
-### Git 源 Pod
-
-远程仓库地址：`https://github.com/LL12345911/QcoreScanKit.git`（`QcoreScanKit.podspec` 中的 `homepage` 与 `source` 已同步指向该地址）：
-
-```ruby
-pod 'QcoreScanKit', :git => 'https://github.com/LL12345911/QcoreScanKit.git', :tag => '1.0.0'
-```
-
-执行：
-
-```bash
-pod install
-```
-
-然后打开 `.xcworkspace` 构建。
 
 ### Subspec 按需接入
 
@@ -85,7 +91,15 @@ pod 'QcoreScanKit/Scanner', :path => '../QcoreScanKit'
 
 ### Swift Package Manager
 
-仓库根目录提供 `Package.swift`（iOS 15+），可直接作为本地或远程 Swift Package 引入，资源通过 `Bundle.module` 自动加载：
+仓库根目录提供 `Package.swift`（iOS 15+），可直接作为本地或远程 Swift Package 引入，资源通过 `Bundle.module` 自动加载。在 Xcode 中选择 **File > Add Package Dependencies** 输入仓库地址，或在 `Package.swift` 中添加：
+
+```swift
+dependencies: [
+  .package(url: "https://github.com/LL12345911/QcoreScanKit.git", from: "1.0.0")
+]
+```
+
+使用示例：
 
 ```swift
 import QcoreScanKit
