@@ -358,6 +358,34 @@ static QCGrayImage *QCRobustMakeWrinkle(int version, int ecLevel, int mask, NSSt
     XCTAssertTrue(QCRobustDecodes(gray, payload, opts), @"wrinkle crease failed");
 }
 
+- (void)testTimeBudgetReturnsPromptlyOnNoise {
+    // 纯噪声在 Deep 档下会尝试所有恢复任务；设置时间预算后应在预算附近及时返回且不误识别。
+    int w = 240, h = 240;
+    QCGrayImage *noise = [[QCGrayImage alloc] initWithWidth:w height:h];
+    uint32_t seed = 0x12345678u;
+    for (int i = 0; i < w * h; i++) {
+        seed = seed * 1664525u + 1013904223u;
+        noise.mutablePix[i] = (uint8_t)(seed >> 24);
+    }
+    QCDetectorOptions opts = QCDetectorOptionsDefault();
+    opts.multi = NO;
+    opts.effort = QCDetectorEffortDeep;
+    opts.timeBudgetMs = 60.0;
+    CFTimeInterval start = CFAbsoluteTimeGetCurrent();
+    NSArray<QCDetectorResult *> *res = QCDetectAndDecodeGray(noise, opts);
+    double elapsedMs = (CFAbsoluteTimeGetCurrent() - start) * 1000.0;
+    XCTAssertEqual(res.count, 0u, @"noise must not decode");
+    XCTAssertLessThan(elapsedMs, 1000.0, @"time budget did not stop Deep noise promptly: %.1fms", elapsedMs);
+
+    // 正常二维码在预算内仍应正常解码。
+    QCGrayImage *qr = QCRobustMakePlanarQR(2, QCECLevelM, 2, @"TIME-BUDGET-OK", 6.0, 24, NULL);
+    QCDetectorOptions normal = QCDetectorOptionsDefault();
+    normal.multi = NO;
+    normal.effort = QCDetectorEffortDeep;
+    normal.timeBudgetMs = 500.0;
+    XCTAssertTrue(QCRobustDecodes(qr, @"TIME-BUDGET-OK", normal), @"normal decode failed under time budget");
+}
+
 - (void)testFarSmallCodeDecode {
     NSString *payload = @"DISTANT-SMALL-QR-2026";
     int version = 2;

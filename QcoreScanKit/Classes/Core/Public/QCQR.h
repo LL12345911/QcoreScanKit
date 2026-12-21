@@ -30,6 +30,7 @@ typedef struct {
     int maxResults;                    ///< > 0 时限制返回结果数
     BOOL returnUnreadableDetections;   ///< 返回检测到但无法解码的结果
     QCDetectorEffort effort;           ///< 识别强度；默认 Balanced，实时视频可设 Fast，相册静态图可设 Deep
+    double timeBudgetMs;               ///< 本次检测时间预算（毫秒）；<= 0 表示不限制，超时后返回当前已得结果
 } QCQROptions;
 
 /// 推荐默认选项：仅 multi = YES（对应 Go DefaultOptions）。

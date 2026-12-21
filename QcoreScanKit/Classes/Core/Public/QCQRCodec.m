@@ -10,6 +10,7 @@
 #import "QCDecoderInternal.h"
 #import "QCVersion.h"
 #import <ImageIO/ImageIO.h>
+#import <time.h>
 #import <limits.h>
 #import <math.h>
 #import <stdlib.h>
@@ -676,6 +677,48 @@ QCQRGenerateOptions QCQRGenerateOptionsDefault(void) {
     return o;
 }
 
+/// 读取单调时钟毫秒数，用于内存数据复合解码共享时间预算。
+/// @return 单调时钟毫秒数。
+static double QCQRCodecMonotonicMs(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (double)ts.tv_sec * 1000.0 + (double)ts.tv_nsec / 1000000.0;
+}
+
+/// 生成内存数据复合解码的截止时间。
+/// @param opts 检测与解码选项；可为 NULL。
+/// @return 截止时间（毫秒）；未设置预算时返回 0。
+static double QCQRCodecDeadlineFromOptions(const QCQROptions *opts) {
+    if (opts == NULL || opts->timeBudgetMs <= 0.0) { return 0.0; }
+    return QCQRCodecMonotonicMs() + opts->timeBudgetMs;
+}
+
+/// 按截止时间计算当前通道尝试的剩余预算选项。
+/// @param opts 原始选项；可为 NULL。
+/// @param deadline 复合调用截止时间；0 表示不限制。
+/// @param scratch 临时选项存储。
+/// @param outOptions 输出本次尝试选项。
+/// @return YES 表示仍可尝试；NO 表示预算已耗尽。
+static BOOL QCQRCodecPrepareAttemptOptions(const QCQROptions *opts, double deadline,
+                                           QCQROptions *scratch, const QCQROptions **outOptions) {
+    if (opts == NULL) {
+        *outOptions = NULL;
+        return YES;
+    }
+    if (deadline <= 0.0) {
+        *outOptions = opts;
+        return YES;
+    }
+    double remaining = deadline - QCQRCodecMonotonicMs();
+    if (remaining <= 0.0) {
+        return NO;
+    }
+    *scratch = *opts;
+    scratch->timeBudgetMs = remaining;
+    *outOptions = scratch;
+    return YES;
+}
+
 /// 从内存图片数据检测并解码第一个可读二维码。
 /// @param data 图片文件数据。
 /// @param opts 检测与解码选项；可为 NULL 使用默认单码选项。
@@ -686,8 +729,18 @@ QCQRResult *QCQRDecodeData(NSData *data, const QCQROptions *opts, NSError **erro
         if (error) { *error = QCQRCodecError(QCoreErrorImageRead, @"qore: invalid image data"); }
         return nil;
     }
+    double deadline = QCQRCodecDeadlineFromOptions(opts);
+    BOOL deep = opts != NULL && opts->effort == QCDetectorEffortDeep;
     NSError *readError = nil;
-    QCGrayImage *gray = QCGrayImageReadDataWithOrientation(data, &readError);
+    NSArray<QCGrayImage *> *channels = nil;
+    QCGrayImage *gray = nil;
+    if (deep) {
+        // Deep 档一次解码图片数据得到四个通道，避免每个通道重复 ImageIO 解码。
+        channels = QCGrayImageReadDataAllChannels(data, YES, &readError);
+        gray = channels.count == 4 ? channels[0] : nil;
+    } else {
+        gray = QCGrayImageReadDataWithOrientation(data, &readError);
+    }
     if (gray == nil) {
         if (error) {
             NSString *message = readError.localizedDescription ?: @"qore: image read failed";
@@ -700,15 +753,20 @@ QCQRResult *QCQRDecodeData(NSData *data, const QCQROptions *opts, NSError **erro
         }
         return nil;
     }
-    QCQRResult *result = QCQRDecodeGray(gray, opts, error);
-    if (result != nil || opts == NULL || opts->effort != QCDetectorEffortDeep) {
+    QCQROptions scratch;
+    const QCQROptions *attemptOptions = opts;
+    if (!QCQRCodecPrepareAttemptOptions(opts, deadline, &scratch, &attemptOptions)) {
+        return nil;
+    }
+    QCQRResult *result = QCQRDecodeGray(gray, attemptOptions, error);
+    if (result != nil || !deep) {
         return result;
     }
-    QCChannelMode modes[3] = { QCChannelRed, QCChannelGreen, QCChannelBlue };
-    for (int i = 0; i < 3; i++) {
-        QCGrayImage *channel = QCGrayImageReadDataWithOrientationMode(data, modes[i], NULL);
+    for (int i = 1; i < 4; i++) {
+        if (!QCQRCodecPrepareAttemptOptions(opts, deadline, &scratch, &attemptOptions)) { break; }
+        QCGrayImage *channel = channels[i];
         if (channel == nil || channel.width <= 0) { continue; }
-        QCQRResult *r = QCQRDecodeGray(channel, opts, NULL);
+        QCQRResult *r = QCQRDecodeGray(channel, attemptOptions, NULL);
         if (r != nil) {
             if (error) { *error = nil; }
             return r;
@@ -727,8 +785,17 @@ NSArray<QCQRResult *> *QCQRDecodeAllData(NSData *data, const QCQROptions *opts, 
         if (error) { *error = QCQRCodecError(QCoreErrorImageRead, @"qore: invalid image data"); }
         return nil;
     }
+    double deadline = QCQRCodecDeadlineFromOptions(opts);
+    BOOL deep = opts != NULL && opts->effort == QCDetectorEffortDeep;
     NSError *readError = nil;
-    QCGrayImage *gray = QCGrayImageReadDataWithOrientation(data, &readError);
+    NSArray<QCGrayImage *> *channels = nil;
+    QCGrayImage *gray = nil;
+    if (deep) {
+        channels = QCGrayImageReadDataAllChannels(data, YES, &readError);
+        gray = channels.count == 4 ? channels[0] : nil;
+    } else {
+        gray = QCGrayImageReadDataWithOrientation(data, &readError);
+    }
     if (gray == nil) {
         if (error) {
             NSString *message = readError.localizedDescription ?: @"qore: image read failed";
@@ -741,15 +808,20 @@ NSArray<QCQRResult *> *QCQRDecodeAllData(NSData *data, const QCQROptions *opts, 
         }
         return nil;
     }
-    NSArray<QCQRResult *> *res = QCQRDecodeAllGray(gray, opts, error);
-    if (res.count > 0 || opts == NULL || opts->effort != QCDetectorEffortDeep) {
+    QCQROptions scratch;
+    const QCQROptions *attemptOptions = opts;
+    if (!QCQRCodecPrepareAttemptOptions(opts, deadline, &scratch, &attemptOptions)) {
+        return @[];
+    }
+    NSArray<QCQRResult *> *res = QCQRDecodeAllGray(gray, attemptOptions, error);
+    if (res.count > 0 || !deep) {
         return res;
     }
-    QCChannelMode modes[3] = { QCChannelRed, QCChannelGreen, QCChannelBlue };
-    for (int i = 0; i < 3; i++) {
-        QCGrayImage *channel = QCGrayImageReadDataWithOrientationMode(data, modes[i], NULL);
+    for (int i = 1; i < 4; i++) {
+        if (!QCQRCodecPrepareAttemptOptions(opts, deadline, &scratch, &attemptOptions)) { break; }
+        QCGrayImage *channel = channels[i];
         if (channel == nil || channel.width <= 0) { continue; }
-        NSArray<QCQRResult *> *r = QCQRDecodeAllGray(channel, opts, NULL);
+        NSArray<QCQRResult *> *r = QCQRDecodeAllGray(channel, attemptOptions, NULL);
         if (r.count > 0) {
             if (error) { *error = nil; }
             return r;

@@ -440,27 +440,31 @@ static QCGrayImage * _Nullable QCReadImageFile(NSString *path, QCChannelMode mod
     return QCGrayImageReadDataWithOrientationInternal(data, mode, applyOrientation, error);
 }
 
-/// 从内存图片数据提取灰度图，供文件入口与内存数据入口复用。
+/// 一次解码图片数据得到 RGBA 像素、尺寸与 EXIF 方向，供单通道与四通道入口复用。
 /// @param data 图片文件数据。
-/// @param mode 通道提取模式。
 /// @param applyOrientation 是否按 JPEG EXIF Orientation 校正方向。
 /// @param error 失败时写入错误对象。
-/// @return 灰度图；失败返回 nil。
-static QCGrayImage * _Nullable QCGrayImageReadDataWithOrientationInternal(NSData *data, QCChannelMode mode, BOOL applyOrientation, NSError **error) {
+/// @param outRGBA 输出新分配的 RGBA 像素缓冲（调用方 free）。
+/// @param outWidth 输出图像宽度。
+/// @param outHeight 输出图像高度。
+/// @param outOrientation 输出 EXIF 方向（1..8）。
+/// @return YES 表示解码成功；NO 表示失败。
+static BOOL QCReadDataRGBA(NSData *data, BOOL applyOrientation, NSError **error,
+                           uint8_t **outRGBA, int *outWidth, int *outHeight, int *outOrientation) {
     if (data.length == 0) {
         if (error) { *error = QCMakeError(@"图片数据为空"); }
-        return nil;
+        return NO;
     }
     CGImageSourceRef source = CGImageSourceCreateWithData((__bridge CFDataRef)data, NULL);
     if (!source) {
         if (error) { *error = QCMakeError(@"无法识别图片数据"); }
-        return nil;
+        return NO;
     }
     CGImageRef cgImage = CGImageSourceCreateImageAtIndex(source, 0, NULL);
     CFRelease(source);
     if (!cgImage) {
         if (error) { *error = QCMakeError(@"图片解码失败"); }
-        return nil;
+        return NO;
     }
     int w = (int)CGImageGetWidth(cgImage);
     int h = (int)CGImageGetHeight(cgImage);
@@ -468,7 +472,7 @@ static QCGrayImage * _Nullable QCGrayImageReadDataWithOrientationInternal(NSData
     CGImageRelease(cgImage);
     if (!rgba) {
         if (error) { *error = QCMakeError(@"图片渲染失败"); }
-        return nil;
+        return NO;
     }
     int orient = 1;
     if (applyOrientation && data.length >= 2) {
@@ -476,6 +480,19 @@ static QCGrayImage * _Nullable QCGrayImageReadDataWithOrientationInternal(NSData
         if (b[0] == 0xFF && b[1] == 0xD8) {
             orient = QCParseJPEGExifOrientation(data);
         }
+    }
+    *outRGBA = rgba;
+    *outWidth = w;
+    *outHeight = h;
+    *outOrientation = orient;
+    return YES;
+}
+
+static QCGrayImage * _Nullable QCGrayImageReadDataWithOrientationInternal(NSData *data, QCChannelMode mode, BOOL applyOrientation, NSError **error) {
+    uint8_t *rgba = NULL;
+    int w = 0, h = 0, orient = 1;
+    if (!QCReadDataRGBA(data, applyOrientation, error, &rgba, &w, &h, &orient)) {
+        return nil;
     }
     QCGrayImage *out = QCExtractFromRGBA(rgba, w, h, mode, orient);
     free(rgba);
@@ -515,6 +532,45 @@ QCGrayImage *QCGrayImageReadDataWithOrientation(NSData *data, NSError **error) {
 /// @return 返回灰度图；失败返回 nil。
 QCGrayImage *QCGrayImageReadDataWithOrientationMode(NSData *data, QCChannelMode mode, NSError **error) {
     return QCGrayImageReadDataWithOrientationInternal(data, mode, YES, error);
+}
+
+/// 一次解码内存图片数据并提取亮度、红、绿、蓝四通道灰度图。
+/// @param data 图片文件数据。
+/// @param applyOrientation 是否按 JPEG EXIF Orientation 校正方向。
+/// @param error 读取或解码失败时写入错误对象。
+/// @return 返回 @[luma, red, green, blue]；失败返回 nil。
+NSArray<QCGrayImage *> *QCGrayImageReadDataAllChannels(NSData *data, BOOL applyOrientation, NSError **error) {
+    uint8_t *rgba = NULL;
+    int w = 0, h = 0, orient = 1;
+    if (!QCReadDataRGBA(data, applyOrientation, error, &rgba, &w, &h, &orient)) {
+        return nil;
+    }
+    QCChannelMode modes[4] = { QCChannelLuma, QCChannelRed, QCChannelGreen, QCChannelBlue };
+    NSMutableArray<QCGrayImage *> *channels = [NSMutableArray arrayWithCapacity:4];
+    for (int i = 0; i < 4; i++) {
+        QCGrayImage *img = QCExtractFromRGBA(rgba, w, h, modes[i], orient);
+        if (img == nil || img.width <= 0 || img.height <= 0) {
+            free(rgba);
+            return nil;
+        }
+        [channels addObject:img];
+    }
+    free(rgba);
+    return channels;
+}
+
+/// 一次读取图片文件并提取亮度、红、绿、蓝四通道灰度图。
+/// @param path 文件路径。
+/// @param applyOrientation 是否按 JPEG EXIF Orientation 校正方向。
+/// @param error 读取或解码失败时写入错误对象。
+/// @return 返回 @[luma, red, green, blue]；失败返回 nil。
+NSArray<QCGrayImage *> *QCGrayImageReadFileAllChannels(NSString *path, BOOL applyOrientation, NSError **error) {
+    NSData *data = [NSData dataWithContentsOfFile:path];
+    if (!data) {
+        if (error) { *error = QCMakeError([NSString stringWithFormat:@"无法读取文件: %@", path]); }
+        return nil;
+    }
+    return QCGrayImageReadDataAllChannels(data, applyOrientation, error);
 }
 
 /// QCGrayImageReadFileRaw：图像处理与特征提取计算。

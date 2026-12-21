@@ -132,6 +132,22 @@ FOUNDATION_EXPORT QCGrayImage * _Nullable QCGrayImageReadDataWithOrientation(NSD
 /// @return 灰度图；成功返回非 nil 对象，失败返回 nil。
 FOUNDATION_EXPORT QCGrayImage * _Nullable QCGrayImageReadDataWithOrientationMode(NSData *data, QCChannelMode mode, NSError * _Nullable * _Nullable error);
 
+/// 一次解码内存图片数据并提取亮度、红、绿、蓝四个通道灰度图，均按 JPEG EXIF Orientation 校正。
+/// 用于 Deep 档彩色通道兜底时避免同一份图片数据被重复解码。
+/// @param data 内存中的图片文件数据。
+/// @param applyOrientation 是否按 JPEG EXIF Orientation 校正方向。
+/// @param error 读取或解码失败时写入错误对象。
+/// @return 返回 @[luma, red, green, blue] 四通道数组；失败返回 nil。
+FOUNDATION_EXPORT NSArray<QCGrayImage *> * _Nullable QCGrayImageReadDataAllChannels(NSData *data, BOOL applyOrientation, NSError * _Nullable * _Nullable error);
+
+/// 一次读取图片文件并提取亮度、红、绿、蓝四个通道灰度图。
+/// 用于 Deep 档彩色通道兜底时避免同一文件被重复读取与解码。
+/// @param path 文件路径。
+/// @param applyOrientation 是否按 JPEG EXIF Orientation 校正方向。
+/// @param error 读取或解码失败时写入错误对象。
+/// @return 返回 @[luma, red, green, blue] 四通道数组；失败返回 nil。
+FOUNDATION_EXPORT NSArray<QCGrayImage *> * _Nullable QCGrayImageReadFileAllChannels(NSString *path, BOOL applyOrientation, NSError * _Nullable * _Nullable error);
+
 /// 解析 JPEG 数据中的 EXIF Orientation（0x0112）；未找到或非法返回 1。
 /// @param data 输入数据。
 /// @return 返回计算结果。

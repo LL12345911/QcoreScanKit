@@ -9,13 +9,56 @@
 #import "QCGeom.h"
 #import "QCImage.h"
 #import "QCDetector.h"
+#import <time.h>
 
 NSErrorDomain const QCoreErrorDomain = @"QCoreErrorDomain";
+
+/// 读取单调时钟毫秒数，用于复合解码入口在亮度与彩色通道间共享同一份时间预算。
+/// @return 单调时钟毫秒数。
+static double QCQRMonotonicMs(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (double)ts.tv_sec * 1000.0 + (double)ts.tv_nsec / 1000000.0;
+}
+
+/// 根据调用方选项计算复合解码的截止时间。
+/// @param opts 检测与解码选项；可为 NULL。
+/// @return 截止时间（毫秒）；未设置预算时返回 0。
+static double QCQRDeadlineFromOptions(const QCQROptions *opts) {
+    if (opts == NULL || opts->timeBudgetMs <= 0.0) { return 0.0; }
+    return QCQRMonotonicMs() + opts->timeBudgetMs;
+}
+
+/// 基于原始预算生成本次尝试的剩余预算选项，避免亮度与多个彩色通道重复获得完整预算。
+/// @param opts 原始选项；可为 NULL。
+/// @param deadline 复合调用截止时间；0 表示不限制。
+/// @param scratch 用于写入剩余预算的临时选项。
+/// @param outOptions 输出本次尝试实际使用的选项指针。
+/// @return YES 表示仍可尝试；NO 表示预算已耗尽。
+static BOOL QCQRPrepareAttemptOptions(const QCQROptions *opts, double deadline,
+                                      QCQROptions *scratch, const QCQROptions **outOptions) {
+    if (opts == NULL) {
+        *outOptions = NULL;
+        return YES;
+    }
+    if (deadline <= 0.0) {
+        *outOptions = opts;
+        return YES;
+    }
+    double remaining = deadline - QCQRMonotonicMs();
+    if (remaining <= 0.0) {
+        return NO;
+    }
+    *scratch = *opts;
+    scratch->timeBudgetMs = remaining;
+    *outOptions = scratch;
+    return YES;
+}
 
 /// QCQROptionsDefault：二维码检测与解码公开接口。
 /// @return 返回计算结果结构体。
 QCQROptions QCQROptionsDefault(void) {
-    QCQROptions o = { YES, NO, 0, NO, QCDetectorEffortBalanced };
+    QCQROptions o = { YES, NO, 0, NO, QCDetectorEffortBalanced, 0.0 };
     return o;
 }
 
@@ -115,6 +158,7 @@ static QCDetectorOptions QCQRToDetectorOptions(const QCQROptions *_Nullable opts
     d.maxResults = opts->maxResults;
     d.returnUnreadableDetections = opts->returnUnreadableDetections;
     d.effort = opts->effort;
+    d.timeBudgetMs = opts->timeBudgetMs;
     return d;
 }
 
@@ -194,16 +238,24 @@ QCQRResult *QCQRDecode(CGImageRef image, const QCQROptions *opts, NSError **erro
         if (error) { *error = QCMakeError(QCoreErrorNilImage, @"qore: nil image"); }
         return nil;
     }
+    double deadline = QCQRDeadlineFromOptions(opts);
+    QCQROptions scratch;
+    const QCQROptions *attemptOptions = opts;
+    if (!QCQRPrepareAttemptOptions(opts, deadline, &scratch, &attemptOptions)) {
+        if (error) { *error = QCMakeError(QCoreErrorNotFound, @"qore: no QR code found"); }
+        return nil;
+    }
     QCGrayImage *gray = [QCGrayImage imageFromCGImage:image mode:QCChannelLuma];
-    QCQRResult *res = QCQRDecodeGray(gray, opts, error);
+    QCQRResult *res = QCQRDecodeGray(gray, attemptOptions, error);
     if (res != nil) { return res; }
     // Deep 档下亮度通道可能因彩色反光同时过曝，按红/绿/蓝单通道兜底寻找保留对比的通道。
     if (opts != NULL && opts->effort == QCDetectorEffortDeep) {
         QCChannelMode modes[3] = { QCChannelRed, QCChannelGreen, QCChannelBlue };
         for (int i = 0; i < 3; i++) {
+            if (!QCQRPrepareAttemptOptions(opts, deadline, &scratch, &attemptOptions)) { break; }
             QCGrayImage *channel = [QCGrayImage imageFromCGImage:image mode:modes[i]];
             if (channel == nil || channel.width <= 0) { continue; }
-            QCQRResult *r = QCQRDecodeGray(channel, opts, NULL);
+            QCQRResult *r = QCQRDecodeGray(channel, attemptOptions, NULL);
             if (r != nil) {
                 if (error) { *error = nil; }
                 return r;
@@ -223,15 +275,22 @@ NSArray<QCQRResult *> *QCQRDecodeAll(CGImageRef image, const QCQROptions *opts, 
         if (error) { *error = QCMakeError(QCoreErrorNilImage, @"qore: nil image"); }
         return nil;
     }
+    double deadline = QCQRDeadlineFromOptions(opts);
+    QCQROptions scratch;
+    const QCQROptions *attemptOptions = opts;
+    if (!QCQRPrepareAttemptOptions(opts, deadline, &scratch, &attemptOptions)) {
+        return @[];
+    }
     QCGrayImage *gray = [QCGrayImage imageFromCGImage:image mode:QCChannelLuma];
-    NSArray<QCQRResult *> *res = QCQRDecodeAllGray(gray, opts, error);
+    NSArray<QCQRResult *> *res = QCQRDecodeAllGray(gray, attemptOptions, error);
     if (res.count > 0) { return res; }
     if (opts != NULL && opts->effort == QCDetectorEffortDeep) {
         QCChannelMode modes[3] = { QCChannelRed, QCChannelGreen, QCChannelBlue };
         for (int i = 0; i < 3; i++) {
+            if (!QCQRPrepareAttemptOptions(opts, deadline, &scratch, &attemptOptions)) { break; }
             QCGrayImage *channel = [QCGrayImage imageFromCGImage:image mode:modes[i]];
             if (channel == nil || channel.width <= 0) { continue; }
-            NSArray<QCQRResult *> *r = QCQRDecodeAllGray(channel, opts, NULL);
+            NSArray<QCQRResult *> *r = QCQRDecodeAllGray(channel, attemptOptions, NULL);
             if (r.count > 0) {
                 if (error) { *error = nil; }
                 return r;
@@ -247,19 +306,34 @@ NSArray<QCQRResult *> *QCQRDecodeAll(CGImageRef image, const QCQROptions *opts, 
 /// @param error 错误输出指针；失败时写入错误对象。
 /// @return 返回结果数组；未找到二维码时返回空数组，输入无效或读取失败时返回 nil。
 NSArray<QCQRResult *> *QCQRDecodeFile(NSString *path, const QCQROptions *opts, NSError **error) {
+    double deadline = QCQRDeadlineFromOptions(opts);
+    BOOL deep = opts != NULL && opts->effort == QCDetectorEffortDeep;
     NSError *readErr = nil;
-    QCGrayImage *gray = QCGrayImageReadFileWithOrientation(path, &readErr);
+    NSArray<QCGrayImage *> *channels = nil;
+    QCGrayImage *gray = nil;
+    if (deep) {
+        // Deep 档一次读取并解码文件，后续亮度和 R/G/B 单通道兜底复用同一组通道，避免重复解码。
+        channels = QCGrayImageReadFileAllChannels(path, YES, &readErr);
+        gray = channels.count == 4 ? channels[0] : nil;
+    } else {
+        gray = QCGrayImageReadFileWithOrientation(path, &readErr);
+    }
     if (gray == nil) {
         if (error) { *error = readErr; }
         return nil;
     }
-    NSArray<QCQRResult *> *res = QCQRDecodeAllGray(gray, opts, error);
-    if (res.count == 0 && opts != NULL && opts->effort == QCDetectorEffortDeep) {
-        QCChannelMode modes[3] = { QCChannelRed, QCChannelGreen, QCChannelBlue };
-        for (int i = 0; i < 3; i++) {
-            QCGrayImage *channel = QCGrayImageReadFileWithOrientationMode(path, modes[i], NULL);
+    QCQROptions scratch;
+    const QCQROptions *attemptOptions = opts;
+    if (!QCQRPrepareAttemptOptions(opts, deadline, &scratch, &attemptOptions)) {
+        return @[];
+    }
+    NSArray<QCQRResult *> *res = QCQRDecodeAllGray(gray, attemptOptions, error);
+    if (res.count == 0 && deep) {
+        for (int i = 1; i < 4; i++) {
+            if (!QCQRPrepareAttemptOptions(opts, deadline, &scratch, &attemptOptions)) { break; }
+            QCGrayImage *channel = channels[i];
             if (channel == nil || channel.width <= 0) { continue; }
-            NSArray<QCQRResult *> *r = QCQRDecodeAllGray(channel, opts, NULL);
+            NSArray<QCQRResult *> *r = QCQRDecodeAllGray(channel, attemptOptions, NULL);
             if (r.count > 0) {
                 if (error) { *error = nil; }
                 return r;
@@ -275,17 +349,31 @@ NSArray<QCQRResult *> *QCQRDecodeFile(NSString *path, const QCQROptions *opts, N
 /// @param error 错误输出指针；失败时写入错误对象。
 /// @return 返回结果数组；未找到二维码时返回空数组，输入无效或读取失败时返回 nil。
 NSArray<QCQRResult *> *QCQRDecodeRawFile(NSString *path, const QCQROptions *opts, NSError **error) {
-    QCGrayImage *gray = QCGrayImageReadFileRaw(path, QCChannelLuma, error);
+    double deadline = QCQRDeadlineFromOptions(opts);
+    BOOL deep = opts != NULL && opts->effort == QCDetectorEffortDeep;
+    NSArray<QCGrayImage *> *channels = nil;
+    QCGrayImage *gray = nil;
+    if (deep) {
+        channels = QCGrayImageReadFileAllChannels(path, NO, error);
+        gray = channels.count == 4 ? channels[0] : nil;
+    } else {
+        gray = QCGrayImageReadFileRaw(path, QCChannelLuma, error);
+    }
     if (gray == nil) {
         return nil;
     }
-    NSArray<QCQRResult *> *res = QCQRDecodeAllGray(gray, opts, error);
-    if (res.count == 0 && opts != NULL && opts->effort == QCDetectorEffortDeep) {
-        QCChannelMode modes[3] = { QCChannelRed, QCChannelGreen, QCChannelBlue };
-        for (int i = 0; i < 3; i++) {
-            QCGrayImage *channel = QCGrayImageReadFileRaw(path, modes[i], NULL);
+    QCQROptions scratch;
+    const QCQROptions *attemptOptions = opts;
+    if (!QCQRPrepareAttemptOptions(opts, deadline, &scratch, &attemptOptions)) {
+        return @[];
+    }
+    NSArray<QCQRResult *> *res = QCQRDecodeAllGray(gray, attemptOptions, error);
+    if (res.count == 0 && deep) {
+        for (int i = 1; i < 4; i++) {
+            if (!QCQRPrepareAttemptOptions(opts, deadline, &scratch, &attemptOptions)) { break; }
+            QCGrayImage *channel = channels[i];
             if (channel == nil || channel.width <= 0) { continue; }
-            NSArray<QCQRResult *> *r = QCQRDecodeAllGray(channel, opts, NULL);
+            NSArray<QCQRResult *> *r = QCQRDecodeAllGray(channel, attemptOptions, NULL);
             if (r.count > 0) {
                 if (error) { *error = nil; }
                 return r;

@@ -53,12 +53,13 @@ typedef struct {
     int maxResults;                    ///< > 0 时限制返回结果数
     BOOL returnUnreadableDetections;   ///< 返回检测到但无法解码的结果
     QCDetectorEffort effort;           ///< 识别强度；零值对应 Fast，默认构造返回 Balanced
+    double timeBudgetMs;               ///< 本次检测时间预算（毫秒）；<= 0 表示不限制，超时后返回当前已得结果
 } QCDetectorOptions;
 
 /// 默认选项（multi/pureBarcode/returnUnreadableDetections 为 NO，maxResults 为 0，默认 Balanced 识别强度）。
 /// @return 返回检测选项结构体。
 static inline QCDetectorOptions QCDetectorOptionsDefault(void) {
-    QCDetectorOptions o = { NO, NO, 0, NO, QCDetectorEffortBalanced };
+    QCDetectorOptions o = { NO, NO, 0, NO, QCDetectorEffortBalanced, 0.0 };
     return o;
 }
 

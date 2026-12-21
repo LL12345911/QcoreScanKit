@@ -8,6 +8,33 @@
 
 #import "QCSamplerInternal.h"
 #import <stdatomic.h>
+#import <time.h>
+
+/// 当前检测线程的截止时间（纳秒）；0 表示不限制。仅由 QCDetectAndDecodeGray 顶层入口设置与恢复。
+static _Thread_local uint64_t QCDetectorDeadlineNanos = 0;
+
+/// 读取单调时钟纳秒时间戳，用于检测时间预算。
+/// @return 当前单调时钟纳秒数。
+static inline uint64_t QCDetectorNowNanos(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000000000ULL + (uint64_t)ts.tv_nsec;
+}
+
+/// 判断当前检测是否已超过时间预算。
+/// @return YES 表示预算已耗尽。
+static inline BOOL QCDetectorTimedOut(void) {
+    uint64_t deadline = QCDetectorDeadlineNanos;
+    return deadline != 0 && QCDetectorNowNanos() >= deadline;
+}
+
+/// 统一判断取消标记与时间预算，供采样/波前/救援循环复用以避免重复截止检查。
+/// @param abort 可选的原子取消标记。
+/// @return YES 表示应中止当前循环或任务。
+static inline BOOL QCDetectorShouldAbort(_Atomic BOOL *abort) {
+    if (QCDetectorTimedOut()) { return YES; }
+    return abort != NULL && atomic_load(abort);
+}
 
 #pragma mark - 结果类型
 
@@ -513,6 +540,7 @@ static void QCProcessPatternsOnBitMatrixDetailed(QCGrayImage *gray, QCBitMatrix 
     (void)batchUnused;
 
     for (int peelRound = 0; peelRound < 4; peelRound++) {
+        if (QCDetectorTimedOut()) { break; }
         NSUInteger decodedBefore = decoded.count;
 
         int strictLimit = 64;
@@ -573,7 +601,7 @@ static void QCProcessPatternsOnBitMatrixDetailed(QCGrayImage *gray, QCBitMatrix 
         }
 
         for (int si = 0; si < sets.count; si++) {
-            if (abort != NULL && atomic_load(abort)) { break; }
+            if (QCDetectorShouldAbort(abort)) { break; }
             if (!opts.multi && decoded.count > 0) { break; }
             if (opts.maxResults > 0 && QCCountDecoded(existing) + (int)decoded.count >= opts.maxResults) { break; }
 
@@ -760,7 +788,7 @@ static QCTaskOut QCProcessBitMatrixWithAbortDetailEx(QCCascadeState *st, QCGrayI
                                                      BOOL tryHarderScan, BOOL allowTiny, BOOL openOuter,
                                                      _Atomic BOOL *abort, BOOL parallelSets) {
     QCTaskOut o = QCTaskOutEmpty();
-    if (abort != NULL && atomic_load(abort)) { return o; }
+    if (QCDetectorShouldAbort(abort)) { return o; }
     int pc = 0;
     QCConcentricPattern *pats = QCFindPatternsEx(bm, tryHarderScan, allowTiny, openOuter, &pc);
     NSArray *dec = nil, *un = nil;
@@ -908,6 +936,7 @@ static BOOL QCDecodeROIRegion(QCCascadeState *st, QCGrayImage *gray,
     if (x1 > gray.width) { x1 = gray.width; }
     if (y1 > gray.height) { y1 = gray.height; }
     if (x1 - x0 < 12 || y1 - y0 < 12) { return NO; }
+    if (QCDetectorTimedOut()) { return NO; }
     QCGrayImage *crop = [gray cropX0:x0 y0:y0 x1:x1 y1:y1];
     if (crop == nil || crop.width <= 0 || crop.height <= 0) { return NO; }
     QCGrayImage *padded = padOrig > 0 ? QCPadWhiteBorder(crop, padOrig) : crop;
@@ -977,6 +1006,7 @@ static BOOL QCTryPatternROIRescue(QCCascadeState *st, QCGrayImage *gray, QCBitMa
     BOOL added = NO;
     int tried = 0;
     for (int i = 0; i < nSets && tried < maxRegions; i++) {
+        if (QCDetectorTimedOut()) { break; }
         QCFinderPatternSet set = sets[i];
         double avgMS = (set.tl.moduleSize + set.tr.moduleSize + set.bl.moduleSize) / 3.0;
         if (avgMS <= 0.0) { continue; }
@@ -1032,7 +1062,7 @@ static BOOL QCTryTiledUpscaleRescue(QCCascadeState *st, QCGrayImage *gray, doubl
     BOOL added = NO;
     for (int ty = 0; ty < 2; ty++) {
         for (int tx = 0; tx < 2; tx++) {
-            if (QCCascadeDone(st)) { return added; }
+            if (QCCascadeDone(st) || QCDetectorTimedOut()) { return added; }
             int x0 = xs[tx], y0 = ys[ty], x1 = xe[tx], y1 = ye[ty];
             if (x1 - x0 < 16 || y1 - y0 < 16) { continue; }
             int maxSide = (x1 - x0) > (y1 - y0) ? (x1 - x0) : (y1 - y0);
@@ -1304,11 +1334,15 @@ static NSArray<QCDetectorResult *> *QCRunCascade(QCGrayImage *gray, QCDetectorOp
             outs[i].rem = INT32_MAX;
         }
         for (int i = 0; i < nTasks; i++) {
+            if (QCDetectorTimedOut()) {
+                atomic_store(&stopFlag, YES);
+                break;
+            }
             if (useStop && atomic_load(&stopFlag)) { break; }
             QCTaskOut o = tasks[i](snap, useStop ? &stopFlag : NULL);
             outs[i] = o;
             executed = i + 1;
-            if (useStop && QCCountDecoded(o.decoded) > 0) {
+            if (useStop && (QCCountDecoded(o.decoded) > 0 || QCDetectorTimedOut())) {
                 atomic_store(&stopFlag, YES);
                 break;
             }
@@ -1343,7 +1377,7 @@ static NSArray<QCDetectorResult *> *QCRunCascade(QCGrayImage *gray, QCDetectorOp
         if (minRem != INT32_MAX) { rem = minRem; }
     }
 
-    if (QCCascadeDone(&st) || (QCCountDecoded(st.results) >= 1 && rem <= 1)) {
+    if (QCCascadeDone(&st) || (QCCountDecoded(st.results) >= 1 && rem <= 1) || QCDetectorTimedOut()) {
         return QCTrimResults(st.results, opts);
     }
     // 单码模式在 Balanced 起允许继续进入小码 ROI/放大兜底；Fast 与已解码场景保持原有提前返回。
@@ -1383,6 +1417,7 @@ static NSArray<QCDetectorResult *> *QCRunCascade(QCGrayImage *gray, QCDetectorOp
             upscaleFactors[0] = 2.0; nFactors = 1;
         }
         for (int fi = 0; fi < nFactors; fi++) {
+            if (QCDetectorTimedOut()) { return QCTrimResults(st.results, opts); }
             double scale = upscaleFactors[fi];
             if ((double)maxwh * (double)((int)scale) > 3600.0) { continue; }
             QCGrayImage *up = QCUpscaleBicubic(gray, scale);
@@ -1405,7 +1440,7 @@ static NSArray<QCDetectorResult *> *QCRunCascade(QCGrayImage *gray, QCDetectorOp
     }
 
     // Deep 档大图分块放大兜底：1x 完全未定位到图案时拆块 2x 检索远距离极小码。
-    if (opts.effort >= QCDetectorEffortDeep && QCCountDecoded(st.results) == 0) {
+    if (opts.effort >= QCDetectorEffortDeep && QCCountDecoded(st.results) == 0 && !QCDetectorTimedOut()) {
         if (QCTryTiledUpscaleRescue(&st, gray, padOffset)) {
             return QCTrimResults(st.results, opts);
         }
@@ -1430,20 +1465,19 @@ static NSArray<QCDetectorResult *> *QCRunCascade(QCGrayImage *gray, QCDetectorOp
 /// @param gray 预提取的灰度图像。
 /// @param opts 检测与解码选项；可为 NULL 使用默认值。
 /// @return 返回结果数组；失败或为空时返回 nil。
-NSArray<QCDetectorResult *> *QCDetectAndDecodeGray(QCGrayImage *gray, QCDetectorOptions opts) {
-    if (gray == nil || gray.width <= 0 || gray.height <= 0) { return @[]; }
-
+static NSArray<QCDetectorResult *> *QCDetectAndDecodeGrayUnbudgeted(QCGrayImage *gray, QCDetectorOptions opts) {
     if (opts.pureBarcode) {
         int minwh = gray.width < gray.height ? gray.width : gray.height;
         int pad = minwh / 8;
         if (pad < 12) { pad = 12; }
         QCGrayImage *padded = QCPadWhiteBorder(gray, pad);
         NSArray<QCDetectorResult *> *res = QCRunCascade(padded, opts, (double)pad);
-        if (res.count > 0) { return res; }
+        if (res.count > 0 || QCDetectorTimedOut()) { return res; }
     }
 
     NSArray<QCDetectorResult *> *results = QCRunCascade(gray, opts, 0);
     if (QCHasDecoded(results)) { return results; }
+    if (QCDetectorTimedOut()) { return results; }
 
     // 均匀画面不可能包含定位图案
     BOOL varied = NO;
@@ -1459,6 +1493,7 @@ NSArray<QCDetectorResult *> *QCDetectAndDecodeGray(QCGrayImage *gray, QCDetector
 
     QCBitMatrix *bm = QCGlobalOtsuBinarizer(gray);
     for (int inv = 0; inv < 2; inv++) {
+        if (QCDetectorTimedOut()) { break; }
         BOOL inverted = inv == 1;
         if (inverted) { [bm invertBits]; }
         int patsCount = 0;
@@ -1490,6 +1525,25 @@ NSArray<QCDetectorResult *> *QCDetectAndDecodeGray(QCGrayImage *gray, QCDetector
             return QCTrimResults(dec, opts);
         }
     }
+    return results;
+}
+
+/// QCDetectAndDecodeGray：二维码检测与解码顶层入口；按 opts.timeBudgetMs 设置线程局部截止时间。
+/// @param gray 预提取的灰度图像。
+/// @param opts 检测与解码选项。
+/// @return 返回检测结果数组；无结果返回空数组。
+NSArray<QCDetectorResult *> *QCDetectAndDecodeGray(QCGrayImage *gray, QCDetectorOptions opts) {
+    if (gray == nil || gray.width <= 0 || gray.height <= 0) { return @[]; }
+    uint64_t previousDeadline = QCDetectorDeadlineNanos;
+    if (opts.timeBudgetMs > 0.0) {
+        double nanos = opts.timeBudgetMs * 1000000.0;
+        if (nanos > (double)UINT64_MAX / 2.0) { nanos = (double)(UINT64_MAX / 2); }
+        QCDetectorDeadlineNanos = QCDetectorNowNanos() + (uint64_t)nanos;
+    } else {
+        QCDetectorDeadlineNanos = 0;
+    }
+    NSArray<QCDetectorResult *> *results = QCDetectAndDecodeGrayUnbudgeted(gray, opts);
+    QCDetectorDeadlineNanos = previousDeadline;
     return results;
 }
 
