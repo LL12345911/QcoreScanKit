@@ -9,12 +9,29 @@
 #import "QCQR.h"
 
 static NSString *QCTestGoRepoPath(NSString *relative) {
-    // 测试源码位于 <QcoreScanKit>/Tests/QCQRTests.m；Go 仓库位于同级 Desktop/qcore-main。
+    // 测试源码位于 <repo>/Tests/QCQRTests.m；Go 参考仓库通常位于用户桌面的 qcore-main。
+    // 兼容仓库位于 Desktop 下或更深层子目录（如 Desktop/CarolApp/General-Library/QcoreScanKit）。
     NSString *thisFile = [NSString stringWithUTF8String:__FILE__];
-    NSString *testsDir = [thisFile stringByDeletingLastPathComponent];
-    NSString *repoRoot = [[testsDir stringByDeletingLastPathComponent] stringByDeletingLastPathComponent];
-    NSString *desktop = [repoRoot stringByDeletingLastPathComponent];
-    return [[desktop stringByAppendingPathComponent:@"qcore-main"] stringByAppendingPathComponent:relative];
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSString *desktop = [NSHomeDirectory() stringByAppendingPathComponent:@"Desktop"];
+    NSString *candidate = [[desktop stringByAppendingPathComponent:@"qcore-main"] stringByAppendingPathComponent:relative];
+    if ([fm fileExistsAtPath:candidate]) {
+        return candidate;
+    }
+    NSMutableArray<NSString *> *dirs = [NSMutableArray array];
+    NSString *dir = [thisFile stringByDeletingLastPathComponent];
+    for (int i = 0; i < 6; i++) {
+        dir = [dir stringByDeletingLastPathComponent];
+        if (dir.length == 0 || [dir isEqualToString:@"/"]) { break; }
+        [dirs addObject:dir];
+    }
+    for (NSString *base in dirs) {
+        NSString *p = [[base stringByAppendingPathComponent:@"qcore-main"] stringByAppendingPathComponent:relative];
+        if ([fm fileExistsAtPath:p]) {
+            return p;
+        }
+    }
+    return candidate;
 }
 
 @interface QCQRTests : XCTestCase

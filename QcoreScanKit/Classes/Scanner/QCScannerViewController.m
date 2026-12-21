@@ -1482,6 +1482,86 @@ static void QCScannerApplyPreferredFrameRate(AVCaptureDevice *device, NSInteger 
     }
 }
 
+/// 检测画面四周是否存在大面积纯白/纯黑留白或黑边，并返回裁掉背景后的内容区域（带少量静区外扩）。
+/// 用于视频流中全屏展示方形测试图、屏幕录制黑边或白底展示低对比二维码时，避免大留白干扰局部阈值并显著缩短检测耗时。
+/// @param gray 当前帧灰度图。
+/// @param outRect 输出内容区域像素坐标；无显著边框时返回 NO。
+/// @return YES 表示检测到需要裁剪的明显边框。
+static BOOL QCScannerContentCropRect(QCGrayImage *gray, CGRect *outRect) {
+    if (!gray || !outRect || gray.width < 128 || gray.height < 128 || !gray.pix) {
+        return NO;
+    }
+    int w = gray.width;
+    int h = gray.height;
+    const uint8_t *pix = gray.pix;
+    const int needCol = (int)ceil((double)h * 0.98);
+    int left = 0, right = w - 1, top = 0, bottom = h - 1;
+    while (left <= right) {
+        int cnt = 0;
+        for (int y = 0; y < h; y++) {
+            uint8_t v = pix[(size_t)y * (size_t)w + (size_t)left];
+            if (v <= 15 || v >= 240) { cnt++; }
+        }
+        if (cnt < needCol) { break; }
+        left++;
+    }
+    while (right >= left) {
+        int cnt = 0;
+        for (int y = 0; y < h; y++) {
+            uint8_t v = pix[(size_t)y * (size_t)w + (size_t)right];
+            if (v <= 15 || v >= 240) { cnt++; }
+        }
+        if (cnt < needCol) { break; }
+        right--;
+    }
+    if (right < left) {
+        return NO;
+    }
+    int rowSpan = right - left + 1;
+    int needRowSpan = (int)ceil((double)rowSpan * 0.98);
+    while (top <= bottom) {
+        int cnt = 0;
+        const uint8_t *row = pix + (size_t)top * (size_t)w;
+        for (int x = left; x <= right; x++) {
+            uint8_t v = row[x];
+            if (v <= 15 || v >= 240) { cnt++; }
+        }
+        if (cnt < needRowSpan) { break; }
+        top++;
+    }
+    while (bottom >= top) {
+        int cnt = 0;
+        const uint8_t *row = pix + (size_t)bottom * (size_t)w;
+        for (int x = left; x <= right; x++) {
+            uint8_t v = row[x];
+            if (v <= 15 || v >= 240) { cnt++; }
+        }
+        if (cnt < needRowSpan) { break; }
+        bottom--;
+    }
+    if (bottom < top) {
+        return NO;
+    }
+    int cw = right - left + 1;
+    int ch = bottom - top + 1;
+    if (cw < 64 || ch < 64) {
+        return NO;
+    }
+    double oldArea = (double)w * (double)h;
+    double newArea = (double)cw * (double)ch;
+    // 只有明显裁掉至少 15% 画面面积时才启用兜底，避免对普通恰好带白边的二维码做无意义裁剪。
+    if (newArea > oldArea * 0.85) {
+        return NO;
+    }
+    // 不再向饱和背景外扩：外扩会把刚裁掉的白边/黑边重新带回，低对比码仍会被边界块阈值污染。
+    int x0 = left;
+    int y0 = top;
+    int x1 = right + 1;
+    int y1 = bottom + 1;
+    *outRect = CGRectMake(x0, y0, x1 - x0, y1 - y0);
+    return (x1 - x0) >= 64 && (y1 - y0) >= 64;
+}
+
 /// 从检测结果中按 multiCodeStrategy 选出唯一可解码结果；多码模式才可能返回多个候选。
 /// 默认优先离画面中心最近的二维码，距离相同取包围盒面积更大的结果；保证同帧结果选择稳定、可复现。
 /// @param results 检测结果数组（可能包含未解码候选）。
@@ -1604,6 +1684,42 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
                                    frameStart:frameStart
                                totalBudgetMs:totalBudgetMs];
         os_signpost_interval_end(spLog, spID, "ROIDecode", "decoded=%d", result != nil ? 1 : 0);
+    }
+    // Deep 帧先尝试裁掉大面积纯白/纯黑边框（全屏展示的方形测试图、屏幕黑边等），
+    // 低对比码在大留白下容易被局部阈值压成全黑/全白；裁剪后仅在内容区域上快速识别，命中后映射回原帧坐标。
+    if (!result && autoMode && options.effort == QCDetectorEffortDeep) {
+        CGRect cropRect = CGRectZero;
+        if (QCScannerContentCropRect(gray, &cropRect)) {
+            int cx = (int)cropRect.origin.x;
+            int cy = (int)cropRect.origin.y;
+            QCGrayImage *cropped = [gray cropX0:cx y0:cy x1:cx + (int)cropRect.size.width y1:cy + (int)cropRect.size.height];
+            if (cropped && cropped.width > 0 && cropped.height > 0) {
+                QCQROptions cropOptions = options;
+                // 裁剪后的内容区域优先走 Fast 首轮定位+Otsu 回退链路，避免 Deep 恢复任务在低对比码上先耗尽兜底预算。
+                cropOptions.effort = QCDetectorEffortFast;
+                cropOptions.timeBudgetMs = MIN(90.0, totalBudgetMs * 0.4);
+                cropOptions.returnUnreadableDetections = NO;
+                QCQRResult *cropResult = nil;
+                NSError *cropError = nil;
+                if (options.multi) {
+                    NSArray<QCQRResult *> *cropResults = QCQRDecodeAllGray(cropped, &cropOptions, &cropError);
+                    QCQRResult *best = [self preferredDecodedResultFromResults:cropResults
+                                                                    imageWidth:cropped.width
+                                                                        height:cropped.height];
+                    if (best) {
+                        cropResult = QCScannerResultByOffset(best, cx, cy);
+                    }
+                } else {
+                    QCQRResult *raw = QCQRDecodeGray(cropped, &cropOptions, &cropError);
+                    if (raw && raw.decoded) {
+                        cropResult = QCScannerResultByOffset(raw, cx, cy);
+                    }
+                }
+                if (cropResult && cropResult.decoded) {
+                    result = cropResult;
+                }
+            }
+        }
     }
     if (!result) {
         os_log_t spLog = QCScannerSignpostLog();

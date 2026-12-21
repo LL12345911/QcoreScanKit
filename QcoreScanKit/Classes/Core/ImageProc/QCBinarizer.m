@@ -35,6 +35,15 @@ static inline int QCBinClamp(int v, int lo, int hi) {
 
 #pragma mark - HybridBinarizer
 
+/// 判断低动态范围块是否属于纯白/深黑背景块：这类块不参与局部阈值平均，避免整幅留白、黑边或纯黑模块把局部阈值拉向 0/255。
+/// 阈值 64 兼容低对比暗色二维码模块（深黑模块通常远低于 64）以及纯黑背景；中灰低对比块仍参与阈值计算。
+/// @param minVal 块内最小灰度。
+/// @param maxVal 块内最大灰度。
+/// @return YES 表示按背景块忽略其阈值贡献。
+static inline BOOL QCBlockIsSaturatedBackground(int minVal, int maxVal) {
+    return (minVal >= 240 || maxVal <= 64);
+}
+
 /// 计算边缘不完整 8x8 块的黑色阈值点。
 /// @param pix 参数 pix，用于控制当前方法的处理逻辑。
 /// @param w 宽度。
@@ -44,13 +53,16 @@ static inline int QCBinClamp(int v, int lo, int hi) {
 /// @param subW 参数 subW，用于控制当前方法的处理逻辑。
 /// @param minDynamicRange 边界参数 minDynamicRange。
 /// @param blackPoints 参数 blackPoints，用于控制当前方法的处理逻辑。
+/// @param validPoints 输出参数 validPoints，标记该块是否参与局部阈值平均。
 static void QCCalcPartialBlock(const uint8_t *pix, int w, int h, int bx, int by, int subW,
-                               int minDynamicRange, int32_t *blackPoints) {
+                               int minDynamicRange, int32_t *blackPoints, uint8_t *validPoints) {
     int x0 = bx << 3;
     int x1 = QCBinMin(w, x0 + 8);
     int y0 = by << 3;
     int y1 = QCBinMin(h, y0 + 8);
     int sum = 0;
+    int sumInner = 0;
+    int cntInner = 0;
     int minVal = 255;
     int maxVal = 0;
     for (int y = y0; y < y1; y++) {
@@ -58,25 +70,50 @@ static void QCCalcPartialBlock(const uint8_t *pix, int w, int h, int bx, int by,
         for (int x = x0; x < x1; x++) {
             int p = row[x];
             sum += p;
+            if (p > 15 && p < 240) { sumInner += p; cntInner++; }
             if (p < minVal) { minVal = p; }
             if (p > maxVal) { maxVal = p; }
         }
     }
     int count = (x1 - x0) * (y1 - y0);
-    int32_t avg = (int32_t)(sum / count);
+    if (count <= 0) {
+        blackPoints[by * subW + bx] = 0;
+        validPoints[by * subW + bx] = 0;
+        return;
+    }
+    // 高动态块排除纯白/纯黑背景像素后再求阈值均值，避免边界块被大留白/黑边拉高或拉低。
+    int32_t avg = cntInner > 0 ? (int32_t)(sumInner / cntInner) : (int32_t)(sum / count);
     if (maxVal - minVal <= minDynamicRange) {
+        if (QCBlockIsSaturatedBackground(minVal, maxVal)) {
+            blackPoints[by * subW + bx] = 0;
+            validPoints[by * subW + bx] = 0;
+            return;
+        }
         avg = (int32_t)(minVal >> 1);
+        int32_t neighborSum = 0;
+        int32_t neighborCnt = 0;
+        if (by > 0) {
+            int idx = (by - 1) * subW + bx;
+            if (validPoints[idx]) { neighborSum += blackPoints[idx]; neighborCnt++; }
+        }
+        if (bx > 0) {
+            int idx = by * subW + bx - 1;
+            if (validPoints[idx]) { neighborSum += blackPoints[idx]; neighborCnt++; }
+        }
         if (by > 0 && bx > 0) {
-            int32_t neighborAvg = (blackPoints[(by - 1) * subW + bx] +
-                                   2 * blackPoints[by * subW + bx - 1] +
-                                   blackPoints[(by - 1) * subW + bx - 1]) >> 2;
+            int idx = (by - 1) * subW + bx - 1;
+            if (validPoints[idx]) { neighborSum += blackPoints[idx]; neighborCnt++; }
+        }
+        if (neighborCnt > 0) {
+            int32_t neighborAvg = neighborSum / neighborCnt;
             if ((int32_t)minVal < neighborAvg) { avg = neighborAvg; }
         }
     }
     blackPoints[by * subW + bx] = avg;
+    validPoints[by * subW + bx] = 1;
 }
 
-/// 用 5x5 前缀和阈值化边缘不完整块。
+/// 用 5x5 有效块平均阈值化边缘不完整块。
 /// @param pix 参数 pix，用于控制当前方法的处理逻辑。
 /// @param dstBits 参数 dstBits，用于控制当前方法的处理逻辑。
 /// @param w 宽度。
@@ -86,15 +123,18 @@ static void QCCalcPartialBlock(const uint8_t *pix, int w, int h, int bx, int by,
 /// @param subW 参数 subW，用于控制当前方法的处理逻辑。
 /// @param subH 参数 subH，用于控制当前方法的处理逻辑。
 /// @param bpPrefix 参数 bpPrefix，用于控制当前方法的处理逻辑。
+/// @param cntPrefix 参数 cntPrefix，用于控制当前方法的处理逻辑。
 /// @param bpStride 参数 bpStride，用于控制当前方法的处理逻辑。
 static void QCThresholdPartialBlockPrefix(const uint8_t *pix, uint8_t *dstBits, int w, int h,
                                           int bx, int by, int subW, int subH,
-                                          const int32_t *bpPrefix, int bpStride) {
+                                          const int32_t *bpPrefix, const int32_t *cntPrefix, int bpStride) {
     int cx = QCBinClamp(bx, 2, subW - 3);
     int cy = QCBinClamp(by, 2, subH - 3);
     int32_t sum5x5 = bpPrefix[(cy + 3) * bpStride + (cx + 3)] - bpPrefix[(cy - 2) * bpStride + (cx + 3)] -
                      bpPrefix[(cy + 3) * bpStride + (cx - 2)] + bpPrefix[(cy - 2) * bpStride + (cx - 2)];
-    int32_t t = (int32_t)(((uint32_t)sum5x5 * 83887u) >> 21) + 1;
+    int32_t cnt5x5 = cntPrefix[(cy + 3) * bpStride + (cx + 3)] - cntPrefix[(cy - 2) * bpStride + (cx + 3)] -
+                     cntPrefix[(cy + 3) * bpStride + (cx - 2)] + cntPrefix[(cy - 2) * bpStride + (cx - 2)];
+    int32_t t = cnt5x5 > 0 ? (int32_t)((sum5x5 + (cnt5x5 >> 1)) / cnt5x5) + 1 : 128;
 
     int px0 = bx << 3;
     int px1 = QCBinMin(w, px0 + 8);
@@ -122,7 +162,7 @@ static void QCSmoothBlockRange(int idx, int total, int *out0, int *out1) {
     *out1 = center + 2;
 }
 
-/// QCHybridBinarizer：图像处理与特征提取计算。
+/// QCHybridBinarizer：逐块局部阈值二值化；纯白/纯黑背景块不参与邻域阈值平均，避免大留白或黑边污染低对比码的阈值。
 /// @param g 参数 g，用于控制当前方法的处理逻辑。
 /// @param minDynamicRange 边界参数 minDynamicRange。
 /// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
@@ -139,25 +179,30 @@ QCBitMatrix *QCHybridBinarizer(QCGrayImage *g, int minDynamicRange) {
     int fullSubH = h >> 3;
     const uint8_t *pix = g.pix;
     BOOL par = w * h >= 131072;
+    size_t blockCount = (size_t)subW * (size_t)subH;
 
-    int32_t *blackPoints = (int32_t *)calloc((size_t)subW * (size_t)subH, sizeof(int32_t));
-    int32_t *minVals = (int32_t *)calloc((size_t)subW * (size_t)subH, sizeof(int32_t));
-    if (!blackPoints || !minVals) {
-        // 极端内存不足时释放已分配块并返回空矩阵，避免后续并行写入空指针。
+    int32_t *blackPoints = (int32_t *)calloc(blockCount, sizeof(int32_t));
+    int32_t *minVals = (int32_t *)calloc(blockCount, sizeof(int32_t));
+    uint8_t *validPoints = (uint8_t *)calloc(blockCount, sizeof(uint8_t));
+    if (!blackPoints || !minVals || !validPoints) {
         free(blackPoints);
         free(minVals);
+        free(validPoints);
         return [[QCBitMatrix alloc] initWithWidth:0 height:0];
     }
 
-    // 第 1 遍：并行计算完整 8x8 块的 sum/min/max。
+    // 第 1 遍：并行计算完整 8x8 块的 sum/min/max；minVals[j] 记录低动态块最小值，-1 表示高动态块，validPoints 标记有效阈值块。
     QCParallelFor(fullSubH, par, ^(int by0, int by1) {
         for (int by = by0; by < by1; by++) {
             int yBase = (by << 3) * w;
             int32_t *bpRow = blackPoints + by * subW;
             int32_t *mvRow = minVals + by * subW;
+            uint8_t *vpRow = validPoints + by * subW;
             for (int bx = 0; bx < fullSubW; bx++) {
                 int off = yBase + (bx << 3);
                 int sum = 0;
+                int sumInner = 0;
+                int cntInner = 0;
                 int minVal = 255;
                 int maxVal = 0;
                 for (int dy = 0; dy < 8; dy++) {
@@ -165,6 +210,14 @@ QCBitMatrix *QCHybridBinarizer(QCGrayImage *g, int minDynamicRange) {
                     int p0 = row[0], p1 = row[1], p2 = row[2], p3 = row[3];
                     int p4 = row[4], p5 = row[5], p6 = row[6], p7 = row[7];
                     sum += p0 + p1 + p2 + p3 + p4 + p5 + p6 + p7;
+                    if (p0 > 15 && p0 < 240) { sumInner += p0; cntInner++; }
+                    if (p1 > 15 && p1 < 240) { sumInner += p1; cntInner++; }
+                    if (p2 > 15 && p2 < 240) { sumInner += p2; cntInner++; }
+                    if (p3 > 15 && p3 < 240) { sumInner += p3; cntInner++; }
+                    if (p4 > 15 && p4 < 240) { sumInner += p4; cntInner++; }
+                    if (p5 > 15 && p5 < 240) { sumInner += p5; cntInner++; }
+                    if (p6 > 15 && p6 < 240) { sumInner += p6; cntInner++; }
+                    if (p7 > 15 && p7 < 240) { sumInner += p7; cntInner++; }
                     int mn0 = p0, mx0 = p0;
                     if (p1 < mn0) { mn0 = p1; } else if (p1 > mx0) { mx0 = p1; }
                     if (p2 < mn0) { mn0 = p2; } else if (p2 > mx0) { mx0 = p2; }
@@ -179,62 +232,87 @@ QCBitMatrix *QCHybridBinarizer(QCGrayImage *g, int minDynamicRange) {
                 }
                 if (maxVal - minVal <= minDynamicRange) {
                     mvRow[bx] = (int32_t)minVal;
+                    vpRow[bx] = QCBlockIsSaturatedBackground(minVal, maxVal) ? 0 : 1;
                 } else {
                     mvRow[bx] = -1;
-                    bpRow[bx] = (int32_t)(sum >> 6);
+                    bpRow[bx] = cntInner > 0 ? (sumInner / cntInner) : (int32_t)(sum >> 6);
+                    vpRow[bx] = 1;
                 }
             }
         }
     });
 
-    // 第 2 遍：在 subW x subH 网格上顺序传播低动态范围块的邻居均值。
+    // 第 2 遍：传播低动态范围块阈值，只参考有效块，纯白/纯黑背景块不把阈值拉向 0 或 255。
     for (int by = 0; by < fullSubH; by++) {
         int32_t *bpRow = blackPoints + by * subW;
         int32_t *mvRow = minVals + by * subW;
+        uint8_t *vpRow = validPoints + by * subW;
         const int32_t *prevBPRow = by > 0 ? blackPoints + (by - 1) * subW : NULL;
+        const uint8_t *prevVPRow = by > 0 ? validPoints + (by - 1) * subW : NULL;
         for (int bx = 0; bx < fullSubW; bx++) {
             int32_t mv = mvRow[bx];
-            if (mv >= 0) {
-                int32_t avg = mv >> 1;
-                if (by > 0 && bx > 0) {
-                    int32_t neighborAvg = (prevBPRow[bx] + 2 * bpRow[bx - 1] + prevBPRow[bx - 1]) >> 2;
-                    if (mv < neighborAvg) { avg = neighborAvg; }
-                }
-                bpRow[bx] = avg;
+            if (mv < 0) { continue; }
+            if (!vpRow[bx]) {
+                bpRow[bx] = 0;
+                continue;
             }
+            int32_t avg = mv >> 1;
+            int32_t neighborSum = 0;
+            int32_t neighborCnt = 0;
+            if (by > 0 && prevVPRow[bx]) { neighborSum += prevBPRow[bx]; neighborCnt++; }
+            if (bx > 0 && vpRow[bx - 1]) { neighborSum += bpRow[bx - 1]; neighborCnt++; }
+            if (by > 0 && bx > 0 && prevVPRow[bx - 1]) { neighborSum += prevBPRow[bx - 1]; neighborCnt++; }
+            if (neighborCnt > 0) {
+                int32_t neighborAvg = neighborSum / neighborCnt;
+                if (mv < neighborAvg) { avg = neighborAvg; }
+            }
+            bpRow[bx] = avg;
         }
     }
 
     if (fullSubW < subW) {
         for (int by = 0; by < subH; by++) {
-            QCCalcPartialBlock(pix, w, h, fullSubW, by, subW, minDynamicRange, blackPoints);
+            QCCalcPartialBlock(pix, w, h, fullSubW, by, subW, minDynamicRange, blackPoints, validPoints);
         }
     }
     if (fullSubH < subH) {
         for (int bx = 0; bx < fullSubW; bx++) {
-            QCCalcPartialBlock(pix, w, h, bx, fullSubH, subW, minDynamicRange, blackPoints);
+            QCCalcPartialBlock(pix, w, h, bx, fullSubH, subW, minDynamicRange, blackPoints, validPoints);
         }
     }
 
     QCBitMatrix *out = [[QCBitMatrix alloc] initWithWidth:w height:h];
     uint8_t *dstBits = out.mutableBits;
-    if (!dstBits) { return [[QCBitMatrix alloc] initWithWidth:0 height:0]; }
+    if (!dstBits) {
+        free(blackPoints); free(minVals); free(validPoints);
+        return [[QCBitMatrix alloc] initWithWidth:0 height:0];
+    }
 
-    // blackPoints 的二维前缀和，使任意 5x5 块均值只需 4 次查表。
+    // blackPoints 与有效块计数的二维前缀和，使任意 5x5 有效块平均只需查表。
     int bpStride = subW + 1;
-    int32_t *bpPrefix = (int32_t *)calloc((size_t)bpStride * (size_t)(subH + 1), sizeof(int32_t));
-    if (!bpPrefix) {
-        free(blackPoints); free(minVals);
+    size_t prefixCount = (size_t)bpStride * (size_t)(subH + 1);
+    int32_t *bpPrefix = (int32_t *)calloc(prefixCount, sizeof(int32_t));
+    int32_t *cntPrefix = (int32_t *)calloc(prefixCount, sizeof(int32_t));
+    if (!bpPrefix || !cntPrefix) {
+        free(blackPoints); free(minVals); free(validPoints); free(bpPrefix); free(cntPrefix);
         return [[QCBitMatrix alloc] initWithWidth:0 height:0];
     }
     for (int by = 0; by < subH; by++) {
         int32_t rowSum = 0;
+        int32_t rowCnt = 0;
         const int32_t *src = blackPoints + by * subW;
+        const uint8_t *vp = validPoints + by * subW;
         const int32_t *prev = bpPrefix + by * bpStride;
+        const int32_t *prevCnt = cntPrefix + by * bpStride;
         int32_t *cur = bpPrefix + (by + 1) * bpStride;
+        int32_t *curCnt = cntPrefix + (by + 1) * bpStride;
         for (int bx = 0; bx < subW; bx++) {
-            rowSum += src[bx];
+            if (vp[bx]) {
+                rowSum += src[bx];
+                rowCnt += 1;
+            }
             cur[bx + 1] = prev[bx + 1] + rowSum;
+            curCnt[bx + 1] = prevCnt[bx + 1] + rowCnt;
         }
     }
 
@@ -247,6 +325,8 @@ QCBitMatrix *QCHybridBinarizer(QCGrayImage *g, int minDynamicRange) {
                 int sy1 = cy + 3;
                 const int32_t *pRow0 = bpPrefix + sy0 * bpStride;
                 const int32_t *pRow1 = bpPrefix + sy1 * bpStride;
+                const int32_t *cRow0 = cntPrefix + sy0 * bpStride;
+                const int32_t *cRow1 = cntPrefix + sy1 * bpStride;
                 int yBase = (by << 3) * w;
 
                 for (int bx = 0; bx < fullSubW; bx++) {
@@ -255,7 +335,8 @@ QCBitMatrix *QCHybridBinarizer(QCGrayImage *g, int minDynamicRange) {
                     int sx0 = cx - 2;
                     int sx1 = cx + 3;
                     int32_t sum5x5 = pRow1[sx1] - pRow0[sx1] - pRow1[sx0] + pRow0[sx0];
-                    int32_t t = (int32_t)(((uint32_t)sum5x5 * 83887u) >> 21) + 1;
+                    int32_t cnt5x5 = cRow1[sx1] - cRow0[sx1] - cRow1[sx0] + cRow0[sx0];
+                    int32_t t = cnt5x5 > 0 ? (int32_t)((sum5x5 + (cnt5x5 >> 1)) / cnt5x5) + 1 : 128;
                     int off = yBase + (bx << 3);
                     for (int dy = 0; dy < 8; dy++) {
                         const uint8_t *s = pix + off;
@@ -276,15 +357,15 @@ QCBitMatrix *QCHybridBinarizer(QCGrayImage *g, int minDynamicRange) {
 
         if (fullSubW < subW) {
             for (int by = 0; by < subH; by++) {
-                QCThresholdPartialBlockPrefix(pix, dstBits, w, h, fullSubW, by, subW, subH, bpPrefix, bpStride);
+                QCThresholdPartialBlockPrefix(pix, dstBits, w, h, fullSubW, by, subW, subH, bpPrefix, cntPrefix, bpStride);
             }
         }
         if (fullSubH < subH) {
             for (int bx = 0; bx < fullSubW; bx++) {
-                QCThresholdPartialBlockPrefix(pix, dstBits, w, h, bx, fullSubH, subW, subH, bpPrefix, bpStride);
+                QCThresholdPartialBlockPrefix(pix, dstBits, w, h, bx, fullSubH, subW, subH, bpPrefix, cntPrefix, bpStride);
             }
         }
-        free(blackPoints); free(minVals); free(bpPrefix);
+        free(blackPoints); free(minVals); free(validPoints); free(bpPrefix); free(cntPrefix);
         return out;
     }
 
@@ -299,8 +380,9 @@ QCBitMatrix *QCHybridBinarizer(QCGrayImage *g, int minDynamicRange) {
             QCSmoothBlockRange(bx, subW, &sx0, &sx1);
             int32_t sum = bpPrefix[(sy1 + 1) * bpStride + (sx1 + 1)] - bpPrefix[sy0 * bpStride + (sx1 + 1)] -
                           bpPrefix[(sy1 + 1) * bpStride + sx0] + bpPrefix[sy0 * bpStride + sx0];
-            int32_t cnt = (int32_t)((sy1 - sy0 + 1) * (sx1 - sx0 + 1));
-            int32_t t = sum / cnt + 1;
+            int32_t cnt = cntPrefix[(sy1 + 1) * bpStride + (sx1 + 1)] - cntPrefix[sy0 * bpStride + (sx1 + 1)] -
+                          cntPrefix[(sy1 + 1) * bpStride + sx0] + cntPrefix[sy0 * bpStride + sx0];
+            int32_t t = cnt > 0 ? (int32_t)((sum + (cnt >> 1)) / cnt) + 1 : 128;
             int px0 = bx << 3;
             int px1 = QCBinMin(w, px0 + 8);
             for (int y = py0; y < py1; y++) {
@@ -312,7 +394,7 @@ QCBitMatrix *QCHybridBinarizer(QCGrayImage *g, int minDynamicRange) {
             }
         }
     }
-    free(blackPoints); free(minVals); free(bpPrefix);
+    free(blackPoints); free(minVals); free(validPoints); free(bpPrefix); free(cntPrefix);
     return out;
 }
 
