@@ -1321,32 +1321,50 @@ static NSArray<QCDetectorResult *> *QCRunCascade(QCGrayImage *gray, QCDetectorOp
         }
     }
 
-    // runWavefront（串行等价实现）
+    // runWavefront：独立恢复任务并行执行，结果严格按任务下标顺序合并以保证确定性。
     {
         NSArray<QCDetectorResult *> *snap = [st.results copy];
         int nTasks = (int)tasks.count;
         QCTaskOut *outs = (QCTaskOut *)calloc((size_t)nTasks, sizeof(QCTaskOut));
         _Atomic BOOL stopFlag = NO;
+        _Atomic BOOL *stopPtr = &stopFlag;
         BOOL useStop = (!opts.multi || opts.maxResults == 1);
-        int executed = 0;
         for (int i = 0; i < nTasks; i++) {
             outs[i] = QCTaskOutEmpty();
             outs[i].rem = INT32_MAX;
         }
+        uint64_t savedDeadline = QCDetectorDeadlineNanos;
+        int cpu = (int)[[NSProcessInfo processInfo] activeProcessorCount];
+        int maxConcurrent = cpu > 0 ? cpu - 1 : 1;
+        if (maxConcurrent < 1) { maxConcurrent = 1; }
+        if (maxConcurrent > 4) { maxConcurrent = 4; }
+        dispatch_semaphore_t sem = dispatch_semaphore_create(maxConcurrent);
+        dispatch_queue_t queue = dispatch_queue_create("com.qcore.cascade.parallel", DISPATCH_QUEUE_CONCURRENT);
+        dispatch_group_t group = dispatch_group_create();
         for (int i = 0; i < nTasks; i++) {
-            if (QCDetectorTimedOut()) {
-                atomic_store(&stopFlag, YES);
-                break;
-            }
-            if (useStop && atomic_load(&stopFlag)) { break; }
-            QCTaskOut o = tasks[i](snap, useStop ? &stopFlag : NULL);
-            outs[i] = o;
-            executed = i + 1;
-            if (useStop && (QCCountDecoded(o.decoded) > 0 || QCDetectorTimedOut())) {
-                atomic_store(&stopFlag, YES);
-                break;
-            }
+            int idx = i;
+            dispatch_group_async(group, queue, ^{
+                dispatch_semaphore_wait(sem, DISPATCH_TIME_FOREVER);
+                uint64_t previousDeadline = QCDetectorDeadlineNanos;
+                QCDetectorDeadlineNanos = savedDeadline;
+                @autoreleasepool {
+                    if (QCDetectorTimedOut() || (useStop && atomic_load(stopPtr))) {
+                        outs[idx] = QCTaskOutEmpty();
+                        outs[idx].rem = INT32_MAX;
+                    } else {
+                        QCTaskOut o = tasks[idx](snap, useStop ? stopPtr : NULL);
+                        outs[idx] = o;
+                        if (useStop && (QCCountDecoded(o.decoded) > 0 || QCDetectorTimedOut())) {
+                            atomic_store(stopPtr, YES);
+                        }
+                    }
+                }
+                QCDetectorDeadlineNanos = previousDeadline;
+                dispatch_semaphore_signal(sem);
+            });
         }
+        dispatch_group_wait(group, DISPATCH_TIME_FOREVER);
+
         int minRem = INT32_MAX;
         for (int i = 0; i < nTasks; i++) {
             QCTaskOut o = outs[i];
@@ -1357,7 +1375,7 @@ static NSArray<QCDetectorResult *> *QCRunCascade(QCGrayImage *gray, QCDetectorOp
             QCMergeResults(st.results, o.decoded, opts);
             [st.unreadable addObjectsFromArray:o.unreadable];
         }
-        for (int i = 0; i < executed; i++) {
+        for (int i = 0; i < nTasks; i++) {
             QCTaskOut o = outs[i];
             if (o.rem == INT32_MAX) { continue; }
             int rOut = o.rem;
@@ -1370,7 +1388,7 @@ static NSArray<QCDetectorResult *> *QCRunCascade(QCGrayImage *gray, QCDetectorOp
             }
             if (rOut < minRem) { minRem = rOut; }
         }
-        for (int i = 0; i < executed; i++) {
+        for (int i = 0; i < nTasks; i++) {
             free(outs[i].remOrig);
         }
         free(outs);
