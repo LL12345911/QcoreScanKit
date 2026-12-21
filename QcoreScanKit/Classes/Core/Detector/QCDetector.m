@@ -1227,7 +1227,10 @@ static NSArray<QCDetectorResult *> *QCRunCascade(QCGrayImage *gray, QCDetectorOp
         return QCProcessBitMatrixWithAbortDetail((QCCascadeState *)&st, hGray, bm, hInteg, hSX, hSY, padOffset, snap,
                                                  YES, NO, NO, NO, abort, YES);
     }];
-    if (opts.multi) {
+    // 反色码恢复：多码模式保持不变；单码模式在 Balanced/Deep 也启用反色候选，
+    // 修复实时扫描 Auto 档升级到 Balanced/Deep 后 dark-on-light 反向极性（暗底亮码）仍无法识别的问题，
+    // 同时 Fast 档仍不增加该任务，避免影响首帧延迟。
+    if (opts.multi || opts.effort >= QCDetectorEffortBalanced) {
         [tasks addObject:^QCTaskOut(NSArray<QCDetectorResult *> *snap, _Atomic BOOL *abort) {
             QCGrayImage *invGray = [gray invertedImage];
             QCBitMatrix *bmInv = QCHybridBinarizer(invGray, 16);

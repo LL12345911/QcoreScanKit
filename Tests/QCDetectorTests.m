@@ -112,6 +112,32 @@ static QCDetectorOptions QCDetectorTestDefaultOpts(void) {
     XCTAssertTrue(resInv.firstObject.decoded, @"inverted decoded");
     XCTAssertEqualObjects(resInv.firstObject.text, payload);
 
+    // 1b. 单码模式（实时扫描 Auto 默认 multi=NO）：暗底亮码置于白色相机画面中央，
+    // Balanced/Deep 升级后仍需识别，防止反色候选只在 multi=YES 时启用的回归。
+    int canvasW = 1080, canvasH = 1920;
+    QCGrayImage *frame = [[QCGrayImage alloc] initWithWidth:canvasW height:canvasH];
+    uint8_t *framePix = frame.mutablePix;
+    XCTAssertTrue(framePix != NULL, @"frame buffer allocated");
+    memset(framePix, 245, (size_t)canvasW * (size_t)canvasH);
+    int offsetX = (canvasW - w) / 2;
+    int offsetY = (canvasH - w) / 2;
+    for (int row = 0; row < w; row++) {
+        memcpy(framePix + (size_t)(offsetY + row) * (size_t)canvasW + (size_t)offsetX,
+               invGray.pix + (size_t)row * (size_t)w,
+               (size_t)w);
+    }
+    for (int effort = QCDetectorEffortBalanced; effort <= QCDetectorEffortDeep; effort++) {
+        QCDetectorOptions singleOpts = QCDetectorTestDefaultOpts();
+        singleOpts.multi = NO;
+        singleOpts.maxResults = 1;
+        singleOpts.effort = (QCDetectorEffort)effort;
+        singleOpts.timeBudgetMs = 150.0;
+        NSArray<QCDetectorResult *> *resSingle = QCDetectAndDecodeGray(frame, singleOpts);
+        XCTAssertEqual(resSingle.count, (NSUInteger)1, @"single inverted effort=%d count", effort);
+        XCTAssertTrue(resSingle.firstObject.decoded, @"single inverted effort=%d decoded", effort);
+        XCTAssertEqualObjects(resSingle.firstObject.text, payload, @"single inverted effort=%d text", effort);
+    }
+
     // 2. 低对比度（fg=115, bg=138, range=23 < 默认 24）
     QCGrayImage *lowGray = QCRenderQRToGray(w, w, 138, 115, mat, dim, ^QCPoint(double x, double y) {
         return QCPointMake((x - pad) / ms, (y - pad) / ms);
