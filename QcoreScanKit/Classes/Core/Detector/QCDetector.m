@@ -1489,10 +1489,7 @@ static BOOL QCDetectorLooksLikePureNoise(QCGrayImage *gray) {
     }
     int w = gray.width;
     int h = gray.height;
-    int step = 1;
-    while ((long)(w / step) * (long)(h / step) > 40000L) {
-        step++;
-    }
+    const int win = 64;
     long bins[16] = {0};
     long total = 0;
     long pairs = 0;
@@ -1500,24 +1497,39 @@ static BOOL QCDetectorLooksLikePureNoise(QCGrayImage *gray) {
     double diffSum = 0.0;
     const uint8_t *pix = gray.pix;
     int stride = w;
-    for (int y = 0; y < h; y += step) {
-        const uint8_t *row = pix + (size_t)y * (size_t)stride;
-        const uint8_t *nextRow = (y + step < h) ? (row + (size_t)step * (size_t)stride) : NULL;
-        for (int x = 0; x < w; x += step) {
-            uint8_t v = row[x];
-            bins[v >> 4]++;
-            total++;
-            if (x + step < w) {
-                int d = ABS((int)v - (int)row[x + step]);
-                diffSum += d;
-                pairs++;
-                if (d <= 8) { smooth++; }
+    // 按 64x64 全分辨率窗口覆盖整图：纯噪声窗口平滑比例均很低；
+    // 任一窗口出现明显平滑区域（二维码局部结构、模块块或文字）即不做预筛，避免误杀局部码。
+    for (int wy = 0; wy < h; wy += win) {
+        int yEnd = (wy + win < h) ? (wy + win) : h;
+        for (int wx = 0; wx < w; wx += win) {
+            int xEnd = (wx + win < w) ? (wx + win) : w;
+            long localPairs = 0;
+            long localSmooth = 0;
+            for (int y = wy; y < yEnd; y++) {
+                const uint8_t *row = pix + (size_t)y * (size_t)stride;
+                const uint8_t *nextRow = (y + 1 < yEnd) ? (row + (size_t)stride) : NULL;
+                for (int x = wx; x < xEnd; x++) {
+                    uint8_t v = row[x];
+                    bins[v >> 4]++;
+                    total++;
+                    if (x + 1 < xEnd) {
+                        int d = ABS((int)v - (int)row[x + 1]);
+                        diffSum += d;
+                        pairs++;
+                        localPairs++;
+                        if (d <= 8) { smooth++; localSmooth++; }
+                    }
+                    if (nextRow != NULL) {
+                        int d = ABS((int)v - (int)nextRow[x]);
+                        diffSum += d;
+                        pairs++;
+                        localPairs++;
+                        if (d <= 8) { smooth++; localSmooth++; }
+                    }
+                }
             }
-            if (nextRow != NULL) {
-                int d = ABS((int)v - (int)nextRow[x]);
-                diffSum += d;
-                pairs++;
-                if (d <= 8) { smooth++; }
+            if (localPairs >= 64 && (double)localSmooth / (double)localPairs >= 0.20) {
+                return NO;
             }
         }
     }

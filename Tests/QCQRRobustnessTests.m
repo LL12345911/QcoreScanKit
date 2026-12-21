@@ -9,6 +9,7 @@
 #import <XCTest/XCTest.h>
 #import "QCDetector.h"
 #import "QCQRTestEncoder.h"
+#import "QCQRCodec.h"
 #import <mach/mach.h>
 
 static QCGrayImage *QCRobustRenderProjective(int w, int h, uint8_t bg, uint8_t fg,
@@ -467,6 +468,53 @@ static double QCRobustFootprintMB(void) {
     XCTAssertLessThan(elapsedMs, 5000.0, @"12MP Fast 耗时过高: %.1fms", elapsedMs);
     XCTAssertLessThan(deltaMB, 512.0, @"12MP Fast 内存增量过高: %.1fMB", deltaMB);
     NSLog(@"[QCorePerf] 4000x3000 Fast decode %.1fms, footprint delta %.1fMB", elapsedMs, deltaMB);
+}
+
+
+- (void)testNoisePrefilterKeepsLocalQRDecodable {
+    QCQRGenerateOptions gen = QCQRGenerateOptionsDefault();
+    gen.pixelSize = 240;
+    gen.quietZone = 4;
+    NSError *error = nil;
+    CGImageRef qrImage = QCQRCreateImage(@"NOISE-BG-LOCAL-QR-2026", &gen, &error);
+    XCTAssertTrue(qrImage != NULL, @"generate QR failed");
+    QCGrayImage *qr = [QCGrayImage imageFromCGImage:qrImage mode:QCChannelLuma];
+    CGImageRelease(qrImage);
+    int W = 1400, H = 1200;
+    QCGrayImage *canvas = [[QCGrayImage alloc] initWithWidth:W height:H];
+    uint32_t seed = 0x12345678u;
+    for (int i = 0; i < W * H; i++) {
+        seed = seed * 1664525u + 1013904223u;
+        canvas.mutablePix[i] = (uint8_t)(seed >> 24);
+    }
+    int ox = 700 - qr.width / 2;
+    int oy = 600 - qr.height / 2;
+    for (int y = 0; y < qr.height; y++) {
+        memcpy(canvas.mutablePix + (oy + y) * W + ox, qr.pix + y * qr.width, (size_t)qr.width);
+    }
+    QCDetectorOptions opts = QCDetectorOptionsDefault();
+    opts.multi = NO;
+    opts.effort = QCDetectorEffortDeep;
+    opts.timeBudgetMs = 1500.0;
+    NSArray<QCDetectorResult *> *results = QCDetectAndDecodeGray(canvas, opts);
+    XCTAssertEqual(results.count, 1u, @"noise prefilter must not skip local QR on noise background");
+    if (results.count > 0) {
+        XCTAssertEqualObjects(results.firstObject.text, @"NOISE-BG-LOCAL-QR-2026");
+    }
+
+    // 纯随机噪声仍应快速返回空结果。
+    QCGrayImage *noise = [[QCGrayImage alloc] initWithWidth:400 height:400];
+    seed = 0x12345678u;
+    for (int i = 0; i < 400 * 400; i++) {
+        seed = seed * 1664525u + 1013904223u;
+        noise.mutablePix[i] = (uint8_t)(seed >> 24);
+    }
+    opts.timeBudgetMs = 1500.0;
+    CFAbsoluteTime start = CFAbsoluteTimeGetCurrent();
+    NSArray<QCDetectorResult *> *noiseResults = QCDetectAndDecodeGray(noise, opts);
+    double elapsedMs = (CFAbsoluteTimeGetCurrent() - start) * 1000.0;
+    XCTAssertEqual(noiseResults.count, 0u);
+    XCTAssertLessThan(elapsedMs, 200.0, @"纯噪声预筛耗时异常: %.1fms", elapsedMs);
 }
 
 @end

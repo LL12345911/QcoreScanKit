@@ -13,6 +13,13 @@
 
 #pragma mark - 并行辅助
 
+/// QCParallelFor 的线程上下文；body 在调用返回前保持有效。
+typedef struct QCParallelForContext {
+    void (^body)(int start, int end);
+    int n;
+    int workers;
+} QCParallelForContext;
+
 /// QCWorkerCount：图像处理与特征提取计算。
 /// @param n 元素数量或迭代次数。
 /// @param enable 布尔开关 enable，控制对应行为是否启用。
@@ -26,6 +33,16 @@ static int QCWorkerCount(int n, BOOL enable) {
     return workers;
 }
 
+/// QCParallelFor 工作线程入口：通过裸指针取回分块闭包，避免 GCD 并发拷贝捕获 Objective-C 对象的 block。
+/// @param context 指向 QCParallelForContext 的上下文指针。
+/// @param w 当前工作分片下标。
+static void QCParallelForWorker(void *context, size_t w) {
+    QCParallelForContext *ctx = (QCParallelForContext *)context;
+    int start = ((int)w * ctx->n) / ctx->workers;
+    int end = ((int)(w + 1) * ctx->n) / ctx->workers;
+    ctx->body(start, end);
+}
+
 /// QCParallelFor：图像处理与特征提取计算。
 /// @param n 元素数量或迭代次数。
 /// @param enable 布尔开关 enable，控制对应行为是否启用。
@@ -36,11 +53,13 @@ void QCParallelFor(int n, BOOL enable, void (^body)(int start, int end)) {
         body(0, n);
         return;
     }
-    dispatch_apply((size_t)workers, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^(size_t w) {
-        int start = ((int)w * n) / workers;
-        int end = ((int)(w + 1) * n) / workers;
-        body(start, end);
-    });
+    // 先显式拷贝一次 block，再以裸上下文传入 dispatch_apply_f，工作线程只读共享已拷贝的捕获数据。
+    void (^bodyCopy)(int, int) = [body copy];
+    QCParallelForContext ctx;
+    ctx.body = bodyCopy;
+    ctx.n = n;
+    ctx.workers = workers;
+    dispatch_apply_f((size_t)workers, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), &ctx, QCParallelForWorker);
 }
 
 #pragma mark - 位矩阵

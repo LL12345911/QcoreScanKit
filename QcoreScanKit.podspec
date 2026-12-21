@@ -23,6 +23,8 @@ QcoreScanKit 提供从 Go qcore 等价迁移的二维码检测/解码核心（ge
 
   s.subspec 'Core' do |core|
     core.source_files = 'QcoreScanKit/Classes/Core/**/*.{h,m}'
+    # QCoreScanner.h 仅用于 Swift Package 聚合扫描页公开头；Pod 集成由伞形头 QcoreScanKit.h 负责。
+    core.exclude_files = 'QcoreScanKit/Classes/Core/Public/QCoreScanner.h'
     core.public_header_files = [
       'QcoreScanKit/Classes/Core/Public/QCore.h',
       'QcoreScanKit/Classes/Core/Public/QCQR.h',
