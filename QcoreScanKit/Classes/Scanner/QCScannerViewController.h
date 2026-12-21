@@ -132,6 +132,9 @@ typedef NS_ENUM(NSInteger, QCScannerLiveScanMode) {
 /// 是否在设备发热时自动降档/降预算，默认 YES；仅影响 Auto / Fast 实时策略，Fixed 模式保持原配置。
 @property (nonatomic, assign) BOOL thermalThrottlingEnabled;
 
+/// 最近一帧相机图像的完整处理耗时（秒，含 ROI 跟踪/全图识别）；只读，用于性能监控。
+@property (atomic, assign, readonly) CFTimeInterval lastFrameProcessingDuration;
+
 /// 顶部标题，默认“扫描二维码”；设为空字符串时隐藏标题。
 @property (nonatomic, copy) NSString *titleText;
 

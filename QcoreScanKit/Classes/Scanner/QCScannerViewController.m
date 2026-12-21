@@ -13,9 +13,21 @@
 #import <CoreVideo/CoreVideo.h>
 #import <PhotosUI/PhotosUI.h>
 #import <math.h>
+#import <os/signpost.h>
 
 static NSString *const kQCScannerSessionQueueName = @"com.qcorescankit.scanner.session";
 static NSString *const kQCScannerVideoQueueName = @"com.qcorescankit.scanner.video";
+
+/// 获取扫描页性能埋点日志对象（Points of Interest），用于 Instruments/os_signpost 观测帧处理与 ROI 解码耗时。
+/// @return 进程内单例 os_log_t。
+static os_log_t QCScannerSignpostLog(void) {
+    static os_log_t log;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        log = os_log_create("com.qcorescankit.scanner", OS_LOG_CATEGORY_POINTS_OF_INTEREST);
+    });
+    return log;
+}
 
 static const CGFloat kQCScannerTopBarTopInset = 8.0;
 static const CGFloat kQCScannerTopBarHorizontalInset = 16.0;
@@ -363,7 +375,7 @@ static void QCScannerApplyPreferredFrameRate(AVCaptureDevice *device, NSInteger 
 @property (nonatomic, assign) NSUInteger roiMissFrameCount;
 @property (nonatomic, strong, nullable) QCGrayImage *grayBuffer;
 @property (atomic, assign) NSUInteger framesToSkip;
-@property (atomic, assign) CFTimeInterval lastFrameProcessingDuration;
+@property (atomic, assign, readwrite) CFTimeInterval lastFrameProcessingDuration;
 
 @end
 
@@ -1022,6 +1034,9 @@ static void QCScannerApplyPreferredFrameRate(AVCaptureDevice *device, NSInteger 
 - (void)recordFrameDurationFromStart:(CFAbsoluteTime)frameStart budgetSeconds:(NSTimeInterval)budgetSeconds {
     CFTimeInterval duration = CFAbsoluteTimeGetCurrent() - frameStart;
     self.lastFrameProcessingDuration = duration;
+    os_signpost_event_emit(QCScannerSignpostLog(), os_signpost_id_generate(QCScannerSignpostLog()),
+                           "FrameProcessed", "duration_ms=%.2f budget_ms=%.1f",
+                           duration * 1000.0, budgetSeconds * 1000.0);
     NSUInteger skip = 0;
     if (self.adaptiveFrameSkippingEnabled) {
         double budget = budgetSeconds > 0.0 ? budgetSeconds : 0.15;
@@ -1294,12 +1309,20 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     BOOL triedROI = autoMode && self.liveROIReuseEnabled && !thermalCritical &&
         self.consecutiveMissCount >= 1 && self.cachedROITracks.count > 0;
     if (triedROI) {
+        os_log_t spLog = QCScannerSignpostLog();
+        os_signpost_id_t spID = os_signpost_id_generate(spLog);
+        os_signpost_interval_begin(spLog, spID, "ROIDecode", "tracks=%lu", (unsigned long)self.cachedROITracks.count);
         result = [self decodeCachedROIsForGray:gray
                                   baseOptions:options
                                    frameStart:frameStart
                                totalBudgetMs:totalBudgetMs];
+        os_signpost_interval_end(spLog, spID, "ROIDecode", "decoded=%d", result != nil ? 1 : 0);
     }
     if (!result) {
+        os_log_t spLog = QCScannerSignpostLog();
+        os_signpost_id_t spID = os_signpost_id_generate(spLog);
+        os_signpost_interval_begin(spLog, spID, "FullDecode", "mode=%s budget_ms=%.1f",
+                                   autoMode ? "auto" : "fixed", totalBudgetMs);
         if (autoMode) {
             // Auto 档保留不可读候选用于后续帧 ROI 复用；预算扣除已用于 ROI 尝试的耗时。
             options.returnUnreadableDetections = YES;
@@ -1324,6 +1347,8 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
             NSError *error = nil;
             result = QCQRDecodeGray(gray, &options, &error);
         }
+        os_signpost_interval_end(spLog, spID, "FullDecode", "mode=%s decoded=%d",
+                                 autoMode ? "auto" : "fixed", result != nil ? 1 : 0);
     }
     if (!result || !result.decoded) {
         self.consecutiveMissCount = self.consecutiveMissCount + 1;

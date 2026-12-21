@@ -9,6 +9,7 @@
 #import <XCTest/XCTest.h>
 #import "QCDetector.h"
 #import "QCQRTestEncoder.h"
+#import <mach/mach.h>
 
 static QCGrayImage *QCRobustRenderProjective(int w, int h, uint8_t bg, uint8_t fg,
                                              const bool *mat, int dim, QCQuad imageQuad) {
@@ -168,6 +169,18 @@ static QCGrayImage *QCRobustMakeWrinkle(int version, int ecLevel, int mask, NSSt
 
 @interface QCQRRobustnessTests : XCTestCase
 @end
+
+/// 读取当前进程物理内存占用（MB），用于大图性能与内存回归断言。
+/// @return 物理内存占用，单位 MB；获取失败返回 0。
+static double QCRobustFootprintMB(void) {
+    task_vm_info_data_t info;
+    mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
+    kern_return_t kr = task_info(mach_task_self(), TASK_VM_INFO, (task_info_t)&info, &count);
+    if (kr != KERN_SUCCESS) {
+        return 0.0;
+    }
+    return (double)info.phys_footprint / (1024.0 * 1024.0);
+}
 
 @implementation QCQRRobustnessTests
 
@@ -417,6 +430,43 @@ static QCGrayImage *QCRobustMakeWrinkle(int version, int ecLevel, int mask, NSSt
     deep.multi = NO;
     deep.effort = QCDetectorEffortDeep;
     XCTAssertTrue(QCRobustDecodes(soft, payload, deep), @"far small blurred failed");
+}
+
+
+- (void)testPerformance1080pFastDecode {
+    NSString *payload = @"PERF-1080P-QR-2026";
+    QCGrayImage *gray = QCRobustMakeSmallInCanvas(4, QCECLevelM, 1, payload, 12.0, 1920, 1080);
+    double beforeMB = QCRobustFootprintMB();
+    QCDetectorOptions opts = QCDetectorOptionsDefault();
+    opts.multi = NO;
+    opts.effort = QCDetectorEffortFast;
+    opts.timeBudgetMs = 1500.0;
+    CFAbsoluteTime start = CFAbsoluteTimeGetCurrent();
+    BOOL ok = QCRobustDecodes(gray, payload, opts);
+    double elapsedMs = (CFAbsoluteTimeGetCurrent() - start) * 1000.0;
+    double deltaMB = QCRobustFootprintMB() - beforeMB;
+    XCTAssertTrue(ok, @"1080p Fast decode failed");
+    XCTAssertLessThan(elapsedMs, 3000.0, @"1080p Fast 耗时过高: %.1fms", elapsedMs);
+    XCTAssertLessThan(deltaMB, 256.0, @"1080p Fast 内存增量过高: %.1fMB", deltaMB);
+    NSLog(@"[QCorePerf] 1920x1080 Fast decode %.1fms, footprint delta %.1fMB", elapsedMs, deltaMB);
+}
+
+- (void)testPerformance12MPFastDecodeAndMemory {
+    NSString *payload = @"PERF-12MP-QR-2026";
+    QCGrayImage *gray = QCRobustMakeSmallInCanvas(4, QCECLevelM, 1, payload, 16.0, 4000, 3000);
+    double beforeMB = QCRobustFootprintMB();
+    QCDetectorOptions opts = QCDetectorOptionsDefault();
+    opts.multi = NO;
+    opts.effort = QCDetectorEffortFast;
+    opts.timeBudgetMs = 2000.0;
+    CFAbsoluteTime start = CFAbsoluteTimeGetCurrent();
+    BOOL ok = QCRobustDecodes(gray, payload, opts);
+    double elapsedMs = (CFAbsoluteTimeGetCurrent() - start) * 1000.0;
+    double deltaMB = QCRobustFootprintMB() - beforeMB;
+    XCTAssertTrue(ok, @"12MP Fast decode failed");
+    XCTAssertLessThan(elapsedMs, 5000.0, @"12MP Fast 耗时过高: %.1fms", elapsedMs);
+    XCTAssertLessThan(deltaMB, 512.0, @"12MP Fast 内存增量过高: %.1fMB", deltaMB);
+    NSLog(@"[QCorePerf] 4000x3000 Fast decode %.1fms, footprint delta %.1fMB", elapsedMs, deltaMB);
 }
 
 @end

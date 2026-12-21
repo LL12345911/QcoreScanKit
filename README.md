@@ -536,7 +536,7 @@ opts.timeBudgetMs = 150.0;          // 可选：本次检测时间预算（毫�
 QCQRResult *result = QCQRDecode(cgImage, &opts, &error);
 ```
 
-`QCQROptions.timeBudgetMs`（对应 `QCDetectorOptions.timeBudgetMs`）用于限制单次检测耗时：检测器会在定位图案处理、级联任务、ROI 救援、放大/分块救援与 Otsu 回退等检查点判断截止时间，超时后尽快返回当前已识别结果；文件/图像/数据入口在 Deep 档彩色通道兜底时会共享同一份总预算，预算耗尽后不再继续尝试剩余通道；Deep 档文件/内存数据入口只解码一次图片，先提取亮度通道，亮度未解码时再按需懒加载红/绿/蓝单通道，避免重复 ImageIO 解码与不必要的四通道提取。默认值为 `0`（不限制），相册静态图可保持默认。检测入口会先做一次低成本的纯噪声预筛（相邻像素平滑比例、平均差分与直方图集中度联合判断），对均匀随机噪声直接返回空结果，避免 `Deep` 档在无结构噪声上执行大量无效候选恢复任务；`Balanced` / `Deep` 档相互独立的二值化与恢复任务（自适应阈值、Sauvola、去斑、背景归一化、反光/CLAHE/锐化/折痕恢复等）会按 CPU 核心数并行执行（最多 4 路），再按固定任务顺序合并结果，保持既有输出确定性，并同步传播时间预算与取消标记。图像处理底层接入 Accelerate/vImage：3x3 高斯模糊使用 `vImageConvolve_Planar8` 向量化卷积，USM 锐化复用该模糊结果，全局 Otsu 直方图使用 `vImageHistogramCalculation_Planar8`；背景照度归一化按行并行执行，并已在 podspec 中声明 `Accelerate` 系统框架依赖。
+`QCQROptions.timeBudgetMs`（对应 `QCDetectorOptions.timeBudgetMs`）用于限制单次检测耗时：检测器会在定位图案处理、级联任务、ROI 救援、放大/分块救援与 Otsu 回退等检查点判断截止时间，超时后尽快返回当前已识别结果；文件/图像/数据入口在 Deep 档彩色通道兜底时会共享同一份总预算，预算耗尽后不再继续尝试剩余通道；Deep 档文件/内存数据入口只解码一次图片，先提取亮度通道，亮度未解码时再按需懒加载红/绿/蓝单通道，避免重复 ImageIO 解码与不必要的四通道提取。默认值为 `0`（不限制），相册静态图可保持默认。检测入口会先做一次低成本的纯噪声预筛（相邻像素平滑比例、平均差分与直方图集中度联合判断），对均匀随机噪声直接返回空结果，避免 `Deep` 档在无结构噪声上执行大量无效候选恢复任务；`Balanced` / `Deep` 档相互独立的二值化与恢复任务（自适应阈值、Sauvola、去斑、背景归一化、反光/CLAHE/锐化/折痕恢复等）会按 CPU 核心数并行执行（最多 4 路），再按固定任务顺序合并结果，保持既有输出确定性，并同步传播时间预算与取消标记。图像处理底层接入 Accelerate/vImage：3x3 高斯模糊使用 `vImageConvolve_Planar8` 向量化卷积，USM 锐化复用该模糊结果，全局 Otsu 直方图使用 `vImageHistogramCalculation_Planar8`；背景照度归一化按行并行执行，并已在 podspec 中声明 `Accelerate` 系统框架依赖。扫描页通过 `os_signpost`（Points of Interest 日志）记录 `FrameProcessed`、`ROIDecode`、`FullDecode` 事件，并公开只读属性 `lastFrameProcessingDuration` 便于业务方监控耗时；测试套件包含 1920x1080 与 4000x3000（12MP）大图 Fast 解码耗时及物理内存增量回归测试。
 
 说明：
 
