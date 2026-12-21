@@ -1461,11 +1461,69 @@ static NSArray<QCDetectorResult *> *QCRunCascade(QCGrayImage *gray, QCDetectorOp
 
 #pragma mark - 顶层入口
 
+/// 快速判断输入是否近似均匀随机噪声：相邻像素几乎无平滑区域、平均差分高且直方图平坦。
+/// 该预筛只过滤纯噪声类无码画面，避免 Deep 档在随机噪声上执行大量无效定位图案候选。
+/// @param gray 输入灰度图。
+/// @return YES 表示高度疑似纯噪声，可安全跳过检测。
+static BOOL QCDetectorLooksLikePureNoise(QCGrayImage *gray) {
+    if (gray == nil || gray.width < 16 || gray.height < 16) {
+        return NO;
+    }
+    int w = gray.width;
+    int h = gray.height;
+    int step = 1;
+    while ((long)(w / step) * (long)(h / step) > 40000L) {
+        step++;
+    }
+    long bins[16] = {0};
+    long total = 0;
+    long pairs = 0;
+    long smooth = 0;
+    double diffSum = 0.0;
+    const uint8_t *pix = gray.pix;
+    int stride = w;
+    for (int y = 0; y < h; y += step) {
+        const uint8_t *row = pix + (size_t)y * (size_t)stride;
+        const uint8_t *nextRow = (y + step < h) ? (row + (size_t)step * (size_t)stride) : NULL;
+        for (int x = 0; x < w; x += step) {
+            uint8_t v = row[x];
+            bins[v >> 4]++;
+            total++;
+            if (x + step < w) {
+                int d = ABS((int)v - (int)row[x + step]);
+                diffSum += d;
+                pairs++;
+                if (d <= 8) { smooth++; }
+            }
+            if (nextRow != NULL) {
+                int d = ABS((int)v - (int)nextRow[x]);
+                diffSum += d;
+                pairs++;
+                if (d <= 8) { smooth++; }
+            }
+        }
+    }
+    if (pairs < 500 || total < 500) {
+        return NO;
+    }
+    long maxBin = 0;
+    for (int i = 0; i < 16; i++) {
+        if (bins[i] > maxBin) { maxBin = bins[i]; }
+    }
+    double smoothFrac = (double)smooth / (double)pairs;
+    double meanDiff = diffSum / (double)pairs;
+    double maxBinFrac = (double)maxBin / (double)total;
+    return smoothFrac < 0.12 && meanDiff > 40.0 && maxBinFrac < 0.12;
+}
+
 /// QCDetectAndDecodeGray：二维码检测相关计算。
 /// @param gray 预提取的灰度图像。
 /// @param opts 检测与解码选项；可为 NULL 使用默认值。
 /// @return 返回结果数组；失败或为空时返回 nil。
 static NSArray<QCDetectorResult *> *QCDetectAndDecodeGrayUnbudgeted(QCGrayImage *gray, QCDetectorOptions opts) {
+    if (QCDetectorLooksLikePureNoise(gray)) {
+        return @[];
+    }
     if (opts.pureBarcode) {
         int minwh = gray.width < gray.height ? gray.width : gray.height;
         int pad = minwh / 8;
