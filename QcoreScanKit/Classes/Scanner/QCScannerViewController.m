@@ -12,6 +12,7 @@
 #import <CoreMedia/CoreMedia.h>
 #import <CoreVideo/CoreVideo.h>
 #import <PhotosUI/PhotosUI.h>
+#import <math.h>
 
 static NSString *const kQCScannerSessionQueueName = @"com.qcorescankit.scanner.session";
 static NSString *const kQCScannerVideoQueueName = @"com.qcorescankit.scanner.video";
@@ -139,6 +140,83 @@ static CGImageRef _Nullable QCScannerCreateNormalizedCGImage(UIImage *image) {
     return CGImageRetain(normalized.CGImage);
 }
 
+/// 将裁剪图内的识别结果平移回原始相机帧坐标系。
+/// @param result 裁剪图内解码得到的结果。
+/// @param offsetX 裁剪区域在原图中的左上角 X 像素坐标。
+/// @param offsetY 裁剪区域在原图中的左上角 Y 像素坐标。
+/// @return 平移四角坐标后的新结果对象；失败或结果为空时返回 nil。
+static QCQRResult * _Nullable QCScannerResultByOffset(QCQRResult * _Nullable result, int offsetX, int offsetY) {
+    if (result == nil) {
+        return nil;
+    }
+    QCQuad quad = result.quad;
+    for (int i = 0; i < 4; i++) {
+        quad.p[i].x += offsetX;
+        quad.p[i].y += offsetY;
+    }
+    return [[QCQRResult alloc] initWithText:result.text
+                                   rawBytes:result.rawBytes
+                                       quad:quad
+                                    version:result.version
+                                    ecLevel:result.ecLevel
+                                orientation:result.orientation
+                                    decoded:result.decoded];
+}
+
+/// 从一帧检测结果中提取未解码候选的包围盒（含外扩运动余量），转换为归一化坐标并去重。
+/// @param results 当前帧检测结果数组，可能包含 decoded = NO 的候选。
+/// @param gray 当前帧灰度图像，用于归一化与边界裁剪。
+/// @return 归一化坐标的 CGRect（NSValue 包装）数组，最多 3 个。
+static NSArray<NSValue *> *QCScannerNormalizedROIsFromResults(NSArray<QCQRResult *> *results, QCGrayImage *gray) {
+    NSMutableArray<NSValue *> *rects = [NSMutableArray array];
+    double gw = (double)gray.width;
+    double gh = (double)gray.height;
+    if (gw <= 0.0 || gh <= 0.0 || results.count == 0) {
+        return rects;
+    }
+    for (QCQRResult *r in results) {
+        if (r == nil || r.decoded) {
+            continue;
+        }
+        QCBBox box = QCQuadBoundingBox(r.quad);
+        if (!isfinite(box.minX) || !isfinite(box.minY) || !isfinite(box.maxX) || !isfinite(box.maxY)) {
+            continue;
+        }
+        double bw = box.maxX - box.minX;
+        double bh = box.maxY - box.minY;
+        if (bw < 6.0 || bh < 6.0) {
+            continue;
+        }
+        // 外扩 35% 以覆盖帧间轻微位移和倾斜，同时保留二维码静区。
+        double pad = fmax(12.0, 0.35 * fmax(bw, bh));
+        double x0 = fmax(0.0, box.minX - pad);
+        double y0 = fmax(0.0, box.minY - pad);
+        double x1 = fmin(gw, box.maxX + pad);
+        double y1 = fmin(gh, box.maxY + pad);
+        if (x1 - x0 < 12.0 || y1 - y0 < 12.0) {
+            continue;
+        }
+        CGRect norm = CGRectMake(x0 / gw, y0 / gh, (x1 - x0) / gw, (y1 - y0) / gh);
+        CGPoint center = CGPointMake(CGRectGetMidX(norm), CGRectGetMidY(norm));
+        BOOL duplicate = NO;
+        for (NSUInteger i = 0; i < rects.count; i++) {
+            CGRect existing = rects[i].CGRectValue;
+            CGPoint existingCenter = CGPointMake(CGRectGetMidX(existing), CGRectGetMidY(existing));
+            if (CGRectContainsPoint(existing, center) || CGRectContainsPoint(norm, existingCenter)) {
+                duplicate = YES;
+                break;
+            }
+        }
+        if (!duplicate) {
+            [rects addObject:[NSValue valueWithCGRect:norm]];
+        }
+        if (rects.count >= 3) {
+            break;
+        }
+    }
+    return rects;
+}
+
 @interface QCScannerViewController () <AVCaptureVideoDataOutputSampleBufferDelegate, PHPickerViewControllerDelegate>
 
 @property (nonatomic, strong) UIView *previewContainer;
@@ -172,6 +250,9 @@ static CGImageRef _Nullable QCScannerCreateNormalizedCGImage(UIImage *image) {
 @property (nonatomic, assign) BOOL torchOn;
 @property (nonatomic, assign) CGSize lastLayoutSize;
 @property (nonatomic, strong, nullable) id rotationCoordinator;
+@property (atomic, assign) NSUInteger consecutiveMissCount;
+@property (nonatomic, strong) NSMutableArray<NSValue *> *cachedROIRects;
+@property (nonatomic, assign) NSUInteger roiMissFrameCount;
 
 @end
 
@@ -336,6 +417,13 @@ static CGImageRef _Nullable QCScannerCreateNormalizedCGImage(UIImage *image) {
     _qrOptions.maxResults = 1;
     _qrOptions.returnUnreadableDetections = NO;
     _qrOptions.effort = QCDetectorEffortBalanced;
+    _qrOptions.timeBudgetMs = 0.0;
+    _liveScanMode = QCScannerLiveScanModeAuto;
+    _liveFrameTimeBudget = 0.15;
+    _liveROIReuseEnabled = YES;
+    _consecutiveMissCount = 0;
+    _cachedROIRects = [NSMutableArray array];
+    _roiMissFrameCount = 0;
     _sessionQueue = dispatch_queue_create(kQCScannerSessionQueueName.UTF8String, DISPATCH_QUEUE_SERIAL);
     _videoOutputQueue = dispatch_queue_create(kQCScannerVideoQueueName.UTF8String, DISPATCH_QUEUE_SERIAL);
     self.modalPresentationStyle = UIModalPresentationFullScreen;
@@ -720,6 +808,7 @@ static CGImageRef _Nullable QCScannerCreateNormalizedCGImage(UIImage *image) {
     if (!self.cameraAuthorized || !self.sessionConfigured || !self.viewVisible) {
         return;
     }
+    self.consecutiveMissCount = 0;
     self.scanning = YES;
     dispatch_async(self.sessionQueue, ^{
         AVCaptureSession *session = self.captureSession;
@@ -774,6 +863,118 @@ static CGImageRef _Nullable QCScannerCreateNormalizedCGImage(UIImage *image) {
     }
 }
 
+/// 根据实时策略生成当前相机帧的识别选项；Auto 模式按连续未识别帧数逐步升级并在每帧附带时间预算。
+/// @return 当前帧应使用的 QR 检测选项。
+- (QCQROptions)liveOptionsForCurrentFrame {
+    QCQROptions options = self.qrOptions;
+    QCScannerLiveScanMode mode = self.liveScanMode;
+    if (mode == QCScannerLiveScanModeFixed) {
+        return options;
+    }
+    NSTimeInterval budget = self.liveFrameTimeBudget;
+    if (budget <= 0.0) {
+        budget = 0.15;
+    }
+    if (mode == QCScannerLiveScanModeFast) {
+        options.effort = QCDetectorEffortFast;
+    } else {
+        NSUInteger misses = self.consecutiveMissCount;
+        if (misses < 2) {
+            options.effort = QCDetectorEffortFast;
+        } else if (misses < 6) {
+            options.effort = QCDetectorEffortBalanced;
+        } else if (misses % 3 == 0) {
+            options.effort = QCDetectorEffortDeep;
+        } else {
+            options.effort = QCDetectorEffortBalanced;
+        }
+    }
+    options.timeBudgetMs = budget * 1000.0;
+    return options;
+}
+
+/// 尝试用上一帧缓存的候选 ROI 解码当前帧：裁剪候选区域并提升到至少 Balanced 档，受帧预算限制。
+/// @param gray 当前帧灰度图像。
+/// @param baseOptions 当前帧基础选项（含总时间预算）。
+/// @param frameStart 当前帧开始处理的绝对时间（CFAbsoluteTime）。
+/// @param totalBudgetMs 当前帧总时间预算（毫秒）。
+/// @return 解码成功且坐标已映射回原图的结果；否则返回 nil。
+- (QCQRResult *)decodeCachedROIsForGray:(QCGrayImage *)gray
+                           baseOptions:(QCQROptions)baseOptions
+                            frameStart:(CFAbsoluteTime)frameStart
+                        totalBudgetMs:(double)totalBudgetMs {
+    if (gray.width <= 0 || gray.height <= 0 || self.cachedROIRects.count == 0) {
+        return nil;
+    }
+    double elapsedMs = (CFAbsoluteTimeGetCurrent() - frameStart) * 1000.0;
+    double remainingMs = totalBudgetMs - elapsedMs;
+    if (remainingMs <= 4.0) {
+        return nil;
+    }
+    // ROI 尝试最多使用帧预算的 35%（且不超过 80ms），为当前帧全图识别保留足够时间。
+    double roiBudgetMs = fmin(remainingMs * 0.35, 80.0);
+    if (roiBudgetMs < 4.0) {
+        return nil;
+    }
+    CFAbsoluteTime roiDeadline = CFAbsoluteTimeGetCurrent() + roiBudgetMs / 1000.0;
+    QCQROptions roiOptions = baseOptions;
+    roiOptions.multi = NO;
+    roiOptions.maxResults = 1;
+    roiOptions.returnUnreadableDetections = NO;
+    if (roiOptions.effort == QCDetectorEffortFast) {
+        roiOptions.effort = QCDetectorEffortBalanced;
+    }
+    NSArray<NSValue *> *rects = [self.cachedROIRects copy];
+    for (NSValue *value in rects) {
+        double leftMs = (roiDeadline - CFAbsoluteTimeGetCurrent()) * 1000.0;
+        if (leftMs <= 2.0) {
+            break;
+        }
+        CGRect norm = value.CGRectValue;
+        int x0 = (int)floor(norm.origin.x * (double)gray.width);
+        int y0 = (int)floor(norm.origin.y * (double)gray.height);
+        int x1 = (int)ceil((norm.origin.x + norm.size.width) * (double)gray.width);
+        int y1 = (int)ceil((norm.origin.y + norm.size.height) * (double)gray.height);
+        if (x0 < 0) { x0 = 0; }
+        if (y0 < 0) { y0 = 0; }
+        if (x1 > gray.width) { x1 = gray.width; }
+        if (y1 > gray.height) { y1 = gray.height; }
+        if (x1 - x0 < 12 || y1 - y0 < 12) {
+            continue;
+        }
+        QCGrayImage *crop = [gray cropX0:x0 y0:y0 x1:x1 y1:y1];
+        if (crop == nil || crop.width <= 0 || crop.height <= 0) {
+            continue;
+        }
+        roiOptions.timeBudgetMs = leftMs;
+        NSError *error = nil;
+        QCQRResult *result = QCQRDecodeGray(crop, &roiOptions, &error);
+        if (result != nil && result.decoded) {
+            return QCScannerResultByOffset(result, x0, y0);
+        }
+    }
+    return nil;
+}
+
+/// 使用当前帧未解码候选更新跨帧 ROI 缓存；连续 3 帧无新候选时清空缓存，避免陈旧区域影响实时性。
+/// @param results 当前帧检测结果数组。
+/// @param gray 当前帧灰度图像。
+- (void)updateROICacheWithResults:(NSArray<QCQRResult *> *)results gray:(QCGrayImage *)gray {
+    NSArray<NSValue *> *candidates = QCScannerNormalizedROIsFromResults(results, gray);
+    if (candidates.count > 0) {
+        self.cachedROIRects = [candidates mutableCopy];
+        self.roiMissFrameCount = 0;
+        return;
+    }
+    if (self.cachedROIRects.count > 0) {
+        self.roiMissFrameCount += 1;
+        if (self.roiMissFrameCount >= 3) {
+            [self.cachedROIRects removeAllObjects];
+            self.roiMissFrameCount = 0;
+        }
+    }
+}
+
 #pragma mark - AVCaptureVideoDataOutputSampleBufferDelegate
 
 /// 接收相机视频帧并执行二维码识别。
@@ -796,19 +997,59 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     if (!gray || gray.width <= 0 || gray.height <= 0) {
         return;
     }
-    QCQROptions options = self.qrOptions;
-    // 视频帧按 Fast 路径实时识别，保留原有速度；相册静态图使用深度恢复路径。
-    if (options.effort != QCDetectorEffortDeep) {
-        options.effort = QCDetectorEffortFast;
+    if (self.consecutiveMissCount == 0 && self.cachedROIRects.count > 0) {
+        [self.cachedROIRects removeAllObjects];
+        self.roiMissFrameCount = 0;
     }
-    NSError *error = nil;
-    QCQRResult *result = QCQRDecodeGray(gray, &options, &error);
+    BOOL autoMode = self.liveScanMode == QCScannerLiveScanModeAuto;
+    NSTimeInterval budgetSeconds = self.liveFrameTimeBudget > 0.0 ? self.liveFrameTimeBudget : 0.15;
+    double totalBudgetMs = budgetSeconds * 1000.0;
+    CFAbsoluteTime frameStart = CFAbsoluteTimeGetCurrent();
+    QCQROptions options = [self liveOptionsForCurrentFrame];
+    QCQRResult *result = nil;
+    BOOL triedROI = autoMode && self.liveROIReuseEnabled && self.consecutiveMissCount >= 1 && self.cachedROIRects.count > 0;
+    if (triedROI) {
+        result = [self decodeCachedROIsForGray:gray
+                                  baseOptions:options
+                                   frameStart:frameStart
+                               totalBudgetMs:totalBudgetMs];
+    }
+    if (!result) {
+        if (autoMode) {
+            // Auto 档保留不可读候选用于后续帧 ROI 复用；预算扣除已用于 ROI 尝试的耗时。
+            options.returnUnreadableDetections = YES;
+            double elapsedMs = (CFAbsoluteTimeGetCurrent() - frameStart) * 1000.0;
+            double remainingMs = totalBudgetMs - elapsedMs;
+            if (remainingMs < 20.0) {
+                remainingMs = 20.0;
+            }
+            options.timeBudgetMs = remainingMs;
+            NSError *error = nil;
+            NSArray<QCQRResult *> *allResults = QCQRDecodeAllGray(gray, &options, &error);
+            for (QCQRResult *candidate in allResults) {
+                if (candidate.decoded) {
+                    result = candidate;
+                    break;
+                }
+            }
+            if (!result) {
+                [self updateROICacheWithResults:allResults gray:gray];
+            }
+        } else {
+            NSError *error = nil;
+            result = QCQRDecodeGray(gray, &options, &error);
+        }
+    }
     if (!result || !result.decoded) {
+        self.consecutiveMissCount = self.consecutiveMissCount + 1;
         return;
     }
     if (!self.scanning) {
         return;
     }
+    self.consecutiveMissCount = 0;
+    [self.cachedROIRects removeAllObjects];
+    self.roiMissFrameCount = 0;
     self.scanning = NO;
     __weak typeof(self) weakSelf = self;
     dispatch_async(dispatch_get_main_queue(), ^{

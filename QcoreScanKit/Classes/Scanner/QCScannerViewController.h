@@ -18,6 +18,16 @@ NS_ASSUME_NONNULL_BEGIN
 /// 扫描完成回调；取消扫描时 result 为 nil。回调均在主线程执行。
 typedef void (^QCScannerCompletion)(QCQRResult * _Nullable result);
 
+/// 实时相机帧识别策略。
+typedef NS_ENUM(NSInteger, QCScannerLiveScanMode) {
+    /// 自适应（默认）：前 2 帧用 Fast；连续失败后升级 Balanced；持续失败时按帧周期尝试 Deep，且受单帧时间预算约束。
+    QCScannerLiveScanModeAuto = 0,
+    /// 实时帧固定使用 Fast，延迟最低。
+    QCScannerLiveScanModeFast = 1,
+    /// 严格使用 qrOptions 的配置（含 effort 与 timeBudgetMs），不自动切换档位。
+    QCScannerLiveScanModeFixed = 2,
+};
+
 /// 扫描页代理回调，均在主线程执行。
 @protocol QCScannerViewControllerDelegate <NSObject>
 
@@ -94,7 +104,19 @@ typedef void (^QCScannerCompletion)(QCQRResult * _Nullable result);
 @property (nonatomic, strong) UIColor *buttonTintColor;
 
 /// QR 检测选项；默认单码优先（multi = NO、maxResults = 1）。
+/// 相册静态图片直接使用该配置；实时相机帧的档位由 liveScanMode 控制。
 @property (nonatomic, assign) QCQROptions qrOptions;
+
+/// 实时相机帧识别策略，默认 QCScannerLiveScanModeAuto。
+@property (nonatomic, assign) QCScannerLiveScanMode liveScanMode;
+
+/// Auto / Fast 模式下单帧检测时间预算（秒），默认 0.15；小于等于 0 时按 0.15 处理。
+/// Fixed 模式不使用该值，而是使用 qrOptions.timeBudgetMs。
+@property (nonatomic, assign) NSTimeInterval liveFrameTimeBudget;
+
+/// Auto 模式下是否启用跨帧候选 ROI 复用，默认 YES。
+/// 上一帧检测到但未解码的候选区域会被缓存，后续帧优先裁剪并增强识别；连续无候选后自动失效。
+@property (nonatomic, assign) BOOL liveROIReuseEnabled;
 
 /// 顶部标题，默认“扫描二维码”；设为空字符串时隐藏标题。
 @property (nonatomic, copy) NSString *titleText;

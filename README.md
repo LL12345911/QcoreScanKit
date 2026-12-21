@@ -173,7 +173,10 @@ scanner.modalPresentationStyle = UIModalPresentationFullScreen;
 - `backButtonTapHandler`：自定义返回按钮点击行为；设置后替换默认 `closeScanner`，需在回调中自行关闭页面。
 - `torchButtonImage` / `torchButtonOnImage` / `torchButtonTitle`、`albumButtonImage` / `albumButtonTitle`：自定义手电筒与相册按钮图标、下方标题（标题设为空字符串可隐藏）。
 - `buttonBackgroundColor` / `buttonTintColor`：统一设置顶部返回按钮与底部圆形按钮的背景色、图标与文字颜色。
-- `qrOptions`：`QCQROptions` 检测选项（默认单码优先）；其中 `effort` 控制识别强度，扫描页实时视频使用 `QCDetectorEffortFast`，相册选图使用 `QCDetectorEffortDeep`，手动设置扫描页时默认 `QCDetectorEffortBalanced`。
+- `qrOptions`：`QCQROptions` 检测选项（默认单码优先）；其中 `effort` 控制识别强度，相册选图默认直接使用该配置（Demo 中为 `QCDetectorEffortDeep`）。
+- `liveScanMode`：实时相机帧识别策略，默认 `QCScannerLiveScanModeAuto`（前 2 帧 `Fast`，连续未识别后升级 `Balanced`，持续失败时按帧周期尝试 `Deep`）；也可设为 `QCScannerLiveScanModeFast` 固定低延迟，或 `QCScannerLiveScanModeFixed` 严格沿用 `qrOptions`。
+- `liveFrameTimeBudget`：`Auto` / `Fast` 模式下单帧检测时间预算（秒），默认 `0.15`；超时后放弃当前帧剩余任务并返回已得结果，避免复杂背景或负样本拖慢实时画面。
+- `liveROIReuseEnabled`：`Auto` 模式下是否启用跨帧候选 ROI 复用，默认 `YES`；上一帧检测到的不可读候选区域会在后续帧优先裁剪并以至少 `Balanced` 档增强识别，结果坐标自动映射回原始帧，连续 3 帧无新候选后缓存自动失效。
 - `titleText` / `hintText`：标题与提示文案。
 - `scanAreaMaxSide` / `scanAreaHorizontalInset`：取景框尺寸与左右边距。
 - `accentColor`：取景框四角、扫描线与设置按钮强调色。
@@ -524,9 +527,12 @@ if (qrImage != nil) {
 
 ```objc
 QCQROptions opts = QCQROptionsDefault();
-opts.effort = QCDetectorEffortDeep; // 实时视频可改为 QCDetectorEffortFast
+opts.effort = QCDetectorEffortDeep; // 实时视频可结合扫描页自适应策略，简单场景无需固定 Deep
+opts.timeBudgetMs = 150.0;          // 可选：本次检测时间预算（毫秒），<= 0 表示不限制
 QCQRResult *result = QCQRDecode(cgImage, &opts, &error);
 ```
+
+`QCQROptions.timeBudgetMs`（对应 `QCDetectorOptions.timeBudgetMs`）用于限制单次检测耗时：检测器会在定位图案处理、级联任务、ROI 救援、放大/分块救援与 Otsu 回退等检查点判断截止时间，超时后尽快返回当前已识别结果；文件/图像/数据入口在 Deep 档彩色通道兜底时会共享同一份总预算，预算耗尽后不再继续尝试剩余通道；Deep 档文件/内存数据入口只解码一次图片并复用亮度/红/绿/蓝四通道，避免重复 ImageIO 解码。默认值为 `0`（不限制），相册静态图可保持默认。
 
 说明：
 
