@@ -500,6 +500,121 @@ static QCGrayImage * _Nullable QCGrayImageReadDataWithOrientationInternal(NSData
 }
 NS_ASSUME_NONNULL_END
 
+@implementation QCGrayChannelSource {
+    CGImageRef _cgImage;
+    int _width;
+    int _height;
+    int _orientation;
+    NSMutableDictionary<NSNumber *, QCGrayImage *> *_cache;
+}
+
+/// 使用已解码图片初始化通道源（接管 cgImage 所有权）。
+/// @param cgImage 已解码的 CGImageRef。
+/// @param width 图像宽度。
+/// @param height 图像高度。
+/// @param orientation EXIF 方向（1..8）。
+/// @return 返回初始化后的对象实例。
+- (instancetype)initWithCGImage:(CGImageRef)cgImage
+                          width:(int)width
+                         height:(int)height
+                    orientation:(int)orientation {
+    self = [super init];
+    if (self) {
+        _cgImage = cgImage;
+        _width = width;
+        _height = height;
+        _orientation = orientation;
+        _cache = [NSMutableDictionary dictionaryWithCapacity:4];
+    }
+    return self;
+}
+
+/// 释放持有的 CGImageRef。
+- (void)dealloc {
+    if (_cgImage != NULL) {
+        CGImageRelease(_cgImage);
+        _cgImage = NULL;
+    }
+}
+
+/// 按通道模式生成或复用对应的灰度图。
+/// @param mode 通道提取模式。
+/// @param error 提取失败时写入错误对象。
+/// @return 灰度图；失败返回 nil。
+- (QCGrayImage *)grayImageForChannel:(QCChannelMode)mode error:(NSError **)error {
+    NSNumber *key = @(mode);
+    QCGrayImage *cached = _cache[key];
+    if (cached != nil) {
+        return cached;
+    }
+    if (_cgImage == NULL || _width <= 0 || _height <= 0) {
+        if (error) { *error = QCMakeError(@"图片解码失败"); }
+        return nil;
+    }
+    uint8_t *rgba = QCCopyRGBAFromCGImage(_cgImage, _width, _height);
+    if (!rgba) {
+        if (error) { *error = QCMakeError(@"图片渲染失败"); }
+        return nil;
+    }
+    QCGrayImage *out = QCExtractFromRGBA(rgba, _width, _height, mode, _orientation);
+    free(rgba);
+    if (out == nil) {
+        if (error) { *error = QCMakeError(@"图片渲染失败"); }
+        return nil;
+    }
+    _cache[key] = out;
+    return out;
+}
+
+@end
+
+/// 从内存图片数据创建只解码一次的通道源。
+/// @param data 图片文件数据。
+/// @param applyOrientation 是否按 JPEG EXIF Orientation 校正方向。
+/// @param error 读取或解码失败时写入错误对象。
+/// @return 通道源；失败返回 nil。
+static QCGrayChannelSource * _Nullable QCGrayChannelSourceReadDataInternal(NSData *data, BOOL applyOrientation, NSError **error) {
+    if (data.length == 0) {
+        if (error) { *error = QCMakeError(@"图片数据为空"); }
+        return nil;
+    }
+    CGImageSourceRef source = CGImageSourceCreateWithData((__bridge CFDataRef)data, NULL);
+    if (!source) {
+        if (error) { *error = QCMakeError(@"无法识别图片数据"); }
+        return nil;
+    }
+    CGImageRef cgImage = CGImageSourceCreateImageAtIndex(source, 0, NULL);
+    CFRelease(source);
+    if (!cgImage) {
+        if (error) { *error = QCMakeError(@"图片解码失败"); }
+        return nil;
+    }
+    int orientation = 1;
+    if (applyOrientation && data.length >= 2) {
+        const uint8_t *b = (const uint8_t *)data.bytes;
+        if (b[0] == 0xFF && b[1] == 0xD8) {
+            orientation = QCParseJPEGExifOrientation(data);
+        }
+    }
+    return [[QCGrayChannelSource alloc] initWithCGImage:cgImage
+                                                  width:(int)CGImageGetWidth(cgImage)
+                                                 height:(int)CGImageGetHeight(cgImage)
+                                            orientation:orientation];
+}
+
+QCGrayChannelSource *QCGrayChannelSourceReadData(NSData *data, BOOL applyOrientation, NSError **error) {
+    return QCGrayChannelSourceReadDataInternal(data, applyOrientation, error);
+}
+
+QCGrayChannelSource *QCGrayChannelSourceReadFile(NSString *path, BOOL applyOrientation, NSError **error) {
+    NSData *data = [NSData dataWithContentsOfFile:path];
+    if (!data) {
+        if (error) { *error = QCMakeError([NSString stringWithFormat:@"无法读取文件: %@", path]); }
+        return nil;
+    }
+    return QCGrayChannelSourceReadData(data, applyOrientation, error);
+}
+
 /// QCGrayImageReadFileWithOrientation：图像处理与特征提取计算。
 /// @param path 文件路径。
 /// @param error 错误输出指针；失败时写入错误对象。
@@ -540,22 +655,19 @@ QCGrayImage *QCGrayImageReadDataWithOrientationMode(NSData *data, QCChannelMode 
 /// @param error 读取或解码失败时写入错误对象。
 /// @return 返回 @[luma, red, green, blue]；失败返回 nil。
 NSArray<QCGrayImage *> *QCGrayImageReadDataAllChannels(NSData *data, BOOL applyOrientation, NSError **error) {
-    uint8_t *rgba = NULL;
-    int w = 0, h = 0, orient = 1;
-    if (!QCReadDataRGBA(data, applyOrientation, error, &rgba, &w, &h, &orient)) {
+    QCGrayChannelSource *source = QCGrayChannelSourceReadData(data, applyOrientation, error);
+    if (source == nil) {
         return nil;
     }
     QCChannelMode modes[4] = { QCChannelLuma, QCChannelRed, QCChannelGreen, QCChannelBlue };
     NSMutableArray<QCGrayImage *> *channels = [NSMutableArray arrayWithCapacity:4];
     for (int i = 0; i < 4; i++) {
-        QCGrayImage *img = QCExtractFromRGBA(rgba, w, h, modes[i], orient);
+        QCGrayImage *img = [source grayImageForChannel:modes[i] error:error];
         if (img == nil || img.width <= 0 || img.height <= 0) {
-            free(rgba);
             return nil;
         }
         [channels addObject:img];
     }
-    free(rgba);
     return channels;
 }
 

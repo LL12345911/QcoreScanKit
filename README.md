@@ -532,7 +532,7 @@ opts.timeBudgetMs = 150.0;          // 可选：本次检测时间预算（毫�
 QCQRResult *result = QCQRDecode(cgImage, &opts, &error);
 ```
 
-`QCQROptions.timeBudgetMs`（对应 `QCDetectorOptions.timeBudgetMs`）用于限制单次检测耗时：检测器会在定位图案处理、级联任务、ROI 救援、放大/分块救援与 Otsu 回退等检查点判断截止时间，超时后尽快返回当前已识别结果；文件/图像/数据入口在 Deep 档彩色通道兜底时会共享同一份总预算，预算耗尽后不再继续尝试剩余通道；Deep 档文件/内存数据入口只解码一次图片并复用亮度/红/绿/蓝四通道，避免重复 ImageIO 解码。默认值为 `0`（不限制），相册静态图可保持默认。
+`QCQROptions.timeBudgetMs`（对应 `QCDetectorOptions.timeBudgetMs`）用于限制单次检测耗时：检测器会在定位图案处理、级联任务、ROI 救援、放大/分块救援与 Otsu 回退等检查点判断截止时间，超时后尽快返回当前已识别结果；文件/图像/数据入口在 Deep 档彩色通道兜底时会共享同一份总预算，预算耗尽后不再继续尝试剩余通道；Deep 档文件/内存数据入口只解码一次图片，先提取亮度通道，亮度未解码时再按需懒加载红/绿/蓝单通道，避免重复 ImageIO 解码与不必要的四通道提取。默认值为 `0`（不限制），相册静态图可保持默认。
 
 说明：
 

@@ -309,12 +309,14 @@ NSArray<QCQRResult *> *QCQRDecodeFile(NSString *path, const QCQROptions *opts, N
     double deadline = QCQRDeadlineFromOptions(opts);
     BOOL deep = opts != NULL && opts->effort == QCDetectorEffortDeep;
     NSError *readErr = nil;
-    NSArray<QCGrayImage *> *channels = nil;
+    QCGrayChannelSource *channelSource = nil;
     QCGrayImage *gray = nil;
     if (deep) {
-        // Deep 档一次读取并解码文件，后续亮度和 R/G/B 单通道兜底复用同一组通道，避免重复解码。
-        channels = QCGrayImageReadFileAllChannels(path, YES, &readErr);
-        gray = channels.count == 4 ? channels[0] : nil;
+        // Deep 档只解码文件一次，先提取亮度通道；仅在亮度失败时按需提取 R/G/B 单通道兜底。
+        channelSource = QCGrayChannelSourceReadFile(path, YES, &readErr);
+        if (channelSource != nil) {
+            gray = [channelSource grayImageForChannel:QCChannelLuma error:&readErr];
+        }
     } else {
         gray = QCGrayImageReadFileWithOrientation(path, &readErr);
     }
@@ -328,10 +330,11 @@ NSArray<QCQRResult *> *QCQRDecodeFile(NSString *path, const QCQROptions *opts, N
         return @[];
     }
     NSArray<QCQRResult *> *res = QCQRDecodeAllGray(gray, attemptOptions, error);
-    if (res.count == 0 && deep) {
-        for (int i = 1; i < 4; i++) {
+    if (res.count == 0 && deep && channelSource != nil) {
+        QCChannelMode fallbackModes[3] = { QCChannelRed, QCChannelGreen, QCChannelBlue };
+        for (int i = 0; i < 3; i++) {
             if (!QCQRPrepareAttemptOptions(opts, deadline, &scratch, &attemptOptions)) { break; }
-            QCGrayImage *channel = channels[i];
+            QCGrayImage *channel = [channelSource grayImageForChannel:fallbackModes[i] error:NULL];
             if (channel == nil || channel.width <= 0) { continue; }
             NSArray<QCQRResult *> *r = QCQRDecodeAllGray(channel, attemptOptions, NULL);
             if (r.count > 0) {
@@ -351,11 +354,13 @@ NSArray<QCQRResult *> *QCQRDecodeFile(NSString *path, const QCQROptions *opts, N
 NSArray<QCQRResult *> *QCQRDecodeRawFile(NSString *path, const QCQROptions *opts, NSError **error) {
     double deadline = QCQRDeadlineFromOptions(opts);
     BOOL deep = opts != NULL && opts->effort == QCDetectorEffortDeep;
-    NSArray<QCGrayImage *> *channels = nil;
+    QCGrayChannelSource *channelSource = nil;
     QCGrayImage *gray = nil;
     if (deep) {
-        channels = QCGrayImageReadFileAllChannels(path, NO, error);
-        gray = channels.count == 4 ? channels[0] : nil;
+        channelSource = QCGrayChannelSourceReadFile(path, NO, error);
+        if (channelSource != nil) {
+            gray = [channelSource grayImageForChannel:QCChannelLuma error:error];
+        }
     } else {
         gray = QCGrayImageReadFileRaw(path, QCChannelLuma, error);
     }
@@ -368,10 +373,11 @@ NSArray<QCQRResult *> *QCQRDecodeRawFile(NSString *path, const QCQROptions *opts
         return @[];
     }
     NSArray<QCQRResult *> *res = QCQRDecodeAllGray(gray, attemptOptions, error);
-    if (res.count == 0 && deep) {
-        for (int i = 1; i < 4; i++) {
+    if (res.count == 0 && deep && channelSource != nil) {
+        QCChannelMode fallbackModes[3] = { QCChannelRed, QCChannelGreen, QCChannelBlue };
+        for (int i = 0; i < 3; i++) {
             if (!QCQRPrepareAttemptOptions(opts, deadline, &scratch, &attemptOptions)) { break; }
-            QCGrayImage *channel = channels[i];
+            QCGrayImage *channel = [channelSource grayImageForChannel:fallbackModes[i] error:NULL];
             if (channel == nil || channel.width <= 0) { continue; }
             NSArray<QCQRResult *> *r = QCQRDecodeAllGray(channel, attemptOptions, NULL);
             if (r.count > 0) {

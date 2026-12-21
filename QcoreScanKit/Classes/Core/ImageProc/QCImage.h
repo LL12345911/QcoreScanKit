@@ -94,6 +94,47 @@ typedef NS_ENUM(NSInteger, QCChannelMode) {
 
 @end
 
+#pragma mark - 懒加载通道源
+
+/// 已解码图片的懒加载通道源：持有一次解码得到的 CGImageRef，按需生成亮度或 R/G/B 灰度图。
+/// 用于 Deep 档先尝试亮度通道，仅在失败时再提取彩色通道，避免总是提取四通道的内存与 CPU 开销。
+@interface QCGrayChannelSource : NSObject
+
+/// 图像宽度（像素）。
+@property (nonatomic, readonly) int width;
+
+/// 图像高度（像素）。
+@property (nonatomic, readonly) int height;
+
+/// EXIF 方向（1..8），未校正时为 1。
+@property (nonatomic, readonly) int orientation;
+
+/// 初始化对象实例。
+/// @return 返回初始化后的对象实例；失败时返回 nil。
+- (instancetype)init NS_UNAVAILABLE;
+
+/// 按通道模式生成或复用对应的灰度图。
+/// @param mode 通道提取模式。
+/// @param error 提取失败时写入错误对象。
+/// @return 灰度图；失败返回 nil。
+- (QCGrayImage * _Nullable)grayImageForChannel:(QCChannelMode)mode error:(NSError * _Nullable * _Nullable)error;
+
+@end
+
+/// 读取文件并创建懒加载通道源（只解码一次图片，不预先提取全部通道）。
+/// @param path 文件路径。
+/// @param applyOrientation 是否按 JPEG EXIF Orientation 校正方向。
+/// @param error 读取或解码失败时写入错误对象。
+/// @return 通道源；失败返回 nil。
+FOUNDATION_EXPORT QCGrayChannelSource * _Nullable QCGrayChannelSourceReadFile(NSString *path, BOOL applyOrientation, NSError * _Nullable * _Nullable error);
+
+/// 从内存图片数据创建懒加载通道源（只解码一次图片，不预先提取全部通道）。
+/// @param data 图片文件数据。
+/// @param applyOrientation 是否按 JPEG EXIF Orientation 校正方向。
+/// @param error 读取或解码失败时写入错误对象。
+/// @return 通道源；失败返回 nil。
+FOUNDATION_EXPORT QCGrayChannelSource * _Nullable QCGrayChannelSourceReadData(NSData *data, BOOL applyOrientation, NSError * _Nullable * _Nullable error);
+
 #pragma mark - 文件读取
 
 /// 读取图片文件（PNG / JPEG / GIF 等 ImageIO 支持格式），按 JPEG EXIF Orientation（1..8）
