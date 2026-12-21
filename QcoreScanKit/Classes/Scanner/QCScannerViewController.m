@@ -37,9 +37,12 @@ static UIButton *QCScannerMakeCircleButton(NSString *accessibilityLabel, CGFloat
 }
 
 /// 将相机输出的 CVPixelBuffer 转为灰度图：优先直接拷贝 NV12 Y 平面，BGRA 回退为亮度投影。
+/// 会复用调用方传入的灰度缓冲以消除每帧 malloc/free；尺寸变化时自动重建。
 /// @param pixelBuffer 相机输出的像素缓冲区。
-/// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
-static QCGrayImage * _Nullable QCScannerGrayImageFromPixelBuffer(CVPixelBufferRef pixelBuffer) {
+/// @param reusable 上一帧复用的灰度图；可为 nil。
+/// @return 成功返回可复用灰度图（可能为新对象）；失败返回 nil。
+static QCGrayImage * _Nullable QCScannerGrayImageFromPixelBuffer(CVPixelBufferRef pixelBuffer,
+                                                                 QCGrayImage * _Nullable reusable) {
     if (!pixelBuffer) {
         return nil;
     }
@@ -48,20 +51,33 @@ static QCGrayImage * _Nullable QCScannerGrayImageFromPixelBuffer(CVPixelBufferRe
     if (width <= 0 || height <= 0) {
         return nil;
     }
-    if (!CVPixelBufferIsPlanar(pixelBuffer) &&
-        CVPixelBufferGetPixelFormatType(pixelBuffer) != kCVPixelFormatType_32BGRA) {
+    OSType format = CVPixelBufferGetPixelFormatType(pixelBuffer);
+    if (!CVPixelBufferIsPlanar(pixelBuffer) && format != kCVPixelFormatType_32BGRA) {
         return nil;
     }
     if (CVPixelBufferLockBaseAddress(pixelBuffer, kCVPixelBufferLock_ReadOnly) != kCVReturnSuccess) {
         return nil;
     }
-    QCGrayImage *gray = [[QCGrayImage alloc] initWithWidth:width height:height];
+    QCGrayImage *gray = reusable;
+    if (gray == nil || gray.width != width || gray.height != height) {
+        gray = [[QCGrayImage alloc] initWithWidth:width height:height];
+    }
     uint8_t *dst = gray.mutablePix;
     if (!dst) {
         CVPixelBufferUnlockBaseAddress(pixelBuffer, kCVPixelBufferLock_ReadOnly);
         return nil;
     }
-    OSType format = CVPixelBufferGetPixelFormatType(pixelBuffer);
+    // video range Y 转全范围灰度使用 256 项查表，替代逐像素乘除。
+    static uint8_t videoRangeLUT[256];
+    static dispatch_once_t lutOnce;
+    dispatch_once(&lutOnce, ^{
+        for (int i = 0; i < 256; i++) {
+            int value = (i - 16) * 255 / 219;
+            if (value < 0) { value = 0; }
+            if (value > 255) { value = 255; }
+            videoRangeLUT[i] = (uint8_t)value;
+        }
+    });
     BOOL success = NO;
     if (format == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange ||
         format == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange) {
@@ -74,10 +90,7 @@ static QCGrayImage * _Nullable QCScannerGrayImageFromPixelBuffer(CVPixelBufferRe
                     const uint8_t *srcRow = src + (size_t)y * stride;
                     uint8_t *dstRow = dst + (size_t)y * (size_t)width;
                     for (int x = 0; x < width; x++) {
-                        int value = ((int)srcRow[x] - 16) * 255 / 219;
-                        if (value < 0) { value = 0; }
-                        if (value > 255) { value = 255; }
-                        dstRow[x] = (uint8_t)value;
+                        dstRow[x] = videoRangeLUT[srcRow[x]];
                     }
                 }
             } else {
@@ -253,6 +266,7 @@ static NSArray<NSValue *> *QCScannerNormalizedROIsFromResults(NSArray<QCQRResult
 @property (atomic, assign) NSUInteger consecutiveMissCount;
 @property (nonatomic, strong) NSMutableArray<NSValue *> *cachedROIRects;
 @property (nonatomic, assign) NSUInteger roiMissFrameCount;
+@property (nonatomic, strong, nullable) QCGrayImage *grayBuffer;
 
 @end
 
@@ -993,10 +1007,11 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     if (!pixelBuffer) {
         return;
     }
-    QCGrayImage *gray = QCScannerGrayImageFromPixelBuffer(pixelBuffer);
+    QCGrayImage *gray = QCScannerGrayImageFromPixelBuffer(pixelBuffer, self.grayBuffer);
     if (!gray || gray.width <= 0 || gray.height <= 0) {
         return;
     }
+    self.grayBuffer = gray;
     if (self.consecutiveMissCount == 0 && self.cachedROIRects.count > 0) {
         [self.cachedROIRects removeAllObjects];
         self.roiMissFrameCount = 0;
