@@ -6,3 +6,5 @@ xcuserdata/
 Example/Pods/
 Example/Podfile.lock
 Example/QcoreScanKitDemo.xcworkspace/
+
+.build/
