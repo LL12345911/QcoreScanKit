@@ -10,7 +10,7 @@ QcoreScanKit 提供从 Go qcore 等价迁移的二维码检测/解码核心（ge
                        DESC
   s.homepage         = 'https://github.com/LL12345911/QcoreScanKit'
   s.license          = { :type => 'MIT', :file => 'LICENSE' }
-  s.author           = { 'QcoreScanKit' => 'dev@example.com' }
+  s.author           = { 'QcoreScanKit' => 'sky12345911@163.com' }
   s.source           = { :git => 'https://github.com/LL12345911/QcoreScanKit.git', :tag => s.version.to_s }
 
   s.platform         = :ios, '15.0'
