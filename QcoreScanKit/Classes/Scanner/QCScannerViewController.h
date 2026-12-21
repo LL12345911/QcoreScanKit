@@ -118,6 +118,19 @@ typedef NS_ENUM(NSInteger, QCScannerLiveScanMode) {
 /// 上一帧检测到但未解码的候选区域会被缓存，后续帧优先裁剪并增强识别；连续无候选后自动失效。
 @property (nonatomic, assign) BOOL liveROIReuseEnabled;
 
+/// 相机采集会话预设，默认 AVCaptureSessionPresetHigh；需在首次打开扫描页前设置。
+/// 可设为 AVCaptureSessionPreset1280x720 等降低像素处理量；设备不支持时自动回退 High。
+@property (nonatomic, copy) NSString *captureSessionPreset;
+
+/// 相机目标采集帧率上限，默认 30；小于等于 0 表示使用设备默认帧率。
+@property (nonatomic, assign) NSInteger preferredFramesPerSecond;
+
+/// 是否允许上一帧处理耗时偏高时跳过后续相机帧，默认 YES。
+@property (nonatomic, assign) BOOL adaptiveFrameSkippingEnabled;
+
+/// 是否在设备发热时自动降档/降预算，默认 YES；仅影响 Auto / Fast 实时策略，Fixed 模式保持原配置。
+@property (nonatomic, assign) BOOL thermalThrottlingEnabled;
+
 /// 顶部标题，默认“扫描二维码”；设为空字符串时隐藏标题。
 @property (nonatomic, copy) NSString *titleText;
 

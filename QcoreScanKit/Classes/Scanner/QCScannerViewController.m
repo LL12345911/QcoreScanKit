@@ -230,6 +230,43 @@ static NSArray<NSValue *> *QCScannerNormalizedROIsFromResults(NSArray<QCQRResult
     return rects;
 }
 
+/// 将设备采集帧率限制到目标上限；仅在设备支持范围内生效。
+/// @param device 相机设备。
+/// @param fps 目标帧率上限；<= 0 时不处理。
+static void QCScannerApplyPreferredFrameRate(AVCaptureDevice *device, NSInteger fps) {
+    if (!device || fps <= 0) {
+        return;
+    }
+    AVFrameRateRange *bestRange = nil;
+    for (AVFrameRateRange *range in device.activeFormat.videoSupportedFrameRateRanges) {
+        if (fps >= range.minFrameRate && fps <= range.maxFrameRate) {
+            bestRange = range;
+            break;
+        }
+        if (bestRange == nil || range.maxFrameRate > bestRange.maxFrameRate) {
+            bestRange = range;
+        }
+    }
+    if (bestRange == nil) {
+        return;
+    }
+    NSInteger target = MIN(fps, (NSInteger)floor(bestRange.maxFrameRate));
+    NSInteger minFPS = (NSInteger)ceil(bestRange.minFrameRate);
+    if (target < minFPS) {
+        target = minFPS;
+    }
+    if (target <= 0) {
+        return;
+    }
+    NSError *error = nil;
+    if ([device lockForConfiguration:&error]) {
+        CMTime duration = CMTimeMake(1, (int32_t)target);
+        device.activeVideoMinFrameDuration = duration;
+        device.activeVideoMaxFrameDuration = duration;
+        [device unlockForConfiguration];
+    }
+}
+
 @interface QCScannerViewController () <AVCaptureVideoDataOutputSampleBufferDelegate, PHPickerViewControllerDelegate>
 
 @property (nonatomic, strong) UIView *previewContainer;
@@ -267,6 +304,8 @@ static NSArray<NSValue *> *QCScannerNormalizedROIsFromResults(NSArray<QCQRResult
 @property (nonatomic, strong) NSMutableArray<NSValue *> *cachedROIRects;
 @property (nonatomic, assign) NSUInteger roiMissFrameCount;
 @property (nonatomic, strong, nullable) QCGrayImage *grayBuffer;
+@property (atomic, assign) NSUInteger framesToSkip;
+@property (atomic, assign) CFTimeInterval lastFrameProcessingDuration;
 
 @end
 
@@ -435,6 +474,12 @@ static NSArray<NSValue *> *QCScannerNormalizedROIsFromResults(NSArray<QCQRResult
     _liveScanMode = QCScannerLiveScanModeAuto;
     _liveFrameTimeBudget = 0.15;
     _liveROIReuseEnabled = YES;
+    _captureSessionPreset = AVCaptureSessionPresetHigh;
+    _preferredFramesPerSecond = 30;
+    _adaptiveFrameSkippingEnabled = YES;
+    _thermalThrottlingEnabled = YES;
+    _framesToSkip = 0;
+    _lastFrameProcessingDuration = 0.0;
     _consecutiveMissCount = 0;
     _cachedROIRects = [NSMutableArray array];
     _roiMissFrameCount = 0;
@@ -756,9 +801,14 @@ static NSArray<NSValue *> *QCScannerNormalizedROIsFromResults(NSArray<QCQRResult
 
     __weak typeof(self) weakSelf = self;
     dispatch_queue_t videoQueue = self.videoOutputQueue;
+    NSString *requestedPreset = self.captureSessionPreset.length > 0 ? self.captureSessionPreset : AVCaptureSessionPresetHigh;
+    NSInteger preferredFPS = self.preferredFramesPerSecond;
     dispatch_async(self.sessionQueue, ^{
         AVCaptureSession *session = [[AVCaptureSession alloc] init];
         session.sessionPreset = AVCaptureSessionPresetHigh;
+        if ([session canSetSessionPreset:requestedPreset]) {
+            session.sessionPreset = requestedPreset;
+        }
         AVCaptureDevice *device = [AVCaptureDevice defaultDeviceWithMediaType:AVMediaTypeVideo];
         NSError *error = nil;
         AVCaptureDeviceInput *input = nil;
@@ -778,6 +828,7 @@ static NSArray<NSValue *> *QCScannerNormalizedROIsFromResults(NSArray<QCQRResult
             [session beginConfiguration];
             if ([session canAddInput:input]) {
                 [session addInput:input];
+                QCScannerApplyPreferredFrameRate(device, preferredFPS);
                 if ([session canAddOutput:output]) {
                     [session addOutput:output];
                     success = YES;
@@ -875,6 +926,59 @@ static NSArray<NSValue *> *QCScannerNormalizedROIsFromResults(NSArray<QCQRResult
     } else if (self.navigationController.viewControllers.count > 1) {
         [self.navigationController popViewControllerAnimated:YES];
     }
+}
+
+/// 读取当前设备热状态是否达到需要降档的程度。
+/// @return 当前热状态。
+- (NSProcessInfoThermalState)currentThermalState {
+    return NSProcessInfo.processInfo.thermalState;
+}
+
+/// 应用热管理到 Auto/Fast 实时选项：严重发热时限制预算并避免继续尝试 Deep，危急时固定 Fast。
+/// @param options 原始实时选项。
+/// @param thermalState 当前热状态。
+/// @return 调整后的实时选项。
+- (QCQROptions)applyThermalPolicyToLiveOptions:(QCQROptions)options thermalState:(NSProcessInfoThermalState)thermalState {
+    if (!self.thermalThrottlingEnabled || self.liveScanMode == QCScannerLiveScanModeFixed) {
+        return options;
+    }
+    if (thermalState >= NSProcessInfoThermalStateCritical) {
+        options.effort = QCDetectorEffortFast;
+        if (options.timeBudgetMs <= 0.0 || options.timeBudgetMs > 60.0) {
+            options.timeBudgetMs = 60.0;
+        }
+    } else if (thermalState >= NSProcessInfoThermalStateSerious) {
+        if (options.effort == QCDetectorEffortDeep) {
+            options.effort = QCDetectorEffortBalanced;
+        }
+        if (options.timeBudgetMs <= 0.0 || options.timeBudgetMs > 100.0) {
+            options.timeBudgetMs = 100.0;
+        }
+    }
+    return options;
+}
+
+/// 记录当前帧处理耗时，并根据预算与热状态决定是否跳过后面的相机帧。
+/// @param frameStart 当前帧开始处理的绝对时间。
+/// @param budgetSeconds 当前帧预算（秒）。
+- (void)recordFrameDurationFromStart:(CFAbsoluteTime)frameStart budgetSeconds:(NSTimeInterval)budgetSeconds {
+    CFTimeInterval duration = CFAbsoluteTimeGetCurrent() - frameStart;
+    self.lastFrameProcessingDuration = duration;
+    NSUInteger skip = 0;
+    if (self.adaptiveFrameSkippingEnabled) {
+        double budget = budgetSeconds > 0.0 ? budgetSeconds : 0.15;
+        if (duration > budget * 1.2) {
+            skip = 2;
+        } else if (duration > budget * 0.75) {
+            skip = 1;
+        }
+        if (self.thermalThrottlingEnabled &&
+            [self currentThermalState] >= NSProcessInfoThermalStateSerious &&
+            duration > 0.025) {
+            skip = MAX(skip, (NSUInteger)1);
+        }
+    }
+    self.framesToSkip = skip;
 }
 
 /// 根据实时策略生成当前相机帧的识别选项；Auto 模式按连续未识别帧数逐步升级并在每帧附带时间预算。
@@ -1003,6 +1107,12 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     if (!self.scanning) {
         return;
     }
+    NSUInteger skip = self.framesToSkip;
+    if (skip > 0) {
+        self.framesToSkip = skip - 1;
+        return;
+    }
+    CFAbsoluteTime frameStart = CFAbsoluteTimeGetCurrent();
     CVPixelBufferRef pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer);
     if (!pixelBuffer) {
         return;
@@ -1017,12 +1127,24 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
         self.roiMissFrameCount = 0;
     }
     BOOL autoMode = self.liveScanMode == QCScannerLiveScanModeAuto;
+    NSProcessInfoThermalState thermalState = [self currentThermalState];
     NSTimeInterval budgetSeconds = self.liveFrameTimeBudget > 0.0 ? self.liveFrameTimeBudget : 0.15;
+    BOOL thermalCritical = self.thermalThrottlingEnabled &&
+        thermalState >= NSProcessInfoThermalStateCritical &&
+        self.liveScanMode != QCScannerLiveScanModeFixed;
+    if (self.thermalThrottlingEnabled && self.liveScanMode != QCScannerLiveScanModeFixed) {
+        if (thermalState >= NSProcessInfoThermalStateCritical) {
+            budgetSeconds = MIN(budgetSeconds, 0.06);
+        } else if (thermalState >= NSProcessInfoThermalStateSerious) {
+            budgetSeconds = MIN(budgetSeconds, 0.10);
+        }
+    }
     double totalBudgetMs = budgetSeconds * 1000.0;
-    CFAbsoluteTime frameStart = CFAbsoluteTimeGetCurrent();
-    QCQROptions options = [self liveOptionsForCurrentFrame];
+    QCQROptions options = [self applyThermalPolicyToLiveOptions:[self liveOptionsForCurrentFrame]
+                                                   thermalState:thermalState];
     QCQRResult *result = nil;
-    BOOL triedROI = autoMode && self.liveROIReuseEnabled && self.consecutiveMissCount >= 1 && self.cachedROIRects.count > 0;
+    BOOL triedROI = autoMode && self.liveROIReuseEnabled && !thermalCritical &&
+        self.consecutiveMissCount >= 1 && self.cachedROIRects.count > 0;
     if (triedROI) {
         result = [self decodeCachedROIsForGray:gray
                                   baseOptions:options
@@ -1057,11 +1179,13 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     }
     if (!result || !result.decoded) {
         self.consecutiveMissCount = self.consecutiveMissCount + 1;
+        [self recordFrameDurationFromStart:frameStart budgetSeconds:budgetSeconds];
         return;
     }
     if (!self.scanning) {
         return;
     }
+    [self recordFrameDurationFromStart:frameStart budgetSeconds:budgetSeconds];
     self.consecutiveMissCount = 0;
     [self.cachedROIRects removeAllObjects];
     self.roiMissFrameCount = 0;
