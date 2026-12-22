@@ -1752,10 +1752,11 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
                                totalBudgetMs:totalBudgetMs];
         os_signpost_interval_end(spLog, spID, "ROIDecode", "decoded=%d", result != nil ? 1 : 0);
     }
-    // 画面四周存在大面积纯白/纯黑留白（全屏展示的方形测试图、屏幕黑边等）时，先对内容区域做一次快速识别：
+    // 画面四周存在大面积纯白/纯黑留白（全屏展示的方形测试图、屏幕黑边等）时，对内容区域做一次快速识别：
     // 低对比码在大留白下容易被局部阈值压成全黑/全白，裁剪后只在内容区域上识别，命中后映射回原帧坐标。
-    // 作为全图识别前的附加尝试，失败不影响后续流程；仅留白占比超过阈值时才会产生额外耗时。
-    if (!result) {
+    // Deep 帧在全图识别前执行，避免恢复任务在低对比码上先耗尽预算；Fast / Balanced 帧在全图识别失败后执行
+    // （见下方），不占用全图识别的单帧预算，保证普通场景的首帧识别速度不受影响。
+    if (!result && options.effort == QCDetectorEffortDeep) {
         result = [self decodeCroppedContentForGray:gray
                                           options:options
                                    totalBudgetMs:totalBudgetMs
@@ -1837,6 +1838,15 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
                 break;
             }
         }
+    }
+    // Fast / Balanced 帧：全图识别与彩色兜底都未命中时，再对留白裁剪后的内容区域做一次快速识别。
+    // 仅在识别失败的帧上产生额外耗时，且使用独立的小预算，不挤占上面全图识别的预算。
+    if (!result && options.effort != QCDetectorEffortDeep) {
+        result = [self decodeCroppedContentForGray:gray
+                                          options:options
+                                   totalBudgetMs:totalBudgetMs
+                                       manualMode:manualMode
+                                outManualCandidates:&manualCandidates];
     }
     if (manualMode) {
         if (manualCandidates.count >= 2) {
