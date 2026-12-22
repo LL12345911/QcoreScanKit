@@ -1945,7 +1945,8 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
 }
 
 /// 按本帧结果调整 Deep 帧预算放大倍数：Auto 模式的 Deep 帧用满预算（>= 90%）、画面中存在疑似二维码候选
-/// 且未识别时放大 1.5 倍，使 liveDeepFrameTimeBudget * 倍数不超过 1 秒；识别成功或非 Deep 帧时复位为 1.0。
+/// 且未识别时放大 1.5 倍，使 liveDeepFrameTimeBudget * 倍数不超过 1 秒；识别成功、Deep 帧上无候选或非 Auto 模式时复位为 1.0。
+/// Auto 模式中 Deep 帧之间穿插的 Fast / Balanced 帧不重置倍数，否则倍数永远无法累积生效。
 /// @param options 本帧识别选项。
 /// @param frameStart 本帧开始处理的绝对时间。
 /// @param budgetSeconds 本帧实际时间预算（秒）。
@@ -1956,8 +1957,15 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
                               budgetSeconds:(NSTimeInterval)budgetSeconds
                                     decoded:(BOOL)decoded
                                hasCandidates:(BOOL)hasCandidates {
-    if (decoded || !hasCandidates || self.liveScanMode != QCScannerLiveScanModeAuto ||
-        options.effort != QCDetectorEffortDeep || self.liveDeepFrameTimeBudget <= 0.0) {
+    if (decoded || self.liveScanMode != QCScannerLiveScanModeAuto || self.liveDeepFrameTimeBudget <= 0.0) {
+        self.deepFrameBudgetBoost = 1.0;
+        return;
+    }
+    // 非 Deep 帧只保留已累积的倍数，不参与放大或复位。
+    if (options.effort != QCDetectorEffortDeep) {
+        return;
+    }
+    if (!hasCandidates) {
         self.deepFrameBudgetBoost = 1.0;
         return;
     }
