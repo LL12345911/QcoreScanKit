@@ -3,7 +3,7 @@
 	archiveVersion = 1;
 	classes = {
 	};
-	objectVersion = 110;
+	objectVersion = 100;
 	objects = {
 
 /* Begin PBXBuildFile section */
@@ -352,17 +352,7 @@
 				"$(DERIVED_FILE_DIR)/Pods-QcoreScanKitDemo-checkManifestLockResult.txt",
 			);
 			shellPath = /bin/sh;
-			shellScript = (
-				"diff \"${PODS_PODFILE_DIR_PATH}/Podfile.lock\" \"${PODS_ROOT}/Manifest.lock\" > /dev/null",
-				"if [ $? != 0 ] ; then",
-				"    # print error to STDERR",
-				"    echo \"error: The sandbox is not in sync with the Podfile.lock. Run 'pod install' or update your CocoaPods installation.\" >&2",
-				"    exit 1",
-				"fi",
-				"# This output is used by Xcode 'outputs' to avoid re-running this script phase.",
-				"echo \"SUCCESS\" > \"${SCRIPT_OUTPUT_FILE_0}\"",
-				"",
-			);
+			shellScript = "diff \"${PODS_PODFILE_DIR_PATH}/Podfile.lock\" \"${PODS_ROOT}/Manifest.lock\" > /dev/null\nif [ $? != 0 ] ; then\n    # print error to STDERR\n    echo \"error: The sandbox is not in sync with the Podfile.lock. Run 'pod install' or update your CocoaPods installation.\" >&2\n    exit 1\nfi\n# This output is used by Xcode 'outputs' to avoid re-running this script phase.\necho \"SUCCESS\" > \"${SCRIPT_OUTPUT_FILE_0}\"\n";
 			showEnvVarsInLog = 0;
 		};
 		3B5A8762E1DDE372E007BC1A /* Copy QcoreScanKit Images */ = {
@@ -383,18 +373,7 @@
 				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/QcoreScanKit_Privacy.bundle/PrivacyInfo.xcprivacy",
 			);
 			shellPath = /bin/sh;
-			shellScript = (
-				"set -euo pipefail",
-				"BUNDLE_DIR=\"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/QcoreScanKit.bundle\"",
-				"rm -rf \"${BUNDLE_DIR}\"",
-				"mkdir -p \"${BUNDLE_DIR}\"",
-				"cp \"${SRCROOT}/../QcoreScanKit/Assets/\"*.png \"${BUNDLE_DIR}/\"",
-				"PRIVACY_BUNDLE_DIR=\"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/QcoreScanKit_Privacy.bundle\"",
-				"rm -rf \"${PRIVACY_BUNDLE_DIR}\"",
-				"mkdir -p \"${PRIVACY_BUNDLE_DIR}\"",
-				"cp \"${SRCROOT}/../QcoreScanKit/PrivacyInfo.xcprivacy\" \"${PRIVACY_BUNDLE_DIR}/PrivacyInfo.xcprivacy\"",
-				"",
-			);
+			shellScript = "set -euo pipefail\nBUNDLE_DIR=\"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/QcoreScanKit.bundle\"\nrm -rf \"${BUNDLE_DIR}\"\nmkdir -p \"${BUNDLE_DIR}\"\ncp \"${SRCROOT}/../QcoreScanKit/Assets/\"*.png \"${BUNDLE_DIR}/\"\nPRIVACY_BUNDLE_DIR=\"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/QcoreScanKit_Privacy.bundle\"\nrm -rf \"${PRIVACY_BUNDLE_DIR}\"\nmkdir -p \"${PRIVACY_BUNDLE_DIR}\"\ncp \"${SRCROOT}/../QcoreScanKit/PrivacyInfo.xcprivacy\" \"${PRIVACY_BUNDLE_DIR}/PrivacyInfo.xcprivacy\"\n";
 		};
 		F0055BFCF8E02E3733F77F91 /* [CP] Embed Pods Frameworks */ = {
 			isa = PBXShellScriptBuildPhase;
@@ -406,10 +385,7 @@
 				"${PODS_ROOT}/Target Support Files/Pods-QcoreScanKitDemo/Pods-QcoreScanKitDemo-frameworks-${CONFIGURATION}-output-files.xcfilelist",
 			);
 			shellPath = /bin/sh;
-			shellScript = (
-				"\"${PODS_ROOT}/Target Support Files/Pods-QcoreScanKitDemo/Pods-QcoreScanKitDemo-frameworks.sh\"",
-				"",
-			);
+			shellScript = "\"${PODS_ROOT}/Target Support Files/Pods-QcoreScanKitDemo/Pods-QcoreScanKitDemo-frameworks.sh\"\n";
 			showEnvVarsInLog = 0;
 		};
 /* End PBXShellScriptBuildPhase section */
