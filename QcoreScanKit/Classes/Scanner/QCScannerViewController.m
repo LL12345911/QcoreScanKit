@@ -1876,7 +1876,9 @@ static void QCScannerApplyPreferredFrameRate(AVCaptureDevice *device, NSInteger 
     NSError *error = nil;
     QCQRResult *result = QCQRDecodeGray(best.image, &patchOptions, &error);
     if (result != nil && result.decoded) {
-        return QCScannerResultMappedFromPatch(result, best.image.width, best.image.height, norm, targetGray);
+        // 补丁图像按 best.normalizedRect 裁剪（可能经过等比缩放），必须用该矩形映射回当前帧；
+        // 使用当前 ROI 的 norm 会在两者位置不完全重合（IoU 0.25~1.0）时产生坐标偏移。
+        return QCScannerResultMappedFromPatch(result, best.image.width, best.image.height, best.normalizedRect, targetGray);
     }
     return nil;
 }
