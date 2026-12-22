@@ -166,6 +166,10 @@ typedef void (^QCScannerMultiCodeCandidatesHandler)(QCScannerViewController *sca
 /// 后续帧按置信度优先裁剪并增强识别；连续无候选或丢失超过阈值后自动淘汰。
 @property (nonatomic, assign) BOOL liveROIReuseEnabled;
 
+/// Auto 模式下连续无法识别且画面存在候选时，是否允许自动短暂变焦重试（1.5x -> 2.0x，约 2 秒后复位），默认 YES。
+/// 仅作用于相机采集设备；设备发热严重/危急、手动多码选择、Fixed 模式或 unrecognized 画面无候选时不会启用。
+@property (nonatomic, assign) BOOL autoZoomRetryEnabled;
+
 /// 相机采集会话预设，默认 AVCaptureSessionPresetHigh；需在首次打开扫描页前设置。
 /// 可设为 AVCaptureSessionPreset1280x720 等降低像素处理量；设备不支持时自动回退 High。
 @property (nonatomic, copy) NSString *captureSessionPreset;

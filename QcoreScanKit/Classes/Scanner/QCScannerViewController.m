@@ -512,6 +512,64 @@ static double QCScannerRectIoU(CGRect a, CGRect b) {
     return interArea / unionArea;
 }
 
+/// 计算灰度补丁的清晰度评分（中心差分梯度能量，按采样点均值归一化）。
+/// 只做稀疏采样（约 96x96 网格），单帧开销仅数千次整数运算，用于多帧间挑选更清晰的 ROI 补丁。
+/// @param image 灰度补丁图像。
+/// @return 清晰度评分；无效图像返回 0。
+static double QCScannerPatchSharpness(QCGrayImage *image) {
+    if (!image || image.width < 8 || image.height < 8 || !image.pix) {
+        return 0.0;
+    }
+    int w = image.width;
+    int h = image.height;
+    const uint8_t *pix = image.pix;
+    int step = MAX(1, MIN(w, h) / 96);
+    double sum = 0.0;
+    long count = 0;
+    for (int y = step; y < h - step; y += step) {
+        const uint8_t *row = pix + (size_t)y * (size_t)w;
+        const uint8_t *rowUp = pix + (size_t)(y - step) * (size_t)w;
+        const uint8_t *rowDown = pix + (size_t)(y + step) * (size_t)w;
+        for (int x = step; x < w - step; x += step) {
+            int gx = (int)row[x + step] - (int)row[x - step];
+            int gy = (int)rowDown[x] - (int)rowUp[x];
+            sum += (double)(gx * gx + gy * gy);
+            count++;
+        }
+    }
+    return count > 0 ? sum / (double)count : 0.0;
+}
+
+/// 将历史最佳 ROI 补丁上的识别结果按归一化矩形映射回当前灰度帧坐标。
+/// @param result 补丁图内解码得到的结果。
+/// @param patchWidth 补丁图宽度（像素）。
+/// @param patchHeight 补丁图高度（像素）。
+/// @param targetNormRect 补丁对应的当前帧归一化矩形。
+/// @param targetGray 当前帧灰度图，用于换算像素坐标。
+/// @return 映射到当前帧坐标系的新结果对象；失败返回 nil。
+static QCQRResult * _Nullable QCScannerResultMappedFromPatch(QCQRResult * _Nullable result,
+                                                              int patchWidth, int patchHeight,
+                                                              CGRect targetNormRect, QCGrayImage *targetGray) {
+    if (!result || patchWidth <= 0 || patchHeight <= 0 || !targetGray || targetGray.width <= 0 || targetGray.height <= 0) {
+        return nil;
+    }
+    QCQuad quad = result.quad;
+    double gw = (double)targetGray.width;
+    double gh = (double)targetGray.height;
+    for (int i = 0; i < 4; i++) {
+        double nx = (double)targetNormRect.origin.x + ((double)quad.p[i].x / (double)patchWidth) * (double)targetNormRect.size.width;
+        double ny = (double)targetNormRect.origin.y + ((double)quad.p[i].y / (double)patchHeight) * (double)targetNormRect.size.height;
+        quad.p[i] = QCPointMake(nx * gw, ny * gh);
+    }
+    return [[QCQRResult alloc] initWithText:result.text
+                                   rawBytes:result.rawBytes
+                                       quad:quad
+                                    version:result.version
+                                    ecLevel:result.ecLevel
+                                orientation:result.orientation
+                                    decoded:result.decoded];
+}
+
 /// 将设备采集帧率限制到目标上限；仅在设备支持范围内生效。
 /// @param device 相机设备。
 /// @param fps 目标帧率上限；<= 0 时不处理。
@@ -566,6 +624,21 @@ static void QCScannerApplyPreferredFrameRate(AVCaptureDevice *device, NSInteger 
 @implementation QCScannerROITrack
 @end
 
+/// 多帧最佳 ROI 补丁：保存最近若干帧中清晰度最高的兴趣区域灰度块，限制尺寸与数量以控制内存。
+@interface QCScannerBestROIPatch : NSObject
+/// 补丁在原始帧中的归一化坐标（含运动外扩边距）。
+@property (nonatomic, assign) CGRect normalizedRect;
+/// 清晰度评分（梯度能量，越大越清晰）。
+@property (nonatomic, assign) double sharpness;
+/// 最近一次命中的帧序号。
+@property (nonatomic, assign) NSUInteger lastFrameSerial;
+/// 裁剪后的灰度补丁（长边不超过 384 像素）。
+@property (nonatomic, strong, nullable) QCGrayImage *image;
+@end
+
+@implementation QCScannerBestROIPatch
+@end
+
 @interface QCScannerViewController () <AVCaptureVideoDataOutputSampleBufferDelegate, PHPickerViewControllerDelegate>
 
 @property (nonatomic, strong) UIView *previewContainer;
@@ -606,6 +679,15 @@ static void QCScannerApplyPreferredFrameRate(AVCaptureDevice *device, NSInteger 
 @property (atomic, assign) NSUInteger consecutiveMissCount;
 @property (nonatomic, strong) NSMutableArray<QCScannerROITrack *> *cachedROITracks;
 @property (nonatomic, assign) NSUInteger roiMissFrameCount;
+/// 多帧最佳 ROI 补丁缓存（最多 3 个，仅视频输出队列读写），用于在后续帧模糊/抖动时复用更清晰的历史补丁。
+@property (nonatomic, strong) NSMutableArray<QCScannerBestROIPatch *> *bestROIPatches;
+/// 视频帧递增序号，用于淘汰过期的历史补丁。
+@property (nonatomic, assign) NSUInteger frameSerial;
+/// 自动变焦重试状态（仅视频输出队列读写）：当前倍率（1 表示未启用）、开始时间与冷却结束时间。
+@property (nonatomic, assign) CGFloat autoZoomRetryFactor;
+@property (nonatomic, assign) CFAbsoluteTime autoZoomRetryStart;
+@property (nonatomic, assign) CFAbsoluteTime autoZoomCooldownUntil;
+@property (nonatomic, assign) NSUInteger autoZoomNoCandidateFrames;
 @property (nonatomic, strong, nullable) QCGrayImage *grayBuffer;
 @property (nonatomic, strong, nullable) QCGrayImage *colorChannelBuffer;
 /// 手动多码选择：当前候选与候选框，仅在主线程读写。
@@ -799,6 +881,7 @@ static void QCScannerApplyPreferredFrameRate(AVCaptureDevice *device, NSInteger 
     _multiCodeBoxes = [NSMutableDictionary dictionary];
     _multiCodeCandidateTexts = @[];
     _liveROIReuseEnabled = YES;
+    _autoZoomRetryEnabled = YES;
     _captureSessionPreset = AVCaptureSessionPresetHigh;
     _preferredFramesPerSecond = 30;
     _adaptiveFrameSkippingEnabled = YES;
@@ -809,6 +892,12 @@ static void QCScannerApplyPreferredFrameRate(AVCaptureDevice *device, NSInteger 
     _deepFrameBudgetBoost = 1.0;
     _cachedROITracks = [NSMutableArray array];
     _roiMissFrameCount = 0;
+    _bestROIPatches = [NSMutableArray array];
+    _frameSerial = 0;
+    _autoZoomRetryFactor = 1.0;
+    _autoZoomRetryStart = 0.0;
+    _autoZoomCooldownUntil = 0.0;
+    _autoZoomNoCandidateFrames = 0;
     // 串行队列必须显式携带 QoS：不带 QoS 的队列会被重定向到基础优先级 0 的根队列，
     // 当 User-initiated 的主线程或用户操作链路等待相机配置、识别结果时会被判定为优先级反转并降速。
     // 扫描页仅在用户主动扫码时运行，统一使用 User-initiated 与前台的交互优先级保持一致。
@@ -1224,6 +1313,7 @@ static void QCScannerApplyPreferredFrameRate(AVCaptureDevice *device, NSInteger 
     }
     self.consecutiveMissCount = 0;
     self.deepFrameBudgetBoost = 1.0;
+    [self clearLiveTransientEnhancements];
     self.scanning = YES;
     dispatch_async(self.sessionQueue, ^{
         AVCaptureSession *session = self.captureSession;
@@ -1243,9 +1333,117 @@ static void QCScannerApplyPreferredFrameRate(AVCaptureDevice *device, NSInteger 
     [self beginCameraFlow];
 }
 
+/// 将自动变焦倍率应用到相机设备；串行 sessionQueue 上配置，异常/不支持时静默忽略。
+/// @param factor 目标倍率（1.0 表示原始视野）。
+- (void)applyAutoZoomRetryFactor:(CGFloat)factor {
+    AVCaptureDevice *device = self.videoInput.device;
+    if (!device) {
+        return;
+    }
+    dispatch_async(self.sessionQueue, ^{
+        NSError *error = nil;
+        if ([device lockForConfiguration:&error]) {
+            if (device.isRampingVideoZoom) {
+                [device cancelVideoZoomRamp];
+            }
+            CGFloat lo = MAX((CGFloat)1.0, device.minAvailableVideoZoomFactor);
+            CGFloat hi = device.maxAvailableVideoZoomFactor;
+            CGFloat target = MAX(lo, MIN(hi, factor));
+            device.videoZoomFactor = target;
+            [device unlockForConfiguration];
+        }
+    });
+}
+
+/// 复位自动变焦状态并恢复原始视野；仅在视频输出队列调用。
+- (void)resetAutoZoomRetryOnVideoQueue {
+    CGFloat prev = self.autoZoomRetryFactor;
+    self.autoZoomRetryFactor = 1.0;
+    self.autoZoomRetryStart = 0.0;
+    self.autoZoomNoCandidateFrames = 0;
+    if (prev > 1.001) {
+        [self applyAutoZoomRetryFactor:1.0];
+    }
+}
+
+/// 清空多帧补丁缓存与自动变焦状态（停止/重新开始扫描时调用）。
+- (void)clearLiveTransientEnhancements {
+    __weak typeof(self) weakSelf = self;
+    dispatch_async(self.videoOutputQueue, ^{
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (!strongSelf) {
+            return;
+        }
+        [strongSelf.bestROIPatches removeAllObjects];
+        [strongSelf resetAutoZoomRetryOnVideoQueue];
+        strongSelf.autoZoomCooldownUntil = 0.0;
+        strongSelf.autoZoomNoCandidateFrames = 0;
+    });
+}
+
+/// 根据本帧结果推进自动变焦重试：连续失败且存在候选时按 1.5x -> 2.0x 逐级尝试，每级约 2 秒，
+/// 识别成功、严重发热、无候选持续 10 帧或 Fixed 模式时复位；只在视频输出队列调用。
+/// @param decoded 本帧是否识别成功。
+/// @param hasCandidates 本帧是否存在疑似二维码候选。
+/// @param thermalState 当前设备热状态。
+- (void)updateAutoZoomRetryWithDecoded:(BOOL)decoded
+                         hasCandidates:(BOOL)hasCandidates
+                          thermalState:(NSProcessInfoThermalState)thermalState {
+    if (decoded) {
+        [self resetAutoZoomRetryOnVideoQueue];
+        return;
+    }
+    BOOL manual = (self.qrOptions.multi && self.multiCodeStrategy == QCScannerMultiCodeStrategyManual);
+    if (!self.autoZoomRetryEnabled || self.liveScanMode == QCScannerLiveScanModeFixed || manual ||
+        thermalState >= NSProcessInfoThermalStateSerious) {
+        if (self.autoZoomRetryFactor > 1.001) {
+            [self resetAutoZoomRetryOnVideoQueue];
+        }
+        return;
+    }
+    AVCaptureDevice *device = self.videoInput.device;
+    if (!device || device.maxAvailableVideoZoomFactor <= 1.05) {
+        return;
+    }
+    CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+    if (!hasCandidates) {
+        self.autoZoomNoCandidateFrames++;
+        if (self.autoZoomRetryFactor > 1.001 && self.autoZoomNoCandidateFrames >= 10) {
+            [self resetAutoZoomRetryOnVideoQueue];
+        }
+        return;
+    }
+    self.autoZoomNoCandidateFrames = 0;
+    if (self.consecutiveMissCount < 6) {
+        return;
+    }
+    if (self.autoZoomRetryFactor <= 1.001) {
+        if (now < self.autoZoomCooldownUntil) {
+            return;
+        }
+        self.autoZoomRetryFactor = 1.5;
+        self.autoZoomRetryStart = now;
+        [self applyAutoZoomRetryFactor:1.5];
+        return;
+    }
+    if (now - self.autoZoomRetryStart < 2.0) {
+        return;
+    }
+    CGFloat maxZoom = device.maxAvailableVideoZoomFactor;
+    if (self.autoZoomRetryFactor < 1.9 && maxZoom >= 1.95) {
+        self.autoZoomRetryFactor = 2.0;
+        self.autoZoomRetryStart = now;
+        [self applyAutoZoomRetryFactor:2.0];
+    } else {
+        [self resetAutoZoomRetryOnVideoQueue];
+        self.autoZoomCooldownUntil = now + 2.0;
+    }
+}
+
 /// 停止 stopScanning 相关流程。
 - (void)stopScanning {
     self.scanning = NO;
+    [self clearLiveTransientEnhancements];
     if (self.waitingForManualSelection) {
         [self clearMultiCodeCandidates];
     }
@@ -1406,6 +1604,7 @@ static void QCScannerApplyPreferredFrameRate(AVCaptureDevice *device, NSInteger 
         if (a.hitCount < b.hitCount) { return NSOrderedDescending; }
         return NSOrderedSame;
     }];
+    int patchAttempts = 0;
     for (QCScannerROITrack *track in tracks) {
         double leftMs = (roiDeadline - CFAbsoluteTimeGetCurrent()) * 1000.0;
         if (leftMs <= 2.0) {
@@ -1441,6 +1640,17 @@ static void QCScannerApplyPreferredFrameRate(AVCaptureDevice *device, NSInteger 
         QCQRResult *result = QCQRDecodeGray(crop, &roiOptions, &error);
         if (result != nil && result.decoded) {
             return QCScannerResultByOffset(result, x0, y0);
+        }
+        // 当前帧 ROI 可能因运动模糊/抖动退化：复用最近几帧清晰度最高的同区域补丁再试一次。
+        if (patchAttempts < 2) {
+            patchAttempts++;
+            QCQRResult *cachedResult = [self decodeBestCachedPatchForNormRect:norm
+                                                                   targetGray:gray
+                                                                   roiOptions:roiOptions
+                                                                     deadline:roiDeadline];
+            if (cachedResult != nil && cachedResult.decoded) {
+                return cachedResult;
+            }
         }
     }
     return nil;
@@ -1537,6 +1747,138 @@ static void QCScannerApplyPreferredFrameRate(AVCaptureDevice *device, NSInteger 
     } else {
         self.roiMissFrameCount = 0;
     }
+}
+
+/// 更新多帧最佳 ROI 补丁缓存：对当前帧每个候选区域裁剪并计算清晰度，只保留更清晰的版本。
+/// 缓存上限 3 个、单个补丁长边不超过 384 像素、超过 6 帧未命中即淘汰，保证内存与耗时可控。
+/// @param gray 当前帧灰度图像。
+- (void)updateBestROIPatchCacheForGray:(QCGrayImage *)gray {
+    if (!self.liveROIReuseEnabled || !gray || gray.width <= 0 || gray.height <= 0) {
+        return;
+    }
+    if (self.cachedROITracks.count == 0) {
+        [self.bestROIPatches removeAllObjects];
+        return;
+    }
+    // 淘汰超过 6 帧未命中的历史补丁。
+    NSMutableArray<QCScannerBestROIPatch *> *alive = [NSMutableArray array];
+    for (QCScannerBestROIPatch *patch in self.bestROIPatches) {
+        if (self.frameSerial - patch.lastFrameSerial <= 6) {
+            [alive addObject:patch];
+        }
+    }
+    [self.bestROIPatches setArray:alive];
+
+    for (QCScannerROITrack *track in self.cachedROITracks) {
+        double speed = hypot(track.velocity.x, track.velocity.y);
+        CGFloat margin = (CGFloat)fmin(0.12, fmax(0.03, speed * 1.5));
+        CGRect norm = QCScannerExpandNormalizedRect(track.rect, margin);
+        if (CGRectIsEmpty(norm)) {
+            continue;
+        }
+        int x0 = (int)floor(norm.origin.x * (double)gray.width);
+        int y0 = (int)floor(norm.origin.y * (double)gray.height);
+        int x1 = (int)ceil((norm.origin.x + norm.size.width) * (double)gray.width);
+        int y1 = (int)ceil((norm.origin.y + norm.size.height) * (double)gray.height);
+        x0 = MAX(0, x0);
+        y0 = MAX(0, y0);
+        x1 = MIN(gray.width, x1);
+        y1 = MIN(gray.height, y1);
+        if (x1 - x0 < 12 || y1 - y0 < 12) {
+            continue;
+        }
+        QCGrayImage *crop = [gray cropX0:x0 y0:y0 x1:x1 y1:y1];
+        if (!crop || crop.width <= 0 || crop.height <= 0) {
+            continue;
+        }
+        int maxSide = MAX(crop.width, crop.height);
+        if (maxSide > 384) {
+            double scale = 384.0 / (double)maxSide;
+            QCGrayImage *small = QCDownscaleArea(crop, scale);
+            if (small && small.width > 0 && small.height > 0) {
+                crop = small;
+            }
+        }
+        double sharpness = QCScannerPatchSharpness(crop);
+        if (sharpness <= 0.0) {
+            continue;
+        }
+        QCScannerBestROIPatch *best = nil;
+        for (QCScannerBestROIPatch *patch in self.bestROIPatches) {
+            if (QCScannerRectIoU(norm, patch.normalizedRect) >= 0.25) {
+                best = patch;
+                break;
+            }
+        }
+        if (best != nil) {
+            best.lastFrameSerial = self.frameSerial;
+            if (sharpness > best.sharpness * 1.02) {
+                // 仅在清晰度明显提升时替换，抑制噪声帧覆盖最佳帧。
+                best.normalizedRect = norm;
+                best.sharpness = sharpness;
+                best.image = crop;
+            }
+        } else {
+            QCScannerBestROIPatch *patch = [[QCScannerBestROIPatch alloc] init];
+            patch.normalizedRect = norm;
+            patch.sharpness = sharpness;
+            patch.lastFrameSerial = self.frameSerial;
+            patch.image = crop;
+            [self.bestROIPatches addObject:patch];
+        }
+    }
+    // 最多保留清晰度最高的 3 个补丁。
+    [self.bestROIPatches sortUsingComparator:^NSComparisonResult(QCScannerBestROIPatch *a, QCScannerBestROIPatch *b) {
+        if (a.sharpness > b.sharpness) { return NSOrderedAscending; }
+        if (a.sharpness < b.sharpness) { return NSOrderedDescending; }
+        return NSOrderedSame;
+    }];
+    while (self.bestROIPatches.count > 3) {
+        [self.bestROIPatches removeLastObject];
+    }
+}
+
+/// 尝试用最近若干帧缓存的最佳清晰度 ROI 补丁解码；仅在当前帧 ROI 解码失败后占用少量剩余预算。
+/// @param norm 当前 ROI（已含运动外扩）的归一化矩形。
+/// @param targetGray 当前帧灰度图，用于坐标映射。
+/// @param roiOptions 已提升至 Balanced 的 ROI 选项。
+/// @param deadline 当前 ROI 阶段截止时间。
+/// @return 解码成功且坐标映射回当前帧的结果；否则 nil。
+- (nullable QCQRResult *)decodeBestCachedPatchForNormRect:(CGRect)norm
+                                               targetGray:(QCGrayImage *)targetGray
+                                               roiOptions:(QCQROptions)roiOptions
+                                                 deadline:(CFAbsoluteTime)deadline {
+    if (self.bestROIPatches.count == 0) {
+        return nil;
+    }
+    QCScannerBestROIPatch *best = nil;
+    double bestIoU = 0.0;
+    for (QCScannerBestROIPatch *patch in self.bestROIPatches) {
+        if (!patch.image || patch.image.width <= 0 || patch.image.height <= 0) {
+            continue;
+        }
+        double iou = QCScannerRectIoU(norm, patch.normalizedRect);
+        if (iou > bestIoU) {
+            bestIoU = iou;
+            best = patch;
+        }
+    }
+    if (best == nil || bestIoU < 0.25) {
+        return nil;
+    }
+    double leftMs = (deadline - CFAbsoluteTimeGetCurrent()) * 1000.0;
+    if (leftMs <= 6.0) {
+        return nil;
+    }
+    QCQROptions patchOptions = roiOptions;
+    patchOptions.returnUnreadableDetections = NO;
+    patchOptions.timeBudgetMs = MIN(leftMs, 30.0);
+    NSError *error = nil;
+    QCQRResult *result = QCQRDecodeGray(best.image, &patchOptions, &error);
+    if (result != nil && result.decoded) {
+        return QCScannerResultMappedFromPatch(result, best.image.width, best.image.height, norm, targetGray);
+    }
+    return nil;
 }
 
 /// 检测画面四周是否存在大面积纯白/纯黑留白或黑边，并返回裁掉背景后的内容区域（带少量静区外扩）。
@@ -1716,6 +2058,7 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
         return;
     }
     self.grayBuffer = gray;
+    self.frameSerial += 1;
     if (self.consecutiveMissCount == 0 && self.cachedROITracks.count > 0) {
         [self.cachedROITracks removeAllObjects];
         self.roiMissFrameCount = 0;
@@ -1818,6 +2161,7 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
             }
             if (!result) {
                 [self updateROICacheWithResults:allResults gray:gray];
+                [self updateBestROIPatchCacheForGray:gray];
             }
         } else if (options.multi) {
             NSError *error = nil;
@@ -1914,14 +2258,15 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     }
     if (!result || !result.decoded) {
         self.consecutiveMissCount = self.consecutiveMissCount + 1;
-        // 画面中存在疑似二维码候选（不可读检测或 ROI 跟踪）却始终解不出时才放宽预算；
+        // 画面中存在疑似二维码候选（不可读检测、ROI 跟踪或历史最佳补丁）却始终解不出时才放宽预算；
         // 对着无码画面时不放大，避免 Deep 帧长时间占用处理线程。
-        BOOL hasCandidates = (result != nil || self.cachedROITracks.count > 0);
+        BOOL hasCandidates = (result != nil || self.cachedROITracks.count > 0 || self.bestROIPatches.count > 0);
         [self updateDeepFrameBudgetBoostForOptions:options
                                        frameStart:frameStart
                                     budgetSeconds:budgetSeconds
                                           decoded:NO
                                      hasCandidates:hasCandidates];
+        [self updateAutoZoomRetryWithDecoded:NO hasCandidates:hasCandidates thermalState:thermalState];
         [self recordFrameDurationFromStart:frameStart budgetSeconds:budgetSeconds];
         return;
     }
@@ -1929,10 +2274,12 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
         return;
     }
     [self updateDeepFrameBudgetBoostForOptions:options frameStart:frameStart budgetSeconds:budgetSeconds decoded:YES hasCandidates:NO];
+    [self updateAutoZoomRetryWithDecoded:YES hasCandidates:NO thermalState:thermalState];
     [self recordFrameDurationFromStart:frameStart budgetSeconds:budgetSeconds];
     self.consecutiveMissCount = 0;
     [self.cachedROITracks removeAllObjects];
     self.roiMissFrameCount = 0;
+    [self.bestROIPatches removeAllObjects];
     self.scanning = NO;
     __weak typeof(self) weakSelf = self;
     dispatch_async(dispatch_get_main_queue(), ^{
