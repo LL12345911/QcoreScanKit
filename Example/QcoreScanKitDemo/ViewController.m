@@ -170,10 +170,11 @@ static UIButton *QCDemoMakeButton(NSString *title, UIColor *backgroundColor) {
                                        36.0);
 }
 
-/// 根据是否存在可复制的解码结果更新复制按钮的可用状态与文案。
+/// 根据是否存在可复制的解码结果更新复制按钮的可用状态与高亮颜色：有结果时高亮为蓝色，无结果时置灰禁用。
 - (void)refreshCopyButtonState {
     BOOL hasResult = (self.decodedText.length > 0);
     self.resultCopyButton.enabled = hasResult;
+    self.resultCopyButton.backgroundColor = hasResult ? [UIColor systemBlueColor] : [UIColor systemGrayColor];
     self.resultCopyButton.alpha = hasResult ? 1.0 : 0.45;
 }
 
