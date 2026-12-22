@@ -572,6 +572,164 @@ static BOOL QCSetLooksLikeQR(QCBitMatrix *bm, QCGrayImage *gray, QCFinderPattern
     return ok;
 }
 
+#pragma mark - 轻量畸变证据（仅用于 Tier 排序与软先验）
+
+/// 畸变证据：由定位图案角点朝向一致性、定位中心三角形形态、右下对齐点残差等低成本几何量组成。
+/// 只用于候选内部的 Tier 尝试顺序与 TPS/局部网格兜底门控，不做硬分类，也不削弱既有路径。
+typedef struct {
+    double curvature;          ///< 曲率/非刚性弯曲证据，0..1。
+    double perspective;        ///< 透视/投影变形证据，0..1。
+    double alignmentResidual;  ///< 右下对齐点相对三定位外推的残差（模块数）。
+    double score;              ///< 综合畸变强度，0..1。
+    BOOL preferCurved;         ///< 是否优先曲面类尝试。
+    BOOL needLocalMesh;        ///< 是否允许局部网格/TPS 兜底。
+} QCDistortionEvidence;
+
+/// 提取单个定位图案的局部朝向轴、对边偏差与长宽比；无角点时返回 NO。
+/// @param p 定位图案。
+/// @param axis1 输出第一局部轴（单位向量）。
+/// @param axis2 输出第二局部轴（单位向量）。
+/// @param skew 输出对边长度相对偏差之和（0 表示对边等长）。
+/// @param aspect 输出平均边长长短比（>=1）。
+/// @return YES 表示角点有效并成功提取几何量。
+static BOOL QCPatternLocalGeometry(const QCConcentricPattern *p, QCPoint *axis1, QCPoint *axis2,
+                                   double *skew, double *aspect) {
+    if (!p->hasCorners) {
+        return NO;
+    }
+    QCPoint edge[4];
+    double len[4];
+    for (int i = 0; i < 4; i++) {
+        edge[i] = QCPointSub(p->corners[(i + 1) % 4], p->corners[i]);
+        len[i] = hypot(edge[i].x, edge[i].y);
+        if (len[i] < 1e-6) {
+            return NO;
+        }
+    }
+    QCPoint a = QCPointAdd(edge[0], edge[2]);
+    QCPoint b = QCPointAdd(edge[1], edge[3]);
+    if (QCPointLenSq(a) < 1e-12 || QCPointLenSq(b) < 1e-12) {
+        return NO;
+    }
+    *axis1 = QCPointNormalize(a);
+    *axis2 = QCPointNormalize(b);
+    double s = fabs(len[0] - len[2]) / (len[0] + len[2]) + fabs(len[1] - len[3]) / (len[1] + len[3]);
+    double sideA = 0.5 * (len[0] + len[2]);
+    double sideB = 0.5 * (len[1] + len[3]);
+    *skew = s;
+    *aspect = fmax(sideA, sideB) / fmax(1e-6, fmin(sideA, sideB));
+    return YES;
+}
+
+/// 计算两组正交局部轴之间的朝向正弦差异（0 表示朝向一致）。
+/// @param a1 第一组轴 1。
+/// @param a2 第一组轴 2。
+/// @param b1 第二组轴 1。
+/// @param b2 第二组轴 2。
+/// @return 朝向差异，范围 0..1。
+static double QCAxisOrientationDiff(QCPoint a1, QCPoint a2, QCPoint b1, QCPoint b2) {
+    double d = fabs(a1.x * b1.x + a1.y * b1.y);
+    d = fmax(d, fabs(a1.x * b2.x + a1.y * b2.y));
+    d = fmax(d, fabs(a2.x * b1.x + a2.y * b1.y));
+    d = fmax(d, fabs(a2.x * b2.x + a2.y * b2.y));
+    if (d > 1.0) {
+        d = 1.0;
+    }
+    return sqrt(fmax(0.0, 1.0 - d * d));
+}
+
+/// 评估候选集合的轻量畸变证据（不访问灰度图，开销仅几十次浮点运算）。
+/// @param set 定位图案三元组。
+/// @param ctx 平面采样上下文，可提供右下对齐点与 dim；可为 NULL。
+/// @return 畸变证据结构体。
+static QCDistortionEvidence QCAssessDistortionEvidence(QCFinderPatternSet set, const QCPlanarContext *ctx) {
+    QCDistortionEvidence ev;
+    memset(&ev, 0, sizeof(ev));
+    double avgMS = (set.tl.moduleSize + set.tr.moduleSize + set.bl.moduleSize) / 3.0;
+    if (avgMS <= 0.0) {
+        avgMS = 1.0;
+    }
+
+    // 1) 三定位中心三角形：直角偏离与两腿比例反映透视/非均匀缩放。
+    QCPoint v1 = QCPointSub(set.tr.center, set.tl.center);
+    QCPoint v2 = QCPointSub(set.bl.center, set.tl.center);
+    double l1 = hypot(v1.x, v1.y);
+    double l2 = hypot(v2.x, v2.y);
+    double cosTheta = 0.0;
+    if (l1 > 1e-6 && l2 > 1e-6) {
+        cosTheta = (v1.x * v2.x + v1.y * v2.y) / (l1 * l2);
+    }
+    double legRatio = fmax(l1, l2) / fmax(1e-6, fmin(l1, l2));
+    double legRatioScore = fmin(1.0, fmax(0.0, legRatio - 1.0) * 0.8);
+
+    // 2) 三个定位图案的局部朝向一致性：弯曲/扭转会使各定位图案的局部轴向发生相对旋转。
+    QCPoint ax1[3], ax2[3];
+    double skews[3] = { 0, 0, 0 };
+    double aspects[3] = { 1, 1, 1 };
+    BOOL ok[3] = {
+        QCPatternLocalGeometry(&set.tl, &ax1[0], &ax2[0], &skews[0], &aspects[0]),
+        QCPatternLocalGeometry(&set.tr, &ax1[1], &ax2[1], &skews[1], &aspects[1]),
+        QCPatternLocalGeometry(&set.bl, &ax1[2], &ax2[2], &skews[2], &aspects[2]),
+    };
+    double rotSum = 0.0;
+    int rotCount = 0;
+    if (ok[0]) {
+        if (ok[1]) {
+            rotSum += QCAxisOrientationDiff(ax1[0], ax2[0], ax1[1], ax2[1]);
+            rotCount++;
+        }
+        if (ok[2]) {
+            rotSum += QCAxisOrientationDiff(ax1[0], ax2[0], ax1[2], ax2[2]);
+            rotCount++;
+        }
+    }
+    double rotAvg = rotCount > 0 ? rotSum / (double)rotCount : 0.0;
+    double skewSum = 0.0;
+    int skewCount = 0;
+    double aspectMax = 1.0;
+    for (int i = 0; i < 3; i++) {
+        if (ok[i]) {
+            skewSum += fmin(1.0, skews[i] * 1.5);
+            skewCount++;
+            aspectMax = fmax(aspectMax, aspects[i]);
+        }
+    }
+    double skewAvg = skewCount > 0 ? skewSum / (double)skewCount : 0.0;
+    double aspectScore = fmin(1.0, fmax(0.0, aspectMax - 1.0) * 0.6);
+
+    // 3) 定位图案尺寸差异：近大远小或卷曲压缩会放大三者模块尺寸差异。
+    double sizes[3] = { set.tl.moduleSize, set.tr.moduleSize, set.bl.moduleSize };
+    double minSize = fmax(1e-6, fmin(sizes[0], fmin(sizes[1], sizes[2])));
+    double maxSize = fmax(sizes[0], fmax(sizes[1], sizes[2]));
+    double sizeDiffScore = fmin(1.0, fmax(0.0, maxSize / minSize - 1.0) * 1.2);
+
+    // 4) 右下对齐点相对三定位平行四边形外推的残差（模块数）：强曲面包裹时最直接的非线性证据。
+    double alignResidual = 0.0;
+    if (ctx != NULL && ctx->brAlignFound && ctx->dim >= 25) {
+        QCPoint estBR = QCPointAdd(QCPointSub(set.tr.center, set.tl.center), set.bl.center);
+        QCTransform hFinder;
+        if (QCMakeFinderTransform(ctx->dim, set.tl.center, set.tr.center, estBR, set.bl.center, NO, &hFinder)) {
+            QCPoint pred = QCTransformProject(hFinder, (double)ctx->dim - 6.5, (double)ctx->dim - 6.5);
+            alignResidual = QCDist(pred, ctx->brAlign) / avgMS;
+        } else if (QCTransformIsValid(ctx->baseH)) {
+            QCPoint pred = QCTransformProject(ctx->baseH, (double)ctx->dim - 6.5, (double)ctx->dim - 6.5);
+            alignResidual = QCDist(pred, ctx->brAlign) / avgMS;
+        }
+    }
+    double alignScore = fmin(1.0, fmax(0.0, alignResidual / 3.0));
+
+    ev.alignmentResidual = alignResidual;
+    ev.curvature = 0.65 * fmin(1.0, rotAvg * 1.6) + 0.35 * alignScore + 0.15 * skewAvg;
+    ev.perspective = 0.45 * fmin(1.0, fabs(cosTheta) * 2.0) + 0.35 * legRatioScore +
+                     0.35 * aspectScore + 0.25 * sizeDiffScore + 0.15 * skewAvg;
+    if (ev.curvature > 1.0) { ev.curvature = 1.0; }
+    if (ev.perspective > 1.0) { ev.perspective = 1.0; }
+    ev.score = 0.55 * ev.curvature + 0.45 * ev.perspective;
+    ev.preferCurved = (ev.curvature >= 0.20);
+    ev.needLocalMesh = (ev.curvature >= 0.34 || alignResidual >= 0.9);
+    return ev;
+}
+
 /// QCProcessPatternsOnBitMatrixDetailed：二维码检测相关计算。
 /// @param gray 预提取的灰度图像。
 /// @param bm 二值位矩阵。
@@ -671,8 +829,13 @@ static void QCProcessPatternsOnBitMatrixDetailed(QCGrayImage *gray, QCBitMatrix 
 
     int maxTier3 = opts.multi ? 6 : 3;
     int maxTier4 = existing.count > 0 ? 1 : 2;
+    int maxTPS = opts.multi ? 3 : 2;
+    if (opts.effort == QCDetectorEffortFast) {
+        maxTPS = opts.multi ? 1 : 1;
+    }
     int tier3Tried = 0;
     int tier4Tried = 0;
+    int tpsTried = 0;
 
     const int batchUnused = 0;
     (void)batchUnused;
@@ -797,43 +960,88 @@ static void QCProcessPatternsOnBitMatrixDetailed(QCGrayImage *gray, QCBitMatrix 
                 continue;
             }
 
-            // Tier 3
-            if (ctx.dim >= 21 && QCTransformIsValid(ctx.baseH) &&
-                (ctx.plausible || set.score >= 0.88) && set.score >= 0.72 && tier3Tried < maxTier3) {
-                tier3Tried++;
-                QCQuad q3 = QCQuadZero();
-                QCDecodeResult *res3 = QCSampleCurvedCoons(gray, bm, integ, set, ctx.dim, ctx.baseH, &q3);
-                if (res3 != nil) {
-                    QCDetectorResult *r = QCMakeDecodedResult(res3, QCMapQuadToOrig(q3, scaleX, scaleY, padOffset));
-                    QCMergeResults(decoded, @[ r ], opts);
-                    continue;
-                }
+            // 轻量畸变证据：只调整当前候选内部 Tier 尝试顺序与 TPS 兜底门控，不做硬分类，
+            // 所有既有 Tier 条件与预算保持不变，确保不削弱任何原有识别路径。
+            QCDistortionEvidence evidence = QCAssessDistortionEvidence(set, &ctx);
+            enum { QCTierCurved = 3, QCTierDeform = 4, QCTierFold = 5, QCTierTPS = 6 };
+            int tierOrder[4] = { QCTierCurved, QCTierDeform, QCTierFold, QCTierTPS };
+            if (evidence.perspective > evidence.curvature + 0.10 && evidence.perspective >= 0.30) {
+                // 透视/投影变形证据更强：先尝试参数化形变反演，再回到曲面采样。
+                tierOrder[0] = QCTierDeform;
+                tierOrder[1] = QCTierCurved;
+            } else if (evidence.curvature >= 0.30 || evidence.alignmentResidual >= 0.9) {
+                // 曲率/非刚性证据更强：Coons 之后先补局部网格/TPS，再尝试形变与折叠。
+                tierOrder[0] = QCTierCurved;
+                tierOrder[1] = QCTierTPS;
+                tierOrder[2] = QCTierDeform;
+                tierOrder[3] = QCTierFold;
             }
 
-            // Tier 4
-            if (allowTier4 && ctx.dim >= 21 && ctx.plausible && set.score >= 0.78 && tier4Tried < maxTier4) {
-                tier4Tried++;
-                QCQuad q4 = QCQuadZero();
-                QCDecodeResult *res4 = QCSampleParametricDeform(gray, bm, integ, set, ctx.dim, ctx.baseH,
-                                                                ctx.brAlignFound, &q4);
-                if (res4 != nil) {
-                    QCDetectorResult *r = QCMakeDecodedResult(res4, QCMapQuadToOrig(q4, scaleX, scaleY, padOffset));
-                    QCMergeResults(decoded, @[ r ], opts);
-                    continue;
+            BOOL decodedThisSet = NO;
+            for (int oi = 0; oi < 4 && !decodedThisSet; oi++) {
+                int tier = tierOrder[oi];
+                if (tier == QCTierCurved) {
+                    // Tier 3
+                    if (ctx.dim >= 21 && QCTransformIsValid(ctx.baseH) &&
+                        (ctx.plausible || set.score >= 0.88) && set.score >= 0.72 && tier3Tried < maxTier3) {
+                        tier3Tried++;
+                        QCQuad q3 = QCQuadZero();
+                        QCDecodeResult *res3 = QCSampleCurvedCoons(gray, bm, integ, set, ctx.dim, ctx.baseH, &q3);
+                        if (res3 != nil) {
+                            QCDetectorResult *r = QCMakeDecodedResult(res3, QCMapQuadToOrig(q3, scaleX, scaleY, padOffset));
+                            QCMergeResults(decoded, @[ r ], opts);
+                            decodedThisSet = YES;
+                        }
+                    }
+                } else if (tier == QCTierDeform) {
+                    // Tier 4
+                    if (allowTier4 && ctx.dim >= 21 && ctx.plausible && set.score >= 0.78 && tier4Tried < maxTier4) {
+                        tier4Tried++;
+                        QCQuad q4 = QCQuadZero();
+                        QCDecodeResult *res4 = QCSampleParametricDeform(gray, bm, integ, set, ctx.dim, ctx.baseH,
+                                                                        ctx.brAlignFound, &q4);
+                        if (res4 != nil) {
+                            QCDetectorResult *r = QCMakeDecodedResult(res4, QCMapQuadToOrig(q4, scaleX, scaleY, padOffset));
+                            QCMergeResults(decoded, @[ r ], opts);
+                            decodedThisSet = YES;
+                        }
+                    }
+                } else if (tier == QCTierFold) {
+                    // Tier 5：折叠 / 折痕分段压缩反演（Balanced/Deep 生效，Fast 不增加耗时）
+                    if (opts.effort >= QCDetectorEffortBalanced && ctx.dim >= 21 &&
+                        set.score >= 0.72 && foldBudget != NULL && atomic_load(foldBudget) > 0 &&
+                        atomic_fetch_sub(foldBudget, 1) > 0) {
+                        QCQuad qf = QCQuadZero();
+                        QCDecodeResult *resF = QCSampleFoldedPiecewise(gray, bm, integ, set, ctx.dim, &qf);
+                        if (resF != nil) {
+                            QCDetectorResult *r = QCMakeDecodedResult(resF, QCMapQuadToOrig(qf, scaleX, scaleY, padOffset));
+                            QCMergeResults(decoded, @[ r ], opts);
+                            decodedThisSet = YES;
+                        }
+                    }
+                } else if (tier == QCTierTPS) {
+                    // Tier 6：局部控制网格 + 正则化 TPS 强曲面兜底。
+                    // 仅在存在畸变证据（或曲率/对齐残差明显）且未超时的情况下追加，不改变既有路径成本；
+                    // Fast 档最多 1 次且要求更高分数，避免影响实时首帧延迟。
+                    BOOL effortAllowed = (opts.effort >= QCDetectorEffortBalanced) ||
+                                         (evidence.curvature >= 0.50 || evidence.alignmentResidual >= 1.5);
+                    if (ctx.dim >= 21 && set.score >= 0.74 && (ctx.plausible || set.score >= 0.88) &&
+                        evidence.needLocalMesh && effortAllowed &&
+                        tpsTried < maxTPS && !QCDetectorTimedOut()) {
+                        tpsTried++;
+                        QCQuad qt = QCQuadZero();
+                        QCDecodeResult *resT = QCSampleCurvedLocalTPS(gray, bm, integ, set, ctx.dim, ctx.baseH,
+                                                                       ctx.brAlign, ctx.brAlignFound, &qt);
+                        if (resT != nil) {
+                            QCDetectorResult *r = QCMakeDecodedResult(resT, QCMapQuadToOrig(qt, scaleX, scaleY, padOffset));
+                            QCMergeResults(decoded, @[ r ], opts);
+                            decodedThisSet = YES;
+                        }
+                    }
                 }
             }
-
-            // Tier 5：折叠 / 折痕分段压缩反演（Balanced/Deep 生效，Fast 不增加耗时）
-            if (opts.effort >= QCDetectorEffortBalanced && ctx.dim >= 21 &&
-                set.score >= 0.72 && foldBudget != NULL && atomic_load(foldBudget) > 0 &&
-                atomic_fetch_sub(foldBudget, 1) > 0) {
-                QCQuad qf = QCQuadZero();
-                QCDecodeResult *resF = QCSampleFoldedPiecewise(gray, bm, integ, set, ctx.dim, &qf);
-                if (resF != nil) {
-                    QCDetectorResult *r = QCMakeDecodedResult(resF, QCMapQuadToOrig(qf, scaleX, scaleY, padOffset));
-                    QCMergeResults(decoded, @[ r ], opts);
-                    continue;
-                }
+            if (decodedThisSet) {
+                continue;
             }
 
             if (opts.returnUnreadableDetections) {

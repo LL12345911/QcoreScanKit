@@ -418,6 +418,11 @@ static QCDetectorOptions QCDetectorTestDefaultOpts(void) {
     QCDecodeResult *resCoons = QCSampleCurvedCoons(gray3, bm3, integ3, set3, ctx3.dim, ctx3.baseH, &quad3);
     XCTAssertNotNil(resCoons, @"SampleCurvedCoons failed");
     XCTAssertEqualObjects(resCoons.text, payload3);
+    QCQuad quadTPS = QCQuadZero();
+    QCDecodeResult *resTPS = QCSampleCurvedLocalTPS(gray3, bm3, integ3, set3, ctx3.dim, ctx3.baseH,
+                                                    ctx3.brAlign, ctx3.brAlignFound, &quadTPS);
+    XCTAssertNotNil(resTPS, @"SampleCurvedLocalTPS failed");
+    XCTAssertEqualObjects(resTPS.text, payload3);
     free(mat3);
     free(pats3);
 

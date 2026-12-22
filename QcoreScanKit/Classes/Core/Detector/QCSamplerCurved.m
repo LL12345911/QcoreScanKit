@@ -385,31 +385,27 @@ static QCDecodeResult *QCSampleCurvedDenseCoonsWithRef(QCGrayImage *gray, QCBitM
 }
 
 
-/// 平滑多项式边界兜底：沿每条边以高密度站采样最外侧黑色边界，并用非对称鲁棒
-/// 多项式拟合抑制“外排为白模块”造成的向内凹陷，适配强波浪/纸张弯曲等平滑曲面。
-/// 仅在常规 9/17 站点 Coons 均失败后调用，不改变既有成功路径。
-/// @param gray 预提取的灰度图像。
+/// 轴向扫描 + 鲁棒 Chebyshev 拟合提取强曲面下的四条外边界（33 站点平滑折线）。
+/// 不依赖基准单应法线方向，适配波浪/纸张弯曲等平滑曲面；供 Coons 兜底与 TPS 局部网格共用。
 /// @param bm 二值位矩阵。
-/// @param integ 积分图。
 /// @param set 定位图案集合。
 /// @param dim 模块矩阵边长。
-/// @param baseH 基准单应。
-/// @param outQuad 输出二维码四角；可为 NULL。
-/// @return 解码成功返回结果，失败返回 nil。
-static QCDecodeResult *QCSampleCurvedSmoothPolyWithRef(QCGrayImage *gray, QCBitMatrix *bm, QCIntegralImage *integ,
-                                                       QCFinderPatternSet set, int dim, QCTransform baseH,
-                                                       QCQuad *outQuad) {
-    if (!QCTransformIsValid(baseH)) { return nil; }
+/// @param top 输出上边界 33 站点。
+/// @param bottom 输出下边界 33 站点。
+/// @param left 输出左边界 33 站点。
+/// @param right 输出右边界 33 站点。
+/// @return YES 表示四边均取得足够边界观测并完成拟合。
+static BOOL QCTraceSmoothCurvedBoundary(QCBitMatrix *bm, QCFinderPatternSet set, int dim,
+                                        QCPoint *top, QCPoint *bottom, QCPoint *left, QCPoint *right) {
+    if (bm == nil || bm.bits == NULL) { return NO; }
     double d = (double)dim;
     double avgMS = (set.tl.moduleSize + set.tr.moduleSize + set.bl.moduleSize) / 3.0;
-    if (avgMS <= 0.0) { return nil; }
+    if (avgMS <= 0.0) { return NO; }
     double maxSag = fmax(8.0, d * avgMS * 0.26);
     enum { N = 49, COEF = 11, outStations = 33 };
-    if (bm == nil || bm.bits == NULL) { return nil; }
     const uint8_t *bits = bm.bits;
     const int bw = bm.width;
     const int bh = bm.height;
-
     // 按图像轴向扫描四条边，避免基准单应在大曲面下把法线方向带偏。
     // top/left 取最小坐标（外侧为上/左），bottom/right 取最大坐标。
     typedef BOOL (^ScanEdge)(int kind, double alongA, double alongB,
@@ -532,7 +528,7 @@ static QCDecodeResult *QCSampleCurvedSmoothPolyWithRef(QCGrayImage *gray, QCBitM
         double edgeW = sqrt(dU.x * dU.x + dU.y * dU.y) * d / span;
         double edgeH = sqrt(dV.x * dV.x + dV.y * dV.y) * d / span;
         double mEdge = fmax(edgeW, edgeH), nEdge = fmin(edgeW, edgeH);
-        if (nEdge <= 0.0 || mEdge > 1.35 * nEdge) { return nil; }
+        if (nEdge <= 0.0 || mEdge > 1.35 * nEdge) { return NO; }
     }
     QCPoint eU = QCPointMul(QCPointSub(set.tr.center, set.tl.center), 1.0 / span);
     QCPoint eV = QCPointMul(QCPointSub(set.bl.center, set.tl.center), 1.0 / span);
@@ -576,11 +572,10 @@ static QCDecodeResult *QCSampleCurvedSmoothPolyWithRef(QCGrayImage *gray, QCBitM
 
     double ts[N], vs[N], coef[COEF];
     int cnt = 0;
-    QCPoint top[33], bottom[33], left[33], right[33];
 
     // 上边
-    if (!scanEdge(0, qrLeftX, qrRightX, qrTopY, qrTopY, ts, vs, &cnt)) { return nil; }
-    if (!fitPoly(ts, vs, cnt, 7, coef)) { return nil; }
+    if (!scanEdge(0, qrLeftX, qrRightX, qrTopY, qrTopY, ts, vs, &cnt)) { return NO; }
+    if (!fitPoly(ts, vs, cnt, 7, coef)) { return NO; }
     for (int i = 0; i < outStations; i++) {
         double t = (double)i / (double)(outStations - 1);
         double pw[COEF];
@@ -592,8 +587,8 @@ static QCDecodeResult *QCSampleCurvedSmoothPolyWithRef(QCGrayImage *gray, QCBitM
         top[i] = QCPointMake(qrLeftX + t * (qrRightX - qrLeftX), p);
     }
     // 下边
-    if (!scanEdge(1, qrLeftX, qrRightX, qrBottomY, qrBottomY, ts, vs, &cnt)) { return nil; }
-    if (!fitPoly(ts, vs, cnt, 7, coef)) { return nil; }
+    if (!scanEdge(1, qrLeftX, qrRightX, qrBottomY, qrBottomY, ts, vs, &cnt)) { return NO; }
+    if (!fitPoly(ts, vs, cnt, 7, coef)) { return NO; }
     for (int i = 0; i < outStations; i++) {
         double t = (double)i / (double)(outStations - 1);
         double pw[COEF];
@@ -609,8 +604,8 @@ static QCDecodeResult *QCSampleCurvedSmoothPolyWithRef(QCGrayImage *gray, QCBitM
     double lTopY = top[0].y, lBotY = bottom[0].y;
     double rTopY = top[outStations - 1].y, rBotY = bottom[outStations - 1].y;
     // 左边
-    if (!scanEdge(2, lTopY, lBotY, top[0].x, bottom[0].x, ts, vs, &cnt)) { return nil; }
-    if (!fitPoly(ts, vs, cnt, 7, coef)) { return nil; }
+    if (!scanEdge(2, lTopY, lBotY, top[0].x, bottom[0].x, ts, vs, &cnt)) { return NO; }
+    if (!fitPoly(ts, vs, cnt, 7, coef)) { return NO; }
     for (int i = 0; i < outStations; i++) {
         double t = (double)i / (double)(outStations - 1);
         double pw[COEF];
@@ -622,8 +617,8 @@ static QCDecodeResult *QCSampleCurvedSmoothPolyWithRef(QCGrayImage *gray, QCBitM
         left[i] = QCPointMake(p, lTopY + t * (lBotY - lTopY));
     }
     // 右边
-    if (!scanEdge(3, rTopY, rBotY, top[outStations - 1].x, bottom[outStations - 1].x, ts, vs, &cnt)) { return nil; }
-    if (!fitPoly(ts, vs, cnt, 7, coef)) { return nil; }
+    if (!scanEdge(3, rTopY, rBotY, top[outStations - 1].x, bottom[outStations - 1].x, ts, vs, &cnt)) { return NO; }
+    if (!fitPoly(ts, vs, cnt, 7, coef)) { return NO; }
     for (int i = 0; i < outStations; i++) {
         double t = (double)i / (double)(outStations - 1);
         double pw[COEF];
@@ -641,6 +636,16 @@ static QCDecodeResult *QCSampleCurvedSmoothPolyWithRef(QCGrayImage *gray, QCBitM
     right[0] = top[outStations - 1];
     right[outStations - 1] = bottom[outStations - 1];
 
+    return YES;
+}
+
+static QCDecodeResult *QCSampleCurvedSmoothPolyWithRef(QCGrayImage *gray, QCBitMatrix *bm, QCIntegralImage *integ,
+                                                       QCFinderPatternSet set, int dim, QCTransform baseH,
+                                                       QCQuad *outQuad) {
+    if (!QCTransformIsValid(baseH)) { return nil; }
+    enum { outStations = 33 };
+    QCPoint top[outStations], bottom[outStations], left[outStations], right[outStations];
+    if (!QCTraceSmoothCurvedBoundary(bm, set, dim, top, bottom, left, right)) { return nil; }
     QCDecodeResult *rr = QCTryCurvedCoonsGrid(gray, bm, integ, dim, top, bottom, left, right, outStations, outQuad);
     if (rr == nil) {
         // 可分离残差投影：上下边残差只沿水平参数传播、左右边残差只沿垂直参数传播，
@@ -693,6 +698,296 @@ static QCDecodeResult *QCSampleCurvedSmoothPolyWithRef(QCGrayImage *gray, QCBitM
         rr = QCSampleAndDecode(gray, bm, integ, dim, projSep, outQuad);
     }
     return rr;
+}
+
+#pragma mark - 局部控制网格 / 正则化 TPS 采样
+
+/// TPS/局部网格控制点与线性系统尺寸上限（固定常量数组，避免 VLA 与堆分配）。
+enum {
+    QCTPSMaxCtrl = 36,          ///< 最多控制点：四边 9 点网格（共 32 个）+ 对齐点 1 个，留有余量。
+    QCTPSMaxDim = 39,           ///< 线性系统阶数：控制点数 + 3 个仿射项。
+    QCTPSBoundaryStations = 17, ///< 每条边的边界追踪站点数。
+};
+
+/// 薄板样条模型：控制点、径向基权重与仿射系数。
+/// 模块坐标统一归一化到 [0,1] 后再求解，避免高版本大 dim 下线性系统病态。
+typedef struct {
+    int n;                          ///< 控制点数量。
+    double cu[QCTPSMaxCtrl];        ///< 控制点 u（归一化模块坐标 0..1）。
+    double cv[QCTPSMaxCtrl];        ///< 控制点 v（归一化模块坐标 0..1）。
+    double tx[QCTPSMaxCtrl];        ///< 控制点图像 x。
+    double ty[QCTPSMaxCtrl];        ///< 控制点图像 y。
+    double wx[QCTPSMaxCtrl];        ///< x 方向径向基权重。
+    double wy[QCTPSMaxCtrl];        ///< y 方向径向基权重。
+    double ax[3];                   ///< x 仿射系数：a0 + au*u + av*v。
+    double ay[3];                   ///< y 仿射系数：a0 + au*u + av*v。
+} QCTPSModel;
+
+/// TPS 径向基核 φ(r) = r² ln r（r=0 时为 0）；输入为归一化平面内距离平方。
+/// @param r2 距离平方。
+/// @return 核函数值。
+static inline double QCTPSKernel(double r2) {
+    if (r2 < 1e-12) {
+        return 0.0;
+    }
+    return 0.5 * r2 * log(r2);
+}
+
+/// 求解正则化 TPS 线性系统，得到 x/y 两方向权重与仿射系数。
+/// 方程：K w + P a = t，Pᵀ w = 0；对角加入 lambda 抑制控制点噪声。
+/// @param model 输入控制点、输出求解结果。
+/// @param lambda 正则化强度。
+/// @return YES 表示求解成功且系统非奇异。
+static BOOL QCTPSSolve(QCTPSModel *model, double lambda) {
+    int n = model->n;
+    int sz = n + 3;
+    if (n < 3 || sz > QCTPSMaxDim) {
+        return NO;
+    }
+    double A[QCTPSMaxDim][QCTPSMaxDim + 2];
+    memset(A, 0, sizeof(A));
+
+    for (int i = 0; i < n; i++) {
+        for (int j = 0; j < n; j++) {
+            double du = model->cu[i] - model->cu[j];
+            double dv = model->cv[i] - model->cv[j];
+            A[i][j] = QCTPSKernel(du * du + dv * dv);
+        }
+        A[i][i] += lambda;
+        A[i][n] = 1.0;
+        A[i][n + 1] = model->cu[i];
+        A[i][n + 2] = model->cv[i];
+        A[i][sz] = model->tx[i];
+        A[i][sz + 1] = model->ty[i];
+    }
+    for (int i = 0; i < n; i++) {
+        A[n][i] = 1.0;
+        A[n + 1][i] = model->cu[i];
+        A[n + 2][i] = model->cv[i];
+    }
+
+    for (int col = 0; col < sz; col++) {
+        int pivot = col;
+        double pv = fabs(A[col][col]);
+        for (int r = col + 1; r < sz; r++) {
+            double v = fabs(A[r][col]);
+            if (v > pv) {
+                pv = v;
+                pivot = r;
+            }
+        }
+        if (pv < 1e-12) {
+            return NO;
+        }
+        if (pivot != col) {
+            for (int c = col; c <= sz + 1; c++) {
+                double tmp = A[col][c];
+                A[col][c] = A[pivot][c];
+                A[pivot][c] = tmp;
+            }
+        }
+        double div = A[col][col];
+        for (int c = col; c <= sz + 1; c++) {
+            A[col][c] /= div;
+        }
+        for (int r = 0; r < sz; r++) {
+            if (r == col) {
+                continue;
+            }
+            double f = A[r][col];
+            if (f == 0.0) {
+                continue;
+            }
+            for (int c = col; c <= sz + 1; c++) {
+                A[r][c] -= f * A[col][c];
+            }
+        }
+    }
+
+    for (int i = 0; i < n; i++) {
+        model->wx[i] = A[i][sz];
+        model->wy[i] = A[i][sz + 1];
+    }
+    model->ax[0] = A[n][sz];
+    model->ax[1] = A[n + 1][sz];
+    model->ax[2] = A[n + 2][sz];
+    model->ay[0] = A[n][sz + 1];
+    model->ay[1] = A[n + 1][sz + 1];
+    model->ay[2] = A[n + 2][sz + 1];
+    return YES;
+}
+
+/// 计算 TPS 模型在归一化模块坐标 (u, v) 处的图像坐标。
+/// @param model TPS 模型。
+/// @param u 归一化 u 坐标（0..1）。
+/// @param v 归一化 v 坐标（0..1）。
+/// @return 对应图像坐标。
+static QCPoint QCTPSEval(const QCTPSModel *model, double u, double v) {
+    double x = model->ax[0] + model->ax[1] * u + model->ax[2] * v;
+    double y = model->ay[0] + model->ay[1] * u + model->ay[2] * v;
+    for (int i = 0; i < model->n; i++) {
+        double du = u - model->cu[i];
+        double dv = v - model->cv[i];
+        double k = QCTPSKernel(du * du + dv * dv);
+        x += model->wx[i] * k;
+        y += model->wy[i] * k;
+    }
+    return QCPointMake(x, y);
+}
+
+/// 向 TPS 模型追加一个控制点（模块坐标转换为归一化坐标）。
+/// @param model TPS 模型。
+/// @param dim 模块矩阵边长。
+/// @param u 模块坐标 u（0..dim）。
+/// @param v 模块坐标 v（0..dim）。
+/// @param p 对应图像坐标。
+static void QCTPSAddCtrl(QCTPSModel *model, int dim, double u, double v, QCPoint p) {
+    if (model->n >= QCTPSMaxCtrl || dim <= 0) {
+        return;
+    }
+    int i = model->n++;
+    model->cu[i] = u / (double)dim;
+    model->cv[i] = v / (double)dim;
+    model->tx[i] = p.x;
+    model->ty[i] = p.y;
+}
+
+/// 用 33 站点平滑边界折线构建局部控制网格并执行正则化 TPS 逆映射采样。
+/// 控制点：每条边隔 4 站取 9 个（角点共享，四边共 32 个）+ 可选的右下对齐图案中心（版本 >= 2）。
+/// 直接以 TPS 投影按模块中心逆映射到原灰度图，不做整图重采样，避免二次插值损失清晰度。
+/// @param gray 预提取的灰度图像。
+/// @param bm 二值位矩阵。
+/// @param integ 积分图。
+/// @param dim 模块矩阵边长。
+/// @param top 上边界 33 站点。
+/// @param bottom 下边界 33 站点。
+/// @param left 左边界 33 站点。
+/// @param right 右边界 33 站点。
+/// @param avgMS 平均模块尺寸（像素）。
+/// @param brAlign 右下对齐图案中心。
+/// @param brAlignFound 是否找到右下对齐图案。
+/// @param useAlign 是否将对齐图案纳入控制点。
+/// @param outQuad 输出四角；可为 NULL。
+/// @return 解码成功返回结果，失败返回 nil。
+static QCDecodeResult *QCTryCurvedTPSWithBoundary(QCGrayImage *gray, QCBitMatrix *bm, QCIntegralImage *integ,
+                                                  int dim, const QCPoint *top, const QCPoint *bottom,
+                                                  const QCPoint *left, const QCPoint *right, double avgMS,
+                                                  QCPoint brAlign, BOOL brAlignFound, BOOL useAlign,
+                                                  QCQuad *outQuad) {
+    if (avgMS <= 0.0 || dim < 21) {
+        return nil;
+    }
+    enum { stations = 33, ctrlPerEdge = 9, ctrlStep = 4 };
+    double d = (double)dim;
+    QCTPSModel model;
+    memset(&model, 0, sizeof(model));
+
+    // 33 站点平滑边界等间隔取 9 个控制点（0,4,...,32），兼顾曲面细节与 TPS 求解/求值开销。
+    for (int k = 0; k < ctrlPerEdge; k++) {
+        int i = k * ctrlStep;
+        double t = (double)i / (double)(stations - 1);
+        QCTPSAddCtrl(&model, dim, t * d, 0.0, top[i]);
+        QCTPSAddCtrl(&model, dim, t * d, d, bottom[i]);
+    }
+    for (int k = 1; k < ctrlPerEdge - 1; k++) {
+        int i = k * ctrlStep;
+        double t = (double)i / (double)(stations - 1);
+        QCTPSAddCtrl(&model, dim, 0.0, t * d, left[i]);
+        QCTPSAddCtrl(&model, dim, d, t * d, right[i]);
+    }
+
+    if (useAlign && brAlignFound && dim >= 25) {
+        double minX = top[0].x, maxX = top[stations - 1].x;
+        double minY = top[0].y, maxY = bottom[0].y;
+        for (int i = 0; i < stations; i++) {
+            minX = fmin(minX, fmin(top[i].x, bottom[i].x));
+            minX = fmin(minX, fmin(left[i].x, right[i].x));
+            maxX = fmax(maxX, fmax(top[i].x, bottom[i].x));
+            maxX = fmax(maxX, fmax(left[i].x, right[i].x));
+            minY = fmin(minY, fmin(top[i].y, bottom[i].y));
+            minY = fmin(minY, fmin(left[i].y, right[i].y));
+            maxY = fmax(maxY, fmax(top[i].y, bottom[i].y));
+            maxY = fmax(maxY, fmax(left[i].y, right[i].y));
+        }
+        double margin = 1.5 * avgMS;
+        if (brAlign.x >= minX - margin && brAlign.x <= maxX + margin &&
+            brAlign.y >= minY - margin && brAlign.y <= maxY + margin) {
+            QCTPSAddCtrl(&model, dim, d - 6.5, d - 6.5, brAlign);
+        }
+    }
+
+    // 归一化坐标下控制点间距约 0.1~1，lambda=1e-4 只平滑极小的观测抖动，不破坏边界贴合。
+    if (!QCTPSSolve(&model, 1e-4)) {
+        return nil;
+    }
+    QCPoint corners[4] = {
+        QCTPSEval(&model, 0.0, 0.0),
+        QCTPSEval(&model, 1.0, 0.0),
+        QCTPSEval(&model, 1.0, 1.0),
+        QCTPSEval(&model, 0.0, 1.0),
+    };
+    for (int i = 0; i < 4; i++) {
+        if (!isfinite(corners[i].x) || !isfinite(corners[i].y)) {
+            return nil;
+        }
+    }
+    QCPoint center = QCTPSEval(&model, 0.5, 0.5);
+    if (!isfinite(center.x) || !isfinite(center.y)) {
+        return nil;
+    }
+    const QCTPSModel *evalModel = &model;
+    QCProjection proj = ^QCPoint(double u, double v) {
+        double un = u / d;
+        double vn = v / d;
+        if (un < -0.02) { un = -0.02; }
+        if (un > 1.02) { un = 1.02; }
+        if (vn < -0.02) { vn = -0.02; }
+        if (vn > 1.02) { vn = 1.02; }
+        return QCTPSEval(evalModel, un, vn);
+    };
+    return QCSampleAndDecode(gray, bm, integ, dim, proj, outQuad);
+}
+
+/// 局部控制网格 / TPS 兜底：用轴向扫描 + 鲁棒多项式拟合得到的 33 站点外边界构建正则化 TPS 逆映射；
+/// 先尝试带右下对齐锚点的模型，失败再退回纯边界模型，避免单个对齐点偏差影响整体。
+/// 边界提取直接基于位矩阵外边缘，不依赖单应参考，强曲面下比单应外推更稳健。
+/// @param gray 预提取的灰度图像。
+/// @param bm 二值位矩阵。
+/// @param integ 积分图。
+/// @param set 定位图案集合。
+/// @param dim 模块矩阵边长。
+/// @param baseH 保留参数以兼容 Tier 3 调用签名（边界提取不依赖该单应）。
+/// @param brAlign 右下对齐图案中心。
+/// @param brAlignFound 是否找到右下对齐图案。
+/// @param outQuad 输出四角；可为 NULL。
+/// @return 解码成功返回结果，失败返回 nil。
+QCDecodeResult *QCSampleCurvedLocalTPS(QCGrayImage *gray, QCBitMatrix *bm, QCIntegralImage *integ,
+                                       QCFinderPatternSet set, int dim, QCTransform baseH,
+                                       QCPoint brAlign, BOOL brAlignFound, QCQuad *outQuad) {
+    (void)baseH;
+    if (dim < 21 || bm == nil || bm.bits == NULL || gray == nil) {
+        return nil;
+    }
+    double avgMS = (set.tl.moduleSize + set.tr.moduleSize + set.bl.moduleSize) / 3.0;
+    if (avgMS <= 0.0) {
+        return nil;
+    }
+    enum { stations = 33 };
+    QCPoint top[stations], bottom[stations], left[stations], right[stations];
+    if (!QCTraceSmoothCurvedBoundary(bm, set, dim, top, bottom, left, right)) {
+        return nil;
+    }
+    QCQuad q;
+    QCDecodeResult *res = QCTryCurvedTPSWithBoundary(gray, bm, integ, dim, top, bottom, left, right,
+                                                     avgMS, brAlign, brAlignFound, YES, &q);
+    if (res == nil && brAlignFound) {
+        res = QCTryCurvedTPSWithBoundary(gray, bm, integ, dim, top, bottom, left, right,
+                                         avgMS, brAlign, brAlignFound, NO, &q);
+    }
+    if (res != nil && outQuad) {
+        *outQuad = q;
+    }
+    return res;
 }
 
 /// QCSampleCurvedCoons：二维码检测相关计算。
