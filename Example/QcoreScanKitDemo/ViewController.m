@@ -108,13 +108,8 @@ static UIButton *QCDemoMakeButton(NSString *title, UIColor *backgroundColor) {
     self.resultLabel.backgroundColor = [UIColor secondarySystemGroupedBackgroundColor];
     self.resultLabel.layer.cornerRadius = 12.0;
     self.resultLabel.layer.masksToBounds = YES;
-    self.resultLabel.text = @"  解码结果会显示在这里（长按可复制）。";
+    self.resultLabel.text = @"  解码结果会显示在这里。";
     [self.contentScrollView addSubview:self.resultLabel];
-    // 长按结果区域直接复制，与下方复制按钮等效。
-    UILongPressGestureRecognizer *copyLongPress =
-        [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(resultLongPressCopy:)];
-    copyLongPress.minimumPressDuration = 0.5;
-    [self.resultLabel addGestureRecognizer:copyLongPress];
 
     self.resultCopyButton = QCDemoMakeButton(@"复制解码结果", [UIColor systemGrayColor]);
     [self.resultCopyButton addTarget:self action:@selector(resultCopyButtonTapped) forControlEvents:UIControlEventTouchUpInside];
@@ -209,17 +204,9 @@ static UIButton *QCDemoMakeButton(NSString *title, UIColor *backgroundColor) {
     [self refreshCopyButtonState];
 }
 
-/// 点击“复制解码结果”按钮：复制最近一次解码成功的文本。
+/// 点击“复制解码结果”按钮（仅当有解码结果时可用）：复制最近一次解码成功的文本。
 - (void)resultCopyButtonTapped {
     [self writeDecodedTextToPasteboard];
-}
-
-/// 长按结果区域复制，仅在手势开始时响应一次，避免长按期间重复触发。
-/// @param gesture 长按手势。
-- (void)resultLongPressCopy:(UILongPressGestureRecognizer *)gesture {
-    if (gesture.state == UIGestureRecognizerStateBegan) {
-        [self writeDecodedTextToPasteboard];
-    }
 }
 
 /// 把最近一次解码成功的文本写入系统剪贴板并提示结果。
@@ -242,12 +229,6 @@ static UIButton *QCDemoMakeButton(NSString *title, UIColor *backgroundColor) {
     scanner.showsBackButton = YES;
     scanner.backButtonTitle = @"返回";
     scanner.showsTorchButton = YES;
-    // qrOptions 是结构体属性，需先取出副本修改后再整体赋回，不能直接对属性返回值链式赋值。
-    QCQROptions qrOptions = scanner.qrOptions;
-    qrOptions.multi = YES;
-    qrOptions.maxResults = 0; // 或不小于候选数量
-    scanner.qrOptions = qrOptions;
-    scanner.multiCodeStrategy = QCScannerMultiCodeStrategyNearestCenter;
     scanner.showsAlbumButton = YES;
     scanner.modalPresentationStyle = UIModalPresentationFullScreen;
 
@@ -272,7 +253,7 @@ static UIButton *QCDemoMakeButton(NSString *title, UIColor *backgroundColor) {
         }
         strongSelf.resultLabel.text = [NSString stringWithFormat:@"  识别成功：%@\n  版本：%d  纠错：%@",
                                        result.text, result.version, result.ecLevel];
-        // 记录解码文本，供复制按钮与长按复制使用。
+        // 记录解码文本，供复制按钮使用。
         strongSelf.decodedText = result.text;
         QCScannerViewController *strongScanner = weakScanner;
         if (strongScanner && !strongScanner.continuousScan) {
@@ -289,6 +270,12 @@ static UIButton *QCDemoMakeButton(NSString *title, UIColor *backgroundColor) {
 /// 打开多码手动选择扫描页：同一帧出现多个二维码时不自动回调，用户点击候选框后再回调。
 - (void)openManualMultiScanner {
     QCScannerViewController *scanner = [self makeScanner];
+    // qrOptions 是结构体属性，需先取出副本修改后再整体赋回，不能直接对属性返回值链式赋值。
+    QCQROptions qrOptions = scanner.qrOptions;
+    qrOptions.multi = YES;
+    qrOptions.maxResults = 0; // 或不小于候选数量
+    scanner.qrOptions = qrOptions;
+   // scanner.multiCodeStrategy = QCScannerMultiCodeStrategyNearestCenter;
     scanner.multiCodeStrategy = QCScannerMultiCodeStrategyManual;
     scanner.showsMultiCodeCandidateBoxes = YES;
     // 候选变化时只在控制台打印，内置候选框负责点选；关闭内置候选框时可在此自定义列表 UI。
