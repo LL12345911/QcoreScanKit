@@ -179,6 +179,11 @@ typedef void (^QCScannerMultiCodeCandidatesHandler)(QCScannerViewController *sca
 /// 是否在设备发热时自动降档/降预算，默认 YES；仅影响 Auto / Fast 实时策略，Fixed 模式保持原配置。
 @property (nonatomic, assign) BOOL thermalThrottlingEnabled;
 
+/// 相册选图识别的单次时间上限（秒），默认 3.0；小于等于 0 表示不限制。
+/// 相册路径固定使用 Deep 档，极端污损图可能长时间无结果；超过上限后停止识别并提示“识别超时”，
+/// 保证任何图片都有确定的结束时间。qrOptions.timeBudgetMs 若大于该上限会被压缩到该值。
+@property (nonatomic, assign) NSTimeInterval albumDecodeTimeBudget;
+
 /// 最近一帧相机图像的完整处理耗时（秒，含 ROI 跟踪/全图识别）；只读，用于性能监控。
 @property (atomic, assign, readonly) CFTimeInterval lastFrameProcessingDuration;
 

@@ -762,6 +762,7 @@ static void QCScannerApplyPreferredFrameRate(AVCaptureDevice *device, NSInteger 
     _liveScanMode = QCScannerLiveScanModeAuto;
     _liveFrameTimeBudget = 0.15;
     _liveDeepFrameTimeBudget = 0.30;
+    _albumDecodeTimeBudget = 3.0;
     _multiCodeStrategy = QCScannerMultiCodeStrategyNearestCenter;
     _showsMultiCodeCandidateBoxes = YES;
     _multiCodeCandidates = [NSMutableArray array];
@@ -2428,15 +2429,25 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     options.maxResults = 1;
     options.returnUnreadableDetections = NO;
     options.effort = QCDetectorEffortDeep;
+    // 相册图固定 Deep 档且默认不限时，极端污损图可能长时间停在加载态；用上限保证必有结束时间。
+    // 业务方显式设置了更短预算时保留其值，只压缩超过上限的部分。
+    double budgetMs = self.albumDecodeTimeBudget > 0 ? self.albumDecodeTimeBudget * 1000.0 : 0.0;
+    if (budgetMs > 0 && (options.timeBudgetMs <= 0.0 || options.timeBudgetMs > budgetMs)) {
+        options.timeBudgetMs = budgetMs;
+    }
     __weak typeof(self) weakSelf = self;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         CGImageRef cgImage = QCScannerCreateNormalizedCGImage(image);
         QCQRResult *result = nil;
+        CFAbsoluteTime decodeStart = CFAbsoluteTimeGetCurrent();
         if (cgImage) {
             NSError *error = nil;
             result = QCQRDecode(cgImage, &options, &error);
             CGImageRelease(cgImage);
         }
+        // 识别耗时达到预算的 95% 且没有结果，视为超时而非“图中没有码”，用于区分提示文案。
+        BOOL timedOut = (budgetMs > 0 && !(result && result.decoded) &&
+                         (CFAbsoluteTimeGetCurrent() - decodeStart) * 1000.0 >= budgetMs * 0.95);
         dispatch_async(dispatch_get_main_queue(), ^{
             __strong typeof(weakSelf) strongSelf = weakSelf;
             if (!strongSelf) {
@@ -2446,7 +2457,7 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
             if (result && result.decoded) {
                 [strongSelf deliverResult:result];
             } else {
-                [strongSelf showToast:@"未识别到二维码"];
+                [strongSelf showToast:timedOut ? @"识别超时，请尝试更清晰的图片" : @"未识别到二维码"];
                 [strongSelf resumeAfterAlbumWithoutResult];
             }
         });
