@@ -199,7 +199,7 @@ static UIButton *QCDemoMakeButton(NSString *title, UIColor *backgroundColor) {
 
 /// 记录最近一次解码结果并刷新复制按钮状态。
 /// @param text 解码得到的文本；传 nil 表示清空。
-- (void)setLastDecodedText:(NSString *)text {
+- (void)setDecodedText:(NSString *)text {
     _decodedText = [text copy];
     [self refreshCopyButtonState];
 }
