@@ -732,5 +732,19 @@
     "recommended_efforts" : "Fast,Balanced,Deep",
     "budget_required_efforts" : "Fast,Balanced,Deep",
     "scenario" : "normal_qr_on_dark_scene_1080p"
+  },
+  {
+    "category" : "真实场景",
+    "cgimage_only" : false,
+    "expect_no_decode" : false,
+    "expected" : [
+      "http:\/\/www.caroltech.cn\/BridgeManage\/index.html?code=021QPGLS&id=3572"
+    ],
+    "file" : "53_real_bridge_photo.jpg",
+    "notes" : "用户相册实拍桥梁管理二维码照片（768x1024，iPhone 6 Plus），验证相册选图与真实照片二维码识别耗时。",
+    "pure_barcode" : false,
+    "recommended_efforts" : "Fast,Balanced,Deep",
+    "budget_required_efforts" : "Fast,Balanced,Deep",
+    "scenario" : "real_bridge_photo_album"
   }
 ]
