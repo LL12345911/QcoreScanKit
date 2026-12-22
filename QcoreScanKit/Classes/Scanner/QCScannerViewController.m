@@ -290,6 +290,10 @@ static QCGrayImage * _Nullable QCScannerColorChannelFromPixelBuffer(CVPixelBuffe
                     int yy = yRow[x];
                     int cb, cr;
                     if (planarChroma) {
+                        // 三平面格式的 Cb/Cr 平面地址缺失时无法取色度，停止转换，避免解引用空指针。
+                        if (!cbRow || !crRow) {
+                            break;
+                        }
                         cb = cbRow[x >> 1];
                         cr = crRow[x >> 1];
                     } else {
@@ -1725,53 +1729,15 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
                                totalBudgetMs:totalBudgetMs];
         os_signpost_interval_end(spLog, spID, "ROIDecode", "decoded=%d", result != nil ? 1 : 0);
     }
-    // Deep 帧先尝试裁掉大面积纯白/纯黑边框（全屏展示的方形测试图、屏幕黑边等），
-    // 低对比码在大留白下容易被局部阈值压成全黑/全白；裁剪后仅在内容区域上快速识别，命中后映射回原帧坐标。
-    if (!result && autoMode && options.effort == QCDetectorEffortDeep) {
-        CGRect cropRect = CGRectZero;
-        if (QCScannerContentCropRect(gray, &cropRect)) {
-            int cx = (int)cropRect.origin.x;
-            int cy = (int)cropRect.origin.y;
-            QCGrayImage *cropped = [gray cropX0:cx y0:cy x1:cx + (int)cropRect.size.width y1:cy + (int)cropRect.size.height];
-            if (cropped && cropped.width > 0 && cropped.height > 0) {
-                QCQROptions cropOptions = options;
-                // 裁剪后的内容区域优先走 Fast 首轮定位+Otsu 回退链路，避免 Deep 恢复任务在低对比码上先耗尽兜底预算。
-                cropOptions.effort = QCDetectorEffortFast;
-                cropOptions.timeBudgetMs = MIN(90.0, totalBudgetMs * 0.4);
-                cropOptions.returnUnreadableDetections = NO;
-                QCQRResult *cropResult = nil;
-                NSError *cropError = nil;
-                if (options.multi) {
-                    NSArray<QCQRResult *> *cropResults = QCQRDecodeAllGray(cropped, &cropOptions, &cropError);
-                    NSMutableArray<QCQRResult *> *mapped = [NSMutableArray array];
-                    for (QCQRResult *r in cropResults) {
-                        if (r.decoded) { [mapped addObject:QCScannerResultByOffset(r, cx, cy)]; }
-                    }
-                    if (manualMode) {
-                        if (mapped.count >= 2) {
-                            manualCandidates = mapped;
-                        } else {
-                            cropResult = mapped.firstObject;
-                        }
-                    } else {
-                        QCQRResult *best = [self preferredDecodedResultFromResults:cropResults
-                                                                        imageWidth:cropped.width
-                                                                            height:cropped.height];
-                        if (best) {
-                            cropResult = QCScannerResultByOffset(best, cx, cy);
-                        }
-                    }
-                } else {
-                    QCQRResult *raw = QCQRDecodeGray(cropped, &cropOptions, &cropError);
-                    if (raw && raw.decoded) {
-                        cropResult = QCScannerResultByOffset(raw, cx, cy);
-                    }
-                }
-                if (cropResult && cropResult.decoded) {
-                    result = cropResult;
-                }
-            }
-        }
+    // 画面四周存在大面积纯白/纯黑留白（全屏展示的方形测试图、屏幕黑边等）时，先对内容区域做一次快速识别：
+    // 低对比码在大留白下容易被局部阈值压成全黑/全白，裁剪后只在内容区域上识别，命中后映射回原帧坐标。
+    // 作为全图识别前的附加尝试，失败不影响后续流程；仅留白占比超过阈值时才会产生额外耗时。
+    if (!result) {
+        result = [self decodeCroppedContentForGray:gray
+                                          options:options
+                                   totalBudgetMs:totalBudgetMs
+                                       manualMode:manualMode
+                                outManualCandidates:&manualCandidates];
     }
     if (!result) {
         os_log_t spLog = QCScannerSignpostLog();
@@ -1903,6 +1869,57 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
         }
         [strongSelf deliverResult:result];
     });
+}
+
+/// 裁掉画面四周大面积纯白/纯黑留白后，仅在内容区域上用 Fast 档识别一次，并把结果坐标映射回原帧。
+/// 裁剪后优先走 Fast 首轮定位+Otsu 回退链路，避免 Deep 恢复任务在低对比码上先耗尽兜底预算。
+/// @param gray 当前帧灰度图。
+/// @param options 当前帧检测选项（多码配置沿用）。
+/// @param totalBudgetMs 当前帧总预算（毫秒），裁剪尝试最多使用其中的一部分。
+/// @param manualMode 是否为多码手动选择模式。
+/// @param outManualCandidates 手动选择模式下的候选输出；识别出 2 个及以上结果时写入，调用方据此交给用户点选。
+/// @return 识别到的单个结果；无留白、未识别或交给手动选择时返回 nil。
+- (nullable QCQRResult *)decodeCroppedContentForGray:(QCGrayImage *)gray
+                                             options:(QCQROptions)options
+                                       totalBudgetMs:(double)totalBudgetMs
+                                           manualMode:(BOOL)manualMode
+                                    outManualCandidates:(NSArray<QCQRResult *> *_Nullable *_Nullable)outManualCandidates {
+    if (outManualCandidates) { *outManualCandidates = nil; }
+    CGRect cropRect = CGRectZero;
+    if (!QCScannerContentCropRect(gray, &cropRect)) {
+        return nil;
+    }
+    int cx = (int)cropRect.origin.x;
+    int cy = (int)cropRect.origin.y;
+    QCGrayImage *cropped = [gray cropX0:cx y0:cy x1:cx + (int)cropRect.size.width y1:cy + (int)cropRect.size.height];
+    if (!cropped || cropped.width <= 0 || cropped.height <= 0) {
+        return nil;
+    }
+    QCQROptions cropOptions = options;
+    cropOptions.effort = QCDetectorEffortFast;
+    cropOptions.timeBudgetMs = MIN(90.0, totalBudgetMs * 0.4);
+    cropOptions.returnUnreadableDetections = NO;
+    NSError *cropError = nil;
+    if (options.multi) {
+        NSArray<QCQRResult *> *cropResults = QCQRDecodeAllGray(cropped, &cropOptions, &cropError);
+        NSMutableArray<QCQRResult *> *mapped = [NSMutableArray array];
+        for (QCQRResult *r in cropResults) {
+            if (r.decoded) { [mapped addObject:QCScannerResultByOffset(r, cx, cy)]; }
+        }
+        if (manualMode) {
+            if (mapped.count >= 2) {
+                if (outManualCandidates) { *outManualCandidates = mapped; }
+                return nil;
+            }
+            return mapped.firstObject;
+        }
+        QCQRResult *best = [self preferredDecodedResultFromResults:cropResults
+                                                        imageWidth:cropped.width
+                                                            height:cropped.height];
+        return best ? QCScannerResultByOffset(best, cx, cy) : nil;
+    }
+    QCQRResult *raw = QCQRDecodeGray(cropped, &cropOptions, &cropError);
+    return (raw && raw.decoded) ? QCScannerResultByOffset(raw, cx, cy) : nil;
 }
 
 #pragma mark - Result
