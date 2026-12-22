@@ -39,7 +39,9 @@ static UIButton *QCDemoMakeButton(NSString *title, UIColor *backgroundColor) {
 @property (nonatomic, strong) UILabel *resultLabel;
 /// 复制解码结果按钮。
 @property (nonatomic, strong) UIButton *resultCopyButton;
-/// 复制结果提示（Toast）。
+/// 页面内容滚动容器：内容高度超出屏幕时允许上下滚动，防止底部控件被遮挡。
+@property (nonatomic, strong) UIScrollView *contentScrollView;
+/// 复制结果提示（Toast），直接加在页面视图上，不随内容滚动。
 @property (nonatomic, strong) UILabel *toastLabel;
 /// 最近一次解码成功的结果文本；为空表示暂无可复制内容。
 @property (nonatomic, copy, nullable) NSString *decodedText;
@@ -56,41 +58,48 @@ static UIButton *QCDemoMakeButton(NSString *title, UIColor *backgroundColor) {
     self.title = @"QcoreScanKit Demo";
     self.view.backgroundColor = [UIColor systemGroupedBackgroundColor];
 
+    // 所有内容控件加在滚动容器内；导航栏与 Home Indicator 的避让由系统自动调整内容边距。
+    self.contentScrollView = [[UIScrollView alloc] init];
+    self.contentScrollView.translatesAutoresizingMaskIntoConstraints = YES;
+    self.contentScrollView.backgroundColor = [UIColor clearColor];
+    self.contentScrollView.keyboardDismissMode = UIScrollViewKeyboardDismissModeOnDrag;
+    [self.view addSubview:self.contentScrollView];
+
     self.introLabel = [[UILabel alloc] init];
     self.introLabel.numberOfLines = 0;
     self.introLabel.font = [UIFont systemFontOfSize:15.0];
     self.introLabel.textColor = [UIColor secondaryLabelColor];
     self.introLabel.text = @"标准扫描页面：支持模态与 Push 两种跳转方式，实时相机预览、取景框动画、手电筒、相册选图与权限引导。";
-    [self.view addSubview:self.introLabel];
+    [self.contentScrollView addSubview:self.introLabel];
 
     self.scanButton = QCDemoMakeButton(@"模态打开扫描页", [UIColor systemBlueColor]);
     [self.scanButton addTarget:self action:@selector(openScanner) forControlEvents:UIControlEventTouchUpInside];
-    [self.view addSubview:self.scanButton];
+    [self.contentScrollView addSubview:self.scanButton];
 
     self.pushScanButton = QCDemoMakeButton(@"Push 打开扫描页", [UIColor systemIndigoColor]);
     [self.pushScanButton addTarget:self action:@selector(pushScanner) forControlEvents:UIControlEventTouchUpInside];
-    [self.view addSubview:self.pushScanButton];
+    [self.contentScrollView addSubview:self.pushScanButton];
 
     self.customScanButton = QCDemoMakeButton(@"自定义扫描页", [UIColor systemTealColor]);
     [self.customScanButton addTarget:self action:@selector(openCustomScanner) forControlEvents:UIControlEventTouchUpInside];
-    [self.view addSubview:self.customScanButton];
+    [self.contentScrollView addSubview:self.customScanButton];
 
     self.manualMultiButton = QCDemoMakeButton(@"多码手动选择（点击候选）", [UIColor systemOrangeColor]);
     [self.manualMultiButton addTarget:self action:@selector(openManualMultiScanner) forControlEvents:UIControlEventTouchUpInside];
-    [self.view addSubview:self.manualMultiButton];
+    [self.contentScrollView addSubview:self.manualMultiButton];
 
     self.continuousLabel = [[UILabel alloc] init];
     self.continuousLabel.font = [UIFont systemFontOfSize:15.0];
     self.continuousLabel.textColor = [UIColor labelColor];
     self.continuousLabel.text = @"连续扫描";
-    [self.view addSubview:self.continuousLabel];
+    [self.contentScrollView addSubview:self.continuousLabel];
 
     self.continuousSwitch = [[UISwitch alloc] init];
-    [self.view addSubview:self.continuousSwitch];
+    [self.contentScrollView addSubview:self.continuousSwitch];
 
     self.decodeButton = QCDemoMakeButton(@"生成二维码图片（600px）并保存", [UIColor systemGreenColor]);
     [self.decodeButton addTarget:self action:@selector(decodeSampleQRCode) forControlEvents:UIControlEventTouchUpInside];
-    [self.view addSubview:self.decodeButton];
+    [self.contentScrollView addSubview:self.decodeButton];
 
     self.resultLabel = [[UILabel alloc] init];
     self.resultLabel.numberOfLines = 0;
@@ -100,7 +109,7 @@ static UIButton *QCDemoMakeButton(NSString *title, UIColor *backgroundColor) {
     self.resultLabel.layer.cornerRadius = 12.0;
     self.resultLabel.layer.masksToBounds = YES;
     self.resultLabel.text = @"  解码结果会显示在这里（长按可复制）。";
-    [self.view addSubview:self.resultLabel];
+    [self.contentScrollView addSubview:self.resultLabel];
     // 长按结果区域直接复制，与下方复制按钮等效。
     UILongPressGestureRecognizer *copyLongPress =
         [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(resultLongPressCopy:)];
@@ -109,7 +118,7 @@ static UIButton *QCDemoMakeButton(NSString *title, UIColor *backgroundColor) {
 
     self.resultCopyButton = QCDemoMakeButton(@"复制解码结果", [UIColor systemGrayColor]);
     [self.resultCopyButton addTarget:self action:@selector(resultCopyButtonTapped) forControlEvents:UIControlEventTouchUpInside];
-    [self.view addSubview:self.resultCopyButton];
+    [self.contentScrollView addSubview:self.resultCopyButton];
     [self refreshCopyButtonState];
 
     self.toastLabel = [[UILabel alloc] init];
@@ -131,7 +140,9 @@ static UIButton *QCDemoMakeButton(NSString *title, UIColor *backgroundColor) {
     CGFloat left = 24.0 + insets.left;
     CGFloat contentWidth = width - left - 24.0 - insets.right;
 
-    CGFloat y = insets.top + 20.0;
+    // 滚动容器铺满页面；顶部导航栏与底部安全区由 contentInset 自动避让，内容从顶部 20pt 开始。
+    self.contentScrollView.frame = self.view.bounds;
+    CGFloat y = 20.0;
     self.introLabel.frame = CGRectMake(left, y, contentWidth, 88.0);
     y = CGRectGetMaxY(self.introLabel.frame) + 20.0;
     self.scanButton.frame = CGRectMake(left, y, contentWidth, 52.0);
@@ -153,6 +164,9 @@ static UIButton *QCDemoMakeButton(NSString *title, UIColor *backgroundColor) {
     self.resultLabel.frame = CGRectMake(left, y, contentWidth, 132.0);
     y = CGRectGetMaxY(self.resultLabel.frame) + 12.0;
     self.resultCopyButton.frame = CGRectMake(left, y, contentWidth, 44.0);
+    y = CGRectGetMaxY(self.resultCopyButton.frame) + 24.0;
+    // 内容高度不足一屏时也按一屏计算，避免底部出现可回弹的空白。
+    self.contentScrollView.contentSize = CGSizeMake(width, MAX(y, CGRectGetHeight(self.view.bounds)));
     // Toast 水平居中，底部对齐在 Home Indicator 安全区上方。
     CGFloat toastWidth = MIN(contentWidth, 220.0);
     self.toastLabel.frame = CGRectMake((width - toastWidth) * 0.5,
