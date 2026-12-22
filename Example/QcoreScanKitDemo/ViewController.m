@@ -37,6 +37,14 @@ static UIButton *QCDemoMakeButton(NSString *title, UIColor *backgroundColor) {
 @property (nonatomic, strong) UISwitch *continuousSwitch;
 @property (nonatomic, strong) UIButton *decodeButton;
 @property (nonatomic, strong) UILabel *resultLabel;
+/// 复制解码结果按钮。
+@property (nonatomic, strong) UIButton *resultCopyButton;
+/// 复制结果提示（Toast）。
+@property (nonatomic, strong) UILabel *toastLabel;
+/// 最近一次解码成功的结果文本；为空表示暂无可复制内容。
+@property (nonatomic, copy, nullable) NSString *decodedText;
+/// Toast 自动隐藏任务，新提示到来时取消旧任务，避免提前隐藏新提示。
+@property (nonatomic, nullable) dispatch_block_t toastHideTask;
 
 @end
 
@@ -91,8 +99,28 @@ static UIButton *QCDemoMakeButton(NSString *title, UIColor *backgroundColor) {
     self.resultLabel.backgroundColor = [UIColor secondarySystemGroupedBackgroundColor];
     self.resultLabel.layer.cornerRadius = 12.0;
     self.resultLabel.layer.masksToBounds = YES;
-    self.resultLabel.text = @"  解码结果会显示在这里。";
+    self.resultLabel.text = @"  解码结果会显示在这里（长按可复制）。";
     [self.view addSubview:self.resultLabel];
+    // 长按结果区域直接复制，与下方复制按钮等效。
+    UILongPressGestureRecognizer *copyLongPress =
+        [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(resultLongPressCopy:)];
+    copyLongPress.minimumPressDuration = 0.5;
+    [self.resultLabel addGestureRecognizer:copyLongPress];
+
+    self.resultCopyButton = QCDemoMakeButton(@"复制解码结果", [UIColor systemGrayColor]);
+    [self.resultCopyButton addTarget:self action:@selector(resultCopyButtonTapped) forControlEvents:UIControlEventTouchUpInside];
+    [self.view addSubview:self.resultCopyButton];
+    [self refreshCopyButtonState];
+
+    self.toastLabel = [[UILabel alloc] init];
+    self.toastLabel.font = [UIFont systemFontOfSize:14.0 weight:UIFontWeightMedium];
+    self.toastLabel.textColor = [UIColor whiteColor];
+    self.toastLabel.backgroundColor = [[UIColor blackColor] colorWithAlphaComponent:0.78];
+    self.toastLabel.textAlignment = NSTextAlignmentCenter;
+    self.toastLabel.layer.cornerRadius = 10.0;
+    self.toastLabel.layer.masksToBounds = YES;
+    self.toastLabel.hidden = YES;
+    [self.view addSubview:self.toastLabel];
 }
 
 /// 视图完成布局后同步更新子控件 Frame。
@@ -123,6 +151,71 @@ static UIButton *QCDemoMakeButton(NSString *title, UIColor *backgroundColor) {
     self.decodeButton.frame = CGRectMake(left, y, contentWidth, 48.0);
     y = CGRectGetMaxY(self.decodeButton.frame) + 20.0;
     self.resultLabel.frame = CGRectMake(left, y, contentWidth, 132.0);
+    y = CGRectGetMaxY(self.resultLabel.frame) + 12.0;
+    self.resultCopyButton.frame = CGRectMake(left, y, contentWidth, 44.0);
+    // Toast 水平居中，底部对齐在 Home Indicator 安全区上方。
+    CGFloat toastWidth = MIN(contentWidth, 220.0);
+    self.toastLabel.frame = CGRectMake((width - toastWidth) * 0.5,
+                                       CGRectGetHeight(self.view.bounds) - insets.bottom - 36.0 - 36.0,
+                                       toastWidth,
+                                       36.0);
+}
+
+/// 根据是否存在可复制的解码结果更新复制按钮的可用状态与文案。
+- (void)refreshCopyButtonState {
+    BOOL hasResult = (self.decodedText.length > 0);
+    self.resultCopyButton.enabled = hasResult;
+    self.resultCopyButton.alpha = hasResult ? 1.0 : 0.45;
+}
+
+/// 显示复制结果提示，1.5 秒后自动隐藏；连续触发时取消上一次隐藏任务。
+/// @param message 提示文案。
+- (void)showToast:(NSString *)message {
+    if (self.toastHideTask) {
+        dispatch_block_cancel(self.toastHideTask);
+        self.toastHideTask = nil;
+    }
+    self.toastLabel.text = message;
+    self.toastLabel.hidden = NO;
+    __weak typeof(self) weakSelf = self;
+    dispatch_block_t hideTask = dispatch_block_create(DISPATCH_BLOCK_INHERIT_QOS_CLASS, ^{
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        strongSelf.toastLabel.hidden = YES;
+        strongSelf.toastHideTask = nil;
+    });
+    self.toastHideTask = hideTask;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), hideTask);
+}
+
+/// 记录最近一次解码结果并刷新复制按钮状态。
+/// @param text 解码得到的文本；传 nil 表示清空。
+- (void)setLastDecodedText:(NSString *)text {
+    _decodedText = [text copy];
+    [self refreshCopyButtonState];
+}
+
+/// 点击“复制解码结果”按钮：复制最近一次解码成功的文本。
+- (void)resultCopyButtonTapped {
+    [self writeDecodedTextToPasteboard];
+}
+
+/// 长按结果区域复制，仅在手势开始时响应一次，避免长按期间重复触发。
+/// @param gesture 长按手势。
+- (void)resultLongPressCopy:(UILongPressGestureRecognizer *)gesture {
+    if (gesture.state == UIGestureRecognizerStateBegan) {
+        [self writeDecodedTextToPasteboard];
+    }
+}
+
+/// 把最近一次解码成功的文本写入系统剪贴板并提示结果。
+- (void)writeDecodedTextToPasteboard {
+    if (self.decodedText.length == 0) {
+        [self showToast:@"暂无可复制的解码结果"];
+        return;
+    }
+    [UIPasteboard generalPasteboard].string = self.decodedText;
+    [self showToast:@"已复制到剪贴板"];
 }
 
 /// 创建并返回 makeScanner 所需对象。
@@ -160,10 +253,13 @@ static UIButton *QCDemoMakeButton(NSString *title, UIColor *backgroundColor) {
         }
         if (!result) {
             strongSelf.resultLabel.text = @"  已取消扫描。";
+            strongSelf.decodedText = nil;
             return;
         }
         strongSelf.resultLabel.text = [NSString stringWithFormat:@"  识别成功：%@\n  版本：%d  纠错：%@",
                                        result.text, result.version, result.ecLevel];
+        // 记录解码文本，供复制按钮与长按复制使用。
+        strongSelf.decodedText = result.text;
         QCScannerViewController *strongScanner = weakScanner;
         if (strongScanner && !strongScanner.continuousScan) {
             UIViewController *presentingViewController = strongScanner.presentingViewController;
@@ -223,6 +319,7 @@ static UIButton *QCDemoMakeButton(NSString *title, UIColor *backgroundColor) {
     if (qrImage == nil) {
         self.resultLabel.text = [NSString stringWithFormat:@"  生成二维码图片失败：%@",
                                  error.localizedDescription ?: @"未知错误"];
+        self.decodedText = nil;
         return;
     }
 
@@ -231,6 +328,7 @@ static UIButton *QCDemoMakeButton(NSString *title, UIColor *backgroundColor) {
     if (![qrImage qc_writePNGToFile:filePath error:&error]) {
         self.resultLabel.text = [NSString stringWithFormat:@"  保存二维码图片失败：%@",
                                  error.localizedDescription ?: @"未知错误"];
+        self.decodedText = nil;
         return;
     }
 
@@ -240,9 +338,11 @@ static UIButton *QCDemoMakeButton(NSString *title, UIColor *backgroundColor) {
     if (result && result.decoded) {
         self.resultLabel.text = [NSString stringWithFormat:@"  已生成并保存 600×600 图片\n  解码成功：%@\n  版本：%d  纠错：%@",
                                  result.text, result.version, result.ecLevel];
+        self.decodedText = result.text;
     } else {
         self.resultLabel.text = [NSString stringWithFormat:@"  已保存图片但解码失败：%@",
                                  error.localizedDescription ?: @"未知错误"];
+        self.decodedText = nil;
     }
 }
 
