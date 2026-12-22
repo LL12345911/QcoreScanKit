@@ -763,8 +763,15 @@ static void QCScannerApplyPreferredFrameRate(AVCaptureDevice *device, NSInteger 
     _consecutiveMissCount = 0;
     _cachedROITracks = [NSMutableArray array];
     _roiMissFrameCount = 0;
-    _sessionQueue = dispatch_queue_create(kQCScannerSessionQueueName.UTF8String, DISPATCH_QUEUE_SERIAL);
-    _videoOutputQueue = dispatch_queue_create(kQCScannerVideoQueueName.UTF8String, DISPATCH_QUEUE_SERIAL);
+    // 串行队列必须显式携带 QoS：不带 QoS 的队列会被重定向到基础优先级 0 的根队列，
+    // 当 User-initiated 的主线程或用户操作链路等待相机配置、识别结果时会被判定为优先级反转并降速。
+    // 扫描页仅在用户主动扫码时运行，统一使用 User-initiated 与前台的交互优先级保持一致。
+    dispatch_queue_attr_t sessionAttr =
+        dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INITIATED, 0);
+    _sessionQueue = dispatch_queue_create(kQCScannerSessionQueueName.UTF8String, sessionAttr);
+    dispatch_queue_attr_t videoAttr =
+        dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INITIATED, 0);
+    _videoOutputQueue = dispatch_queue_create(kQCScannerVideoQueueName.UTF8String, videoAttr);
     self.modalPresentationStyle = UIModalPresentationFullScreen;
     self.modalPresentationCapturesStatusBarAppearance = YES;
     self.hidesBottomBarWhenPushed = YES;
