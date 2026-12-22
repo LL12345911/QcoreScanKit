@@ -2551,12 +2551,18 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     options.maxResults = 1;
     options.returnUnreadableDetections = NO;
     options.effort = QCDetectorEffortDeep;
-    // 相册图固定 Deep 档且默认不限时，极端污损图可能长时间停在加载态；用上限保证必有结束时间。
-    // 业务方显式设置了更短预算时保留其值，只压缩超过上限的部分。
+    // 相册图以 Deep 档完整恢复作为兜底，并用短预算 Fast 预检加快普通照片；极端污损图可能长时间停在加载态，
+    // 用 albumDecodeTimeBudget 上限保证必有结束时间。业务方显式设置了更短预算时保留其值。
     double budgetMs = self.albumDecodeTimeBudget > 0 ? self.albumDecodeTimeBudget * 1000.0 : 0.0;
     if (budgetMs > 0 && (options.timeBudgetMs <= 0.0 || options.timeBudgetMs > budgetMs)) {
         options.timeBudgetMs = budgetMs;
     }
+    // 相册首轮快速预检：普通照片在 Fast 单码路径下通常几十毫秒即可出结果，
+    // 避免直接进入 Deep 深搜时被异常耗时拖到超时；Fast 未识别仍会执行下方完整 Deep 链路，不降低识别能力。
+    QCQROptions fastOptions = options;
+    fastOptions.effort = QCDetectorEffortFast;
+    double fastBudgetMs = budgetMs > 0.0 ? MIN(500.0, budgetMs * 0.2) : 500.0;
+    fastOptions.timeBudgetMs = fastBudgetMs;
     __weak typeof(self) weakSelf = self;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         QCQRResult *result = nil;
@@ -2566,13 +2572,19 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
         CGImageRef scaledImage = QCScannerCreateDownscaledCGImage(image, 2048.0);
         if (scaledImage) {
             NSError *scaledError = nil;
-            result = QCQRDecode(scaledImage, &options, &scaledError);
+            result = QCQRDecode(scaledImage, &fastOptions, &scaledError);
+            if (!(result && result.decoded)) {
+                result = QCQRDecode(scaledImage, &options, &scaledError);
+            }
             CGImageRelease(scaledImage);
         }
         CGImageRef cgImage = (result && result.decoded) ? NULL : QCScannerCreateNormalizedCGImage(image);
         if (cgImage) {
             NSError *error = nil;
-            result = QCQRDecode(cgImage, &options, &error);
+            result = QCQRDecode(cgImage, &fastOptions, &error);
+            if (!(result && result.decoded)) {
+                result = QCQRDecode(cgImage, &options, &error);
+            }
             CGImageRelease(cgImage);
         }
         // 识别耗时达到预算的 95% 且没有结果，视为超时而非“图中没有码”，用于区分提示文案。

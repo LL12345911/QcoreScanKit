@@ -229,7 +229,7 @@ scanner.modalPresentationStyle = UIModalPresentationFullScreen;
 - `preferredFramesPerSecond`：相机目标帧率上限，默认 `30`；设为 `<= 0` 使用设备默认帧率。
 - `adaptiveFrameSkippingEnabled`：上一帧处理耗时超过预算一定比例时自动跳过后续帧，默认 `YES`。
 - `thermalThrottlingEnabled`：设备发热时自动限制预算并避免继续尝试 `Deep`，危急状态固定 `Fast` 并跳过 ROI 复用，默认 `YES`；仅影响 `Auto` / `Fast`，`Fixed` 模式保持原配置。
-- `albumDecodeTimeBudget`：相册选图识别的单次时间上限（秒），默认 `8.0`；小于等于 `0` 表示不限制。相册路径固定使用 `Deep` 档：最长边超过 2048 像素的图片先识别缩小后的版本，未识别再用原图执行完整恢复链路（两次尝试各自受该上限约束）；超过上限后停止识别并提示「识别超时，请尝试更清晰的图片」，保证任何图片都有确定的结束时间。
+- `albumDecodeTimeBudget`：相册选图识别的单次时间上限（秒），默认 `8.0`；小于等于 `0` 表示不限制。相册路径先对缩放图/原图执行一次短预算 `Fast` 单码预检（默认不超过 500ms），普通照片可快速返回；预检未识别再使用 `Deep` 档完整恢复链路（最长边超过 2048 像素的图片先识别缩小后的版本，未识别再用原图；Deep 尝试各自受该上限约束）；超过上限后停止识别并提示「识别超时，请尝试更清晰的图片」，保证任何图片都有确定的结束时间。
 - `titleText` / `hintText`：标题与提示文案。
 - `scanAreaMaxSide` / `scanAreaHorizontalInset`：取景框尺寸与左右边距。
 - `accentColor`：取景框四角、扫描线与设置按钮强调色。
