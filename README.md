@@ -673,3 +673,38 @@ QCQRResult *result = QCQRDecode(cgImage, &opts, &error);
 - 多码模式（`multi = YES`）对候选集合做两项不影响识别能力的加速：① 按候选版本沿时序图案逐模块单点采样，水平与垂直均呈明暗交替的候选（模块网格与真实码一致）优先处理，使有限时间预算内先解出真实码；② 候选区域包住已解码码的定位图案，或三个定位图案分别属于两个及以上已解码码时，判定为跨码拼接的伪候选直接跳过，不再做整网格采样。两项都只调整处理顺序或跳过不可能解码的候选，单码模式与静态图 不限预算下的识别结果保持不变。
 - `HybridBinarizer` 在计算局部阈值权重时忽略纯白（`min >= 240`）与深黑（`max <= 64`）低动态背景块，避免大面积留白、黑边或纯黑模块污染 5x5 阈值平均；实时扫描页对四周存在大留白的画面会裁剪出内容区域做一次快速 `Fast` 兜底解码，并将结果坐标映射回原始帧，提升低对比码、带白边/黑边码在视频流中的可识别率。
 - 原有检测顺序、返回结构与 `QCDetectorEffortFast` 基础链路保持不变，不会削弱既有识别能力。
+
+## 性能基准与回归阈值
+
+`Scripts/run_test_images.m` 对 `TestImages/manifest.json` 中的全部测试图逐档位验证，任一必检项失败即以非 0 退出：
+
+| 检查项 | 说明 | 判定 |
+| --- | --- | --- |
+| 不限预算正确性 | 文件 API 多码 / 单码 / 内存数据 / CGImage 彩色通道 | `recommended_efforts` 内的档位必须解出全部期望结果 |
+| 实时预算正确性 | 多码模式 + 扫描页单帧预算：`Fast` 50ms、`Balanced` 150ms、`Deep` 300ms | `budget_required_efforts` 内的档位必须在预算内解出全部期望结果（50 张图为三档必检，`45` 为 Balanced/Deep，`25` 彩色通道图与负样本不参与） |
+| 不限预算耗时上限 | `Fast` ≤ 6000ms、`Balanced` ≤ 8000ms、`Deep` ≤ 12000ms | 超过即失败，防止出现数量级的性能退化；慢速机器可设置环境变量 `QC_MATRIX_TIME_CAP_SCALE`（如 `2.0`）整体放宽 |
+
+运行方式（macOS，需先构建 `QCoreKit`）：
+
+```bash
+xcodebuild -project QcoreScanKit.xcodeproj -scheme QCoreKit -configuration Release \
+  -destination 'platform=macOS' -derivedDataPath /tmp/qcore-rel build
+clang -O2 -fobjc-arc -fmodules $(find QcoreScanKit/Classes/Core -type d -exec printf ' -I %s' {} \;) \
+  -F /tmp/qcore-rel/Build/Products/Release -framework Foundation -framework CoreGraphics \
+  -framework ImageIO -framework QCore Scripts/run_test_images.m -o /tmp/run_test_images
+DYLD_FRAMEWORK_PATH=/tmp/qcore-rel/Build/Products/Release /tmp/run_test_images TestImages > matrix.json
+```
+
+Release 构建（Apple Silicon Mac，`-O2`，52 张测试图，多码模式不限预算）基准：
+
+| 档位 | P50 | P95 | 最大值 | 预算内必检通过 |
+| --- | --- | --- | --- | --- |
+| `Fast` | 3.1 ms | 398 ms | 2436 ms（`52_normal_on_dark_scene_1080p`） | 50 / 50（`25` 彩色通道图、`45` 不参与） |
+| `Balanced` | 2.8 ms | 793 ms | 2816 ms（`52_normal_on_dark_scene_1080p`） | 51 / 51 |
+| `Deep` | 3.3 ms | 1335 ms | 3580 ms（`52_normal_on_dark_scene_1080p`） | 51 / 51 |
+
+说明：
+
+- 基准机器为开发用 Mac，iOS 真机耗时会高于上表；真机实时识别以扫描页的单帧预算为准，超出预算的帧由后续 `Deep` 帧与跨帧 ROI 复用继续识别。
+- 不限预算的最大耗时来自暗场景 / 远距离小码等需要在整图上执行全部分块与恢复任务的图片；扫描页通过单帧预算避免其阻塞实时画面，相册路径由 `albumDecodeTimeBudget`（默认 3 秒）兜底。
+- 多码图 `30_multi_4_codes`（4 个码）三档均约 5–7 ms，`150ms` 预算内可返回全部 4 个结果。

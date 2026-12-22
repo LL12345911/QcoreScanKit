@@ -214,6 +214,32 @@ int main(int argc, const char *argv[]) {
                         }
                     }
 
+                    // 6) 实时预算模拟：扫描页 Auto 策略的三档单帧预算（Fast 50ms / Balanced 150ms / Deep 300ms），
+                    //    多码模式下必须在预算内解出全部期望结果，用于防止识别链路在实时预算下退化。
+                    if (!expectNoDecode && !cgImageOnly && expected.count > 0) {
+                        double budgetMs = (effort == QCDetectorEffortFast) ? 50.0
+                                        : (effort == QCDetectorEffortBalanced) ? 150.0 : 300.0;
+                        QCQROptions bopts = QCMakeOpts(effort, YES, pureBarcode);
+                        bopts.timeBudgetMs = budgetMs;
+                        NSError *berr = nil;
+                        double bt0 = CFAbsoluteTimeGetCurrent();
+                        NSArray<QCQRResult *> *bres = QCQRDecodeFile(path, &bopts, &berr);
+                        double bms = (CFAbsoluteTimeGetCurrent() - bt0) * 1000.0;
+                        NSArray<NSString *> *bdecoded = QCDecodedTexts(bres);
+                        BOOL bok = QCMatchesExpected(bdecoded, expected);
+                        NSArray<NSString *> *budgetRequired = [entry[@"budget_required_efforts"] componentsSeparatedByString:@","] ?: @[];
+                        BOOL brequired = [budgetRequired containsObject:ename];
+                        r[@"budget_ms_limit"] = @(budgetMs);
+                        r[@"budget_ok"] = @(bok);
+                        r[@"budget_decoded"] = bdecoded;
+                        r[@"budget_ms"] = @(round(bms * 100.0) / 100.0);
+                        if (brequired) {
+                            totalChecks++;
+                            if (bok) { passedChecks++; }
+                            else { fprintf(stderr, "预算内未解出: %s %s budget=%.0fms decoded=%s\n", file.UTF8String, ename.UTF8String, budgetMs, bdecoded.description.UTF8String); }
+                        }
+                    }
+
                     // 5) 负样本：同时检查不可读检测数量（确认是解码被拒绝而非完全未检测）
                     if (expectNoDecode && effort == QCDetectorEffortBalanced) {
                         QCGrayImage *gray = QCGrayImageReadFileWithOrientation(path, NULL);
@@ -245,6 +271,31 @@ int main(int argc, const char *argv[]) {
                     item[@"single_mode"] = singleResults;
                 }
                 [itemsOut addObject:item];
+            }
+        }
+
+        // 耗时阈值：不限预算解码耗时超过上限即判定失败，防止识别链路出现数量级的性能退化。
+        // 上限按 Apple Silicon Debug 构建的实测最大值放宽 1.5 倍以上设定；慢速 CI 机器可通过
+        // 环境变量 QC_MATRIX_TIME_CAP_SCALE 放大（例如 2.0），环境变量非法时按 1.0 处理。
+        double capScale = 1.0;
+        const char *scaleEnv = getenv("QC_MATRIX_TIME_CAP_SCALE");
+        if (scaleEnv != NULL) {
+            double v = atof(scaleEnv);
+            if (v > 0.0 && v <= 10.0) { capScale = v; }
+        }
+        const double capsMs[3] = { 6000.0, 8000.0, 12000.0 };
+        NSString *capNames[3] = { @"Fast", @"Balanced", @"Deep" };
+        for (NSDictionary *item in itemsOut) {
+            NSDictionary *efforts = item[@"efforts"];
+            for (int ci = 0; ci < 3; ci++) {
+                double ms = [efforts[capNames[ci]][@"multi_ms"] doubleValue];
+                double cap = capsMs[ci] * capScale;
+                totalChecks++;
+                if (ms <= cap) {
+                    passedChecks++;
+                } else {
+                    fprintf(stderr, "耗时超限: %s %s %.1fms > %.1fms\n", [item[@"file"] UTF8String], capNames[ci].UTF8String, ms, cap);
+                }
             }
         }
 
