@@ -217,7 +217,10 @@ scanner.modalPresentationStyle = UIModalPresentationFullScreen;
 - `torchButtonImage` / `torchButtonOnImage` / `torchButtonTitle`、`albumButtonImage` / `albumButtonTitle`：自定义手电筒与相册按钮图标、下方标题（标题设为空字符串可隐藏）。
 - `buttonBackgroundColor` / `buttonTintColor`：统一设置顶部返回按钮与底部圆形按钮的背景色、图标与文字颜色。
 - `qrOptions`：`QCQROptions` 检测选项（默认单码优先）；其中 `effort` 控制识别强度。相册选图固定使用单码路径（`multi=NO`、`maxResults=1`）和 `Deep` 档，避免已识别后继续多码扫描导致耗时拉长；读取与解码期间显示“正在识别二维码…”加载遮罩与指示器并拦截重复点击，结果返回后自动隐藏。
-- `multiCodeStrategy`：同一帧出现多个可解码二维码时的选择策略，默认 `QCScannerMultiCodeStrategyNearestCenter`（优先离画面中心最近，距离相同取包围盒面积更大，再按检测顺序稳定取舍）；可设为 `QCScannerMultiCodeStrategyLargest`（优先包围盒面积最大，面积相同取更靠近中心）。仅在 `qrOptions.multi = YES`（通常同时将 `maxResults` 设为 `0` 或不小于候选数）时生效，默认单码模式为最低首帧延迟直接返回首个解码结果。
+- `qrOptions.multi` / `qrOptions.maxResults`：`multi = YES` 开启多码检测，`maxResults = 0` 表示不限制返回数量（或不小于画面内码的数量）。默认单码模式（`multi = NO`、`maxResults = 1`）为最低首帧延迟直接返回首个可解码结果。
+- `multiCodeStrategy`：同一帧出现多个可解码二维码时的选择策略，默认 `QCScannerMultiCodeStrategyNearestCenter`（优先离画面中心最近，距离相同取包围盒面积更大，再按检测顺序稳定取舍）；可设为 `QCScannerMultiCodeStrategyLargest`（优先包围盒面积最大，面积相同取更靠近中心）或 `QCScannerMultiCodeStrategyManual`（不自动选择，暂停回调等待用户点击候选，见下方「多码场景示例」）。仅在 `qrOptions.multi = YES` 时生效。
+- `showsMultiCodeCandidateBoxes`：`Manual` 策略下是否显示内置可点击候选框，默认 `YES`；设为 `NO` 后需通过 `multiCodeCandidatesHandler` 自行展示候选并调用 `selectMultiCodeResult:` 完成选择。
+- `multiCodeCandidatesHandler` / `selectMultiCodeResult:` / `cancelMultiCodeSelection` / `rectForMultiCodeCandidate:`：手动选择模式的候选回调与控制接口，均为主线程调用，见下方「多码场景示例」。
 - `liveDeepFrameTimeBudget`：`Auto` 模式下连续未识别后触发的 `Deep` 帧时间预算（秒），默认 `0.30`；小于等于 `0` 时沿用 `liveFrameTimeBudget`。用于给远距离小码、彩色反光码、遮挡等需要多阶段恢复的场景留出完整检测时间，避免每帧在 150ms 处被截断导致长时间无法识别；`Deep` 帧亮度阶段失败且像素缓冲存在明显色度对比时，会为 R/G/B 彩色通道兜底保留独立的短预算（不超过总预算的 60%，上限 180ms、下限 90ms），不再因亮度耗时耗尽剩余预算而跳过彩色恢复。设备严重发热时仍会被热降级策略压缩到 `Balanced` / 100ms。
 - `liveScanMode`：实时相机帧识别策略，默认 `QCScannerLiveScanModeAuto`（前 2 帧 `Fast`，连续未识别后升级 `Balanced`，持续失败时按帧周期尝试 `Deep`）；也可设为 `QCScannerLiveScanModeFast` 固定低延迟，或 `QCScannerLiveScanModeFixed` 严格沿用 `qrOptions`。
 - `liveFrameTimeBudget`：`Auto` / `Fast` 模式下单帧检测时间预算（秒），默认 `0.15`；超时后放弃当前帧剩余任务并返回已得结果，避免复杂背景或负样本拖慢实时画面。
@@ -226,12 +229,91 @@ scanner.modalPresentationStyle = UIModalPresentationFullScreen;
 - `preferredFramesPerSecond`：相机目标帧率上限，默认 `30`；设为 `<= 0` 使用设备默认帧率。
 - `adaptiveFrameSkippingEnabled`：上一帧处理耗时超过预算一定比例时自动跳过后续帧，默认 `YES`。
 - `thermalThrottlingEnabled`：设备发热时自动限制预算并避免继续尝试 `Deep`，危急状态固定 `Fast` 并跳过 ROI 复用，默认 `YES`；仅影响 `Auto` / `Fast`，`Fixed` 模式保持原配置。
+- `albumDecodeTimeBudget`：相册选图识别的单次时间上限（秒），默认 `3.0`；小于等于 `0` 表示不限制。相册路径固定使用 `Deep` 档，超过上限后停止识别并提示「识别超时，请尝试更清晰的图片」，保证任何图片都有确定的结束时间。
 - `titleText` / `hintText`：标题与提示文案。
 - `scanAreaMaxSide` / `scanAreaHorizontalInset`：取景框尺寸与左右边距。
 - `accentColor`：取景框四角、扫描线与设置按钮强调色。
 - `startScanning` / `stopScanning` / `resumeScanning` / `closeScanner`：生命周期控制。
 
 顶部返回按钮、标题、取景框、提示文案、底部按钮、消息面板与 Toast 均基于 `view.safeAreaInsets` 进行 Frame 手动布局；顶部标题始终相对整个视图宽度水平居中，并通过左右对称宽度避让返回按钮与安全区：自动避开刘海 / 灵动岛 / Home Indicator 与横屏左右安全区，底部按钮间距和按钮标题宽度会随可用宽度收缩。
+
+### 多码场景示例
+
+画面中同时出现多个二维码时，默认单码模式只返回首个解码结果；需要让用户明确选择时按下列场景配置：
+
+| 场景 | 配置 | 用户体验 |
+| --- | --- | --- |
+| 只需任意一个结果（默认） | `qrOptions.multi = NO`、`maxResults = 1` | 首帧延迟最低，识别到哪个就返回哪个 |
+| 自动取最靠近取景框中心的码 | `multi = YES`、`maxResults = 0`、`multiCodeStrategy = NearestCenter` | 用户把目标码对准取景框中心即可，无需点击 |
+| 自动取画面中最大的码 | `multi = YES`、`maxResults = 0`、`multiCodeStrategy = Largest` | 适合近处大码为目标、远处小码为干扰的场景 |
+| 用户点击候选框选择（推荐） | `multi = YES`、`maxResults = 0`、`multiCodeStrategy = Manual`、`showsMultiCodeCandidateBoxes = YES` | 识别出 2 个及以上码时暂停回调并显示候选框，点击后返回 |
+| 自定义候选列表 UI | `Manual` + `showsMultiCodeCandidateBoxes = NO` + `multiCodeCandidatesHandler` | 候选坐标由 `rectForMultiCodeCandidate:` 提供，业务方自行展示列表并调用 `selectMultiCodeResult:` |
+
+说明：`Manual` 策略下仅识别出 1 个码时直接回调，不会等待点击；候选连续 3 帧消失后自动清空并恢复实时扫描。
+
+#### 1. 自动选择：最靠近中心（默认）/ 最大
+
+```objc
+QCScannerViewController *scanner = [[QCScannerViewController alloc] init];
+QCQROptions qrOptions = scanner.qrOptions; // 结构体属性需取出副本修改后整体赋回
+qrOptions.multi = YES;
+qrOptions.maxResults = 0;                  // 不限制返回数量
+scanner.qrOptions = qrOptions;
+scanner.multiCodeStrategy = QCScannerMultiCodeStrategyNearestCenter; // 或 QCScannerMultiCodeStrategyLargest
+scanner.completion = ^(QCQRResult * _Nullable result) {
+    if (result) { NSLog(@"QR: %@", result.text); } // 已按策略选定的单个结果
+};
+[self presentViewController:scanner animated:YES completion:nil];
+```
+
+#### 2. 用户点击候选框选择（内置候选框）
+
+```objc
+QCScannerViewController *scanner = [[QCScannerViewController alloc] init];
+QCQROptions qrOptions = scanner.qrOptions;
+qrOptions.multi = YES;
+qrOptions.maxResults = 0;
+scanner.qrOptions = qrOptions;
+scanner.multiCodeStrategy = QCScannerMultiCodeStrategyManual;
+scanner.showsMultiCodeCandidateBoxes = YES; // 默认 YES，可省略
+scanner.hintText = @"检测到多个二维码，请点击选择";
+scanner.completion = ^(QCQRResult * _Nullable result) {
+    if (result) { NSLog(@"用户选中: %@", result.text); }
+};
+[self presentViewController:scanner animated:YES completion:nil];
+```
+
+#### 3. 自定义候选列表 UI（关闭内置候选框）
+
+```objc
+QCScannerViewController *scanner = [[QCScannerViewController alloc] init];
+QCQROptions qrOptions = scanner.qrOptions;
+qrOptions.multi = YES;
+qrOptions.maxResults = 0;
+scanner.qrOptions = qrOptions;
+scanner.multiCodeStrategy = QCScannerMultiCodeStrategyManual;
+scanner.showsMultiCodeCandidateBoxes = NO;
+__weak typeof(self) weakSelf = self;
+scanner.multiCodeCandidatesHandler = ^(QCScannerViewController *s, NSArray<QCQRResult *> *candidates) {
+    // 主线程回调；候选文本集合不变时不会重复回调
+    NSMutableArray<NSString *> *texts = [NSMutableArray array];
+    for (QCQRResult *r in candidates) {
+        [texts addObject:r.text ?: @""];
+        CGRect rect = [s rectForMultiCodeCandidate:r]; // 扫描页 view 坐标系，可据此绘制自定义标签
+        (void)rect;
+    }
+    [weakSelf showCandidateList:texts inScanner:s]; // 自行展示列表，用户点选后调用下方选择方法
+};
+scanner.completion = ^(QCQRResult * _Nullable result) {
+    if (result) { NSLog(@"用户选中: %@", result.text); }
+};
+[self presentViewController:scanner animated:YES completion:nil];
+
+// 用户在自定义列表中点选第 index 项（需缓存最近的 candidates）：
+// [scanner selectMultiCodeResult:candidates[index]];
+// 用户关闭列表、放弃选择：
+// [scanner cancelMultiCodeSelection]; // 清空候选并恢复实时扫描
+```
 
 ### 自定义扫描页面示例
 
