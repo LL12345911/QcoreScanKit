@@ -371,6 +371,29 @@ static CGImageRef _Nullable QCScannerCreateNormalizedCGImage(UIImage *image) {
     return CGImageRetain(normalized.CGImage);
 }
 
+/// 生成按最长边等比缩小后的图像，用于相册大图的快速首轮识别；最长边不超过 maxSide 时返回 NULL。
+/// @param image 原始图像（自动按 imageOrientation 摆正）。
+/// @param maxSide 缩小后最长边的像素上限。
+/// @return 缩小后的图像，调用方负责释放；无需缩小或创建失败时返回 NULL。
+static CGImageRef _Nullable QCScannerCreateDownscaledCGImage(UIImage *image, CGFloat maxSide) {
+    CGSize pixelSize = CGSizeMake(image.size.width * image.scale, image.size.height * image.scale);
+    CGFloat longest = MAX(pixelSize.width, pixelSize.height);
+    if (longest <= maxSide || longest <= 0.0) {
+        return NULL;
+    }
+    CGFloat scale = maxSide / longest;
+    CGSize targetSize = CGSizeMake(floor(pixelSize.width * scale), floor(pixelSize.height * scale));
+    UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
+    format.scale = 1.0;
+    format.opaque = NO;
+    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:targetSize format:format];
+    UIImage *scaled = [renderer imageWithActions:^(UIGraphicsImageRendererContext * _Nonnull context) {
+        (void)context;
+        [image drawInRect:CGRectMake(0.0, 0.0, targetSize.width, targetSize.height)];
+    }];
+    return scaled.CGImage ? CGImageRetain(scaled.CGImage) : NULL;
+}
+
 /// 将裁剪图内的识别结果平移回原始相机帧坐标系。
 /// @param result 裁剪图内解码得到的结果。
 /// @param offsetX 裁剪区域在原图中的左上角 X 像素坐标。
@@ -766,7 +789,7 @@ static void QCScannerApplyPreferredFrameRate(AVCaptureDevice *device, NSInteger 
     _liveScanMode = QCScannerLiveScanModeAuto;
     _liveFrameTimeBudget = 0.15;
     _liveDeepFrameTimeBudget = 0.30;
-    _albumDecodeTimeBudget = 3.0;
+    _albumDecodeTimeBudget = 8.0;
     _multiCodeStrategy = QCScannerMultiCodeStrategyNearestCenter;
     _showsMultiCodeCandidateBoxes = YES;
     _multiCodeCandidates = [NSMutableArray array];
@@ -2454,9 +2477,17 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     }
     __weak typeof(self) weakSelf = self;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-        CGImageRef cgImage = QCScannerCreateNormalizedCGImage(image);
         QCQRResult *result = nil;
         CFAbsoluteTime decodeStart = CFAbsoluteTimeGetCurrent();
+        // 大图先识别缩小后的版本：全分辨率照片上的二维码模块通常远大于识别所需，缩小后耗时降低数倍；
+        // 缩小图未识别时再对原图执行完整 Deep 恢复链路，保证识别能力不减弱。
+        CGImageRef scaledImage = QCScannerCreateDownscaledCGImage(image, 2048.0);
+        if (scaledImage) {
+            NSError *scaledError = nil;
+            result = QCQRDecode(scaledImage, &options, &scaledError);
+            CGImageRelease(scaledImage);
+        }
+        CGImageRef cgImage = (result && result.decoded) ? NULL : QCScannerCreateNormalizedCGImage(image);
         if (cgImage) {
             NSError *error = nil;
             result = QCQRDecode(cgImage, &options, &error);
