@@ -616,6 +616,9 @@ static void QCScannerApplyPreferredFrameRate(AVCaptureDevice *device, NSInteger 
 /// 手动多码选择：是否正在等待用户点选（主线程写、视频队列读）与连续无多码帧计数（视频队列读写）。
 @property (atomic, assign) BOOL waitingForManualSelection;
 @property (atomic, assign) NSUInteger manualMissCount;
+/// Deep 帧预算放大倍数：Deep 帧用满预算仍未识别时逐次放大（上限 1 秒），识别成功后复位；
+/// 用于性能较弱的设备，避免固定 300ms 在同一位置反复超时导致远距离小码、褶皱等场景长期无法识别。
+@property (nonatomic, assign) double deepFrameBudgetBoost;
 @property (atomic, assign) NSUInteger framesToSkip;
 @property (atomic, assign, readwrite) CFTimeInterval lastFrameProcessingDuration;
 
@@ -803,6 +806,7 @@ static void QCScannerApplyPreferredFrameRate(AVCaptureDevice *device, NSInteger 
     _framesToSkip = 0;
     _lastFrameProcessingDuration = 0.0;
     _consecutiveMissCount = 0;
+    _deepFrameBudgetBoost = 1.0;
     _cachedROITracks = [NSMutableArray array];
     _roiMissFrameCount = 0;
     // 串行队列必须显式携带 QoS：不带 QoS 的队列会被重定向到基础优先级 0 的根队列，
@@ -1219,6 +1223,7 @@ static void QCScannerApplyPreferredFrameRate(AVCaptureDevice *device, NSInteger 
         return;
     }
     self.consecutiveMissCount = 0;
+    self.deepFrameBudgetBoost = 1.0;
     self.scanning = YES;
     dispatch_async(self.sessionQueue, ^{
         AVCaptureSession *session = self.captureSession;
@@ -1722,7 +1727,9 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     NSTimeInterval budgetSeconds = self.liveFrameTimeBudget > 0.0 ? self.liveFrameTimeBudget : 0.15;
     // Auto 模式的 Deep 帧需要更多时间完成小码/反光/遮挡等恢复链路；固定 150ms 会在同一位置反复超时导致长期无法识别。
     if (autoMode && options.effort == QCDetectorEffortDeep && self.liveDeepFrameTimeBudget > 0.0) {
-        budgetSeconds = MAX(budgetSeconds, self.liveDeepFrameTimeBudget);
+        // 慢速设备上 Deep 帧用满预算仍失败时按倍数放宽（见 deepFrameBudgetBoost），总上限 1 秒。
+        double deepBudget = MIN(1.0, self.liveDeepFrameTimeBudget * self.deepFrameBudgetBoost);
+        budgetSeconds = MAX(budgetSeconds, deepBudget);
     }
     BOOL thermalCritical = self.thermalThrottlingEnabled &&
         thermalState >= NSProcessInfoThermalStateCritical &&
@@ -1762,6 +1769,26 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
                                    totalBudgetMs:totalBudgetMs
                                        manualMode:manualMode
                                 outManualCandidates:&manualCandidates];
+    }
+    // 多码自动选择模式下先做一次单码快速识别作为保底：单码路径对小码、褶皱等场景的首次解出明显更快，
+    // 且不会在解出一个码后继续全图搜索其它码。结果暂存，仍执行下方多码全图识别以按策略选择；
+    // 多码识别在本帧预算内未解出任何结果时再使用保底结果。手动选择模式不适用（需要展示全部候选）。
+    QCQRResult *singleFallbackResult = nil;
+    if (!result && options.multi && !manualMode) {
+        double singleElapsedMs = (CFAbsoluteTimeGetCurrent() - frameStart) * 1000.0;
+        double singleBudgetMs = MIN(totalBudgetMs - singleElapsedMs, totalBudgetMs * 0.6);
+        if (singleBudgetMs >= 20.0) {
+            QCQROptions singleOptions = options;
+            singleOptions.multi = NO;
+            singleOptions.maxResults = 1;
+            singleOptions.returnUnreadableDetections = NO;
+            singleOptions.timeBudgetMs = singleBudgetMs;
+            NSError *singleError = nil;
+            QCQRResult *singleResult = QCQRDecodeGray(gray, &singleOptions, &singleError);
+            if (singleResult && singleResult.decoded) {
+                singleFallbackResult = singleResult;
+            }
+        }
     }
     if (!result) {
         os_log_t spLog = QCScannerSignpostLog();
@@ -1839,6 +1866,10 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
             }
         }
     }
+    // 多码全图识别（含彩色兜底）未解出任何结果时，使用单码快速识别得到的保底结果。
+    if (!(result && result.decoded) && singleFallbackResult) {
+        result = singleFallbackResult;
+    }
     // Fast / Balanced 帧：全图识别与彩色兜底都未命中时，再对留白裁剪后的内容区域做一次快速识别。
     // 仅在识别失败的帧上产生额外耗时，且使用独立的小预算，不挤占上面全图识别的预算。
     if (!result && options.effort != QCDetectorEffortDeep) {
@@ -1883,12 +1914,21 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     }
     if (!result || !result.decoded) {
         self.consecutiveMissCount = self.consecutiveMissCount + 1;
+        // 画面中存在疑似二维码候选（不可读检测或 ROI 跟踪）却始终解不出时才放宽预算；
+        // 对着无码画面时不放大，避免 Deep 帧长时间占用处理线程。
+        BOOL hasCandidates = (result != nil || self.cachedROITracks.count > 0);
+        [self updateDeepFrameBudgetBoostForOptions:options
+                                       frameStart:frameStart
+                                    budgetSeconds:budgetSeconds
+                                          decoded:NO
+                                     hasCandidates:hasCandidates];
         [self recordFrameDurationFromStart:frameStart budgetSeconds:budgetSeconds];
         return;
     }
     if (!self.scanning) {
         return;
     }
+    [self updateDeepFrameBudgetBoostForOptions:options frameStart:frameStart budgetSeconds:budgetSeconds decoded:YES hasCandidates:NO];
     [self recordFrameDurationFromStart:frameStart budgetSeconds:budgetSeconds];
     self.consecutiveMissCount = 0;
     [self.cachedROITracks removeAllObjects];
@@ -1902,6 +1942,30 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
         }
         [strongSelf deliverResult:result];
     });
+}
+
+/// 按本帧结果调整 Deep 帧预算放大倍数：Auto 模式的 Deep 帧用满预算（>= 90%）、画面中存在疑似二维码候选
+/// 且未识别时放大 1.5 倍，使 liveDeepFrameTimeBudget * 倍数不超过 1 秒；识别成功或非 Deep 帧时复位为 1.0。
+/// @param options 本帧识别选项。
+/// @param frameStart 本帧开始处理的绝对时间。
+/// @param budgetSeconds 本帧实际时间预算（秒）。
+/// @param decoded 本帧是否识别成功。
+/// @param hasCandidates 本帧是否检测到疑似二维码候选（不可读检测或 ROI 跟踪）。
+- (void)updateDeepFrameBudgetBoostForOptions:(QCQROptions)options
+                                 frameStart:(CFAbsoluteTime)frameStart
+                              budgetSeconds:(NSTimeInterval)budgetSeconds
+                                    decoded:(BOOL)decoded
+                               hasCandidates:(BOOL)hasCandidates {
+    if (decoded || !hasCandidates || self.liveScanMode != QCScannerLiveScanModeAuto ||
+        options.effort != QCDetectorEffortDeep || self.liveDeepFrameTimeBudget <= 0.0) {
+        self.deepFrameBudgetBoost = 1.0;
+        return;
+    }
+    double usedMs = (CFAbsoluteTimeGetCurrent() - frameStart) * 1000.0;
+    if (budgetSeconds > 0.0 && usedMs >= budgetSeconds * 1000.0 * 0.9) {
+        double maxBoost = 1.0 / self.liveDeepFrameTimeBudget;
+        self.deepFrameBudgetBoost = MIN(maxBoost, self.deepFrameBudgetBoost * 1.5);
+    }
 }
 
 /// 裁掉画面四周大面积纯白/纯黑留白后，仅在内容区域上用 Fast 档识别一次，并把结果坐标映射回原帧。
