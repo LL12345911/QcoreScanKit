@@ -435,6 +435,142 @@ static QCTaskOut QCTaskOutEmpty(void) {
 
 #pragma mark - 图案集处理（核心）
 
+/// QCDecodedFinderCenters：由已解码结果的四角与版本反推三个定位图案中心（原始图像坐标）。
+/// 定位图案中心位于码外角沿两条边各向内 3.5 个模块处。
+/// @param r 已解码结果；quad 顶点顺序为左上、右上、右下、左下。
+/// @param centers 输出数组，依次写入左上、右上、左下三个定位图案中心。
+static void QCDecodedFinderCenters(QCDetectorResult *r, QCPoint centers[3]) {
+    double dim = (double)(17 + 4 * r.version);
+    double t = dim > 0 ? 3.5 / dim : 0.0;
+    QCPoint p0 = r.quad.p[0], p1 = r.quad.p[1], p2 = r.quad.p[2], p3 = r.quad.p[3];
+    centers[0] = QCPointAdd(p0, QCPointAdd(QCPointMul(QCPointSub(p1, p0), t), QCPointMul(QCPointSub(p3, p0), t)));
+    centers[1] = QCPointAdd(p1, QCPointAdd(QCPointMul(QCPointSub(p0, p1), t), QCPointMul(QCPointSub(p2, p1), t)));
+    centers[2] = QCPointAdd(p3, QCPointAdd(QCPointMul(QCPointSub(p0, p3), t), QCPointMul(QCPointSub(p2, p3), t)));
+}
+
+/// QCSetSpansDecodedFinder：判断候选集合的完整码区域是否包住了某个已解码二维码的定位图案中心。
+/// 真实二维码内部不可能再容纳另一个可解码二维码的 7x7 定位图案，因此命中的候选必然是由多个码的
+/// 定位图案跨码拼接而成的伪候选，可以安全跳过后续整网格采样。
+/// 判定使用向内收缩 2 个模块的四边形，避免紧邻码（静区很窄）的定位图案落在外扩 3.5 模块的边缘带内被误判；
+/// 同时排除候选自身的三个定位图案（同一码被重复枚举的情况交给原有的重叠判定处理）。
+/// @param quad 候选集合的完整码四边形（已含 3.5 模块外扩），原始图像坐标。
+/// @param set 候选集合。
+/// @param scaleX 横向缩放比例，用于把模块尺寸换算到原始坐标。
+/// @param scaleY 纵向缩放比例。
+/// @param padOffset 边缘补白偏移量（原始像素）。
+/// @param results 已解码结果数组。
+/// @return YES 表示候选包住了已解码码的定位图案，应跳过。
+static BOOL QCSetSpansDecodedFinder(QCQuad quad, QCFinderPatternSet set, double scaleX, double scaleY,
+                                    double padOffset, NSArray<QCDetectorResult *> *results) {
+    if (results.count == 0) { return NO; }
+    double ms = (set.tl.moduleSize + set.tr.moduleSize + set.bl.moduleSize) / 3.0;
+    if (scaleX > 0) { ms /= scaleX; }
+    if (ms <= 0) { return NO; }
+    QCPoint c = QCQuadCenter(quad);
+    double side = (QCDist(quad.p[0], quad.p[1]) + QCDist(quad.p[1], quad.p[2])) * 0.5;
+    if (side <= 4.0 * ms) { return NO; }
+    double k = 1.0 - 4.0 * ms / side;
+    QCQuad inner;
+    for (int i = 0; i < 4; i++) {
+        inner.p[i] = QCPointAdd(c, QCPointMul(QCPointSub(quad.p[i], c), k));
+    }
+    QCPoint own[3] = { set.tl.center, set.tr.center, set.bl.center };
+    int ownMatch[3] = { -1, -1, -1 };
+    for (QCDetectorResult *r in results) {
+        if (!r.decoded || r.version < 1) { continue; }
+        QCPoint centers[3];
+        QCDecodedFinderCenters(r, centers);
+        for (int i = 0; i < 3; i++) {
+            if (!QCQuadContainsPoint(inner, centers[i])) { continue; }
+            BOOL isOwn = NO;
+            for (int j = 0; j < 3; j++) {
+                QCPoint o = QCMapPointToOrig(own[j], scaleX, scaleY, padOffset);
+                if (QCDist(o, centers[i]) <= 1.5 * ms) { isOwn = YES; break; }
+            }
+            if (!isOwn) { return YES; }
+        }
+        for (int j = 0; j < 3; j++) {
+            if (ownMatch[j] >= 0) { continue; }
+            QCPoint o = QCMapPointToOrig(own[j], scaleX, scaleY, padOffset);
+            for (int i = 0; i < 3; i++) {
+                if (QCDist(o, centers[i]) <= 1.5 * ms) { ownMatch[j] = (int)[results indexOfObjectIdenticalTo:r]; break; }
+            }
+        }
+    }
+    // 三个定位图案分别属于两个及以上不同已解码码：候选区域只覆盖码间留白，不会包住任何定位图案，
+    // 但同样不可能是独立可解码的码，直接按跨码伪候选跳过。
+    if (ownMatch[0] >= 0 && ownMatch[1] >= 0 && ownMatch[2] >= 0 &&
+        (ownMatch[0] != ownMatch[1] || ownMatch[1] != ownMatch[2])) {
+        return YES;
+    }
+    return NO;
+}
+
+/// QCTimingAlternationRatio：沿时序图案（水平为第 6 行、垂直为第 6 列）逐模块采样，返回相邻模块的翻转比例。
+/// 真实二维码的时序图案严格按 1:1 明暗交替，翻转比例接近 1；候选区域若落在留白或其他码上则接近 0。
+/// 阈值取该行采样值的最小值与最大值中点，兼容低对比度与反色图像。
+/// @param gray 灰度图。
+/// @param h 模块坐标到图像坐标的单应变换。
+/// @param dim 模块矩阵边长。
+/// @param horizontal YES 采样水平时序线，NO 采样垂直时序线。
+/// @return 返回 0~1 的翻转比例；采样点越界时返回 0。
+static double QCTimingAlternationRatio(QCGrayImage *gray, QCTransform h, int dim, BOOL horizontal) {
+    const int lo = 8, hi = dim - 9;
+    int n = hi - lo + 1;
+    if (gray.pix == NULL || n < 4) { return 0; }
+    double vals[256];
+    if (n > 256) { n = 256; }
+    int w = gray.width, hh = gray.height;
+    double vmin = 255, vmax = 0;
+    for (int i = 0; i < n; i++) {
+        int u = lo + i;
+        QCPoint p = horizontal ? QCTransformProject(h, u + 0.5, 6.5) : QCTransformProject(h, 6.5, u + 0.5);
+        double x = p.x, y = p.y;
+        if (x < 0 || y < 0 || x > w - 1.001 || y > hh - 1.001) { return 0; }
+        int x0 = (int)x, y0 = (int)y;
+        double fx = x - x0, fy = y - y0;
+        const uint8_t *r0 = gray.pix + y0 * w + x0;
+        const uint8_t *r1 = r0 + w;
+        double v = (r0[0] * (1 - fx) + r0[1] * fx) * (1 - fy) + (r1[0] * (1 - fx) + r1[1] * fx) * fy;
+        vals[i] = v;
+        if (v < vmin) { vmin = v; }
+        if (v > vmax) { vmax = v; }
+    }
+    if (vmax - vmin < 20) { return 0; }
+    double mid = (vmin + vmax) * 0.5;
+    int trans = 0;
+    for (int i = 1; i < n; i++) {
+        if ((vals[i] < mid) != (vals[i - 1] < mid)) { trans++; }
+    }
+    return (double)trans / (double)(n - 1);
+}
+
+/// QCSetLooksLikeQR：对候选集合按候选版本做一次时序图案交替校验（仅逐模块单点采样，成本远低于整网格采样）。
+/// 命中说明候选的模块网格与真实二维码一致，用于多码模式下把真实码排到伪候选之前，
+/// 使有限时间预算内先得到有效结果；未命中只影响处理顺序，不会淘汰任何候选。
+/// @param bm 二值位矩阵。
+/// @param gray 灰度图。
+/// @param set 候选集合。
+/// @return YES 表示水平与垂直时序图案均呈交替明暗。
+static BOOL QCSetLooksLikeQR(QCBitMatrix *bm, QCGrayImage *gray, QCFinderPatternSet set) {
+    int dimCount = 0;
+    int *dims = QCGuessCandidateDims(bm, set, &dimCount);
+    if (dims == NULL) { return NO; }
+    if (dimCount > 3) { dimCount = 3; }
+    BOOL ok = NO;
+    QCPoint br = QCPointAdd(QCPointSub(set.tr.center, set.tl.center), set.bl.center);
+    for (int i = 0; i < dimCount && !ok; i++) {
+        int dim = dims[i];
+        if (dim < 21 || dim > 177) { continue; }
+        QCTransform h;
+        if (!QCMakeFinderTransform(dim, set.tl.center, set.tr.center, br, set.bl.center, NO, &h)) { continue; }
+        ok = (QCTimingAlternationRatio(gray, h, dim, YES) >= 0.80 &&
+              QCTimingAlternationRatio(gray, h, dim, NO) >= 0.80);
+    }
+    free(dims);
+    return ok;
+}
+
 /// QCProcessPatternsOnBitMatrixDetailed：二维码检测相关计算。
 /// @param gray 预提取的灰度图像。
 /// @param bm 二值位矩阵。
@@ -600,6 +736,27 @@ static void QCProcessPatternsOnBitMatrixDetailed(QCGrayImage *gray, QCBitMatrix 
             sets.count = cutoff;
         }
 
+        // 多码模式：时序图案交替校验通过的候选（模块网格与真实码一致）稳定排到前面，
+        // 让跨码拼接的伪候选排在后面，有限时间预算内优先解码出真实码；未命中的候选仍会按原顺序处理。
+        if (opts.multi && sets.count > 1) {
+            int n = (int)sets.count;
+            uint8_t *plaus = (uint8_t *)calloc((size_t)n, sizeof(uint8_t));
+            if (plaus != NULL) {
+                for (int i = 0; i < n; i++) {
+                    plaus[i] = QCSetLooksLikeQR(bm, gray, sets.items[i]) ? 1 : 0;
+                }
+                QCFinderPatternSet *ordered = (QCFinderPatternSet *)malloc((size_t)n * sizeof(QCFinderPatternSet));
+                if (ordered != NULL) {
+                    int k = 0;
+                    for (int i = 0; i < n; i++) { if (plaus[i]) { ordered[k++] = sets.items[i]; } }
+                    for (int i = 0; i < n; i++) { if (!plaus[i]) { ordered[k++] = sets.items[i]; } }
+                    memcpy(sets.items, ordered, (size_t)n * sizeof(QCFinderPatternSet));
+                    free(ordered);
+                }
+                free(plaus);
+            }
+        }
+
         for (int si = 0; si < sets.count; si++) {
             if (QCDetectorShouldAbort(abort)) { break; }
             if (!opts.multi && decoded.count > 0) { break; }
@@ -608,6 +765,11 @@ static void QCProcessPatternsOnBitMatrixDetailed(QCGrayImage *gray, QCBitMatrix 
             QCFinderPatternSet set = sets.items[si];
             QCQuad estQuad = QCMapQuadToOrig(QCEstimateFinderSetQuad(set), scaleX, scaleY, padOffset);
             if (QCOverlapsAnyDecoded(estQuad, existing) || QCOverlapsAnyDecoded(estQuad, decoded)) {
+                continue;
+            }
+            // 多码模式下跳过包住已解码码定位图案的跨码伪候选，避免每个伪候选都做整网格采样。
+            if (opts.multi && (QCSetSpansDecodedFinder(estQuad, set, scaleX, scaleY, padOffset, existing) ||
+                               QCSetSpansDecodedFinder(estQuad, set, scaleX, scaleY, padOffset, decoded))) {
                 continue;
             }
 
