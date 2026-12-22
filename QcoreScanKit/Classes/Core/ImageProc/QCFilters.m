@@ -305,7 +305,7 @@ QCGrayImage *QCUnsharpMaskGaussian(QCGrayImage *g, double sigma, double amount) 
     if (rad < 1) { rad = 1; }
     if (rad > 24) { rad = 24; }
     int klen = 2 * rad + 1;
-    float *ker = (float *)malloc((size_t)klen * sizeof(float));
+    float *ker = (float *)calloc((size_t)klen, sizeof(float));
     float *tmp = (float *)malloc((size_t)w * (size_t)h * sizeof(float));
     QCGrayImage *out = [[QCGrayImage alloc] initWithWidth:w height:h];
     if (!ker || !tmp || !out || !out.mutablePix || !g.pix) {
@@ -318,6 +318,7 @@ QCGrayImage *QCUnsharpMaskGaussian(QCGrayImage *g, double sigma, double amount) 
         ker[k + rad] = (float)v;
         sum += v;
     }
+    if (sum <= 0.0) { sum = 1.0; }
     for (int k = 0; k < klen; k++) { ker[k] = (float)(ker[k] / sum); }
     const uint8_t *src = g.pix;
     uint8_t *dst = out.mutablePix;

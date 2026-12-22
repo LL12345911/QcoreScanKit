@@ -530,17 +530,11 @@ static BOOL QCTraceSmoothCurvedBoundary(QCBitMatrix *bm, QCFinderPatternSet set,
         double mEdge = fmax(edgeW, edgeH), nEdge = fmin(edgeW, edgeH);
         if (nEdge <= 0.0 || mEdge > 1.35 * nEdge) { return NO; }
     }
-    QCPoint eU = QCPointMul(QCPointSub(set.tr.center, set.tl.center), 1.0 / span);
-    QCPoint eV = QCPointMul(QCPointSub(set.bl.center, set.tl.center), 1.0 / span);
-    QCPoint cTL = QCPointSub(QCPointSub(set.tl.center, QCPointMul(eU, 3.5)), QCPointMul(eV, 3.5));
-    QCPoint cTR = QCPointAdd(QCPointAdd(set.tr.center, QCPointMul(eU, 3.5)), QCPointMul(eV, -3.5));
-    QCPoint cBL = QCPointAdd(QCPointAdd(set.bl.center, QCPointMul(eU, -3.5)), QCPointMul(eV, 3.5));
-
     // 三个定位图案的外边缘就是二维码的真实外边界。
     // 强曲面下用定位中心按平均模块尺寸外推 3.5 个模块会大幅偏离实际边界，
     // 直接从位矩阵中读取定位图案外边缘，可将四边参数范围精确对齐到二维码外轮廓。
     double finderHalf = 4.2 * avgMS;
-    double qrLeftX = cTL.x, qrRightX = cTR.x, qrTopY = cTL.y, qrBottomY = cBL.y;
+    double qrLeftX, qrRightX, qrTopY, qrBottomY;
     {
         double fs[3] = { set.tl.moduleSize, set.tr.moduleSize, set.bl.moduleSize };
         QCPoint cs[3] = { set.tl.center, set.tr.center, set.bl.center };
