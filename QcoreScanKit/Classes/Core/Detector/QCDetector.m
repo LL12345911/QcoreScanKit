@@ -470,7 +470,7 @@ static BOOL QCSetSpansDecodedFinder(QCQuad quad, QCFinderPatternSet set, double 
     double side = (QCDist(quad.p[0], quad.p[1]) + QCDist(quad.p[1], quad.p[2])) * 0.5;
     if (side <= 4.0 * ms) { return NO; }
     double k = 1.0 - 4.0 * ms / side;
-    QCQuad inner;
+    QCQuad inner = QCQuadZero();
     for (int i = 0; i < 4; i++) {
         inner.p[i] = QCPointAdd(c, QCPointMul(QCPointSub(quad.p[i], c), k));
     }

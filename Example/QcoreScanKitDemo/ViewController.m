@@ -31,6 +31,8 @@ static UIButton *QCDemoMakeButton(NSString *title, UIColor *backgroundColor) {
 @property (nonatomic, strong) UIButton *scanButton;
 @property (nonatomic, strong) UIButton *pushScanButton;
 @property (nonatomic, strong) UIButton *customScanButton;
+/// 多码手动选择示例入口。
+@property (nonatomic, strong) UIButton *manualMultiButton;
 @property (nonatomic, strong) UILabel *continuousLabel;
 @property (nonatomic, strong) UISwitch *continuousSwitch;
 @property (nonatomic, strong) UIButton *decodeButton;
@@ -64,6 +66,10 @@ static UIButton *QCDemoMakeButton(NSString *title, UIColor *backgroundColor) {
     self.customScanButton = QCDemoMakeButton(@"自定义扫描页", [UIColor systemTealColor]);
     [self.customScanButton addTarget:self action:@selector(openCustomScanner) forControlEvents:UIControlEventTouchUpInside];
     [self.view addSubview:self.customScanButton];
+
+    self.manualMultiButton = QCDemoMakeButton(@"多码手动选择（点击候选）", [UIColor systemOrangeColor]);
+    [self.manualMultiButton addTarget:self action:@selector(openManualMultiScanner) forControlEvents:UIControlEventTouchUpInside];
+    [self.view addSubview:self.manualMultiButton];
 
     self.continuousLabel = [[UILabel alloc] init];
     self.continuousLabel.font = [UIFont systemFontOfSize:15.0];
@@ -105,7 +111,9 @@ static UIButton *QCDemoMakeButton(NSString *title, UIColor *backgroundColor) {
     self.pushScanButton.frame = CGRectMake(left, y, contentWidth, 52.0);
     y = CGRectGetMaxY(self.pushScanButton.frame) + 12.0;
     self.customScanButton.frame = CGRectMake(left, y, contentWidth, 52.0);
-    y = CGRectGetMaxY(self.customScanButton.frame) + 16.0;
+    y = CGRectGetMaxY(self.customScanButton.frame) + 12.0;
+    self.manualMultiButton.frame = CGRectMake(left, y, contentWidth, 52.0);
+    y = CGRectGetMaxY(self.manualMultiButton.frame) + 16.0;
     self.continuousLabel.frame = CGRectMake(left, y, contentWidth - 70.0, 31.0);
     self.continuousSwitch.frame = CGRectMake(CGRectGetMaxX(self.continuousLabel.frame) + 8.0,
                                              y,
@@ -166,6 +174,20 @@ static UIButton *QCDemoMakeButton(NSString *title, UIColor *backgroundColor) {
             }
         }
     };
+}
+
+/// 打开多码手动选择扫描页：同一帧出现多个二维码时不自动回调，用户点击候选框后再回调。
+- (void)openManualMultiScanner {
+    QCScannerViewController *scanner = [self makeScanner];
+    scanner.multiCodeStrategy = QCScannerMultiCodeStrategyManual;
+    scanner.showsMultiCodeCandidateBoxes = YES;
+    // 候选变化时只在控制台打印，内置候选框负责点选；关闭内置候选框时可在此自定义列表 UI。
+    scanner.multiCodeCandidatesHandler = ^(QCScannerViewController * _Nonnull s, NSArray<QCQRResult *> *_Nonnull candidates) {
+        NSLog(@"检测到 %lu 个二维码候选：%@", (unsigned long)candidates.count,
+              [candidates valueForKeyPath:@"text"]);
+        (void)s;
+    };
+    [self presentViewController:scanner animated:YES completion:nil];
 }
 
 /// 打开自定义样式扫描页（演示继承与属性自定义）。
