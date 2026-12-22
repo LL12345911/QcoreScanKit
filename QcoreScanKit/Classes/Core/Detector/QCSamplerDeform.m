@@ -488,3 +488,388 @@ QCDecodeResult *QCSampleParametricDeform(QCGrayImage *gray, QCBitMatrix *bm, QCI
     }
     return nil;
 }
+
+#pragma mark - 折叠 / 折痕分段压缩反演
+
+/// 折叠几何：图像域折痕线一侧沿法向按 k 压缩，另一侧保持不变。
+typedef struct {
+    QCPoint p0;     ///< 折痕线上一点
+    QCPoint n;      ///< 单位法向
+    int side;       ///< 被压缩一侧：dot(q - p0, n) * side > 0
+    double k;       ///< 压缩侧法向尺度（0 < k < 1）
+} QCFoldGeom;
+
+/// 将观察坐标展开回展开平面（压缩侧法向距离除以 k）。
+static inline QCPoint QCFoldUnfoldPoint(const QCFoldGeom *g, QCPoint q) {
+    double dx = q.x - g->p0.x;
+    double dy = q.y - g->p0.y;
+    double d = dx * g->n.x + dy * g->n.y;
+    if (d * (double)g->side <= 0.0) { return q; }
+    double du = d / g->k;
+    double delta = du - d;
+    return QCPointMake(q.x + delta * g->n.x, q.y + delta * g->n.y);
+}
+
+/// 将展开平面坐标投影回观察图像（压缩侧法向距离乘以 k）。
+static inline QCPoint QCFoldFoldPoint(const QCFoldGeom *g, QCPoint q) {
+    double dx = q.x - g->p0.x;
+    double dy = q.y - g->p0.y;
+    double d = dx * g->n.x + dy * g->n.y;
+    if (d * (double)g->side <= 0.0) { return q; }
+    double du = d * g->k;
+    double delta = du - d;
+    return QCPointMake(q.x + delta * g->n.x, q.y + delta * g->n.y);
+}
+
+/// 折叠参数候选：折痕线由候选集合四边形两条对边上的交点参数描述。
+typedef struct {
+    int family;     ///< 0：连接左右边（近水平折痕）；1：连接上下边（近竖直折痕）
+    double t1;      ///< 第一条边上的交点参数
+    double t2;      ///< 第二条边上的交点参数
+    double k;       ///< 压缩侧法向尺度
+    int side;       ///< 被压缩一侧
+    int dim;        ///< 候选维度
+    double score;   ///< 时序 + 对齐图案匹配得分
+} QCFoldCandidate;
+
+/// 由候选参数构造折痕几何。
+static QCFoldGeom QCFoldMakeGeom(QCFinderPatternSet set, int family, double t1, double t2, int side, double k) {
+    QCPoint tl = set.tl.center;
+    QCPoint tr = set.tr.center;
+    QCPoint bl = set.bl.center;
+    QCPoint br = QCPointAdd(QCPointSub(tr, tl), bl);
+    QCPoint a0, a1, b0, b1;
+    if (family == 0) {
+        a0 = tl; a1 = bl; b0 = tr; b1 = br;
+    } else {
+        a0 = tl; a1 = tr; b0 = bl; b1 = br;
+    }
+    QCPoint p = QCPointAdd(a0, QCPointMul(QCPointSub(a1, a0), t1));
+    QCPoint q = QCPointAdd(b0, QCPointMul(QCPointSub(b1, b0), t2));
+    QCPoint dir = QCPointSub(q, p);
+    double len = hypot(dir.x, dir.y);
+    if (len < 1e-6) {
+        len = 1.0;
+        dir = QCPointMake(1.0, 0.0);
+    }
+    QCPoint n = QCPointMake(-dir.y / len, dir.x / len);
+    QCFoldGeom g;
+    g.p0 = p;
+    g.n = n;
+    g.side = side;
+    g.k = k;
+    return g;
+}
+
+/// 展开后的定位图案模块尺寸估计（优先使用外角四点，退化为中心十字探针）。
+static double QCFoldUnwarpedModuleSize(const QCFoldGeom *g, QCConcentricPattern p) {
+    if (p.hasCorners) {
+        QCPoint uc[4];
+        for (int i = 0; i < 4; i++) { uc[i] = QCFoldUnfoldPoint(g, p.corners[i]); }
+        double perim = QCDist(uc[0], uc[1]) + QCDist(uc[1], uc[2]) + QCDist(uc[2], uc[3]) + QCDist(uc[3], uc[0]);
+        if (perim > 0.0) { return (perim * 0.25) / 7.0; }
+    }
+    double h = 3.5 * p.moduleSize;
+    QCPoint a = QCFoldUnfoldPoint(g, QCPointMake(p.center.x - h, p.center.y));
+    QCPoint b = QCFoldUnfoldPoint(g, QCPointMake(p.center.x + h, p.center.y));
+    QCPoint c = QCFoldUnfoldPoint(g, QCPointMake(p.center.x, p.center.y - h));
+    QCPoint d = QCFoldUnfoldPoint(g, QCPointMake(p.center.x, p.center.y + h));
+    return ((QCDist(a, b) + QCDist(c, d)) * 0.5) / 7.0;
+}
+
+/// 根据展开后的定位图案间距估计候选维度（返回值最多 3 个）。
+static int QCFoldCandidateDims(const QCFoldGeom *g, QCFinderPatternSet set, int fallbackDim, int *outDims) {
+    QCPoint uTL = QCFoldUnfoldPoint(g, set.tl.center);
+    QCPoint uTR = QCFoldUnfoldPoint(g, set.tr.center);
+    QCPoint uBL = QCFoldUnfoldPoint(g, set.bl.center);
+    double msTL = QCFoldUnwarpedModuleSize(g, set.tl);
+    double msTR = QCFoldUnwarpedModuleSize(g, set.tr);
+    double msBL = QCFoldUnwarpedModuleSize(g, set.bl);
+    int dims[4];
+    int n = 0;
+    BOOL seen[178];
+    memset(seen, 0, sizeof(seen));
+    #define QCFOLD_ADD_DIM_(dv) do { \
+        int _d = (dv); \
+        if (_d >= 21 && _d <= 177 && (_d - 21) % 4 == 0 && !seen[_d]) { \
+            seen[_d] = YES; \
+            if (n < 4) { dims[n++] = _d; } \
+        } \
+    } while (0)
+    if (msTL > 0.0 && msTR > 0.0 && msBL > 0.0) {
+        double rawTop = QCDist(uTL, uTR) / sqrt(msTL * msTR) + 7.0;
+        double rawLeft = QCDist(uTL, uBL) / sqrt(msTL * msBL) + 7.0;
+        double avg = (rawTop + rawLeft) * 0.5;
+        int v = (int)lrint((avg - 17.0) / 4.0);
+        if (v < 1) { v = 1; } else if (v > 40) { v = 40; }
+        int est = 17 + 4 * v;
+        QCFOLD_ADD_DIM_(est);
+        if (fabs(avg - (double)est) > 1.0) {
+            QCFOLD_ADD_DIM_(avg < (double)est ? est - 4 : est + 4);
+        }
+    }
+    QCFOLD_ADD_DIM_(fallbackDim);
+    #undef QCFOLD_ADD_DIM_
+    for (int i = 0; i < n; i++) { outDims[i] = dims[i]; }
+    return n;
+}
+
+/// 用折叠模型构造基础单应（模块展开坐标 → 未折叠平面坐标）。
+static BOOL QCFoldBuildTransform(const QCFoldGeom *g, QCFinderPatternSet set, int dim, QCTransform *outH) {
+    QCPoint uTL = QCFoldUnfoldPoint(g, set.tl.center);
+    QCPoint uTR = QCFoldUnfoldPoint(g, set.tr.center);
+    QCPoint uBL = QCFoldUnfoldPoint(g, set.bl.center);
+    QCPoint uBR = QCPointAdd(QCPointSub(uTR, uTL), uBL);
+    return QCMakeFinderTransform(dim, uTL, uTR, uBR, uBL, NO, outH);
+}
+
+/// 采样时序图案与对齐图案，评估候选网格与真实二维码模块网格的一致程度。
+/// 定位图案中心在任意候选中都被锚定，因此只校验内部固定图案：两条时序线 + 对齐图案（最多 8 个）。
+/// @param timingOnly 为 YES 时只采样两条时序线（用于粗搜索，降低候选评估成本）。
+static double QCFoldScoreTransform(QCGrayImage *gray, QCBitMatrix *bm, QCIntegralImage *integ,
+                                   const QCFoldGeom *g, QCTransform h, int dim, BOOL timingOnly) {
+    int hits = 0;
+    int total = 0;
+    for (int c = 8; c <= dim - 9; c++) {
+        BOOL bit = NO;
+        QCPoint pt = QCFoldFoldPoint(g, QCTransformProject(h, (double)c + 0.5, 6.5));
+        BOOL ok = QCSampleBitFast(gray, bm, integ, pt, &bit);
+        BOOL expect = ((c & 1) == 0);
+        if (ok && bit == expect) { hits++; }
+        total++;
+    }
+    for (int r = 8; r <= dim - 9; r++) {
+        BOOL bit = NO;
+        QCPoint pt = QCFoldFoldPoint(g, QCTransformProject(h, 6.5, (double)r + 0.5));
+        BOOL ok = QCSampleBitFast(gray, bm, integ, pt, &bit);
+        BOOL expect = ((r & 1) == 0);
+        if (ok && bit == expect) { hits++; }
+        total++;
+    }
+    if (!timingOnly) {
+        int version = (dim - 17) / 4;
+        int m = 0;
+        const int *centers = QCAlignmentPatternCenters(version, &m);
+        if (centers != NULL && m > 0) {
+            int used = 0;
+            for (int rj = 0; rj < m && used < 8; rj++) {
+                for (int ci = 0; ci < m && used < 8; ci++) {
+                    // 三个角与定位图案重叠，不含独立对齐图案。
+                    if ((rj == 0 && ci == 0) || (rj == 0 && ci == m - 1) || (rj == m - 1 && ci == 0)) { continue; }
+                    used++;
+                    double cu = (double)centers[ci] + 0.5;
+                    double cv = (double)centers[rj] + 0.5;
+                    for (int dy = -2; dy <= 2; dy++) {
+                        for (int dx = -2; dx <= 2; dx++) {
+                            BOOL bit = NO;
+                            QCPoint pt = QCFoldFoldPoint(g, QCTransformProject(h, cu + (double)dx, cv + (double)dy));
+                            BOOL ok = QCSampleBitFast(gray, bm, integ, pt, &bit);
+                            BOOL expect = ((abs(dx) == 2 || abs(dy) == 2) || (dx == 0 && dy == 0));
+                            if (ok && bit == expect) { hits++; }
+                            total++;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if (total <= 0) { return 0.0; }
+    return (double)hits / (double)total;
+}
+
+/// 固定维度评估单个折叠候选的得分。
+static double QCFoldEvaluateFixedDim(const QCFoldGeom *g, QCFinderPatternSet set, QCGrayImage *gray,
+                                     QCBitMatrix *bm, QCIntegralImage *integ, int dim, BOOL timingOnly) {
+    QCTransform h;
+    if (!QCFoldBuildTransform(g, set, dim, &h)) { return 0.0; }
+    return QCFoldScoreTransform(gray, bm, integ, g, h, dim, timingOnly);
+}
+
+/// 评估单个折叠候选：粗搜索只尝试首选估计维度并只用时序图案评分；
+/// 精修阶段尝试全部候选维度并叠加对齐图案评分。
+static double QCFoldEvaluateCandidate(const QCFoldGeom *g, QCFinderPatternSet set, QCGrayImage *gray,
+                                      QCBitMatrix *bm, QCIntegralImage *integ, int fallbackDim,
+                                      BOOL fullScore, int *outDim) {
+    int dims[4];
+    int n = QCFoldCandidateDims(g, set, fallbackDim, dims);
+    if (n <= 0) {
+        dims[0] = fallbackDim;
+        n = 1;
+    }
+    if (!fullScore) { n = 1; }
+    else if (n > 2) { n = 2; }
+    double best = 0.0;
+    int bestDim = 0;
+    for (int i = 0; i < n; i++) {
+        double sc = QCFoldEvaluateFixedDim(g, set, gray, bm, integ, dims[i], !fullScore);
+        if (sc > best) {
+            best = sc;
+            bestDim = dims[i];
+        }
+    }
+    if (outDim != NULL) { *outDim = bestDim; }
+    return best;
+}
+
+/// 候选排序插入：保留得分最高的前 maxCount 个。
+static void QCFoldInsertCandidate(QCFoldCandidate *list, int maxCount, int *count, QCFoldCandidate cand) {
+    if (cand.score <= 0.0) { return; }
+    int pos = *count;
+    if (pos >= maxCount) {
+        if (cand.score <= list[maxCount - 1].score) { return; }
+        pos = maxCount - 1;
+    } else {
+        (*count)++;
+    }
+    while (pos > 0 && list[pos - 1].score < cand.score) {
+        list[pos] = list[pos - 1];
+        pos--;
+    }
+    list[pos] = cand;
+}
+
+/// QCSampleFoldedPiecewise：折叠 / 折痕分段压缩二维码反演采样。
+/// 将折痕一侧视为沿法向按 k 压缩的平面，搜索折痕位置、压缩尺度与被压缩侧，
+/// 展开定位图案后重新拟合单应投影，按时序/对齐图案得分筛选候选并尝试解码。
+/// @param gray 预提取的灰度图像。
+/// @param bm 二值位矩阵。
+/// @param integ 积分图，用于局部阈值。
+/// @param set 参数 set，候选定位图案集合。
+/// @param dim 二维码模块矩阵边长（模块数，作为维度估计回退值）。
+/// @param outQuad 输出参数 outQuad，用于接收处理结果。
+/// @return 返回解码结果；失败或不存在时返回 nil。
+QCDecodeResult *QCSampleFoldedPiecewise(QCGrayImage *gray, QCBitMatrix *bm, QCIntegralImage *integ,
+                                        QCFinderPatternSet set, int dim, QCQuad *outQuad) {
+    if (bm == nil || dim < 21 || dim > 177) { return nil; }
+
+    static const double tGrid[5] = { 0.20, 0.35, 0.50, 0.65, 0.80 };
+    static const double kGrid[4] = { 0.55, 0.70, 0.83, 0.92 };
+    enum { QCFOLD_TOP = 8 };
+    QCFoldCandidate top[QCFOLD_TOP];
+    memset(top, 0, sizeof(top));
+    int topCount = 0;
+
+    // 粗搜索：两种折痕方向族 × 5×5 边交点网格 × 4 档压缩尺度 × 2 个压缩侧。
+    for (int family = 0; family < 2; family++) {
+        for (int i = 0; i < 5; i++) {
+            for (int j = 0; j < 5; j++) {
+                for (int ki = 0; ki < 4; ki++) {
+                    for (int side = -1; side <= 1; side += 2) {
+                        QCFoldGeom g = QCFoldMakeGeom(set, family, tGrid[i], tGrid[j], side, kGrid[ki]);
+                        int candDim = 0;
+                        double sc = QCFoldEvaluateCandidate(&g, set, gray, bm, integ, dim, YES, &candDim);
+                        if (sc < 0.72 || candDim < 21) { continue; }
+                        QCFoldCandidate cand;
+                        cand.family = family;
+                        cand.t1 = tGrid[i];
+                        cand.t2 = tGrid[j];
+                        cand.k = kGrid[ki];
+                        cand.side = side;
+                        cand.dim = candDim;
+                        cand.score = sc;
+                        QCFoldInsertCandidate(top, QCFOLD_TOP, &topCount, cand);
+                    }
+                }
+            }
+        }
+    }
+    if (topCount == 0) { return nil; }
+
+    // 局部精修：对折痕位置与压缩尺度做坐标下降，提升网格对齐精度。
+    for (int ci = 0; ci < topCount; ci++) {
+        QCFoldCandidate c = top[ci];
+        double best = c.score;
+        for (int round = 0; round < 4; round++) {
+            double stepT = 0.075 * pow(0.5, round);
+            double stepK = 0.09 * pow(0.5, round);
+            BOOL improved = YES;
+            int guard = 0;
+            while (improved && guard < 4) {
+                improved = NO;
+                guard++;
+                double tries[6][2] = {
+                    { c.t1 + stepT, c.t2 }, { c.t1 - stepT, c.t2 },
+                    { c.t1, c.t2 + stepT }, { c.t1, c.t2 - stepT },
+                    { c.t1, c.t2 }, { c.t1, c.t2 },
+                };
+                double ks[6] = { c.k, c.k, c.k, c.k, c.k + stepK, c.k - stepK };
+                for (int ti = 0; ti < 6; ti++) {
+                    double nt1 = tries[ti][0];
+                    double nt2 = tries[ti][1];
+                    double nk = ks[ti];
+                    if (nt1 < 0.06 || nt1 > 0.94 || nt2 < 0.06 || nt2 > 0.94) { continue; }
+                    if (nk < 0.35 || nk > 0.97) { continue; }
+                    QCFoldGeom g = QCFoldMakeGeom(set, c.family, nt1, nt2, c.side, nk);
+                    double sc = QCFoldEvaluateFixedDim(&g, set, gray, bm, integ, c.dim, NO);
+                    if (sc > best + 1e-6) {
+                        best = sc;
+                        c.t1 = nt1;
+                        c.t2 = nt2;
+                        c.k = nk;
+                        c.score = sc;
+                        improved = YES;
+                        break;
+                    }
+                }
+            }
+        }
+        top[ci] = c;
+    }
+
+    // 精修后按得分降序重排。
+    for (int i = 0; i < topCount; i++) {
+        for (int j = i + 1; j < topCount; j++) {
+            if (top[j].score > top[i].score) {
+                QCFoldCandidate tmp = top[i];
+                top[i] = top[j];
+                top[j] = tmp;
+            }
+        }
+    }
+
+    // 依次尝试解码；优先用定位图案拟合的基础单应，失败后再用 BR 对齐图案修正透视。
+    double avgMS = (set.tl.moduleSize + set.tr.moduleSize + set.bl.moduleSize) / 3.0;
+    for (int ci = 0; ci < topCount && ci < 3; ci++) {
+        QCFoldCandidate c = top[ci];
+        if (c.score < 0.88 || c.dim < 21) { continue; }
+        if (ci > 0 && c.score < top[0].score - 0.10) { break; }
+        QCFoldGeom g = QCFoldMakeGeom(set, c.family, c.t1, c.t2, c.side, c.k);
+        QCTransform hBase;
+        if (!QCFoldBuildTransform(&g, set, c.dim, &hBase)) { continue; }
+        QCFoldGeom ggBase = g;
+        QCTransform hhBase = hBase;
+        QCProjection proj = ^QCPoint(double u, double v) {
+            return QCFoldFoldPoint(&ggBase, QCTransformProject(hhBase, u, v));
+        };
+        QCQuad quad = QCQuadZero();
+        QCDecodeResult *res = QCSampleAndDecode(gray, bm, integ, c.dim, proj, &quad);
+        if (res != nil) {
+            if (outQuad != NULL) { *outQuad = quad; }
+            return res;
+        }
+        if (c.dim > 21) {
+            QCPoint uTL = QCFoldUnfoldPoint(&g, set.tl.center);
+            QCPoint uTR = QCFoldUnfoldPoint(&g, set.tr.center);
+            QCPoint uBL = QCFoldUnfoldPoint(&g, set.bl.center);
+            QCPoint estA = proj((double)c.dim - 6.5, (double)c.dim - 6.5);
+            QCPoint brA;
+            if (QCLocateAlignmentPatternImpl(bm, gray, avgMS, estA, avgMS * 4.0, &brA)) {
+                QCPoint uAlign = QCFoldUnfoldPoint(&g, brA);
+                QCTransform hA;
+                if (QCMakeAlignTransform(c.dim, uTL, uTR, uAlign, uBL, &hA)) {
+                    QCFoldGeom gg = g;
+                    QCProjection projA = ^QCPoint(double u, double v) {
+                        return QCFoldFoldPoint(&gg, QCTransformProject(hA, u, v));
+                    };
+                    QCQuad quadA = QCQuadZero();
+                    QCDecodeResult *resA = QCSampleAndDecode(gray, bm, integ, c.dim, projA, &quadA);
+                    if (resA != nil) {
+                        if (outQuad != NULL) { *outQuad = quadA; }
+                        return resA;
+                    }
+                }
+            }
+        }
+    }
+    return nil;
+}

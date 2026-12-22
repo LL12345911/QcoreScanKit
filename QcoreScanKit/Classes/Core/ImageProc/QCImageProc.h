@@ -271,6 +271,12 @@ FOUNDATION_EXPORT QCGrayImage *QCGaussianBlur3x3(QCGrayImage *g);
 /// @param amount 参数 amount，用于控制当前方法的处理逻辑。
 /// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
 FOUNDATION_EXPORT QCGrayImage *QCUnsharpMask(QCGrayImage *g, double amount);
+/// 高斯大半径非锐化掩模：通过 sigma 控制模糊半径，恢复强失焦二维码的模块边缘对比。
+/// @param g 输入灰度图。
+/// @param sigma 高斯核标准差（像素），自动钳制到 0.8..12。
+/// @param amount 锐化强度。
+/// @return 锐化后的新灰度图；失败返回 nil。
+FOUNDATION_EXPORT QCGrayImage *QCUnsharpMaskGaussian(QCGrayImage *g, double sigma, double amount);
 
 /// 4 邻域拉普拉斯锐化：out = p + strength*(4p - up - down - left - right)（边界复制）。
 /// @param g 参数 g，用于控制当前方法的处理逻辑。

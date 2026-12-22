@@ -24,4 +24,19 @@ FOUNDATION_EXPORT QCDecodeResult *_Nullable QCSampleParametricDeform(QCGrayImage
                                                                      int dim, QCTransform baseH, BOOL brAlignFound,
                                                                      QCQuad *_Nullable outQuad);
 
+
+/// QCSampleFoldedPiecewise：折叠 / 折痕分段压缩二维码反演采样解码。
+/// 将折痕一侧视为沿法向按 k 压缩的平面，搜索折痕位置、压缩尺度与被压缩侧，
+/// 展开定位图案后重新拟合单应，按内部固定图案得分筛选候选并解码。
+/// @param gray 预提取的灰度图像。
+/// @param bm 二值位矩阵。
+/// @param integ 积分图，用于局部阈值。
+/// @param set 候选定位图案集合。
+/// @param dim 二维码模块矩阵边长（模块数，作为维度估计回退值）。
+/// @param outQuad 输出参数 outQuad，用于接收处理结果。
+/// @return 返回解码结果；失败或不存在时返回 nil。
+FOUNDATION_EXPORT QCDecodeResult *_Nullable QCSampleFoldedPiecewise(QCGrayImage *_Nullable gray, QCBitMatrix *_Nullable bm,
+                                                                     QCIntegralImage *_Nullable integ, QCFinderPatternSet set,
+                                                                     int dim, QCQuad *_Nullable outQuad);
+
 NS_ASSUME_NONNULL_END

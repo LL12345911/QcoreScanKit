@@ -7,6 +7,7 @@
 //
 
 #import "QCSamplerInternal.h"
+#import "QCSamplerDeform.h"
 #import <stdatomic.h>
 #import <time.h>
 
@@ -600,6 +601,7 @@ static void QCProcessPatternsOnBitMatrixDetailed(QCGrayImage *gray, QCBitMatrix 
                                                  QCDetectorOptions opts, NSArray<QCDetectorResult *> *existing,
                                                  BOOL allowRelaxed, BOOL allowTier4,
                                                  _Atomic BOOL *abort, BOOL parallelSets,
+                                                 _Atomic int *foldBudget,
                                                  NSArray<QCDetectorResult *> *_Nullable *_Nonnull outDecoded,
                                                  NSArray<QCDetectorResult *> *_Nullable *_Nonnull outUnreadable,
                                                  int *outRem, int *outTotal, double *outMinMS, double *outMaxMS,
@@ -821,6 +823,19 @@ static void QCProcessPatternsOnBitMatrixDetailed(QCGrayImage *gray, QCBitMatrix 
                 }
             }
 
+            // Tier 5：折叠 / 折痕分段压缩反演（Balanced/Deep 生效，Fast 不增加耗时）
+            if (opts.effort >= QCDetectorEffortBalanced && ctx.dim >= 21 &&
+                set.score >= 0.72 && foldBudget != NULL && atomic_load(foldBudget) > 0 &&
+                atomic_fetch_sub(foldBudget, 1) > 0) {
+                QCQuad qf = QCQuadZero();
+                QCDecodeResult *resF = QCSampleFoldedPiecewise(gray, bm, integ, set, ctx.dim, &qf);
+                if (resF != nil) {
+                    QCDetectorResult *r = QCMakeDecodedResult(resF, QCMapQuadToOrig(qf, scaleX, scaleY, padOffset));
+                    QCMergeResults(decoded, @[ r ], opts);
+                    continue;
+                }
+            }
+
             if (opts.returnUnreadableDetections) {
                 QCDetectorResult *u = [[QCDetectorResult alloc] initWithText:@""
                                                                     rawBytes:nil
@@ -899,6 +914,7 @@ typedef struct {
     double minMSFound;
     double maxMSFound;
     double decodedMinMS;
+    _Atomic int foldBudget;     ///< 折叠反演总调用预算（跨并行恢复任务共享，限制失败路径额外耗时）
 } QCCascadeState;
 
 /// QCCascadeDone：二维码检测相关计算。
@@ -992,7 +1008,7 @@ static QCTaskOut QCProcessBitMatrixWithAbortDetailEx(QCCascadeState *st, QCGrayI
     double minMS = 0, maxMS = 0;
     QCPoint *remOrig = NULL;
     QCProcessPatternsOnBitMatrixDetailed(g, bm, ii, pats, pc, scaleX, scaleY, padOffset, st->opts, existing,
-                                         allowRelaxed, allowTier4, abort, parallelSets,
+                                         allowRelaxed, allowTier4, abort, parallelSets, &st->foldBudget,
                                          &dec, &un, &rem, &total, &minMS, &maxMS, &remOrig, &remCount);
     free(pats);
     o.decoded = dec;
@@ -1057,7 +1073,7 @@ static int QCTryPass(QCCascadeState *st, QCGrayImage *g, QCIntegralImage *ii, QC
     double minMS = 0, maxMS = 0;
     QCPoint *remOrig = NULL;
     QCProcessPatternsOnBitMatrixDetailed(g, bm, ii, pats, pc, sx, sy, padOffset, st->opts, st->results,
-                                         allowRelaxed, allowTier4, NULL, YES,
+                                         allowRelaxed, allowTier4, NULL, YES, &st->foldBudget,
                                          &dec, &un, &rem, &total, &minMS, &maxMS, &remOrig, &remCount);
     free(pats);
     free(remOrig);
@@ -1151,10 +1167,21 @@ static BOOL QCDecodeROIRegion(QCCascadeState *st, QCGrayImage *gray,
     tmp.minMSFound = 1e9;
     tmp.maxMSFound = 0;
     tmp.decodedMinMS = 1e9;
+    atomic_init(&tmp.foldBudget, 2);
 
     QCBitMatrix *bm = QCHybridBinarizer(sharp, 10);
-    QCTryPass(&tmp, sharp, integ, bm, 1.0, 1.0, 0.0, YES, NO, YES);
-    if (!QCHasDecoded(tmp.results) && deep && !QCCascadeDone(&tmp)) {
+    // 先用不带穷举扫描的快速路径，成功时避免 ROI 内大量候选带来的耗时。
+    QCTryPass(&tmp, sharp, integ, bm, 1.0, 1.0, 0.0, YES, NO, NO);
+    if (!QCHasDecoded(tmp.results) && !QCCascadeDone(&tmp) && !QCDetectorTimedOut()) {
+        // 放大后的 ROI 模块尺寸较大，补充常规窗口 Hybrid 阈值，修复部分极小码在
+        // 小窗口阈值下定位图案被抹平的问题。
+        QCBitMatrix *bm24 = QCHybridBinarizer(sharp, 24);
+        QCTryPass(&tmp, sharp, integ, bm24, 1.0, 1.0, 0.0, YES, NO, NO);
+        if (!QCHasDecoded(tmp.results) && !QCCascadeDone(&tmp) && !QCDetectorTimedOut()) {
+            QCTryPass(&tmp, sharp, integ, bm, 1.0, 1.0, 0.0, YES, NO, YES);
+        }
+    }
+    if (!QCHasDecoded(tmp.results) && deep && !QCCascadeDone(&tmp) && !QCDetectorTimedOut()) {
         int roiWin = QCClampInt((sharp.width < sharp.height ? sharp.width : sharp.height) / 8, 21, 91) | 1;
         QCBitMatrix *bm2 = QCAdaptiveMeanBinarizer(sharp, integ, roiWin, 0.04);
         QCTryPass(&tmp, sharp, integ, bm2, 1.0, 1.0, 0.0, YES, NO, YES);
@@ -1273,6 +1300,109 @@ static BOOL QCTryTiledUpscaleRescue(QCCascadeState *st, QCGrayImage *gray, doubl
     return added;
 }
 
+
+/// 远距离极小码显著性放大兜底：按 48x48 分块统计水平/垂直强边缘密度，选取最可能
+/// 包含二维码的若干块，裁出 240x240 邻域并 4 倍放大后解码。仅在单码模式、
+/// Pass 1 未解出且定位图案很少时使用，避免大图整图放大带来的高耗时。
+/// @param st 级联状态。
+/// @param gray 原灰度图。
+/// @param padOffset 原图 padding 偏移。
+/// @param deep 是否 Deep 档（允许更多候选与自适应阈值）。
+/// @return 解出并合并结果返回 YES。
+static BOOL QCTrySaliencyUpscaleRescue(QCCascadeState *st, QCGrayImage *gray, double padOffset, BOOL deep) {
+    if (gray == nil || QCCascadeDone(st) || gray.pix == NULL) { return NO; }
+    int w = gray.width, h = gray.height;
+    if (w < 800 || h < 400) { return NO; }
+    const int BS = 48;
+    int bw = w / BS, bh = h / BS;
+    if (bw < 4 || bh < 4) { return NO; }
+    int nBlocks = bw * bh;
+    int *scores = (int *)calloc((size_t)nBlocks, sizeof(int));
+    if (!scores) { return NO; }
+    const uint8_t *pix = gray.pix;
+    for (int by = 0; by < bh; by++) {
+        for (int bx = 0; bx < bw; bx++) {
+            int x0 = bx * BS, y0 = by * BS;
+            int sc = 0;
+            for (int y = y0; y < y0 + BS; y += 2) {
+                for (int x = x0; x < x0 + BS; x += 2) {
+                    int p = pix[(size_t)y * (size_t)w + x];
+                    if (x >= 2 && abs(p - (int)pix[(size_t)y * (size_t)w + (x - 2)]) > 32) { sc++; }
+                    if (y >= 2 && abs(p - (int)pix[(size_t)(y - 2) * (size_t)w + x]) > 32) { sc++; }
+                }
+            }
+            scores[by * bw + bx] = sc;
+        }
+    }
+    int maxK = deep ? 4 : 2;
+    int cxList[4], cyList[4], nCand = 0;
+    for (int k = 0; k < maxK && nCand < maxK; k++) {
+        int bestIdx = -1, bestScore = 0;
+        for (int i = 0; i < nBlocks; i++) {
+            if (scores[i] > bestScore) { bestScore = scores[i]; bestIdx = i; }
+        }
+        if (bestIdx < 0 || bestScore < 24) { break; }
+        int bx = bestIdx % bw, by = bestIdx / bw;
+        int cx = bx * BS + BS / 2, cy = by * BS + BS / 2;
+        scores[bestIdx] = 0;
+        // 抑制与已有候选过近的块，避免重复尝试同一区域。
+        for (int j = 0; j < nBlocks; j++) {
+            int jx = j % bw, jy = j / bw;
+            int dx = (jx * BS + BS / 2) - cx, dy = (jy * BS + BS / 2) - cy;
+            if (dx * dx + dy * dy < 96 * 96) { scores[j] = 0; }
+        }
+        BOOL dup = NO;
+        for (int c = 0; c < nCand; c++) {
+            int dx = cxList[c] - cx, dy = cyList[c] - cy;
+            if (dx * dx + dy * dy < 64 * 64) { dup = YES; break; }
+        }
+        if (dup) { continue; }
+        cxList[nCand] = cx;
+        cyList[nCand] = cy;
+        nCand++;
+    }
+    free(scores);
+    if (nCand == 0) { return NO; }
+
+    QCCascadeState tmp;
+    tmp.opts = st->opts;
+    tmp.results = [NSMutableArray array];
+    tmp.unreadable = [NSMutableArray array];
+    tmp.maxPatFound = 0;
+    tmp.minMSFound = 1e9;
+    tmp.maxMSFound = 0.0;
+    tmp.decodedMinMS = 1e9;
+    atomic_init(&tmp.foldBudget, 2);
+
+    const int half = 120;
+    BOOL added = NO;
+    for (int i = 0; i < nCand; i++) {
+        if (QCCascadeDone(st) || QCDetectorTimedOut()) { break; }
+        int x0 = cxList[i] - half, y0 = cyList[i] - half;
+        int x1 = cxList[i] + half, y1 = cyList[i] + half;
+        if (x0 < 0) { x0 = 0; }
+        if (y0 < 0) { y0 = 0; }
+        if (x1 > w) { x1 = w; }
+        if (y1 > h) { y1 = h; }
+        if (x1 - x0 < 48 || y1 - y0 < 48) { continue; }
+        BOOL okRoi = QCDecodeROIRegion(&tmp, gray, x0, y0, x1, y1, 4.0, 8, padOffset, deep);
+        if (okRoi) {
+            added = YES;
+            if (!st->opts.multi || (st->opts.maxResults > 0 && QCCountDecoded(tmp.results) >= st->opts.maxResults)) {
+                break;
+            }
+        }
+    }
+    if (!added) { return NO; }
+    NSMutableArray<QCDetectorResult *> *dec = [NSMutableArray array];
+    for (QCDetectorResult *r in tmp.results) {
+        if (r.decoded) { [dec addObject:r]; }
+    }
+    QCMergeResults(st->results, dec, st->opts);
+    QCRecordDecoded(st, dec);
+    return YES;
+}
+
 #pragma mark - 级联主流程
 
 /// QCRunCascade：二维码检测相关计算。
@@ -1292,6 +1422,7 @@ static NSArray<QCDetectorResult *> *QCRunCascade(QCGrayImage *gray, QCDetectorOp
     st.minMSFound = 1e9;
     st.maxMSFound = 0.0;
     st.decodedMinMS = 1e9;
+    atomic_init(&st.foldBudget, opts.multi ? 8 : 4);
 
     QCGrayImage *down50 = nil;
     QCIntegralImage *integ50 = nil;
@@ -1308,7 +1439,7 @@ static NSArray<QCDetectorResult *> *QCRunCascade(QCGrayImage *gray, QCDetectorOp
         double minMS = 0, maxMS = 0;
         QCPoint *remOrig = NULL;
         QCProcessPatternsOnBitMatrixDetailed(gray, bm1, integ, pats1, pats1Count, 1.0, 1.0, padOffset, opts,
-                                             st.results, NO, YES, NULL, YES,
+                                             st.results, NO, YES, NULL, YES, &st.foldBudget,
                                              &dec, &un, &r, &total, &minMS, &maxMS, &remOrig, &remCount);
         free(remOrig);
         if (total > st.maxPatFound) { st.maxPatFound = total; }
@@ -1335,7 +1466,7 @@ static NSArray<QCDetectorResult *> *QCRunCascade(QCGrayImage *gray, QCDetectorOp
             double minMS = 0, maxMS = 0;
             QCPoint *remOrig = NULL;
             QCProcessPatternsOnBitMatrixDetailed(gray, bm1, integ, pats1H, pcH, 1.0, 1.0, padOffset, opts,
-                                                 st.results, NO, NO, NULL, YES,
+                                                 st.results, NO, NO, NULL, YES, &st.foldBudget,
                                                  &dec, &un, &r, &total, &minMS, &maxMS, &remOrig, &remCount);
             free(remOrig);
             if (total > st.maxPatFound) { st.maxPatFound = total; }
@@ -1504,6 +1635,31 @@ static NSArray<QCDetectorResult *> *QCRunCascade(QCGrayImage *gray, QCDetectorOp
                 return QCProcessBitMatrixWithAbortDetail((QCCascadeState *)&st, sharp, bm, sharpInteg, 1.0, 1.0, padOffset, snap,
                                                          YES, NO, NO, NO, abort, YES);
             }];
+            // 强失焦模糊：大半径高斯非锐化恢复模块边缘对比，仅在 Deep 档追加以控制耗时。
+            [tasks addObject:^QCTaskOut(NSArray<QCDetectorResult *> *snap, _Atomic BOOL *abort) {
+                QCGrayImage *sharpBig = QCUnsharpMaskGaussian(gray, 3.0, 1.8);
+                QCBitMatrix *bm = QCHybridBinarizer(sharpBig, 16);
+                QCIntegralImage *sharpBigInteg = [[QCIntegralImage alloc] initSumOnlyWithGrayImage:sharpBig];
+                QCTaskOut o = QCProcessBitMatrixWithAbortDetail((QCCascadeState *)&st, sharpBig, bm, sharpBigInteg, 1.0, 1.0, padOffset, snap,
+                                                                YES, NO, NO, NO, abort, YES);
+                if (QCCountDecoded(o.decoded) == 0 && !QCDetectorShouldAbort(abort) && !QCDetectorTimedOut()) {
+                    // 大半径锐化后叠加一次小半径锐化，进一步收拢模糊扩散的模块边缘。
+                    QCGrayImage *sharpBig2 = QCUnsharpMask(sharpBig, 1.2);
+                    QCIntegralImage *integ2 = [[QCIntegralImage alloc] initSumOnlyWithGrayImage:sharpBig2];
+                    QCBitMatrix *bm12 = QCHybridBinarizer(sharpBig2, 12);
+                    QCTaskOut o2 = QCProcessBitMatrixWithAbortDetail((QCCascadeState *)&st, sharpBig2, bm12, integ2, 1.0, 1.0, padOffset, snap,
+                                                                     YES, NO, NO, NO, abort, YES);
+                    if (QCCountDecoded(o2.decoded) > 0) { return o2; }
+                    if (!QCDetectorShouldAbort(abort) && !QCDetectorTimedOut()) {
+                        int swin = QCClampInt(minwhForRecovery / 8, 25, 91) | 1;
+                        QCBitMatrix *bmMean = QCAdaptiveMeanBinarizer(sharpBig2, integ2, swin, 0.05);
+                        QCTaskOut o3 = QCProcessBitMatrixWithAbortDetail((QCCascadeState *)&st, sharpBig2, bmMean, integ2, 1.0, 1.0, padOffset, snap,
+                                                                         YES, NO, NO, NO, abort, YES);
+                        if (QCCountDecoded(o3.decoded) > 0) { return o3; }
+                    }
+                }
+                return o;
+            }];
             int glareDeepWin = QCClampInt(minwhForRecovery / 10, 15, 71) | 1;
             [tasks addObject:^QCTaskOut(NSArray<QCDetectorResult *> *snap, _Atomic BOOL *abort) {
                 QCGrayImage *gl = QCGlareNormalize(gray, glareDeepWin);
@@ -1622,6 +1778,17 @@ static NSArray<QCDetectorResult *> *QCRunCascade(QCGrayImage *gray, QCDetectorOp
 
     int maxwh = w > h ? w : h;
     int minwh = w < h ? w : h;
+
+    // 单码大图极小码快速救援：常规 Pass 1/降采样/Pass 2 均未解出且定位图案很少时，
+    // 用显著性定位高边缘密度区域并裁剪放大。放在常规任务之后，避免占用正常码的实时预算。
+    if (opts.effort >= QCDetectorEffortBalanced &&
+        QCCountDecoded(st.results) == 0 && st.maxPatFound < 3 && !QCDetectorTimedOut()) {
+        if (QCTrySaliencyUpscaleRescue(&st, gray, padOffset, opts.effort >= QCDetectorEffortDeep)) {
+            if (QCCascadeDone(&st) || (!opts.multi && QCCountDecoded(st.results) >= 1)) {
+                return QCTrimResults(st.results, opts);
+            }
+        }
+    }
 
     // Balanced 起：已定位到定位图案但整图解码失败时，按候选区域裁剪并放大重试，
     // 避免整图放大受分辨率上限限制，同时降低大图耗时。
@@ -1814,12 +1981,13 @@ static NSArray<QCDetectorResult *> *QCDetectAndDecodeGrayUnbudgeted(QCGrayImage 
         st.minMSFound = 1e9;
         st.maxMSFound = 0;
         st.decodedMinMS = 1e9;
+        atomic_init(&st.foldBudget, 2);
         NSArray *dec = nil, *un = nil;
         int r = 0, totalP = 0, remCount = 0;
         double minMS = 0, maxMS = 0;
         QCPoint *remOrig = NULL;
         QCProcessPatternsOnBitMatrixDetailed(g, bm, nil, pats, patsCount, 1.0, 1.0, 0, opts, nil,
-                                             NO, NO, NULL, YES,
+                                             NO, NO, NULL, YES, &st.foldBudget,
                                              &dec, &un, &r, &totalP, &minMS, &maxMS, &remOrig, &remCount);
         free(remOrig);
         free(pats);

@@ -288,6 +288,79 @@ QCGrayImage *QCUnsharpMask(QCGrayImage *g, double amount) {
     return out;
 }
 
+/// 高斯大半径非锐化掩模：通过 sigma 控制模糊半径，恢复强失焦二维码的模块边缘对比。
+/// @param g 输入灰度图。
+/// @param sigma 高斯核标准差（像素），自动钳制到 0.8..12。
+/// @param amount 锐化强度。
+/// @return 锐化后的新灰度图；失败返回 nil。
+QCGrayImage *QCUnsharpMaskGaussian(QCGrayImage *g, double sigma, double amount) {
+    if (!g || g.width <= 0 || g.height <= 0) {
+        return [[QCGrayImage alloc] initWithWidth:0 height:0];
+    }
+    int w = g.width, h = g.height;
+    if (amount == 0.0) { return [g clone]; }
+    if (sigma < 0.8) { sigma = 0.8; }
+    if (sigma > 12.0) { sigma = 12.0; }
+    int rad = (int)ceil(sigma * 3.0);
+    if (rad < 1) { rad = 1; }
+    if (rad > 24) { rad = 24; }
+    int klen = 2 * rad + 1;
+    float *ker = (float *)malloc((size_t)klen * sizeof(float));
+    float *tmp = (float *)malloc((size_t)w * (size_t)h * sizeof(float));
+    QCGrayImage *out = [[QCGrayImage alloc] initWithWidth:w height:h];
+    if (!ker || !tmp || !out || !out.mutablePix || !g.pix) {
+        free(ker); free(tmp);
+        return [[QCGrayImage alloc] initWithWidth:0 height:0];
+    }
+    double sum = 0.0;
+    for (int k = -rad; k <= rad; k++) {
+        double v = exp(-(double)(k * k) / (2.0 * sigma * sigma));
+        ker[k + rad] = (float)v;
+        sum += v;
+    }
+    for (int k = 0; k < klen; k++) { ker[k] = (float)(ker[k] / sum); }
+    const uint8_t *src = g.pix;
+    uint8_t *dst = out.mutablePix;
+
+    // 水平方向高斯模糊。
+    for (int y = 0; y < h; y++) {
+        const uint8_t *row = src + (size_t)y * (size_t)w;
+        float *trow = tmp + (size_t)y * (size_t)w;
+        for (int x = 0; x < w; x++) {
+            float acc = 0.0f;
+            for (int k = -rad; k <= rad; k++) {
+                int xx = x + k;
+                if (xx < 0) { xx = 0; }
+                else if (xx >= w) { xx = w - 1; }
+                acc += (float)row[xx] * ker[k + rad];
+            }
+            trow[x] = acc;
+        }
+    }
+    // 垂直方向高斯模糊并合成非锐化。
+    float amt = (float)amount;
+    for (int y = 0; y < h; y++) {
+        uint8_t *orow = dst + (size_t)y * (size_t)w;
+        const uint8_t *srow = src + (size_t)y * (size_t)w;
+        for (int x = 0; x < w; x++) {
+            float acc = 0.0f;
+            for (int k = -rad; k <= rad; k++) {
+                int yy = y + k;
+                if (yy < 0) { yy = 0; }
+                else if (yy >= h) { yy = h - 1; }
+                acc += tmp[(size_t)yy * (size_t)w + x] * ker[k + rad];
+            }
+            float v = (float)srow[x] + amt * ((float)srow[x] - acc);
+            if (v < 0.0f) { v = 0.0f; }
+            else if (v > 255.0f) { v = 255.0f; }
+            orow[x] = (uint8_t)lroundf(v);
+        }
+    }
+    free(ker);
+    free(tmp);
+    return out;
+}
+
 /// QCLaplacianSharpen：图像处理与特征提取计算。
 /// @param g 参数 g，用于控制当前方法的处理逻辑。
 /// @param strength 参数 strength，用于控制当前方法的处理逻辑。

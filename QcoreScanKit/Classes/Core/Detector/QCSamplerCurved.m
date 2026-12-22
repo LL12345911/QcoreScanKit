@@ -384,6 +384,317 @@ static QCDecodeResult *QCSampleCurvedDenseCoonsWithRef(QCGrayImage *gray, QCBitM
     return QCTryCurvedCoonsGrid(gray, bm, integ, dim, sTop, sBottom, sLeft, sRight, stations, outQuad);
 }
 
+
+/// 平滑多项式边界兜底：沿每条边以高密度站采样最外侧黑色边界，并用非对称鲁棒
+/// 多项式拟合抑制“外排为白模块”造成的向内凹陷，适配强波浪/纸张弯曲等平滑曲面。
+/// 仅在常规 9/17 站点 Coons 均失败后调用，不改变既有成功路径。
+/// @param gray 预提取的灰度图像。
+/// @param bm 二值位矩阵。
+/// @param integ 积分图。
+/// @param set 定位图案集合。
+/// @param dim 模块矩阵边长。
+/// @param baseH 基准单应。
+/// @param outQuad 输出二维码四角；可为 NULL。
+/// @return 解码成功返回结果，失败返回 nil。
+static QCDecodeResult *QCSampleCurvedSmoothPolyWithRef(QCGrayImage *gray, QCBitMatrix *bm, QCIntegralImage *integ,
+                                                       QCFinderPatternSet set, int dim, QCTransform baseH,
+                                                       QCQuad *outQuad) {
+    if (!QCTransformIsValid(baseH)) { return nil; }
+    double d = (double)dim;
+    double avgMS = (set.tl.moduleSize + set.tr.moduleSize + set.bl.moduleSize) / 3.0;
+    if (avgMS <= 0.0) { return nil; }
+    double maxSag = fmax(8.0, d * avgMS * 0.26);
+    enum { N = 49, COEF = 11, outStations = 33 };
+    if (bm == nil || bm.bits == NULL) { return nil; }
+    const uint8_t *bits = bm.bits;
+    const int bw = bm.width;
+    const int bh = bm.height;
+
+    // 按图像轴向扫描四条边，避免基准单应在大曲面下把法线方向带偏。
+    // top/left 取最小坐标（外侧为上/左），bottom/right 取最大坐标。
+    typedef BOOL (^ScanEdge)(int kind, double alongA, double alongB,
+                             double axisA, double axisB,
+                             double *outT, double *outVal, int *outCnt);
+    ScanEdge scanEdge = ^BOOL(int kind, double alongA, double alongB,
+                              double axisA, double axisB,
+                              double *outT, double *outVal, int *outCnt) {
+        int cnt = 0;
+        double axisMin = fmin(axisA, axisB);
+        double axisMax = fmax(axisA, axisB);
+        for (int i = 0; i < N; i++) {
+            double t = (double)(i + 1) / (double)(N + 1);
+            double along = alongA + t * (alongB - alongA);
+            int ix = (int)llround(along);
+            BOOL found = NO;
+            double hit = 0.0;
+            if (kind == 0) { // top: 从外向上（y 小）向内扫描
+                int y0 = (int)floor(axisMin - maxSag);
+                int y1 = (int)ceil(axisMax + maxSag);
+                for (int y = y0; y <= y1; y++) {
+                    if ((uint32_t)ix < (uint32_t)bw && (uint32_t)y < (uint32_t)bh && bits[(size_t)y * bw + ix]) { hit = (double)y; found = YES; break; }
+                }
+            } else if (kind == 1) { // bottom: 从下方向上扫描
+                int y0 = (int)ceil(axisMax + maxSag);
+                int y1 = (int)floor(axisMin - maxSag);
+                for (int y = y0; y >= y1; y--) {
+                    if ((uint32_t)ix < (uint32_t)bw && (uint32_t)y < (uint32_t)bh && bits[(size_t)y * bw + ix]) { hit = (double)y; found = YES; break; }
+                }
+            } else if (kind == 2) { // left: 从左向右扫描
+                int x0 = (int)floor(axisMin - maxSag);
+                int x1 = (int)ceil(axisMax + maxSag);
+                for (int x = x0; x <= x1; x++) {
+                    if ((uint32_t)x < (uint32_t)bw && (uint32_t)ix < (uint32_t)bh && bits[(size_t)ix * bw + x]) { hit = (double)x; found = YES; break; }
+                }
+            } else { // right: 从右向左扫描
+                int x0 = (int)ceil(axisMax + maxSag);
+                int x1 = (int)floor(axisMin - maxSag);
+                for (int x = x0; x >= x1; x--) {
+                    if ((uint32_t)x < (uint32_t)bw && (uint32_t)ix < (uint32_t)bh && bits[(size_t)ix * bw + x]) { hit = (double)x; found = YES; break; }
+                }
+            }
+            if (found) {
+                outT[cnt] = t;
+                // 统一为“越靠外越小”的符号，交给下层包络拟合。
+                outVal[cnt] = (kind == 0 || kind == 2) ? hit : -hit;
+                cnt++;
+            }
+        }
+        *outCnt = cnt;
+        return cnt >= N / 2;
+    };
+
+    typedef BOOL (^FitPoly)(const double *ts, const double *zs, int cnt, int ncoef, double *outCoef);
+    FitPoly fitPoly = ^BOOL(const double *ts, const double *zs, int cnt, int ncoef, double *outCoef) {
+        double wts[N];
+        for (int i = 0; i < cnt; i++) { wts[i] = 1.0; }
+        for (int iter = 0; iter < 6; iter++) {
+            double A[COEF][COEF + 1];
+            memset(A, 0, sizeof(A));
+            for (int i = 0; i < cnt; i++) {
+                double pw[COEF];
+                double cx = 2.0 * ts[i] - 1.0;
+                pw[0] = 1.0; pw[1] = cx;
+                for (int k = 2; k < ncoef; k++) { pw[k] = 2.0 * cx * pw[k - 1] - pw[k - 2]; }
+                double w = wts[i];
+                for (int r = 0; r < ncoef; r++) {
+                    for (int c = 0; c < ncoef; c++) { A[r][c] += w * pw[r] * pw[c]; }
+                    A[r][ncoef] += w * pw[r] * zs[i];
+                }
+            }
+            for (int r = 0; r < ncoef; r++) { A[r][r] += 1e-9; }
+            BOOL ok = YES;
+            for (int col = 0; col < ncoef; col++) {
+                int pivot = col;
+                double pv = fabs(A[col][col]);
+                for (int r = col + 1; r < ncoef; r++) {
+                    if (fabs(A[r][col]) > pv) { pv = fabs(A[r][col]); pivot = r; }
+                }
+                if (pv < 1e-12) { ok = NO; break; }
+                if (pivot != col) {
+                    for (int c = col; c <= ncoef; c++) {
+                        double tmp = A[col][c]; A[col][c] = A[pivot][c]; A[pivot][c] = tmp;
+                    }
+                }
+                double div = A[col][col];
+                for (int c = col; c <= ncoef; c++) { A[col][c] /= div; }
+                for (int r = 0; r < ncoef; r++) {
+                    if (r == col) { continue; }
+                    double f = A[r][col];
+                    if (f == 0.0) { continue; }
+                    for (int c = col; c <= ncoef; c++) { A[r][c] -= f * A[col][c]; }
+                }
+            }
+            if (!ok) { return NO; }
+            for (int r = 0; r < ncoef; r++) { outCoef[r] = A[r][ncoef]; }
+            for (int i = 0; i < cnt; i++) {
+                double pw[COEF];
+                double cx = 2.0 * ts[i] - 1.0;
+                pw[0] = 1.0; pw[1] = cx;
+                for (int k = 2; k < ncoef; k++) { pw[k] = 2.0 * cx * pw[k - 1] - pw[k - 2]; }
+                double p = 0.0;
+                for (int k = 0; k < ncoef; k++) { p += outCoef[k] * pw[k]; }
+                double res = zs[i] - p;
+                if (res < -0.25 * avgMS) { wts[i] = 1.5; }
+                else if (res > 0.25 * avgMS) { wts[i] = 0.002; }
+                else { wts[i] = 1.0; }
+            }
+        }
+        return YES;
+    };
+
+    // 大曲面下 baseH 的四角投影会被剪切带偏；改用三定位图案中心局部外推四角，
+    // 只用于确定四条边的扫描范围与参数轴，不假设边为直线。
+    double span = d - 7.0;
+    {
+        // 候选 dim 与定位图案模块尺寸必须基本吻合，避免在不匹配的 dim 上执行高代价兜底。
+        QCPoint dU = QCPointSub(set.tr.center, set.tl.center);
+        QCPoint dV = QCPointSub(set.bl.center, set.tl.center);
+        double edgeW = sqrt(dU.x * dU.x + dU.y * dU.y) * d / span;
+        double edgeH = sqrt(dV.x * dV.x + dV.y * dV.y) * d / span;
+        double mEdge = fmax(edgeW, edgeH), nEdge = fmin(edgeW, edgeH);
+        if (nEdge <= 0.0 || mEdge > 1.35 * nEdge) { return nil; }
+    }
+    QCPoint eU = QCPointMul(QCPointSub(set.tr.center, set.tl.center), 1.0 / span);
+    QCPoint eV = QCPointMul(QCPointSub(set.bl.center, set.tl.center), 1.0 / span);
+    QCPoint cTL = QCPointSub(QCPointSub(set.tl.center, QCPointMul(eU, 3.5)), QCPointMul(eV, 3.5));
+    QCPoint cTR = QCPointAdd(QCPointAdd(set.tr.center, QCPointMul(eU, 3.5)), QCPointMul(eV, -3.5));
+    QCPoint cBL = QCPointAdd(QCPointAdd(set.bl.center, QCPointMul(eU, -3.5)), QCPointMul(eV, 3.5));
+
+    // 三个定位图案的外边缘就是二维码的真实外边界。
+    // 强曲面下用定位中心按平均模块尺寸外推 3.5 个模块会大幅偏离实际边界，
+    // 直接从位矩阵中读取定位图案外边缘，可将四边参数范围精确对齐到二维码外轮廓。
+    double finderHalf = 4.2 * avgMS;
+    double qrLeftX = cTL.x, qrRightX = cTR.x, qrTopY = cTL.y, qrBottomY = cBL.y;
+    {
+        double fs[3] = { set.tl.moduleSize, set.tr.moduleSize, set.bl.moduleSize };
+        QCPoint cs[3] = { set.tl.center, set.tr.center, set.bl.center };
+        int minXs[3], maxXs[3], minYs[3], maxYs[3];
+        for (int k = 0; k < 3; k++) {
+            double r = finderHalf * (fs[k] / avgMS);
+            int cx = (int)llround(cs[k].x), cy = (int)llround(cs[k].y);
+            int rad = (int)llround(r);
+            int x0 = cx, x1 = cx, y0 = cy, y1 = cy;
+            for (int x = cx - rad; x <= cx; x++) {
+                if ((uint32_t)x < (uint32_t)bw && (uint32_t)cy < (uint32_t)bh && bits[(size_t)cy * bw + x]) { x0 = x; break; }
+            }
+            for (int x = cx + rad; x >= cx; x--) {
+                if ((uint32_t)x < (uint32_t)bw && (uint32_t)cy < (uint32_t)bh && bits[(size_t)cy * bw + x]) { x1 = x; break; }
+            }
+            for (int y = cy - rad; y <= cy; y++) {
+                if ((uint32_t)cx < (uint32_t)bw && (uint32_t)y < (uint32_t)bh && bits[(size_t)y * bw + cx]) { y0 = y; break; }
+            }
+            for (int y = cy + rad; y >= cy; y--) {
+                if ((uint32_t)cx < (uint32_t)bw && (uint32_t)y < (uint32_t)bh && bits[(size_t)y * bw + cx]) { y1 = y; break; }
+            }
+            minXs[k] = x0; maxXs[k] = x1; minYs[k] = y0; maxYs[k] = y1;
+        }
+        qrLeftX = minXs[0];
+        qrRightX = maxXs[1];
+        qrTopY = fmin(minYs[0], minYs[1]);
+        qrBottomY = maxYs[2];
+    }
+
+    double ts[N], vs[N], coef[COEF];
+    int cnt = 0;
+    QCPoint top[33], bottom[33], left[33], right[33];
+
+    // 上边
+    if (!scanEdge(0, qrLeftX, qrRightX, qrTopY, qrTopY, ts, vs, &cnt)) { return nil; }
+    if (!fitPoly(ts, vs, cnt, 7, coef)) { return nil; }
+    for (int i = 0; i < outStations; i++) {
+        double t = (double)i / (double)(outStations - 1);
+        double pw[COEF];
+        double cx = 2.0 * t - 1.0;
+        pw[0] = 1.0; pw[1] = cx;
+        for (int k = 2; k < 7; k++) { pw[k] = 2.0 * cx * pw[k - 1] - pw[k - 2]; }
+        double p = 0.0;
+        for (int k = 0; k < 7; k++) { p += coef[k] * pw[k]; }
+        top[i] = QCPointMake(qrLeftX + t * (qrRightX - qrLeftX), p);
+    }
+    // 下边
+    if (!scanEdge(1, qrLeftX, qrRightX, qrBottomY, qrBottomY, ts, vs, &cnt)) { return nil; }
+    if (!fitPoly(ts, vs, cnt, 7, coef)) { return nil; }
+    for (int i = 0; i < outStations; i++) {
+        double t = (double)i / (double)(outStations - 1);
+        double pw[COEF];
+        double cx = 2.0 * t - 1.0;
+        pw[0] = 1.0; pw[1] = cx;
+        for (int k = 2; k < 7; k++) { pw[k] = 2.0 * cx * pw[k - 1] - pw[k - 2]; }
+        double p = 0.0;
+        for (int k = 0; k < 7; k++) { p += coef[k] * pw[k]; }
+        bottom[i] = QCPointMake(qrLeftX + t * (qrRightX - qrLeftX), -p);
+    }
+    // 左右边界的纵向参数范围必须以已拟合的上下边角点为基准，
+    // 否则基准单应剪切会让左右边 y 与上下边错位，Coons 插值会把内部整体扭偏。
+    double lTopY = top[0].y, lBotY = bottom[0].y;
+    double rTopY = top[outStations - 1].y, rBotY = bottom[outStations - 1].y;
+    // 左边
+    if (!scanEdge(2, lTopY, lBotY, top[0].x, bottom[0].x, ts, vs, &cnt)) { return nil; }
+    if (!fitPoly(ts, vs, cnt, 7, coef)) { return nil; }
+    for (int i = 0; i < outStations; i++) {
+        double t = (double)i / (double)(outStations - 1);
+        double pw[COEF];
+        double cx = 2.0 * t - 1.0;
+        pw[0] = 1.0; pw[1] = cx;
+        for (int k = 2; k < 7; k++) { pw[k] = 2.0 * cx * pw[k - 1] - pw[k - 2]; }
+        double p = 0.0;
+        for (int k = 0; k < 7; k++) { p += coef[k] * pw[k]; }
+        left[i] = QCPointMake(p, lTopY + t * (lBotY - lTopY));
+    }
+    // 右边
+    if (!scanEdge(3, rTopY, rBotY, top[outStations - 1].x, bottom[outStations - 1].x, ts, vs, &cnt)) { return nil; }
+    if (!fitPoly(ts, vs, cnt, 7, coef)) { return nil; }
+    for (int i = 0; i < outStations; i++) {
+        double t = (double)i / (double)(outStations - 1);
+        double pw[COEF];
+        double cx = 2.0 * t - 1.0;
+        pw[0] = 1.0; pw[1] = cx;
+        for (int k = 2; k < 7; k++) { pw[k] = 2.0 * cx * pw[k - 1] - pw[k - 2]; }
+        double p = 0.0;
+        for (int k = 0; k < 7; k++) { p += coef[k] * pw[k]; }
+        right[i] = QCPointMake(-p, rTopY + t * (rBotY - rTopY));
+    }
+
+    // 以拟合更可靠的上下边端点为四角，左右边界只贡献中间形状，避免角点抖动扭曲 Coons 内部。
+    left[0] = top[0];
+    left[outStations - 1] = bottom[0];
+    right[0] = top[outStations - 1];
+    right[outStations - 1] = bottom[outStations - 1];
+
+    QCDecodeResult *rr = QCTryCurvedCoonsGrid(gray, bm, integ, dim, top, bottom, left, right, outStations, outQuad);
+    if (rr == nil) {
+        // 可分离残差投影：上下边残差只沿水平参数传播、左右边残差只沿垂直参数传播，
+        // 适配波浪/抛物面等双向剪切曲面（标准 Coons 会把残差随另一轴衰减）。
+        typedef struct { QCPoint top[33]; QCPoint bottom[33]; QCPoint left[33]; QCPoint right[33]; } QCSepData;
+        QCSepData sepData;
+        memcpy(sepData.top, top, sizeof(sepData.top));
+        memcpy(sepData.bottom, bottom, sizeof(sepData.bottom));
+        memcpy(sepData.left, left, sizeof(sepData.left));
+        memcpy(sepData.right, right, sizeof(sepData.right));
+        QCSepData *sd = &sepData;
+        double dNorm = (double)dim;
+        QCProjection projSep = ^QCPoint(double u, double v) {
+            double su = u / dNorm, sv = v / dNorm;
+            if (su < 0) su = 0; if (su > 1) su = 1;
+            if (sv < 0) sv = 0; if (sv > 1) sv = 1;
+            // 基准双线性坐标（以四角为基准）。
+            double x0 = (sd->top[0].x * (1 - su) + sd->top[32].x * su) * (1 - sv)
+                      + (sd->bottom[0].x * (1 - su) + sd->bottom[32].x * su) * sv;
+            double y0 = (sd->top[0].y * (1 - su) + sd->top[32].y * su) * (1 - sv)
+                      + (sd->bottom[0].y * (1 - su) + sd->bottom[32].y * su) * sv;
+            double x = x0, y = y0;
+            const int n = 33;
+            for (int it = 0; it < 4; it++) {
+                double qx = (x - sd->top[0].x) / (sd->top[n - 1].x - sd->top[0].x);
+                if (qx < 0) qx = 0; if (qx > 1) qx = 1;
+                double fi = qx * (n - 1);
+                int i0 = (int)floor(fi); if (i0 < 0) i0 = 0; if (i0 > n - 2) i0 = n - 2;
+                double fu = fi - i0;
+                double ty = sd->top[i0].y + (sd->top[i0 + 1].y - sd->top[i0].y) * fu;
+                double by = sd->bottom[i0].y + (sd->bottom[i0 + 1].y - sd->bottom[i0].y) * fu;
+                double tbase = sd->top[0].y + (sd->top[n - 1].y - sd->top[0].y) * qx;
+                double bbase = sd->bottom[0].y + (sd->bottom[n - 1].y - sd->bottom[0].y) * qx;
+                double dy = 0.5 * ((ty - tbase) + (by - bbase));
+                y = y0 + dy;
+                double qy = (y - sd->left[0].y) / (sd->left[n - 1].y - sd->left[0].y);
+                if (qy < 0) qy = 0; if (qy > 1) qy = 1;
+                double fj = qy * (n - 1);
+                int j0 = (int)floor(fj); if (j0 < 0) j0 = 0; if (j0 > n - 2) j0 = n - 2;
+                double fv = fj - j0;
+                double lx = sd->left[j0].x + (sd->left[j0 + 1].x - sd->left[j0].x) * fv;
+                double rx = sd->right[j0].x + (sd->right[j0 + 1].x - sd->right[j0].x) * fv;
+                double lbase = sd->left[0].x + (sd->left[n - 1].x - sd->left[0].x) * qy;
+                double rbase = sd->right[0].x + (sd->right[n - 1].x - sd->right[0].x) * qy;
+                double dx = 0.5 * ((lx - lbase) + (rx - rbase));
+                x = x0 + dx;
+            }
+            return QCPointMake(x, y);
+        };
+        rr = QCSampleAndDecode(gray, bm, integ, dim, projSep, outQuad);
+    }
+    return rr;
+}
+
 /// QCSampleCurvedCoons：二维码检测相关计算。
 /// @param gray 预提取的灰度图像。
 /// @param bm 二值位矩阵。
@@ -421,6 +732,9 @@ QCDecodeResult *QCSampleCurvedCoons(QCGrayImage *gray, QCBitMatrix *bm, QCIntegr
         QCDecodeResult *res = QCSampleCurvedCoonsWithRef(gray, bm, integ, set, dim, refs[i], &quad);
         if (res == nil) {
             res = QCSampleCurvedDenseCoonsWithRef(gray, bm, integ, set, dim, refs[i], &quad);
+        }
+        if (res == nil) {
+            res = QCSampleCurvedSmoothPolyWithRef(gray, bm, integ, set, dim, refs[i], &quad);
         }
         if (res != nil) {
             if (!res.mirrored || res.bitErrors <= 10) {
