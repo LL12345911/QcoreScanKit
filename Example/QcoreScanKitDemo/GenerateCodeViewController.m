@@ -595,7 +595,7 @@ static BOOL QCDemoDecodedMatchesPayload(NSString *decoded, NSString *payload) {
 /// @return 图片边长像素。
 - (NSInteger)selectedPixelSize {
     NSInteger index = self.pixelSizeControl.selectedSegmentIndex;
-    if (index < 0 || index >= 3) {
+    if (index < 0 || index >= 5) {
         index = 1;
     }
     return kQCDemoQRPixelSizes[index];
@@ -684,8 +684,11 @@ static BOOL QCDemoDecodedMatchesPayload(NSString *decoded, NSString *payload) {
 /// @param sender 被点击的码类按钮。
 - (void)symbologyButtonTapped:(UIButton *)sender {
     NSInteger index = sender.tag;
-    if (index < 0 || index >= (NSInteger)self.symbologyTitles.count ||
-        index == self.selectedSymbologyIndex) {
+    if (index < 0 || index >= (NSInteger)self.symbologyTitles.count) {
+        return;
+    }
+    [self centerSymbologyButton:sender];
+    if (index == self.selectedSymbologyIndex) {
         return;
     }
     NSString *currentText = self.inputTextView.text ?: @"";
@@ -702,7 +705,19 @@ static BOOL QCDemoDecodedMatchesPayload(NSString *decoded, NSString *payload) {
     } else {
         [self invalidatePreviewWithMessage:@"码类已切换，请重新生成"];
     }
-    [self.typeScrollView scrollRectToVisible:sender.frame animated:YES];
+}
+
+/// 将点选的码类按钮滚动到横向列表可视区域中央。
+/// @param button 码类按钮。
+- (void)centerSymbologyButton:(UIButton *)button {
+    CGFloat visibleWidth = CGRectGetWidth(self.typeScrollView.bounds);
+    if (visibleWidth <= 0.0) {
+        return;
+    }
+    CGFloat maxOffset = MAX(0.0, self.typeScrollView.contentSize.width - visibleWidth);
+    CGFloat targetX = button.center.x - visibleWidth * 0.5;
+    targetX = MIN(MAX(0.0, targetX), maxOffset);
+    [self.typeScrollView setContentOffset:CGPointMake(targetX, 0.0) animated:YES];
 }
 
 /// 输入内容变化时更新占位显示，并让旧预览失效，避免保存到与当前输入不一致的码图。
