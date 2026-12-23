@@ -39,6 +39,8 @@
 @property (nonatomic, strong) UIButton *torchButton;
 @property (nonatomic, strong) UIButton *albumButton;
 @property (atomic, assign, readwrite) CFTimeInterval lastFrameProcessingDuration;
+/// iOS 17+ 设备旋转协调器，用于同步预览与视频数据帧方向。
+@property (nonatomic, strong, nullable) id rotationCoordinator;
 
 /// 按 UIImage 当前方向生成可用于解码的 CGImage；调用方负责 CGImageRelease。
 - (CGImageRef)qc_createCGImageWithOrientation:(UIImage *)image CF_RETURNS_RETAINED;
@@ -181,6 +183,13 @@
     [self startScanning];
 }
 
+/// 页面显示完成后再次同步视频帧方向，避免连接在会话配置前已创建导致方向未更新。
+/// @param animated 是否动画。
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    [self updateVideoOrientation];
+}
+
 /// 页面即将消失时停止相机与扫描动画。
 /// @param animated 是否动画。
 - (void)viewWillDisappear:(BOOL)animated {
@@ -221,7 +230,7 @@
     CGFloat buttonY = height - insets.bottom - 24.0 - 56.0;
     self.albumButton.frame = CGRectMake(24.0 + insets.left, buttonY, 56.0, 56.0);
     self.torchButton.frame = CGRectMake(width - 24.0 - insets.right - 56.0, buttonY, 56.0, 56.0);
-    [self applyPortraitVideoOrientationToConnection:self.previewLayer.connection];
+    [self updateVideoOrientation];
 }
 
 #pragma mark - Public
@@ -318,6 +327,7 @@
             mainSelf.torchButton.hidden = !(mainSelf.showsTorchButton &&
                                             mainSelf.videoDevice.hasTorch &&
                                             mainSelf.videoDevice.isTorchAvailable);
+            [mainSelf updateVideoOrientation];
             [mainSelf.overlayView startScanLineAnimation];
         });
     });
@@ -388,19 +398,60 @@
     }
 }
 
-/// 将连接方向调整为竖屏。
-/// @param connection 视频连接。
-- (void)applyPortraitVideoOrientationToConnection:(AVCaptureConnection *)connection {
-    if (!connection) {
+/// 同步预览连接与视频数据连接的旋转方向，确保 Y 平面方向与预览画面一致。
+- (void)updateVideoOrientation {
+    NSMutableArray<AVCaptureConnection *> *connections = [NSMutableArray arrayWithCapacity:2];
+    AVCaptureConnection *dataConnection = [self.videoOutput connectionWithMediaType:AVMediaTypeVideo];
+    if (dataConnection) {
+        [connections addObject:dataConnection];
+    }
+    AVCaptureConnection *previewConnection = self.previewLayer.connection;
+    if (previewConnection && previewConnection != dataConnection) {
+        [connections addObject:previewConnection];
+    }
+    if (connections.count == 0) {
         return;
     }
     if (@available(iOS 17.0, *)) {
-        if ([connection isVideoRotationAngleSupported:90.0]) {
-            connection.videoRotationAngle = 90.0;
+        AVCaptureDeviceRotationCoordinator *coordinator = (AVCaptureDeviceRotationCoordinator *)self.rotationCoordinator;
+        if (!coordinator && self.videoDevice && self.previewLayer) {
+            coordinator = [[AVCaptureDeviceRotationCoordinator alloc] initWithDevice:self.videoDevice
+                                                                        previewLayer:self.previewLayer];
+            self.rotationCoordinator = coordinator;
+        }
+        CGFloat angle = coordinator ? coordinator.videoRotationAngleForHorizonLevelPreview : 90.0;
+        for (AVCaptureConnection *connection in connections) {
+            if ([connection isVideoRotationAngleSupported:angle]) {
+                connection.videoRotationAngle = angle;
+            }
         }
     } else {
-        if ([[connection valueForKey:@"videoOrientationSupported"] boolValue]) {
-            [connection setValue:@1 forKey:@"videoOrientation"];
+        NSInteger orientation = 1; // AVCaptureVideoOrientationPortrait
+        UIInterfaceOrientation interfaceOrientation = UIInterfaceOrientationPortrait;
+        UIWindowScene *scene = self.view.window.windowScene;
+        if (scene) {
+            interfaceOrientation = scene.interfaceOrientation;
+        }
+        switch (interfaceOrientation) {
+            case UIInterfaceOrientationPortraitUpsideDown:
+                orientation = 2;
+                break;
+            case UIInterfaceOrientationLandscapeLeft:
+                orientation = 3;
+                break;
+            case UIInterfaceOrientationLandscapeRight:
+                orientation = 4;
+                break;
+            case UIInterfaceOrientationPortrait:
+            default:
+                orientation = 1;
+                break;
+        }
+        for (AVCaptureConnection *connection in connections) {
+            NSNumber *supported = [connection valueForKey:@"videoOrientationSupported"];
+            if (supported.boolValue) {
+                [connection setValue:@(orientation) forKey:@"videoOrientation"];
+            }
         }
     }
 }

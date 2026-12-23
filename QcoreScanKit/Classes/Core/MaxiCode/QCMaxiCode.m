@@ -1539,13 +1539,13 @@ static BOOL QCMaxiBinaryBounds(const uint8_t *binary, int width, int height,
     return YES;
 }
 
-/// 在二值图中尝试定位并解码单个 MaxiCode。
+/// 在已裁剪且仅包含符号的二值图中尝试解码（支持正向、180° 与反色）。
 /// @param binary 二值图（1 表示暗/前景）。
 /// @param width 图像宽度。
 /// @param height 图像高度。
 /// @param error 错误输出。
 /// @return 成功返回结果对象。
-static QCMaxiCodeResult *QCMaxiDecodeBinary(const uint8_t *binary, int width, int height, NSError **error) {
+static QCMaxiCodeResult *QCMaxiDecodeBinaryExact(const uint8_t *binary, int width, int height, NSError **error) {
     int minX = 0, minY = 0, maxX = 0, maxY = 0;
     if (!QCMaxiBinaryBounds(binary, width, height, &minX, &minY, &maxX, &maxY)) {
         if (error) {
@@ -1673,6 +1673,325 @@ static QCMaxiCodeResult *QCMaxiDecodeBinary(const uint8_t *binary, int width, in
 
     if (error) {
         *error = QCMaxiMakeError(QCMaxiCodeErrorNotFound, @"MaxiCode 识别失败：未找到可解码的符号。");
+    }
+    return nil;
+}
+
+/// 候选区域信息（像素坐标，闭区间）。
+typedef struct {
+    int minX;
+    int minY;
+    int maxX;
+    int maxY;
+    double score;
+} QCMaxiRegion;
+
+/// 候选区域评分降序比较。
+/// @param lhs 左值。
+/// @param rhs 右值。
+/// @return 比较结果。
+static int QCMaxiCompareRegions(const void *lhs, const void *rhs) {
+    const QCMaxiRegion *a = (const QCMaxiRegion *)lhs;
+    const QCMaxiRegion *b = (const QCMaxiRegion *)rhs;
+    if (a->score < b->score) return 1;
+    if (a->score > b->score) return -1;
+    return 0;
+}
+
+/// 尝试对裁剪图按 0° / 90° / 270° 旋转后解码（180° 由 Exact 内部覆盖）。
+/// @param crop 裁剪二值图。
+/// @param width 裁剪宽度。
+/// @param height 裁剪高度。
+/// @return 成功返回结果对象。
+static QCMaxiCodeResult *QCMaxiDecodeBinaryCropRotations(const uint8_t *crop, int width, int height) {
+    NSError *localError = nil;
+    QCMaxiCodeResult *result = QCMaxiDecodeBinaryExact(crop, width, height, &localError);
+    if (result) {
+        return result;
+    }
+    uint8_t *rotated = (uint8_t *)malloc((size_t)width * (size_t)height);
+    if (!rotated) {
+        return nil;
+    }
+    int rotatedWidth = height;
+    int rotatedHeight = width;
+    // 顺时针 90°：dstX = height - 1 - y, dstY = x。
+    for (int y = 0; y < height; y++) {
+        for (int x = 0; x < width; x++) {
+            int dstX = height - 1 - y;
+            int dstY = x;
+            rotated[(size_t)dstY * (size_t)rotatedWidth + (size_t)dstX] =
+                crop[(size_t)y * (size_t)width + (size_t)x];
+        }
+    }
+    localError = nil;
+    result = QCMaxiDecodeBinaryExact(rotated, rotatedWidth, rotatedHeight, &localError);
+    if (result) {
+        free(rotated);
+        return result;
+    }
+    // 逆时针 90°：dstX = y, dstY = width - 1 - x。
+    for (int y = 0; y < height; y++) {
+        for (int x = 0; x < width; x++) {
+            int dstX = y;
+            int dstY = width - 1 - x;
+            rotated[(size_t)dstY * (size_t)rotatedWidth + (size_t)dstX] =
+                crop[(size_t)y * (size_t)width + (size_t)x];
+        }
+    }
+    localError = nil;
+    result = QCMaxiDecodeBinaryExact(rotated, rotatedWidth, rotatedHeight, &localError);
+    free(rotated);
+    return result;
+}
+
+/// 对二值图中的指定矩形候选区域解码，支持 90° / 270° 旋转。
+/// @param binary 完整二值图。
+/// @param width 图像宽度。
+/// @param height 图像高度。
+/// @param region 候选区域。
+/// @return 成功返回结果对象。
+static QCMaxiCodeResult *QCMaxiDecodeBinaryRegion(const uint8_t *binary, int width, int height,
+                                                   QCMaxiRegion region) {
+    int minX = MAX(0, region.minX);
+    int minY = MAX(0, region.minY);
+    int maxX = MIN(width - 1, region.maxX);
+    int maxY = MIN(height - 1, region.maxY);
+    int cropWidth = maxX - minX + 1;
+    int cropHeight = maxY - minY + 1;
+    if (cropWidth < 32 || cropHeight < 32 || cropWidth > 4096 || cropHeight > 4096) {
+        return nil;
+    }
+    uint8_t *crop = (uint8_t *)malloc((size_t)cropWidth * (size_t)cropHeight);
+    if (!crop) {
+        return nil;
+    }
+    for (int y = 0; y < cropHeight; y++) {
+        memcpy(crop + (size_t)y * (size_t)cropWidth,
+               binary + (size_t)(minY + y) * (size_t)width + (size_t)minX,
+               (size_t)cropWidth);
+    }
+    QCMaxiCodeResult *result = QCMaxiDecodeBinaryCropRotations(crop, cropWidth, cropHeight);
+    free(crop);
+    return result;
+}
+
+/// 从复杂背景中提取近似方形的高密度暗模块团块，作为 MaxiCode 候选区域。
+/// @param binary 二值图（1 表示暗）。
+/// @param width 图像宽度。
+/// @param height 图像高度。
+/// @param outCount 输出候选数量。
+/// @return 返回候选数组（调用方 free），无候选返回 NULL。
+static QCMaxiRegion *QCMaxiCollectRegions(const uint8_t *binary, int width, int height, int *outCount) {
+    *outCount = 0;
+    int minDimension = MIN(width, height);
+    int cellSize = MAX(2, minDimension / 180);
+    int cols = (width + cellSize - 1) / cellSize;
+    int rows = (height + cellSize - 1) / cellSize;
+    if (cols <= 0 || rows <= 0) {
+        return NULL;
+    }
+    float *rawDensity = (float *)calloc((size_t)cols * (size_t)rows, sizeof(float));
+    float *smoothDensity = (float *)calloc((size_t)cols * (size_t)rows, sizeof(float));
+    uint8_t *active = (uint8_t *)calloc((size_t)cols * (size_t)rows, 1);
+    uint8_t *visited = (uint8_t *)calloc((size_t)cols * (size_t)rows, 1);
+    int *queue = (int *)malloc((size_t)cols * (size_t)rows * sizeof(int));
+    if (!rawDensity || !smoothDensity || !active || !visited || !queue) {
+        free(rawDensity);
+        free(smoothDensity);
+        free(active);
+        free(visited);
+        free(queue);
+        return NULL;
+    }
+    for (int gy = 0; gy < rows; gy++) {
+        int y0 = gy * cellSize;
+        int y1 = MIN(height, y0 + cellSize);
+        for (int gx = 0; gx < cols; gx++) {
+            int x0 = gx * cellSize;
+            int x1 = MIN(width, x0 + cellSize);
+            int dark = 0;
+            for (int y = y0; y < y1; y++) {
+                const uint8_t *row = binary + (size_t)y * (size_t)width;
+                for (int x = x0; x < x1; x++) {
+                    dark += row[x] ? 1 : 0;
+                }
+            }
+            int area = MAX(1, (x1 - x0) * (y1 - y0));
+            rawDensity[(size_t)gy * (size_t)cols + (size_t)gx] = (float)dark / (float)area;
+        }
+    }
+    for (int gy = 0; gy < rows; gy++) {
+        for (int gx = 0; gx < cols; gx++) {
+            float sum = 0.0f;
+            int count = 0;
+            for (int dy = -1; dy <= 1; dy++) {
+                int ny = gy + dy;
+                if (ny < 0 || ny >= rows) continue;
+                for (int dx = -1; dx <= 1; dx++) {
+                    int nx = gx + dx;
+                    if (nx < 0 || nx >= cols) continue;
+                    sum += rawDensity[(size_t)ny * (size_t)cols + (size_t)nx];
+                    count++;
+                }
+            }
+            float smoothed = count > 0 ? sum / (float)count : 0.0f;
+            smoothDensity[(size_t)gy * (size_t)cols + (size_t)gx] = smoothed;
+            // 码区是明暗混合纹理，平滑密度适中；纯白与纯黑背景分别落在上下限之外。
+            active[(size_t)gy * (size_t)cols + (size_t)gx] =
+                (smoothed >= 0.10f && smoothed <= 0.88f) ? 1 : 0;
+        }
+    }
+    int capacity = 16;
+    int count = 0;
+    QCMaxiRegion *regions = (QCMaxiRegion *)malloc((size_t)capacity * sizeof(QCMaxiRegion));
+    if (!regions) {
+        free(rawDensity);
+        free(smoothDensity);
+        free(active);
+        free(visited);
+        free(queue);
+        return NULL;
+    }
+    const int dx4[4] = {1, -1, 0, 0};
+    const int dy4[4] = {0, 0, 1, -1};
+    for (int gy = 0; gy < rows; gy++) {
+        for (int gx = 0; gx < cols; gx++) {
+            int start = gy * cols + gx;
+            if (!active[start] || visited[start]) {
+                continue;
+            }
+            int head = 0;
+            int tail = 0;
+            queue[tail++] = start;
+            visited[start] = 1;
+            int minCellX = gx, maxCellX = gx, minCellY = gy, maxCellY = gy;
+            int cells = 0;
+            while (head < tail) {
+                int idx = queue[head++];
+                int cy = idx / cols;
+                int cx = idx - cy * cols;
+                cells++;
+                if (cx < minCellX) minCellX = cx;
+                if (cx > maxCellX) maxCellX = cx;
+                if (cy < minCellY) minCellY = cy;
+                if (cy > maxCellY) maxCellY = cy;
+                for (int k = 0; k < 4; k++) {
+                    int nx = cx + dx4[k];
+                    int ny = cy + dy4[k];
+                    if (nx < 0 || ny < 0 || nx >= cols || ny >= rows) continue;
+                    int nidx = ny * cols + nx;
+                    if (!active[nidx] || visited[nidx]) continue;
+                    visited[nidx] = 1;
+                    queue[tail++] = nidx;
+                }
+            }
+            int cellW = maxCellX - minCellX + 1;
+            int cellH = maxCellY - minCellY + 1;
+            if (cellW < 4 || cellH < 4) {
+                continue;
+            }
+            int pixelX0 = minCellX * cellSize;
+            int pixelY0 = minCellY * cellSize;
+            int pixelX1 = MIN(width - 1, (maxCellX + 1) * cellSize - 1);
+            int pixelY1 = MIN(height - 1, (maxCellY + 1) * cellSize - 1);
+            int pixelW = pixelX1 - pixelX0 + 1;
+            int pixelH = pixelY1 - pixelY0 + 1;
+            if (pixelW < 48 || pixelH < 48) {
+                continue;
+            }
+            double ratio = (double)cellW / (double)cellH;
+            if (ratio < 0.45 || ratio > 2.2) {
+                continue;
+            }
+            double fill = (double)cells / (double)(cellW * cellH);
+            if (fill < 0.22) {
+                continue;
+            }
+            double imageArea = (double)width * (double)height;
+            double regionArea = (double)pixelW * (double)pixelH;
+            if (regionArea > imageArea * 0.80 && fill < 0.65) {
+                continue;
+            }
+            double aspectPenalty = 1.0 + fabs(log(ratio));
+            double score = (double)cells * fill / aspectPenalty;
+            if (count >= capacity) {
+                capacity *= 2;
+                QCMaxiRegion *grown = (QCMaxiRegion *)realloc(regions, (size_t)capacity * sizeof(QCMaxiRegion));
+                if (!grown) {
+                    break;
+                }
+                regions = grown;
+            }
+            regions[count].minX = pixelX0;
+            regions[count].minY = pixelY0;
+            regions[count].maxX = pixelX1;
+            regions[count].maxY = pixelY1;
+            regions[count].score = score;
+            count++;
+        }
+    }
+    free(rawDensity);
+    free(smoothDensity);
+    free(active);
+    free(visited);
+    free(queue);
+    if (count == 0) {
+        free(regions);
+        return NULL;
+    }
+    qsort(regions, (size_t)count, sizeof(QCMaxiRegion), QCMaxiCompareRegions);
+    *outCount = count;
+    return regions;
+}
+
+/// 在复杂背景中定位并解码单个 MaxiCode：先尝试整图快速路径，再按候选纹理区域裁剪并尝试旋转解码。
+/// @param binary 二值图（1 表示暗/前景）。
+/// @param width 图像宽度。
+/// @param height 图像高度。
+/// @param error 错误输出。
+/// @return 成功返回结果对象。
+static QCMaxiCodeResult *QCMaxiDecodeBinary(const uint8_t *binary, int width, int height, NSError **error) {
+    NSError *fastError = nil;
+    QCMaxiCodeResult *result = QCMaxiDecodeBinaryExact(binary, width, height, &fastError);
+    if (result) {
+        return result;
+    }
+    int regionCount = 0;
+    QCMaxiRegion *regions = QCMaxiCollectRegions(binary, width, height, &regionCount);
+    if (regions) {
+        int maxAttempts = MIN(regionCount, 8);
+        int minDimension = MIN(width, height);
+        int cellSize = MAX(2, minDimension / 180);
+        for (int i = 0; i < maxAttempts; i++) {
+            QCMaxiRegion region = regions[i];
+            result = QCMaxiDecodeBinaryRegion(binary, width, height, region);
+            if (result) {
+                free(regions);
+                return result;
+            }
+            // 活跃单元可能遗漏符号最外侧一圈模块，向外扩两格再试一次。
+            int padding = cellSize * 2;
+            QCMaxiRegion expanded = {
+                .minX = MAX(0, region.minX - padding),
+                .minY = MAX(0, region.minY - padding),
+                .maxX = MIN(width - 1, region.maxX + padding),
+                .maxY = MIN(height - 1, region.maxY + padding),
+                .score = region.score,
+            };
+            if (expanded.minX != region.minX || expanded.minY != region.minY ||
+                expanded.maxX != region.maxX || expanded.maxY != region.maxY) {
+                result = QCMaxiDecodeBinaryRegion(binary, width, height, expanded);
+                if (result) {
+                    free(regions);
+                    return result;
+                }
+            }
+        }
+        free(regions);
+    }
+    if (error) {
+        *error = fastError ?: QCMaxiMakeError(QCMaxiCodeErrorNotFound, @"MaxiCode 识别失败：未找到可解码的符号。");
     }
     return nil;
 }

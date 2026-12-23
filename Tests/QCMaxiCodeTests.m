@@ -60,6 +60,53 @@ static CGImageRef QCMaxiTestRotate180(CGImageRef image) {
     return rotated;
 }
 
+
+/// 创建带背景杂项的场景灰度图，模拟相机画面中码位于屏幕中央的情形。
+/// @param symbol 符号图像。
+/// @param width 场景宽度。
+/// @param height 场景高度。
+/// @param fraction 符号宽度占场景宽度比例。
+/// @param rotationDegrees 顺时针旋转角度（0 / 90 / 180 / 270）。
+/// @return 返回待释放的灰度像素缓冲区；失败返回 NULL。
+static uint8_t *QCMaxiTestCreateClutteredScene(CGImageRef symbol, int width, int height,
+                                                double fraction, double rotationDegrees) {
+    uint8_t *pixels = (uint8_t *)calloc((size_t)width * (size_t)height, 1);
+    if (!pixels) {
+        return NULL;
+    }
+    CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceGray();
+    CGContextRef context = CGBitmapContextCreate(pixels, (size_t)width, (size_t)height, 8,
+                                                 (size_t)width, colorSpace, kCGImageAlphaNone);
+    CGColorSpaceRelease(colorSpace);
+    if (!context) {
+        free(pixels);
+        return NULL;
+    }
+    CGContextSetInterpolationQuality(context, kCGInterpolationHigh);
+    CGContextSetGrayFillColor(context, 235.0 / 255.0, 1.0);
+    CGContextFillRect(context, CGRectMake(0.0, 0.0, (CGFloat)width, (CGFloat)height));
+    CGContextSetGrayFillColor(context, 30.0 / 255.0, 1.0);
+    CGContextFillRect(context, CGRectMake(0.0, 0.0, (CGFloat)width, 18.0));
+    CGContextFillRect(context, CGRectMake(0.0, (CGFloat)height - 18.0, (CGFloat)width, 18.0));
+    CGFloat symbolWidth = (CGFloat)width * (CGFloat)fraction;
+    CGFloat symbolHeight = symbolWidth * (CGFloat)CGImageGetHeight(symbol) / (CGFloat)CGImageGetWidth(symbol);
+    CGRect symbolRect = CGRectMake(((CGFloat)width - symbolWidth) * 0.5,
+                                   ((CGFloat)height - symbolHeight) * 0.5,
+                                   symbolWidth, symbolHeight);
+    if (rotationDegrees == 0.0) {
+        CGContextDrawImage(context, symbolRect, symbol);
+    } else {
+        CGContextSaveGState(context);
+        CGContextTranslateCTM(context, CGRectGetMidX(symbolRect), CGRectGetMidY(symbolRect));
+        CGContextRotateCTM(context, (CGFloat)(rotationDegrees * M_PI / 180.0));
+        CGContextDrawImage(context, CGRectMake(-symbolWidth * 0.5, -symbolHeight * 0.5,
+                                               symbolWidth, symbolHeight), symbol);
+        CGContextRestoreGState(context);
+    }
+    CGContextRelease(context);
+    return pixels;
+}
+
 @interface QCMaxiCodeTests : XCTestCase
 @end
 
@@ -191,6 +238,34 @@ static CGImageRef QCMaxiTestRotate180(CGImageRef image) {
     XCTAssertEqualObjects(result.text, @"FILE-MAXICODE");
     CGImageRelease(image);
     [[NSFileManager defaultManager] removeItemAtPath:path error:nil];
+}
+
+#pragma mark - 场景识别
+
+- (void)testDecodeGrayFindsSymbolInClutteredScene {
+    NSError *error = nil;
+    CGImageRef symbol = QCMaxiCodeCreateImage(@"SCENE-MAXICODE-2026", NULL, &error);
+    XCTAssertTrue(symbol != NULL, @"%@", error);
+    uint8_t *scene = QCMaxiTestCreateClutteredScene(symbol, 720, 1280, 0.34, 0.0);
+    XCTAssertTrue(scene != NULL);
+    QCMaxiCodeResult *result = QCMaxiCodeDecodeGray(scene, 720, 1280, 720, &error);
+    XCTAssertNotNil(result, @"%@", error);
+    XCTAssertEqualObjects(result.text, @"SCENE-MAXICODE-2026");
+    free(scene);
+    CGImageRelease(symbol);
+}
+
+- (void)testDecodeGrayFindsQuarterTurnSymbolInScene {
+    NSError *error = nil;
+    CGImageRef symbol = QCMaxiCodeCreateImage(@"ROTATED-SCENE-MAXICODE", NULL, &error);
+    XCTAssertTrue(symbol != NULL, @"%@", error);
+    uint8_t *scene = QCMaxiTestCreateClutteredScene(symbol, 720, 1280, 0.34, 90.0);
+    XCTAssertTrue(scene != NULL);
+    QCMaxiCodeResult *result = QCMaxiCodeDecodeGray(scene, 720, 1280, 720, &error);
+    XCTAssertNotNil(result, @"%@", error);
+    XCTAssertEqualObjects(result.text, @"ROTATED-SCENE-MAXICODE");
+    free(scene);
+    CGImageRelease(symbol);
 }
 
 #pragma mark - 错误语义
