@@ -1,0 +1,135 @@
+[
+  {
+    "category" : "基础一维码",
+    "expect_no_decode" : false,
+    "expected" : [
+      "4006381333931"
+    ],
+    "file" : "01_ean13_clean.png",
+    "multi" : false,
+    "notes" : "EAN-13 正放清晰图，5px 模块，4 模块以上静区。",
+    "scenario" : "ean13_clean",
+    "symbology" : "EAN-13"
+  },
+  {
+    "category" : "基础一维码",
+    "expect_no_decode" : false,
+    "expected" : [
+      "036000291452"
+    ],
+    "file" : "02_upca_clean.png",
+    "multi" : false,
+    "notes" : "UPC-A 物理条码（EAN-13 首位 0），按 UPC-A 返回 12 位。",
+    "scenario" : "upca_clean",
+    "symbology" : "UPC-A"
+  },
+  {
+    "category" : "基础一维码",
+    "expect_no_decode" : false,
+    "expected" : [
+      "Code128-2026"
+    ],
+    "file" : "03_code128_clean.png",
+    "multi" : false,
+    "notes" : "Code 128B 正放清晰图，含起止符与校验位。",
+    "scenario" : "code128_clean",
+    "symbology" : "Code 128"
+  },
+  {
+    "category" : "基础一维码",
+    "expect_no_decode" : false,
+    "expected" : [
+      "CODE39-2026"
+    ],
+    "file" : "04_code39_clean.png",
+    "multi" : false,
+    "notes" : "Code 39 正放清晰图，宽窄比 2，含数字与连字符。",
+    "scenario" : "code39_clean",
+    "symbology" : "Code 39"
+  },
+  {
+    "category" : "旋转与模糊",
+    "expect_no_decode" : false,
+    "expected" : [
+      "4006381333931"
+    ],
+    "file" : "05_ean13_rotated_30deg.png",
+    "multi" : false,
+    "notes" : "EAN-13 旋转 30 度，用于验证多角度扫描线。",
+    "scenario" : "ean13_rotated_30deg",
+    "symbology" : "EAN-13"
+  },
+  {
+    "category" : "旋转与模糊",
+    "expect_no_decode" : false,
+    "expected" : [
+      "Code128-2026"
+    ],
+    "file" : "06_code128_blur.png",
+    "multi" : false,
+    "notes" : "Code 128B 经 3x3 盒式模糊，验证轻度失焦鲁棒性。",
+    "scenario" : "code128_blur",
+    "symbology" : "Code 128"
+  },
+  {
+    "category" : "多码",
+    "expect_no_decode" : false,
+    "expected" : [
+      "4006381333931",
+      "Hello"
+    ],
+    "file" : "07_multi_ean13_code128.png",
+    "multi" : true,
+    "notes" : "同一画面左侧 EAN-13、右侧 Code 128，multi=YES 应返回 2 个结果。",
+    "scenario" : "multi_ean13_code128",
+    "symbology" : "EAN-13 + Code 128"
+  },
+  {
+    "category" : "旋转与模糊",
+    "expect_no_decode" : false,
+    "expected" : [
+      "CODE39-2026"
+    ],
+    "file" : "08_code39_rotated_180deg.png",
+    "multi" : false,
+    "notes" : "Code 39 旋转 180 度，验证反向扫描。",
+    "scenario" : "code39_rotated_180deg",
+    "symbology" : "Code 39"
+  },
+  {
+    "category" : "旋转与模糊",
+    "expect_no_decode" : false,
+    "expected" : [
+      "Code128-2026"
+    ],
+    "file" : "09_code128_rotated_45deg.png",
+    "multi" : false,
+    "notes" : "Code 128B 旋转 45 度，验证斜向扫描。",
+    "scenario" : "code128_rotated_45deg",
+    "symbology" : "Code 128"
+  },
+  {
+    "category" : "低对比度",
+    "expect_no_decode" : false,
+    "expected" : [
+      "LOW-CONTRAST-1D"
+    ],
+    "file" : "10_code128_low_contrast.png",
+    "multi" : false,
+    "notes" : "低对比度 Code 128B（黑 70 \/ 白 180），验证自适应阈值。",
+    "scenario" : "code128_low_contrast",
+    "symbology" : "Code 128"
+  },
+  {
+    "category" : "负样本",
+    "expect_no_decode" : true,
+    "expected" : [
+
+    ],
+    "file" : "11_negative_blank.png",
+    "multi" : false,
+    "notes" : "纯白空白图，应返回未找到。",
+    "scenario" : "negative_blank",
+    "symbology" : "无"
+  }
+]

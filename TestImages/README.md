@@ -10,6 +10,7 @@
 | `manifest.json` | 每张图片的类别、场景、预期文本、推荐档位等元数据 |
 | `test-results.json` | 最近一次全量能力矩阵结果 |
 | `REPORT.md` | 测试结论、逐图矩阵与代码审查记录 |
+| `OneD/` | 一维码测试图片集（EAN-13 / UPC-A / Code 128 / Code 39 等），见 `OneD/README.md` |
 
 ## 使用方式
 

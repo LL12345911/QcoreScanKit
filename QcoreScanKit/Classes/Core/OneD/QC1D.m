@@ -110,7 +110,7 @@ static uint8_t *QC1DCopyGrayFromImage(CGImageRef image, int *outWidth, int *outH
                                                  8,
                                                  width,
                                                  colorSpace,
-                                                 kCGImageAlphaNone);
+                                                 (CGBitmapInfo)kCGImageAlphaNone);
     CGColorSpaceRelease(colorSpace);
     if (!context) {
         free(buffer);
