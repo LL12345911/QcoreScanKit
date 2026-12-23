@@ -9,6 +9,7 @@
 #import <string.h>
 #import "QC1D.h"
 #import "QC1DEAN.h"
+#import "QC1DCode128.h"
 
 /// 将 0/1 位串追加为交替条空宽度；1 表示 bar，0 表示 space。
 /// @param bits 位串。
@@ -69,6 +70,35 @@ static void QCTestEncodeEAN13Bits(const char *digits, char *bits) {
     strcpy(bits + pos, "101");
     pos += 3;
     bits[pos] = '\0';
+}
+
+/// 将 Code 128 符号序列编码为条空宽度数组。
+/// @param data 数据符号数组（不含 start/checksum/stop）。
+/// @param count 数据符号数量。
+/// @param startValue 起始符 103/104/105。
+/// @param checksumDelta 校验位偏移；0 为合法，非 0 用于构造错误校验。
+/// @param runs 输出条空宽度。
+/// @param runCount 输出段数。
+static void QCTestEncodeCode128(const int *data, int count, int startValue, int checksumDelta,
+                                int *runs, int *runCount) {
+    int symbols[256];
+    int symbolCount = 0;
+    symbols[symbolCount++] = startValue;
+    int checksum = startValue % 103;
+    for (int i = 0; i < count; i++) {
+        symbols[symbolCount++] = data[i];
+        checksum = (checksum + data[i] * (i + 1)) % 103;
+    }
+    symbols[symbolCount++] = (checksum + checksumDelta) % 103;
+    symbols[symbolCount++] = 106;
+    int outCount = 0;
+    for (int i = 0; i < symbolCount; i++) {
+        const char *pattern = QC1DCode128Patterns[symbols[i]];
+        for (int j = 0; pattern[j] != '\0'; j++) {
+            runs[outCount++] = pattern[j] - '0';
+        }
+    }
+    *runCount = outCount;
 }
 
 @interface QC1DTests : XCTestCase
@@ -174,6 +204,46 @@ static void QCTestEncodeEAN13Bits(const char *digits, char *bits) {
     XCTAssertFalse(QC1DDecodeEANRuns(runs, runCount, text, sizeof(text), &isUPC));
     XCTAssertFalse(QC1DDecodeEANRuns(runs, 50, text, sizeof(text), &isUPC));
     XCTAssertFalse(QC1DDecodeEANRuns(NULL, runCount, text, sizeof(text), &isUPC));
+}
+
+- (void)testDecodeCode128StartB {
+    int data[] = {40, 69, 76, 76, 79}; // "Hello"
+    int runs[256] = {0};
+    int runCount = 0;
+    QCTestEncodeCode128(data, 5, 104, 0, runs, &runCount);
+    char text[128] = {0};
+    XCTAssertTrue(QC1DDecodeCode128Runs(runs, runCount, text, sizeof(text)));
+    XCTAssertEqualObjects([NSString stringWithUTF8String:text], @"Hello");
+}
+
+- (void)testDecodeCode128StartCAndSwitch {
+    int dataC[] = {12, 34, 56};
+    int runs[256] = {0};
+    int runCount = 0;
+    QCTestEncodeCode128(dataC, 3, 105, 0, runs, &runCount);
+    char text[128] = {0};
+    XCTAssertTrue(QC1DDecodeCode128Runs(runs, runCount, text, sizeof(text)));
+    XCTAssertEqualObjects([NSString stringWithUTF8String:text], @"123456");
+
+    int dataSwitch[] = {99, 12, 34, 56};
+    QCTestEncodeCode128(dataSwitch, 4, 104, 0, runs, &runCount);
+    XCTAssertTrue(QC1DDecodeCode128Runs(runs, runCount, text, sizeof(text)));
+    XCTAssertEqualObjects([NSString stringWithUTF8String:text], @"123456");
+}
+
+- (void)testDecodeCode128ShiftAndRejectBadChecksum {
+    int dataShift[] = {33, 98, 65}; // A + SHIFT + a
+    int runs[256] = {0};
+    int runCount = 0;
+    QCTestEncodeCode128(dataShift, 3, 103, 0, runs, &runCount);
+    char text[128] = {0};
+    XCTAssertTrue(QC1DDecodeCode128Runs(runs, runCount, text, sizeof(text)));
+    XCTAssertEqualObjects([NSString stringWithUTF8String:text], @"Aa");
+
+    int dataBad[] = {40, 69};
+    QCTestEncodeCode128(dataBad, 2, 104, 1, runs, &runCount);
+    XCTAssertFalse(QC1DDecodeCode128Runs(runs, runCount, text, sizeof(text)));
+    XCTAssertFalse(QC1DDecodeCode128Runs(runs, 10, text, sizeof(text)));
 }
 
 @end
