@@ -376,6 +376,8 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
 @property (nonatomic, strong) NSMutableOrderedSet<NSString *> *continuousResultTexts;
 /// Toast 自动隐藏任务，新提示到来时取消旧任务，避免提前隐藏新提示。
 @property (nonatomic, nullable) dispatch_block_t toastHideTask;
+/// 页面重新可见后是否需要自动滚动到解码结果区。
+@property (nonatomic, assign) BOOL pendingResultScroll;
 
 @end
 
@@ -548,6 +550,17 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
     [self.view addSubview:self.toastLabel];
 }
 
+/// 页面重新显示时滚动到最新解码结果，确保扫描页关闭后无需手动滚动即可看到结果。
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    if (self.pendingResultScroll && self.decodedText.length > 0) {
+        self.pendingResultScroll = NO;
+        [self.view layoutIfNeeded];
+        [self scrollToResultAnimated:YES];
+        [self highlightResultCard];
+    }
+}
+
 /// 视图完成布局后同步更新子控件 Frame。
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
@@ -651,11 +664,65 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
                    dispatch_get_main_queue(), hideTask);
 }
 
-/// 记录最近一次解码结果并刷新复制按钮状态。
+/// 将内容滚动到解码结果区域，结果区较高时预留底部安全区。
+/// @param animated 是否执行滚动动画。
+- (void)scrollToResultAnimated:(BOOL)animated {
+    if (!self.isViewLoaded || !self.resultLabel) {
+        return;
+    }
+    [self.view layoutIfNeeded];
+    UIEdgeInsets insets = self.contentScrollView.adjustedContentInset;
+    CGFloat contentHeight = self.contentScrollView.contentSize.height;
+    if (contentHeight <= 0.0) {
+        return;
+    }
+    CGFloat maxOffsetY = MAX(-insets.top, contentHeight - CGRectGetHeight(self.contentScrollView.bounds) + insets.bottom);
+    CGFloat targetY = CGRectGetMinY(self.resultSectionLabel.frame) - 12.0 - insets.top;
+    targetY = MAX(-insets.top, MIN(targetY, maxOffsetY));
+    [self.contentScrollView setContentOffset:CGPointMake(0.0, targetY) animated:animated];
+    [self.contentScrollView flashScrollIndicators];
+}
+
+/// 短暂高亮结果卡片，提示用户最新结果已经显示在当前屏幕。
+- (void)highlightResultCard {
+    self.resultLabel.layer.borderWidth = 2.0;
+    self.resultLabel.layer.borderColor = [UIColor systemBlueColor].CGColor;
+    self.resultLabel.transform = CGAffineTransformMakeScale(0.985, 0.985);
+    [UIView animateWithDuration:0.22 delay:0.0 options:UIViewAnimationOptionAllowUserInteraction animations:^{
+        self.resultLabel.transform = CGAffineTransformIdentity;
+    } completion:nil];
+    [UIView animateWithDuration:0.45 delay:0.9 options:UIViewAnimationOptionAllowUserInteraction animations:^{
+        self.resultLabel.layer.borderColor = [UIColor clearColor].CGColor;
+    } completion:^(BOOL finished) {
+        self.resultLabel.layer.borderWidth = 0.0;
+    }];
+}
+
+/// 记录最近一次解码结果并刷新复制按钮状态；有结果时自动定位到结果区。
 /// @param text 解码得到的文本；传 nil 表示清空。
 - (void)setDecodedText:(NSString *)text {
     _decodedText = [text copy];
     [self refreshCopyButtonState];
+    if (_decodedText.length == 0) {
+        return;
+    }
+    self.pendingResultScroll = YES;
+    [self.resultLabel setContentOffset:CGPointZero animated:NO];
+    BOOL isPageVisible = self.view.window != nil
+        && self.presentedViewController == nil
+        && (self.navigationController == nil || self.navigationController.topViewController == self);
+    if (!isPageVisible) {
+        return;
+    }
+    __weak typeof(self) weakSelf = self;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (!strongSelf) {
+            return;
+        }
+        [strongSelf scrollToResultAnimated:YES];
+        [strongSelf highlightResultCard];
+    });
 }
 
 /// 点击“复制解码结果”按钮（仅当有解码结果时可用）：复制最近一次解码成功的文本。
