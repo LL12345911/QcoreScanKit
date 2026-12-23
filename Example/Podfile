@@ -2,5 +2,5 @@ platform :ios, '15.0'
 
 target 'QcoreScanKitDemo' do
   use_frameworks!
-  pod 'QcoreScanKit', :path => '../', :subspecs => ['Core', 'OneD', 'TwoD', 'Scanner', 'MaxiCode', 'Watermark']
+  pod 'QcoreScanKit', :path => '../', :subspecs => ['Core', 'OneD', 'TwoD', 'Scanner', 'OneDScanner', 'TwoDScanner', 'MaxiCode', 'Watermark']
 end

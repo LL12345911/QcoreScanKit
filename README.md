@@ -83,7 +83,7 @@ end
 
 ### Subspec 按需接入
 
-Pod 已拆分为 `Core`、`OneD`、`TwoD` 与 `Scanner` 四个默认 subspec，默认同时安装，既有 `pod 'QcoreScanKit'` 接入方式保持不变；另有 `MaxiCode` 与 `Watermark` 两个可选 subspec，按需显式声明才会编译，不进入现有 QR / OneD / TwoD 识别热路径：
+Pod 已拆分为 `Core`、`OneD`、`TwoD`、`Scanner`、`OneDScanner`、`TwoDScanner` 六个默认 subspec，默认同时安装，既有 `pod 'QcoreScanKit'` 接入方式保持不变；另有 `MaxiCode` 与 `Watermark` 两个可选 subspec，按需显式声明才会编译，不进入现有 QR / OneD / TwoD 识别热路径：
 
 ```ruby
 # 仅使用 QR 图片编解码/生成引擎，不引入相机扫描页（不依赖 UIKit / AVFoundation）
@@ -95,13 +95,22 @@ pod 'QcoreScanKit/OneD', :path => '../QcoreScanKit'
 # 仅使用二维码模块（PDF417 / Data Matrix / Aztec，基于系统 Vision，不依赖 QR 核心与 UIKit）
 pod 'QcoreScanKit/TwoD', :path => '../QcoreScanKit'
 
-# 同时使用核心引擎与标准扫描页面（自动包含 Core、OneD 与 TwoD）
+# 仅使用核心引擎与标准 QR 扫描页（Scanner 只依赖 Core，不会带入 OneD / TwoD）
 pod 'QcoreScanKit/Scanner', :path => '../QcoreScanKit'
+
+# 按需：在 Scanner 基础上追加一维码相机扫描页（自动带入 OneD）
+pod 'QcoreScanKit/OneDScanner', :path => '../QcoreScanKit'
+
+# 按需：在 Scanner 基础上追加 PDF417 / Data Matrix / Aztec 相机扫描页（自动带入 TwoD）
+pod 'QcoreScanKit/TwoDScanner', :path => '../QcoreScanKit'
+
+# 同时使用 QR 核心与基础扫描页，且不引入 OneD / TwoD
+pod 'QcoreScanKit', :path => '../QcoreScanKit', :subspecs => ['Core', 'Scanner']
 
 # 可选：MaxiCode 编解码与独立扫描页（依赖 Scanner，不影响默认扫码链路）
 pod 'QcoreScanKit/MaxiCode', :path => '../QcoreScanKit'
 
-# 可选：隐藏式数字水印生成/提取与独立页面（依赖 Scanner，不影响默认扫码链路）
+# 可选：隐藏式数字水印生成/提取与独立页面（依赖 Core 资源包与 UIKit，不影响默认扫码链路）
 pod 'QcoreScanKit/Watermark', :path => '../QcoreScanKit'
 ```
 

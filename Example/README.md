@@ -46,6 +46,9 @@ python3 Scripts/generate_demo_xcodeproj.py
 
 ```ruby
 pod 'QcoreScanKit/OneD', :path => '../'
+
+# 需要一维码相机扫描页时追加（自动带入 Scanner 与 OneD）
+pod 'QcoreScanKit/OneDScanner', :path => '../'
 ```
 
 ```objc

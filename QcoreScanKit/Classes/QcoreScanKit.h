@@ -8,13 +8,21 @@
 #import "QCore.h"
 #import "QCQR.h"
 #import "QCQRCodec.h"
+#if __has_include("QC1D.h")
 #import "QC1D.h"
+#endif
+#if __has_include("QC2D.h")
 #import "QC2D.h"
-#import "QC1DScannerViewController.h"
-#import "QC2DScannerViewController.h"
+#endif
 #import "QCScannerViewController.h"
 #import "QCScannerOverlayView.h"
 #import "UIImage+QCQRCode.h"
+#if __has_include("QC1DScannerViewController.h")
+#import "QC1DScannerViewController.h"
+#endif
+#if __has_include("QC2DScannerViewController.h")
+#import "QC2DScannerViewController.h"
+#endif
 #if __has_include("QCMaxiCode.h")
 #import "QCMaxiCode.h"
 #endif

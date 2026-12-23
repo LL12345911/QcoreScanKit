@@ -17,9 +17,10 @@ QcoreScanKit 提供从 Go qcore 等价迁移的二维码检测/解码核心（ge
   s.requires_arc     = true
   s.module_name      = 'QcoreScanKit'
 
-  # 标准 Pod 库结构：按 Core（QR 检测/解码/生成）、OneD（一维码独立模块）与 Scanner（标准扫描页）拆分 subspec；
-  # 默认同时安装三个 subspec，保持 pod 'QcoreScanKit' 的既有接入方式不变。
-  s.default_subspecs = 'Core', 'OneD', 'TwoD', 'Scanner'
+  # 标准 Pod 库结构：按 Core（QR 检测/解码/生成）、OneD / TwoD（独立码制模块）与扫描页拆分 subspec；
+  # Scanner 仅依赖 Core；OneDScanner / TwoDScanner 分别依赖 Scanner + OneD / TwoD，按需引入。
+  # 默认安装完整模块与全量扫描页，保持 pod 'QcoreScanKit' 的既有接入方式不变。
+  s.default_subspecs = 'Core', 'OneD', 'TwoD', 'Scanner', 'OneDScanner', 'TwoDScanner'
 
   s.subspec 'Core' do |core|
     core.source_files = 'QcoreScanKit/Classes/Core/**/*.{h,m}'
@@ -109,24 +110,48 @@ QcoreScanKit 提供从 Go qcore 等价迁移的二维码检测/解码核心（ge
       'QcoreScanKit/Classes/Scanner/**/*.{h,m}'
     ]
     scanner.exclude_files = [
+      'QcoreScanKit/Classes/Scanner/QC1DScannerViewController.{h,m}',
+      'QcoreScanKit/Classes/Scanner/QC2DScannerViewController.{h,m}',
       'QcoreScanKit/Classes/Scanner/QCMaxiCodeScannerViewController.{h,m}',
       'QcoreScanKit/Classes/Scanner/QCWatermarkViewController.{h,m}'
     ]
     scanner.public_header_files = [
       'QcoreScanKit/Classes/QcoreScanKit.h',
-      'QcoreScanKit/Classes/Scanner/QC1DScannerViewController.h',
-      'QcoreScanKit/Classes/Scanner/QC2DScannerViewController.h',
       'QcoreScanKit/Classes/Scanner/QCScannerViewController.h',
       'QcoreScanKit/Classes/Scanner/QCScannerOverlayView.h',
       'QcoreScanKit/Classes/Scanner/UIImage+QCQRCode.h'
     ]
     scanner.frameworks = 'UIKit', 'AVFoundation', 'CoreMedia', 'CoreVideo', 'PhotosUI', 'QuartzCore'
     scanner.dependency 'QcoreScanKit/Core'
-    scanner.dependency 'QcoreScanKit/OneD'
-    scanner.dependency 'QcoreScanKit/TwoD'
     # 标准 Pod 资源已由 Core subspec 统一打包至 QcoreScanKit.bundle（含图片与隐私清单），
     # 通过 +[NSBundle bundleForClass:] 定位并按 bundle 读取，避免与宿主同名图片冲突或找图失败。
     # 页面遮罩、四角取景框与扫描线由 CoreGraphics/CAShapeLayer 绘制，不依赖图片。
+  end
+
+  # 一维码独立扫描页：按需引入，自动带入 Scanner 与 OneD，不影响仅使用 QR 的宿主。
+  s.subspec 'OneDScanner' do |one_scanner|
+    one_scanner.source_files = [
+      'QcoreScanKit/Classes/Scanner/QC1DScannerViewController.{h,m}'
+    ]
+    one_scanner.public_header_files = [
+      'QcoreScanKit/Classes/Scanner/QC1DScannerViewController.h'
+    ]
+    one_scanner.frameworks = 'UIKit', 'AVFoundation', 'CoreMedia', 'CoreVideo', 'PhotosUI', 'QuartzCore'
+    one_scanner.dependency 'QcoreScanKit/Scanner'
+    one_scanner.dependency 'QcoreScanKit/OneD'
+  end
+
+  # 二维矩阵码独立扫描页：按需引入，自动带入 Scanner 与 TwoD，不影响仅使用 QR 的宿主。
+  s.subspec 'TwoDScanner' do |two_scanner|
+    two_scanner.source_files = [
+      'QcoreScanKit/Classes/Scanner/QC2DScannerViewController.{h,m}'
+    ]
+    two_scanner.public_header_files = [
+      'QcoreScanKit/Classes/Scanner/QC2DScannerViewController.h'
+    ]
+    two_scanner.frameworks = 'UIKit', 'AVFoundation', 'CoreMedia', 'CoreVideo', 'PhotosUI', 'QuartzCore'
+    two_scanner.dependency 'QcoreScanKit/Scanner'
+    two_scanner.dependency 'QcoreScanKit/TwoD'
   end
 
   s.pod_target_xcconfig = {
