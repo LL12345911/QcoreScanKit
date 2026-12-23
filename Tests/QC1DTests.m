@@ -6,7 +6,70 @@
 //
 
 #import <XCTest/XCTest.h>
+#import <string.h>
 #import "QC1D.h"
+#import "QC1DEAN.h"
+
+/// 将 0/1 位串追加为交替条空宽度；1 表示 bar，0 表示 space。
+/// @param bits 位串。
+/// @param length 位串长度。
+/// @param runs 输出运行宽度数组。
+/// @param runCount 输入当前段数，输出追加后的段数。
+static void QCTestAppendBitRuns(const char *bits, int length, int *runs, int *runCount) {
+    int index = 0;
+    while (index < length) {
+        char bit = bits[index];
+        int width = 1;
+        index++;
+        while (index < length && bits[index] == bit) {
+            width++;
+            index++;
+        }
+        runs[(*runCount)++] = width;
+    }
+}
+
+/// 将 13 位 EAN-13 数字编码为 95 模块位串。
+/// @param digits 13 位数字字符串。
+/// @param bits 输出位串缓冲，至少 96 字节。
+static void QCTestEncodeEAN13Bits(const char *digits, char *bits) {
+    static const char *const L[10] = {
+        "0001101", "0011001", "0010011", "0111101", "0100011",
+        "0110001", "0101111", "0111011", "0110111", "0001011",
+    };
+    static const char *const G[10] = {
+        "0100111", "0110011", "0011011", "0100001", "0011101",
+        "0111001", "0000101", "0010001", "0001001", "0010111",
+    };
+    static const char *const R[10] = {
+        "1110010", "1100110", "1101100", "1000010", "1011100",
+        "1001110", "1010000", "1000100", "1001000", "1110100",
+    };
+    static const char *const parity[10] = {
+        "LLLLLL", "LLGLGG", "LLGGLG", "LLGGGL", "LGLLGG",
+        "LGGLLG", "LGGGLL", "LGLGLG", "LGLGGL", "LGGLGL",
+    };
+    size_t pos = 0;
+    strcpy(bits + pos, "101");
+    pos += 3;
+    int first = digits[0] - '0';
+    for (int i = 1; i <= 6; i++) {
+        int digit = digits[i] - '0';
+        const char *pattern = (parity[first][i - 1] == 'L') ? L[digit] : G[digit];
+        strcpy(bits + pos, pattern);
+        pos += 7;
+    }
+    strcpy(bits + pos, "01010");
+    pos += 5;
+    for (int i = 7; i <= 12; i++) {
+        int digit = digits[i] - '0';
+        strcpy(bits + pos, R[digit]);
+        pos += 7;
+    }
+    strcpy(bits + pos, "101");
+    pos += 3;
+    bits[pos] = '\0';
+}
 
 @interface QC1DTests : XCTestCase
 @end
@@ -71,6 +134,46 @@
     XCTAssertEqualObjects(json[@"orientation"], @0.0);
     XCTAssertEqualObjects(json[@"decoded"], @YES);
     XCTAssertNotNil(json[@"raw_bytes"]);
+}
+
+- (void)testDecodeEAN13Runs {
+    char bits[128] = {0};
+    QCTestEncodeEAN13Bits("4006381333931", bits);
+    int runs[128] = {0};
+    int runCount = 0;
+    QCTestAppendBitRuns(bits, (int)strlen(bits), runs, &runCount);
+    XCTAssertEqual(runCount, 59);
+    char text[32] = {0};
+    bool isUPC = false;
+    XCTAssertTrue(QC1DDecodeEANRuns(runs, runCount, text, sizeof(text), &isUPC));
+    XCTAssertEqualObjects([NSString stringWithUTF8String:text], @"4006381333931");
+    XCTAssertFalse(isUPC);
+}
+
+- (void)testDecodeUPCAAsLeadingZeroEAN13 {
+    char bits[128] = {0};
+    QCTestEncodeEAN13Bits("0036000291452", bits);
+    int runs[128] = {0};
+    int runCount = 0;
+    QCTestAppendBitRuns(bits, (int)strlen(bits), runs, &runCount);
+    char text[32] = {0};
+    bool isUPC = false;
+    XCTAssertTrue(QC1DDecodeEANRuns(runs, runCount, text, sizeof(text), &isUPC));
+    XCTAssertEqualObjects([NSString stringWithUTF8String:text], @"0036000291452");
+    XCTAssertTrue(isUPC);
+}
+
+- (void)testDecodeEAN13RejectsBadChecksumAndShortRuns {
+    char bits[128] = {0};
+    QCTestEncodeEAN13Bits("4006381333932", bits);
+    int runs[128] = {0};
+    int runCount = 0;
+    QCTestAppendBitRuns(bits, (int)strlen(bits), runs, &runCount);
+    char text[32] = {0};
+    bool isUPC = false;
+    XCTAssertFalse(QC1DDecodeEANRuns(runs, runCount, text, sizeof(text), &isUPC));
+    XCTAssertFalse(QC1DDecodeEANRuns(runs, 50, text, sizeof(text), &isUPC));
+    XCTAssertFalse(QC1DDecodeEANRuns(NULL, runCount, text, sizeof(text), &isUPC));
 }
 
 @end
