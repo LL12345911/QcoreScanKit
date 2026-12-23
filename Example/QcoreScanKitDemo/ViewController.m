@@ -6,6 +6,7 @@
 //
 
 #import "ViewController.h"
+#import "QCDemoLayout.h"
 #import "CustomScannerViewController.h"
 #import "GenerateCodeViewController.h"
 #import "QCDemoResultCardView.h"
@@ -389,6 +390,22 @@ static CGFloat QCDemoLayoutSection(UILabel *label,
     CGFloat y = top;
     label.frame = CGRectMake(left + 4.0, y, width - 8.0, 20.0);
     y = CGRectGetMaxY(label.frame) + kQCDemoSectionHeaderSpacing;
+    // 宽屏（iPad）下卡片改为两列排布，窄屏保持单列。
+    if (buttons.count >= 2 && width >= kQCDemoTwoColumnMinWidth) {
+        CGFloat columnWidth = floor((width - kQCDemoCardSpacing) * 0.5);
+        NSUInteger index = 0;
+        while (index < buttons.count) {
+            UIButton *leftButton = buttons[index];
+            leftButton.frame = CGRectMake(left, y, columnWidth, kQCDemoCardHeight);
+            if (index + 1 < buttons.count) {
+                UIButton *rightButton = buttons[index + 1];
+                rightButton.frame = CGRectMake(left + columnWidth + kQCDemoCardSpacing, y, columnWidth, kQCDemoCardHeight);
+            }
+            y += kQCDemoCardHeight + kQCDemoCardSpacing;
+            index += 2;
+        }
+        return y - kQCDemoCardSpacing + kQCDemoSectionSpacing;
+    }
     for (UIButton *button in buttons) {
         button.frame = CGRectMake(left, y, width, kQCDemoCardHeight);
         y = CGRectGetMaxY(button.frame) + kQCDemoCardSpacing;
@@ -845,9 +862,9 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
     [super viewDidLayoutSubviews];
     UIEdgeInsets insets = self.view.safeAreaInsets;
     CGFloat width = CGRectGetWidth(self.view.bounds);
-    CGFloat horizontalInset = 20.0;
-    CGFloat left = horizontalInset + insets.left;
-    CGFloat contentWidth = width - left - horizontalInset - insets.right;
+    CGFloat left = 0.0;
+    CGFloat contentWidth = 0.0;
+    QCDemoContentMetrics(width, insets, 20.0, &left, &contentWidth);
 
     // 滚动容器铺满页面；顶部导航栏与底部安全区由 contentInset 自动避让，内容从顶部 16pt 开始。
     self.contentScrollView.frame = self.view.bounds;

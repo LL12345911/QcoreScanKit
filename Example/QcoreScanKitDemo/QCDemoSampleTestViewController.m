@@ -6,6 +6,7 @@
 //
 
 #import "QCDemoSampleTestViewController.h"
+#import "QCDemoLayout.h"
 #import <ImageIO/ImageIO.h>
 #import <QcoreScanKit/QcoreScanKit.h>
 
@@ -343,8 +344,9 @@ static void QCDemoSampleDecode(QCDemoSampleCase *sample,
     [super viewDidLayoutSubviews];
     UIEdgeInsets insets = self.view.safeAreaInsets;
     CGFloat width = CGRectGetWidth(self.view.bounds);
-    CGFloat left = 20.0 + insets.left;
-    CGFloat contentWidth = width - left - 20.0 - insets.right;
+    CGFloat left = 0.0;
+    CGFloat contentWidth = 0.0;
+    QCDemoContentMetrics(width, insets, 20.0, &left, &contentWidth);
     CGFloat y = insets.top + 12.0;
 
     self.summaryCardView.frame = CGRectMake(left, y, contentWidth, 68.0);

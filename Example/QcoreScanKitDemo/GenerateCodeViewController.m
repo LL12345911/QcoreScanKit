@@ -7,6 +7,7 @@
 //
 
 #import "GenerateCodeViewController.h"
+#import "QCDemoLayout.h"
 #import <Photos/Photos.h>
 #import <QcoreScanKit/QcoreScanKit.h>
 
@@ -259,9 +260,9 @@ static BOOL QCDemoDecodedMatchesPayload(NSString *decoded, NSString *payload) {
     [super viewDidLayoutSubviews];
     UIEdgeInsets insets = self.view.safeAreaInsets;
     CGFloat width = CGRectGetWidth(self.view.bounds);
-    CGFloat horizontalInset = 20.0;
-    CGFloat left = horizontalInset + insets.left;
-    CGFloat contentWidth = MAX(0.0, width - left - horizontalInset - insets.right);
+    CGFloat left = 0.0;
+    CGFloat contentWidth = 0.0;
+    QCDemoContentMetrics(width, insets, 20.0, &left, &contentWidth);
     self.contentScrollView.frame = self.view.bounds;
 
     CGFloat y = 16.0;
