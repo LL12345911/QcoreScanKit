@@ -6,6 +6,7 @@
 //
 
 #import "QC1D.h"
+#import "QC1DScan.h"
 #import <limits.h>
 #import <stdlib.h>
 
@@ -174,7 +175,6 @@ NSArray<QC1DResult *> *QC1DDecodeGrayAll(const uint8_t *gray,
                                          int bytesPerRow,
                                          const QC1DOptions *options,
                                          NSError **error) {
-    (void)options;
     if (!gray) {
         if (error) {
             *error = QC1DMakeError(QC1DErrorNilImage, @"一维码识别失败：灰度数据为空。");
@@ -187,8 +187,48 @@ NSArray<QC1DResult *> *QC1DDecodeGrayAll(const uint8_t *gray,
         }
         return nil;
     }
-    if (error) {
-        *error = QC1DMakeError(QC1DErrorNotFound, @"一维码识别失败：未找到可用的一维码。");
+    QC1DOptions resolved = options ? *options : QC1DOptionsDefault();
+    unsigned int mask = (unsigned int)(resolved.enabledTypes & QC1DBarcodeTypeMaskAll);
+    if (mask == 0) {
+        mask = 0xFu;
     }
-    return @[];
+    int maxResults = resolved.maxResults;
+    if (maxResults <= 0) {
+        maxResults = resolved.multi ? 8 : 1;
+    }
+    if (!resolved.multi && maxResults > 1) {
+        maxResults = 1;
+    }
+    if (maxResults > QC1D_SCAN_MAX_RESULTS) {
+        maxResults = QC1D_SCAN_MAX_RESULTS;
+    }
+
+    QC1DScanResults scanResults;
+    int count = QC1DScanGray(gray, width, height, bytesPerRow, mask, maxResults,
+                             resolved.timeBudgetMs, &scanResults);
+    if (count <= 0) {
+        if (error) {
+            *error = QC1DMakeError(QC1DErrorNotFound, @"一维码识别失败：未找到可用的一维码。");
+        }
+        return @[];
+    }
+    NSMutableArray<QC1DResult *> *results = [NSMutableArray arrayWithCapacity:(NSUInteger)count];
+    for (int i = 0; i < count; i++) {
+        const QC1DScanResult *item = &scanResults.items[i];
+        NSString *text = [NSString stringWithUTF8String:item->text] ?: @"";
+        NSData *rawBytes = [text dataUsingEncoding:NSUTF8StringEncoding];
+        QC1DQuad quad = {
+            .topLeft = {item->x[0], item->y[0]},
+            .topRight = {item->x[1], item->y[1]},
+            .bottomRight = {item->x[2], item->y[2]},
+            .bottomLeft = {item->x[3], item->y[3]},
+        };
+        QC1DResult *result = [[QC1DResult alloc] initWithText:text
+                                                     rawBytes:rawBytes
+                                                    symbology:(QC1DBarcodeType)item->type
+                                                         quad:quad
+                                                  orientation:item->orientation];
+        [results addObject:result];
+    }
+    return results;
 }

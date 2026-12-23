@@ -6,6 +6,9 @@
 //
 
 #import <XCTest/XCTest.h>
+#import <CoreGraphics/CoreGraphics.h>
+#import <math.h>
+#import <stdlib.h>
 #import <string.h>
 #import "QC1D.h"
 #import "QC1DEAN.h"
@@ -137,6 +140,94 @@ static void QCTestEncodeCode39(const char *text, int wide, int *runs, int *runCo
         }
     }
     *runCount = outCount;
+}
+
+/// 将条空宽度序列（首段为黑条）转换为模块位串。
+/// @param runs 条空宽度。
+/// @param count 段数。
+/// @param bits 输出位串缓冲。
+/// @param capacity 输出容量。
+/// @return 返回位串长度；容量不足返回 0。
+static int QCTestBitsFromRuns(const int *runs, int count, char *bits, int capacity) {
+    int pos = 0;
+    for (int i = 0; i < count; i++) {
+        char bit = (i % 2 == 0) ? '1' : '0';
+        for (int j = 0; j < runs[i]; j++) {
+            if (pos >= capacity - 1) {
+                return 0;
+            }
+            bits[pos++] = bit;
+        }
+    }
+    bits[pos] = '\0';
+    return pos;
+}
+
+/// 在灰度画布指定中心绘制一维码模块位串；背景为白色。
+/// @param gray 灰度画布。
+/// @param width 画布宽度。
+/// @param height 画布高度。
+/// @param bits 模块位串，'1' 为黑条。
+/// @param moduleCount 模块数量。
+/// @param scale 每个模块像素宽度。
+/// @param barcodeHeight 条码高度（像素）。
+/// @param angleDegrees 旋转角（度）。
+/// @param centerX 码中心 x。
+/// @param centerY 码中心 y。
+static void QCTestDrawBarcodeAt(uint8_t *gray, int width, int height, const char *bits,
+                                int moduleCount, int scale, double barcodeHeight,
+                                double angleDegrees, double centerX, double centerY) {
+    memset(gray, 255, (size_t)width * (size_t)height);
+    double rad = angleDegrees * M_PI / 180.0;
+    double cs = cos(rad);
+    double sn = sin(rad);
+    double halfWidth = (double)moduleCount * (double)scale * 0.5;
+    double halfHeight = barcodeHeight * 0.5;
+    for (int y = 0; y < height; y++) {
+        for (int x = 0; x < width; x++) {
+            double dx = (double)x - centerX;
+            double dy = (double)y - centerY;
+            double lx = dx * cs + dy * sn;
+            double ly = -dx * sn + dy * cs;
+            if (fabs(ly) > halfHeight) {
+                continue;
+            }
+            int module = (int)floor((lx + halfWidth) / (double)scale);
+            if (module >= 0 && module < moduleCount && bits[module] == '1') {
+                gray[(size_t)y * (size_t)width + (size_t)x] = 0;
+            }
+        }
+    }
+}
+
+/// 对灰度图做简易盒式模糊，用于模拟失焦拍照。
+/// @param source 输入灰度。
+/// @param dest 输出灰度。
+/// @param width 宽度。
+/// @param height 高度。
+/// @param radius 模糊半径。
+static void QCTestBoxBlur(const uint8_t *source, uint8_t *dest, int width, int height, int radius) {
+    for (int y = 0; y < height; y++) {
+        for (int x = 0; x < width; x++) {
+            int sum = 0;
+            int count = 0;
+            for (int oy = -radius; oy <= radius; oy++) {
+                int yy = y + oy;
+                if (yy < 0 || yy >= height) {
+                    continue;
+                }
+                for (int ox = -radius; ox <= radius; ox++) {
+                    int xx = x + ox;
+                    if (xx < 0 || xx >= width) {
+                        continue;
+                    }
+                    sum += source[(size_t)yy * (size_t)width + (size_t)xx];
+                    count++;
+                }
+            }
+            dest[(size_t)y * (size_t)width + (size_t)x] = (uint8_t)(count > 0 ? sum / count : 255);
+        }
+    }
 }
 
 @interface QC1DTests : XCTestCase
@@ -317,6 +408,154 @@ static void QCTestEncodeCode39(const char *text, int wide, int *runs, int *runCo
     // 裁掉结束符应拒绝。
     QCTestEncodeCode39("A", 2, runs, &runCount);
     XCTAssertFalse(QC1DDecodeCode39Runs(runs, runCount - 10, text, sizeof(text)));
+}
+
+- (void)testScanEAN13AndUPCAFromGray {
+    const int width = 560;
+    const int height = 240;
+    uint8_t *gray = (uint8_t *)malloc((size_t)width * (size_t)height);
+    char bits[256];
+    char digits[] = "4006381333931";
+    QCTestEncodeEAN13Bits(digits, bits);
+    int moduleCount = (int)strlen(bits);
+    QCTestDrawBarcodeAt(gray, width, height, bits, moduleCount, 4, 100, 0, width * 0.5, height * 0.5);
+
+    NSError *error = nil;
+    QC1DResult *result = QC1DDecodeGray(gray, width, height, width, NULL, &error);
+    XCTAssertNotNil(result, @"%@", error);
+    XCTAssertEqual(result.symbology, QC1DBarcodeTypeEAN13);
+    XCTAssertEqualObjects(result.text, @"4006381333931");
+    XCTAssertEqualWithAccuracy(result.orientation, 0.0, 0.1);
+    XCTAssertGreaterThan(result.quad.topRight.x, result.quad.topLeft.x);
+    XCTAssertGreaterThan(result.quad.bottomLeft.y, result.quad.topLeft.y);
+
+    char upcBits[256];
+    QCTestEncodeEAN13Bits("0036000291452", upcBits);
+    QCTestDrawBarcodeAt(gray, width, height, upcBits, (int)strlen(upcBits), 4, 100, 0,
+                        width * 0.5, height * 0.5);
+    QC1DOptions upcOptions = QC1DOptionsDefault();
+    upcOptions.enabledTypes = QC1DBarcodeTypeMaskUPCA;
+    QC1DResult *upc = QC1DDecodeGray(gray, width, height, width, &upcOptions, &error);
+    XCTAssertNotNil(upc, @"%@", error);
+    XCTAssertEqual(upc.symbology, QC1DBarcodeTypeUPCA);
+    XCTAssertEqualObjects(upc.text, @"036000291452");
+    free(gray);
+}
+
+- (void)testScanCode128AndCode39FromGray {
+    const int width = 560;
+    const int height = 240;
+    uint8_t *gray = (uint8_t *)malloc((size_t)width * (size_t)height);
+    int runs[512];
+    int runCount = 0;
+    char bits[1024];
+    int data[] = {40, 69, 76, 76, 79};
+    QCTestEncodeCode128(data, 5, 104, 0, runs, &runCount);
+    int modules = QCTestBitsFromRuns(runs, runCount, bits, (int)sizeof(bits));
+    XCTAssertGreaterThan(modules, 0);
+    QCTestDrawBarcodeAt(gray, width, height, bits, modules, 4, 100, 0, width * 0.5, height * 0.5);
+    NSError *error = nil;
+    QC1DResult *code128 = QC1DDecodeGray(gray, width, height, width, NULL, &error);
+    XCTAssertNotNil(code128, @"%@", error);
+    XCTAssertEqual(code128.symbology, QC1DBarcodeTypeCode128);
+    XCTAssertEqualObjects(code128.text, @"Hello");
+
+    QCTestEncodeCode39("CODE39", 2, runs, &runCount);
+    modules = QCTestBitsFromRuns(runs, runCount, bits, (int)sizeof(bits));
+    XCTAssertGreaterThan(modules, 100);
+    QCTestDrawBarcodeAt(gray, width, height, bits, modules, 3, 100, 0, width * 0.5, height * 0.5);
+    QC1DResult *code39 = QC1DDecodeGray(gray, width, height, width, NULL, &error);
+    XCTAssertNotNil(code39, @"%@", error);
+    XCTAssertEqual(code39.symbology, QC1DBarcodeTypeCode39);
+    XCTAssertEqualObjects(code39.text, @"CODE39");
+    free(gray);
+}
+
+- (void)testScanRotatedAndBlurredBarcode {
+    const int width = 520;
+    const int height = 520;
+    uint8_t *gray = (uint8_t *)malloc((size_t)width * (size_t)height);
+    char bits[256];
+    QCTestEncodeEAN13Bits("4006381333931", bits);
+    int moduleCount = (int)strlen(bits);
+    QCTestDrawBarcodeAt(gray, width, height, bits, moduleCount, 4, 100, 30, width * 0.5, height * 0.5);
+    NSError *error = nil;
+    QC1DResult *rotated = QC1DDecodeGray(gray, width, height, width, NULL, &error);
+    XCTAssertNotNil(rotated, @"旋转 30 度识别失败：%@", error);
+    XCTAssertEqualObjects(rotated.text, @"4006381333931");
+    XCTAssertEqualWithAccuracy(fabs(rotated.orientation), 30.0, 12.0);
+
+    // 失焦/模糊场景：先绘制再盒式模糊。
+    uint8_t *blurred = (uint8_t *)malloc((size_t)width * (size_t)height);
+    QCTestDrawBarcodeAt(gray, width, height, bits, moduleCount, 4, 120, 0, width * 0.5, height * 0.5);
+    QCTestBoxBlur(gray, blurred, width, height, 1);
+    QC1DResult *blurResult = QC1DDecodeGray(blurred, width, height, width, NULL, &error);
+    XCTAssertNotNil(blurResult, @"模糊识别失败：%@", error);
+    XCTAssertEqualObjects(blurResult.text, @"4006381333931");
+    free(blurred);
+    free(gray);
+}
+
+- (void)testScanMultipleBarcodesAndCGImagePath {
+    const int width = 1000;
+    const int height = 240;
+    uint8_t *gray = (uint8_t *)malloc((size_t)width * (size_t)height);
+    memset(gray, 255, (size_t)width * (size_t)height);
+
+    char bits[1024];
+    char eanBits[256];
+    QCTestEncodeEAN13Bits("4006381333931", eanBits);
+    QCTestDrawBarcodeAt(gray, width, height, eanBits, (int)strlen(eanBits), 3, 100, 0, 220, 120);
+
+    int runs[512];
+    int runCount = 0;
+    int data[] = {40, 69, 76, 76, 79};
+    QCTestEncodeCode128(data, 5, 104, 0, runs, &runCount);
+    int modules = QCTestBitsFromRuns(runs, runCount, bits, (int)sizeof(bits));
+    XCTAssertGreaterThan(modules, 0);
+    // 在右侧单独绘制 Code 128，保留左侧已绘制的 EAN 区域。
+    for (int y = 0; y < height; y++) {
+        double dy = (double)y - 120.0;
+        if (fabs(dy) > 50.0) {
+            continue;
+        }
+        for (int x = 520; x < width; x++) {
+            int module = (int)floor((((double)x - 760.0) + (double)modules * 3.0 * 0.5) / 3.0);
+            if (module >= 0 && module < modules && bits[module] == '1') {
+                gray[(size_t)y * (size_t)width + (size_t)x] = 0;
+            } else {
+                gray[(size_t)y * (size_t)width + (size_t)x] = 255;
+            }
+        }
+    }
+
+    QC1DOptions options = QC1DOptionsDefault();
+    options.multi = YES;
+    options.maxResults = 2;
+    NSError *error = nil;
+    NSArray<QC1DResult *> *results = QC1DDecodeGrayAll(gray, width, height, width, &options, &error);
+    XCTAssertEqual(results.count, 2u, @"%@", error);
+    NSMutableSet<NSString *> *texts = [NSMutableSet set];
+    for (QC1DResult *result in results) {
+        [texts addObject:result.text];
+    }
+    XCTAssertTrue([texts containsObject:@"4006381333931"]);
+    XCTAssertTrue([texts containsObject:@"Hello"]);
+
+    // 验证 CGImage 路径。
+    CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceGray();
+    CGDataProviderRef provider = CGDataProviderCreateWithData(NULL, gray, (size_t)width * (size_t)height, NULL);
+    CGImageRef image = CGImageCreate(width, height, 8, 8, width, colorSpace,
+                                     kCGBitmapByteOrderDefault, provider, NULL, false,
+                                     kCGRenderingIntentDefault);
+    QC1DOptions single = QC1DOptionsDefault();
+    QC1DResult *fromImage = QC1DDecode(image, &single, &error);
+    XCTAssertNotNil(fromImage, @"CGImage 路径识别失败：%@", error);
+    XCTAssertEqualObjects(fromImage.text, @"4006381333931");
+    CGImageRelease(image);
+    CGDataProviderRelease(provider);
+    CGColorSpaceRelease(colorSpace);
+    free(gray);
 }
 
 @end

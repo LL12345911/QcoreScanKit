@@ -98,7 +98,7 @@ static inline bool QC1DCode39MatchChar(const int *runs, int *outCharIndex,
             }
         }
     }
-    if (bestIndex == -2 || bestError > 0.58) {
+    if (bestIndex == -2 || bestError > 0.36) {
         return false;
     }
     if (outCharIndex) {
