@@ -27,6 +27,9 @@ static const CGFloat kQCDemoSectionHeaderSpacing = 10.0;
 /// 解码结果区为空时的引导文案，说明可通过扫码或相册测试获取结果。
 static NSString * const kQCDemoResultPlaceholder = @"暂无解码结果\n扫描或选择图片测试后，结果会显示在这里";
 
+/// 最近一次结果会话的持久化键：保存结果条目、摘要与是否连续扫描，下次启动时恢复展示。
+static NSString * const kQCDemoResultSessionKey = @"QCDemoResultSession";
+
 /// QCDemoGradientView：带渐变背景的首页 Hero 容器。
 @interface QCDemoGradientView : UIView
 @end
@@ -571,6 +574,8 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
 @property (nonatomic, strong) NSMutableArray<QCDemoResultCardView *> *resultCardViews;
 /// 复制解码结果按钮。
 @property (nonatomic, strong) UIButton *resultCopyButton;
+/// 分享解码结果按钮：调用系统分享面板。
+@property (nonatomic, strong) UIButton *resultShareButton;
 /// 清空解码结果按钮，位于结果分组标题右侧。
 @property (nonatomic, strong) UIButton *resultClearButton;
 /// 相册图片识别中的加载指示器，覆盖在结果消息区域中央。
@@ -781,6 +786,12 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
     [self.resultCopyButton addTarget:self action:@selector(resultCopyButtonTapped) forControlEvents:UIControlEventTouchUpInside];
     [self.contentScrollView addSubview:self.resultCopyButton];
 
+    self.resultShareButton = QCDemoMakeButton(@"分享", [UIColor systemGrayColor]);
+    self.resultShareButton.titleLabel.font = [UIFont systemFontOfSize:15.0 weight:UIFontWeightSemibold];
+    self.resultShareButton.accessibilityLabel = @"分享解码结果";
+    [self.resultShareButton addTarget:self action:@selector(resultShareButtonTapped) forControlEvents:UIControlEventTouchUpInside];
+    [self.contentScrollView addSubview:self.resultShareButton];
+
     self.resultClearButton = [UIButton buttonWithType:UIButtonTypeSystem];
     self.resultClearButton.titleLabel.font = [UIFont systemFontOfSize:13.0 weight:UIFontWeightSemibold];
     [self.resultClearButton setTitle:@"清空" forState:UIControlStateNormal];
@@ -804,6 +815,8 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
     self.quickScanButton = [[QCDemoFloatingScanButton alloc] initWithFrame:CGRectZero];
     [self.quickScanButton addTarget:self action:@selector(openScanner) forControlEvents:UIControlEventTouchUpInside];
     [self.view addSubview:self.quickScanButton];
+
+    [self restoreResultSession];
 }
 
 /// 页面重新显示时滚动到最新解码结果，确保扫描页关闭后无需手动滚动即可看到结果。
@@ -882,7 +895,10 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
                                                           CGRectGetMidY(self.resultMessageView.frame));
         y = CGRectGetMaxY(self.resultMessageView.frame) + 12.0;
     }
-    self.resultCopyButton.frame = CGRectMake(left, y, contentWidth, 48.0);
+    CGFloat shareWidth = 92.0;
+    CGFloat actionSpacing = 10.0;
+    self.resultCopyButton.frame = CGRectMake(left, y, contentWidth - shareWidth - actionSpacing, 48.0);
+    self.resultShareButton.frame = CGRectMake(CGRectGetMaxX(self.resultCopyButton.frame) + actionSpacing, y, shareWidth, 48.0);
     // 底部额外留出悬浮扫码按钮的高度，保证滚到底部时复制按钮不被遮挡。
     y = CGRectGetMaxY(self.resultCopyButton.frame) + 92.0;
     // 内容高度不足一屏时也按一屏计算，避免底部出现可回弹的空白。
@@ -910,6 +926,9 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
     self.resultCopyButton.alpha = hasResult ? 1.0 : 0.45;
     self.resultClearButton.enabled = hasResult;
     self.resultClearButton.alpha = hasResult ? 1.0 : 0.35;
+    self.resultShareButton.enabled = hasResult;
+    self.resultShareButton.backgroundColor = hasResult ? [UIColor systemIndigoColor] : [UIColor systemGrayColor];
+    self.resultShareButton.alpha = hasResult ? 1.0 : 0.45;
 }
 
 /// 显示复制结果提示，1.5 秒后自动隐藏；连续触发时取消上一次隐藏任务。
@@ -1019,10 +1038,20 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
     [self.view setNeedsLayout];
 }
 
-/// 结果区以「摘要 + 码值卡片」形式展示识别结果；结果为空时退回占位提示。
+/// 结果区以「摘要 + 码值卡片」形式展示单次识别结果；结果为空时退回占位提示。
 /// @param items 结果条目列表。
 /// @param summary 摘要行文案，可为 nil。
 - (void)showResultItems:(NSArray<QCDemoResultItem *> *)items summary:(nullable NSString *)summary {
+    [self showResultItems:items summary:summary continuous:NO];
+}
+
+/// 结果区以「摘要 + 码值卡片」形式展示识别结果，并保存为最近一次结果会话。
+/// @param items 结果条目列表。
+/// @param summary 摘要行文案，可为 nil。
+/// @param continuous 是否来自连续扫描累计。
+- (void)showResultItems:(NSArray<QCDemoResultItem *> *)items
+                summary:(nullable NSString *)summary
+             continuous:(BOOL)continuous {
     if (items.count == 0) {
         [self showResultMessage:kQCDemoResultPlaceholder];
         return;
@@ -1062,6 +1091,70 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
     }
     [self.view setNeedsLayout];
     self.decodedText = [values componentsJoinedByString:@"\n"];
+    [self saveResultSessionWithItems:items summary:summary continuous:continuous];
+}
+
+/// 保存最近一次结果会话到 NSUserDefaults，下次启动时恢复展示。
+/// @param items 结果条目列表。
+/// @param summary 摘要行文案，可为 nil。
+/// @param continuous 是否来自连续扫描累计。
+- (void)saveResultSessionWithItems:(NSArray<QCDemoResultItem *> *)items
+                           summary:(nullable NSString *)summary
+                        continuous:(BOOL)continuous {
+    NSMutableArray<NSDictionary<NSString *, id> *> *itemDicts = [NSMutableArray arrayWithCapacity:items.count];
+    for (QCDemoResultItem *item in items) {
+        [itemDicts addObject:[item dictionaryRepresentation]];
+    }
+    NSDictionary<NSString *, id> *session = @{
+        @"items": itemDicts,
+        @"summary": summary ?: @"",
+        @"continuous": @(continuous),
+    };
+    [[NSUserDefaults standardUserDefaults] setObject:session forKey:kQCDemoResultSessionKey];
+}
+
+/// 启动时恢复最近一次结果会话：恢复卡片列表、复制/分享内容与连续扫描累计状态，不自动滚动。
+- (void)restoreResultSession {
+    NSDictionary<NSString *, id> *session = [[NSUserDefaults standardUserDefaults] dictionaryForKey:kQCDemoResultSessionKey];
+    if (![session isKindOfClass:[NSDictionary class]]) {
+        return;
+    }
+    id rawItems = session[@"items"];
+    if (![rawItems isKindOfClass:[NSArray class]]) {
+        return;
+    }
+    NSMutableArray<QCDemoResultItem *> *items = [NSMutableArray array];
+    for (id rawDict in (NSArray *)rawItems) {
+        if (![rawDict isKindOfClass:[NSDictionary class]]) {
+            continue;
+        }
+        QCDemoResultItem *item = [QCDemoResultItem itemWithDictionary:(NSDictionary<NSString *, id> *)rawDict];
+        if (item != nil) {
+            [items addObject:item];
+        }
+    }
+    if (items.count == 0) {
+        return;
+    }
+    BOOL continuous = [session[@"continuous"] boolValue];
+    if (continuous) {
+        for (QCDemoResultItem *item in items) {
+            if (![self.continuousResultTexts containsObject:item.value]) {
+                [self.continuousResultTexts addObject:item.value];
+                [self.continuousResultItems addObject:item];
+            }
+        }
+    }
+    id rawSummary = session[@"summary"];
+    NSString *summary = [rawSummary isKindOfClass:[NSString class]] ? (NSString *)rawSummary : nil;
+    [self showResultItems:[items copy] summary:summary continuous:continuous];
+    // 启动恢复只展示历史结果，不自动滚动到结果区；清空标记避免 viewDidAppear 触发滚动与高亮。
+    self.pendingResultScroll = NO;
+}
+
+/// 清除持久化的最近一次结果会话。
+- (void)clearResultSession {
+    [[NSUserDefaults standardUserDefaults] removeObjectForKey:kQCDemoResultSessionKey];
 }
 
 /// 复制单条结果卡片的码值，并提示被复制的码值摘要。
@@ -1081,7 +1174,7 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
 - (void)showContinuousResultItemsWithPrefix:(NSString *)prefix {
     NSString *summary = [NSString stringWithFormat:@"%@（%lu）· 点击卡片右上角可单独复制",
                          prefix, (unsigned long)self.continuousResultItems.count];
-    [self showResultItems:[self.continuousResultItems copy] summary:summary];
+    [self showResultItems:[self.continuousResultItems copy] summary:summary continuous:YES];
 }
 
 /// 向连续扫描累计列表追加一条结果：码值已存在时忽略。
@@ -1110,6 +1203,22 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
     [self writeDecodedTextToPasteboard];
 }
 
+/// 点击“分享”：弹出系统分享面板分享最近一次解码结果文本。
+- (void)resultShareButtonTapped {
+    if (self.decodedText.length == 0) {
+        [self showToast:@"暂无可分享的解码结果"];
+        return;
+    }
+    UIActivityViewController *activity = [[UIActivityViewController alloc] initWithActivityItems:@[self.decodedText]
+                                                                          applicationActivities:nil];
+    UIPopoverPresentationController *popover = activity.popoverPresentationController;
+    if (popover != nil) {
+        popover.sourceView = self.resultShareButton;
+        popover.sourceRect = self.resultShareButton.bounds;
+    }
+    [self presentViewController:activity animated:YES completion:nil];
+}
+
 /// 点击“清空”：清除最近结果与连续扫描累计内容，恢复结果区空状态提示。
 - (void)resultClearButtonTapped {
     [self.continuousResultTexts removeAllObjects];
@@ -1122,6 +1231,7 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
     self.resultMessageView.text = kQCDemoResultPlaceholder;
     [self.resultMessageView setContentOffset:CGPointZero animated:NO];
     self.decodedText = nil;
+    [self clearResultSession];
     [self.view setNeedsLayout];
     [self showToast:@"已清空解码结果"];
 }

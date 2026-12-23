@@ -133,6 +133,32 @@ static QCDemoResultCardLayout QCDemoResultCardComputeLayout(QCDemoResultItem *it
     return self;
 }
 
+/// 转为可持久化的属性列表字典。
+- (NSDictionary<NSString *, id> *)dictionaryRepresentation {
+    return @{
+        @"value": self.value,
+        @"symbology": self.symbology,
+        @"source": self.source ?: @"",
+        @"detailLines": self.detailLines ?: @[],
+    };
+}
+
+/// 由持久化字典恢复结果条目；缺少 value 时返回 nil。
++ (nullable instancetype)itemWithDictionary:(NSDictionary<NSString *, id> *)dictionary {
+    id value = dictionary[@"value"];
+    if (![value isKindOfClass:[NSString class]]) {
+        return nil;
+    }
+    id symbology = dictionary[@"symbology"];
+    id source = dictionary[@"source"];
+    id detailLines = dictionary[@"detailLines"];
+    return [[self alloc] initWithValue:(NSString *)value
+                             symbology:[symbology isKindOfClass:[NSString class]] ? (NSString *)symbology : @""
+                                source:([source isKindOfClass:[NSString class]] && [(NSString *)source length] > 0)
+                                       ? (NSString *)source : nil
+                           detailLines:[detailLines isKindOfClass:[NSArray class]] ? (NSArray<NSString *> *)detailLines : @[]];
+}
+
 /// 判断码值是否为可一键打开的 http / https 链接。
 /// @param text 码值文本。
 /// @return 合法链接返回 URL，否则返回 nil。

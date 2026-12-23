@@ -34,6 +34,15 @@ NS_ASSUME_NONNULL_BEGIN
                   detailLines:(NSArray<NSString *> *)detailLines NS_DESIGNATED_INITIALIZER;
 - (instancetype)init NS_UNAVAILABLE;
 
+/// 转为可持久化的属性列表字典，用于保存最近一次结果会话。
+/// @return 包含 value / symbology / source / detailLines 的字典。
+- (NSDictionary<NSString *, id> *)dictionaryRepresentation;
+
+/// 由持久化字典恢复结果条目；缺少 value 时返回 nil。
+/// @param dictionary 由 dictionaryRepresentation 生成的字典。
+/// @return 结果条目或 nil。
++ (nullable instancetype)itemWithDictionary:(NSDictionary<NSString *, id> *)dictionary;
+
 @end
 
 /// 单条解码结果卡片：码值 + 单独复制 + 可折叠技术详情 + 链接一键打开。
