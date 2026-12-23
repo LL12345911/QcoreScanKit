@@ -26,3 +26,12 @@ pod 'QcoreScanKit', :path => '../'
 ```bash
 python3 Scripts/generate_demo_xcodeproj.py
 ```
+
+## Demo 功能
+
+- 首页支持上下滚动，结果区使用可选中、可滚动的 `UITextView`；有解码结果时「复制解码结果」按钮高亮可用，点击可复制单次结果或连续扫描累计的全部去重结果。
+- 支持模态打开、Push 打开、自定义扫描页和多码手动选择示例。
+- 连续扫描开关作用于标准扫描页与自定义扫描页：结果按首次识别顺序去重累计（最多保留 200 条），扫描页提示实时显示已扫描数量与重复码状态；关闭扫描页后保留已收集的结果和复制内容。
+- 相册选图路径使用 `Fast` 预检 + `Deep` 完整恢复，`albumDecodeTimeBudget` 默认 15 秒（`<= 0` 表示不限制），超时提示「识别超时，请尝试更清晰的图片」。
+- 内置示例二维码生成、保存与解码验证闭环。
+- 连续扫描实现见 `QcoreScanKitDemo/ViewController.m`，自定义扫描页实现见 `QcoreScanKitDemo/CustomScannerViewController.h/.m`。

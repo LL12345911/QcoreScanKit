@@ -9,6 +9,9 @@
 #import "CustomScannerViewController.h"
 #import <QcoreScanKit/QcoreScanKit.h>
 
+/// 连续扫描示例最多保留的不重复结果数量，避免长时间扫描导致结果列表无限增长。
+static const NSUInteger kQCDemoMaxContinuousResults = 200;
+
 /// QCDemoMakeButton：示例工程页面逻辑处理。
 /// @param title 标题文本。
 /// @param backgroundColor 背景颜色。
@@ -45,6 +48,8 @@ static UIButton *QCDemoMakeButton(NSString *title, UIColor *backgroundColor) {
 @property (nonatomic, strong) UILabel *toastLabel;
 /// 最近一次解码成功的结果文本；为空表示暂无可复制内容。
 @property (nonatomic, copy, nullable) NSString *decodedText;
+/// 连续扫描本次会话累计的不重复结果文本，保持首次识别顺序；关闭扫描页后保留用于展示与复制。
+@property (nonatomic, strong) NSMutableOrderedSet<NSString *> *continuousResultTexts;
 /// Toast 自动隐藏任务，新提示到来时取消旧任务，避免提前隐藏新提示。
 @property (nonatomic, nullable) dispatch_block_t toastHideTask;
 
@@ -57,6 +62,7 @@ static UIButton *QCDemoMakeButton(NSString *title, UIColor *backgroundColor) {
     [super viewDidLoad];
     self.title = @"QcoreScanKit Demo";
     self.view.backgroundColor = [UIColor systemGroupedBackgroundColor];
+    self.continuousResultTexts = [NSMutableOrderedSet orderedSet];
 
     // 所有内容控件加在滚动容器内；导航栏与 Home Indicator 的避让由系统自动调整内容边距。
     self.contentScrollView = [[UIScrollView alloc] init];
@@ -236,14 +242,51 @@ static UIButton *QCDemoMakeButton(NSString *title, UIColor *backgroundColor) {
     scanner.showsTorchButton = YES;
     scanner.showsAlbumButton = YES;
     scanner.modalPresentationStyle = UIModalPresentationFullScreen;
+    // scanner.albumDecodeTimeBudget = 15.0; // 建议 15 秒或 20 秒
 
     [self attachCompletionToScanner:scanner];
     return scanner;
 }
 
+/// 将连续扫描结果去重累计到结果区，并在扫描页更新已扫描数量提示。
+/// @param result 本次识别结果。
+/// @param scanner 当前扫描页。
+- (void)appendContinuousResult:(QCQRResult *)result scanner:(QCScannerViewController *)scanner {
+    NSString *text = result.text ?: @"";
+    if (text.length == 0 || scanner == nil) {
+        return;
+    }
+    BOOL isNew = ![self.continuousResultTexts containsObject:text];
+    if (isNew) {
+        [self.continuousResultTexts addObject:text];
+        if (self.continuousResultTexts.count > kQCDemoMaxContinuousResults) {
+            [self.continuousResultTexts removeObjectAtIndex:0];
+        }
+        NSMutableArray<NSString *> *lines = [NSMutableArray arrayWithCapacity:self.continuousResultTexts.count + 1];
+        [lines addObject:[NSString stringWithFormat:@"连续扫描结果（%lu）：",
+                          (unsigned long)self.continuousResultTexts.count]];
+        NSUInteger index = 1;
+        for (NSString *item in self.continuousResultTexts) {
+            [lines addObject:[NSString stringWithFormat:@"%lu. %@", (unsigned long)index++, item]];
+        }
+        self.resultLabel.text = [lines componentsJoinedByString:@"\n"];
+        self.decodedText = [[self.continuousResultTexts array] componentsJoinedByString:@"\n"];
+    }
+    NSUInteger count = self.continuousResultTexts.count;
+    NSString *hint = isNew
+        ? [NSString stringWithFormat:@"已扫描 %lu 个，继续扫描下一个二维码", (unsigned long)count]
+        : [NSString stringWithFormat:@"已扫描 %lu 个（重复码），继续扫描下一个二维码", (unsigned long)count];
+    if (![scanner.hintText isEqualToString:hint]) {
+        scanner.hintText = hint;
+    }
+}
+
 /// 为扫描页绑定统一的完成回调。
 /// @param scanner 扫描页实例。
 - (void)attachCompletionToScanner:(QCScannerViewController *)scanner {
+    if (scanner.continuousScan) {
+        [self.continuousResultTexts removeAllObjects];
+    }
     __weak typeof(self) weakSelf = self;
     __weak QCScannerViewController *weakScanner = scanner;
     scanner.completion = ^(QCQRResult * _Nullable result) {
@@ -251,17 +294,25 @@ static UIButton *QCDemoMakeButton(NSString *title, UIColor *backgroundColor) {
         if (!strongSelf) {
             return;
         }
+        QCScannerViewController *strongScanner = weakScanner;
         if (!result) {
+            // 连续扫描已收集结果时关闭页面保留结果与复制状态，避免被“已取消扫描”覆盖。
+            if (strongScanner.continuousScan && strongSelf.continuousResultTexts.count > 0) {
+                return;
+            }
             strongSelf.resultLabel.text = @"已取消扫描。";
             strongSelf.decodedText = nil;
+            return;
+        }
+        if (strongScanner.continuousScan) {
+            [strongSelf appendContinuousResult:result scanner:strongScanner];
             return;
         }
         strongSelf.resultLabel.text = [NSString stringWithFormat:@"识别成功：%@\n版本：%d  纠错：%@",
                                        result.text, result.version, result.ecLevel];
         // 记录解码文本，供复制按钮使用。
         strongSelf.decodedText = result.text;
-        QCScannerViewController *strongScanner = weakScanner;
-        if (strongScanner && !strongScanner.continuousScan) {
+        if (strongScanner) {
             UIViewController *presentingViewController = strongScanner.presentingViewController;
             if (presentingViewController) {
                 [presentingViewController dismissViewControllerAnimated:YES completion:nil];

@@ -71,7 +71,8 @@ typedef void (^QCScannerMultiCodeCandidatesHandler)(QCScannerViewController *sca
 /// Block 回调；取消时传入 nil。与 delegate 可同时使用。
 @property (nonatomic, copy, nullable) QCScannerCompletion completion;
 
-/// 是否连续扫描；默认 NO。为 NO 时识别到首个结果后停止，为 YES 时按间隔继续扫描。
+/// 是否连续扫描；默认 NO。为 NO 时识别到首个结果后停止；为 YES 时每次识别成功均回调，并按间隔恢复扫描。
+/// 连续扫描关闭页面时仍会触发取消回调（result 为 nil），业务方如需保留已扫描结果应自行累计处理。
 @property (nonatomic, assign) BOOL continuousScan;
 
 /// 连续扫描模式下两次识别的间隔（秒），默认 1.5；小于等于 0 时按 1.5 处理。

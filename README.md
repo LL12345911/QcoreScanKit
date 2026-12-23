@@ -157,7 +157,9 @@ let png = try QcoreScanKit.makePNGData("hello", options: nil)
 
 Demo 首页演示了：
 
-- 分别以模态方式与 `UINavigationController` push 方式打开 `QCScannerViewController` 标准扫描页（支持连续扫描开关）。
+- 分别以模态方式与 `UINavigationController` push 方式打开 `QCScannerViewController` 标准扫描页，支持连续扫描开关。
+- 连续扫描模式下去重累计结果并保持首次识别顺序（最多保留 200 条），扫描页提示实时更新为已扫描数量/重复码状态；关闭扫描页后保留结果列表与复制内容，不会被“已取消扫描”覆盖。
+- 首页内容支持上下滚动；结果区为可选中、可滚动的 `UITextView`；存在解码结果时「复制解码结果」按钮高亮可用，点击复制最近一次结果或连续扫描累计的全部去重结果。
 - 提供「自定义扫描页」入口，源码位于 `Example/QcoreScanKitDemo/CustomScannerViewController.h/.m`，演示主题色、取景框尺寸、按钮文案/颜色、自定义返回图片与二次确认关闭，以及安全区内叠加自定义控件。
 - 通过 `UIImage (QCQRCode)` 生成内置示例二维码图片，再调用图片解码 API 识别，验证生成与解码闭环。
 - 通过 `completion` 回调接收扫描结果，单次扫描结束后按进入方式自动 dismiss 或 pop。
@@ -208,9 +210,34 @@ scanner.modalPresentationStyle = UIModalPresentationFullScreen;
 }
 ```
 
+### 连续扫描与结果收集
+
+`continuousScan = YES` 时，扫描页每次识别成功都会在主线程回调，等待 `continuousScanInterval` 后自动恢复扫描；关闭页面时仍会触发一次 `result == nil` 的取消回调。业务方如需保留多码结果，应自行去重累计，并在 `result == nil` 时判断是否已有结果，避免覆盖为“已取消扫描”。Demo 实现见 `Example/QcoreScanKitDemo/ViewController.m`：
+
+```objc
+@property (nonatomic, strong) NSMutableOrderedSet<NSString *> *scannedTexts;
+
+scanner.continuousScan = YES;
+scanner.continuousScanInterval = 1.2;
+__weak QCScannerViewController *weakScanner = scanner;
+scanner.completion = ^(QCQRResult * _Nullable result) {
+    QCScannerViewController *strongScanner = weakScanner;
+    if (!result) {
+        // 关闭页面：已有累计结果时保留，不覆盖为“已取消扫描”。
+        return;
+    }
+    if (![self.scannedTexts containsObject:result.text]) {
+        [self.scannedTexts addObject:result.text];
+        // 更新结果列表，并同步「复制解码结果」对应的累计文本。
+    }
+    strongScanner.hintText = [NSString stringWithFormat:@"已扫描 %lu 个，继续扫描下一个二维码",
+                              (unsigned long)self.scannedTexts.count];
+};
+```
+
 ### 可配置项
 
-- `continuousScan` / `continuousScanInterval`：连续扫描及结果间隔（默认 1.5 秒）。
+- `continuousScan` / `continuousScanInterval`：连续扫描及结果间隔（默认 1.5 秒）。连续扫描每次识别成功都会回调，关闭页面仍会触发取消回调（`result == nil`）；SDK 不限制结果数量，由业务方自行去重、累计和保留。
 - `showsBackButton` / `showsTorchButton` / `showsAlbumButton`：控制返回、手电筒与相册入口。
 - `backButtonImage` / `backButtonTitle` / `backButtonAccessibilityLabel`：自定义返回按钮图标与标题；默认使用资源包 `scankit_back` 返回箭头，设置标题后与图片组合显示，按钮宽度随内容自适应。
 - `backButtonTapHandler`：自定义返回按钮点击行为；设置后替换默认 `closeScanner`，需在回调中自行关闭页面。
@@ -375,6 +402,8 @@ scanner.completion = ^(QCQRResult * _Nullable result) {
     scanner.completion = ^(QCQRResult * _Nullable result) {
         if (result) {
             NSLog(@"扫码结果：%@（版本 %d，纠错 %@）", result.text, result.version, result.ecLevel);
+        } else {
+            // 关闭页面取消回调；连续扫描已有结果时可按业务需要保留，不要直接清空。
         }
     };
 
