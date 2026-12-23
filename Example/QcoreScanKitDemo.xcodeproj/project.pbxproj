@@ -83,7 +83,7 @@
 		EFD802AF354276F67F2CF7B7 /* QcoreScanKitStandaloneDemo.app */ = {isa = PBXFileReference; lastKnownFileType = wrapper.application; path = QcoreScanKitStandaloneDemo.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		FDDFBD011913A927E7E34CCE /* QCDecoderInternal.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = QCDecoderInternal.h; path = ../QcoreScanKit/Classes/Core/Decoder/QCDecoderInternal.h; sourceTree = SOURCE_ROOT; };
 		DD1000000000000000000001 /* QC1D.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = QC1D.m; path = ../QcoreScanKit/Classes/Core/OneD/QC1D.m; sourceTree = SOURCE_ROOT; };
-		DD1000000000000000000002 /* QC1D.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = QC1D.h; path = ../QcoreScanKit/Classes/Core/Public/QC1D.h; sourceTree = SOURCE_ROOT; };
+		DD1000000000000000000002 /* QC1D.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = QC1D.h; path = ../QcoreScanKit/Classes/Core/OneD/QC1D.h; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */

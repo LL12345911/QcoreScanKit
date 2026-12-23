@@ -653,7 +653,7 @@ NSArray<QC1DResult *> *all = QC1DDecodeAll(cgImage, &options, &error);
 - ISBN / ISSN 复用 EAN-13 解码：提供 `QC1DNormalizeBookCode`、`QC1DValidateISBN10`、`QC1DConvertISBN10ToISBN13`、`QC1DValidateISBN13`、`QC1DValidateISSN`、`QC1DClassifyBookCode`、`QC1DISSNFromEAN13` 业务辅助函数。
 - 每个结果包含 `text`、`addonText`、`rawBytes`、`symbology`、四角 `quad` 与 `orientation`；`enabledTypes` 可只开启需要识别的码制，`timeBudgetMs` 用于控制单次检测预算。
 - `QC1DDecode` / `QC1DDecodeAll` 同步执行多角度扫描，视频流或大图建议放在后台队列，并结合 `timeBudgetMs` 控制单帧耗时。
-- OneD 模块不依赖 QR 核心与 UIKit，可单独 `pod 'QcoreScanKit/OneD'` 或直接复制 `Core/Public/QC1D.h`、`Core/OneD/` 到其他工程；未接入时 `QCScannerViewController` 默认链路仍只识别 QR Code，性能与识别能力不受影响。
+- OneD 模块不依赖 QR 核心与 UIKit，可单独 `pod 'QcoreScanKit/OneD'` 或直接复制 `Core/OneD/` 到其他工程；未接入时 `QCScannerViewController` 默认链路仍只识别 QR Code，性能与识别能力不受影响。
 
 ### 生成二维码图片
 

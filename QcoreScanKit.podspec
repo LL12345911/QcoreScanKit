@@ -53,11 +53,10 @@ QcoreScanKit 提供从 Go qcore 等价迁移的二维码检测/解码核心（ge
   # 一维码模块：与 QR 核心解耦，可单独 pod 'QcoreScanKit/OneD' 导入其他项目。
   s.subspec 'OneD' do |one|
     one.source_files = [
-      'QcoreScanKit/Classes/Core/Public/QC1D.h',
       'QcoreScanKit/Classes/Core/OneD/**/*.{h,m}'
     ]
     one.public_header_files = [
-      'QcoreScanKit/Classes/Core/Public/QC1D.h'
+      'QcoreScanKit/Classes/Core/OneD/QC1D.h'
     ]
     one.frameworks = 'Foundation', 'CoreGraphics'
   end

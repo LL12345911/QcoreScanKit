@@ -236,7 +236,7 @@
 		97F593FB9A0EC3B4AD28F747 /* QC1DCode39.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = "QC1DCode39.h"; path = "QcoreScanKit/Classes/Core/OneD/QC1DCode39.h"; sourceTree = SOURCE_ROOT; };
 		33C4EC4A18DF715DFC4003A6 /* QC1DEAN.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = "QC1DEAN.h"; path = "QcoreScanKit/Classes/Core/OneD/QC1DEAN.h"; sourceTree = SOURCE_ROOT; };
 		A1F3456CEC2633CB9E30045B /* QC1DScan.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = "QC1DScan.h"; path = "QcoreScanKit/Classes/Core/OneD/QC1DScan.h"; sourceTree = SOURCE_ROOT; };
-		778B7BE51584A7CB292500B1 /* QC1D.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = "QC1D.h"; path = "QcoreScanKit/Classes/Core/Public/QC1D.h"; sourceTree = SOURCE_ROOT; };
+		778B7BE51584A7CB292500B1 /* QC1D.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = "QC1D.h"; path = "QcoreScanKit/Classes/Core/OneD/QC1D.h"; sourceTree = SOURCE_ROOT; };
 		FFA28AD536C3F3FF1A7700AE /* QCQR.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = "QCQR.h"; path = "QcoreScanKit/Classes/Core/Public/QCQR.h"; sourceTree = SOURCE_ROOT; };
 		C7B15A1A169631B98A157A64 /* QCQR.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = "QCQR.m"; path = "QcoreScanKit/Classes/Core/Public/QCQR.m"; sourceTree = SOURCE_ROOT; };
 		B3D87A0F5FB9B63A2423E65F /* QCQRCodec.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = "QCQRCodec.h"; path = "QcoreScanKit/Classes/Core/Public/QCQRCodec.h"; sourceTree = SOURCE_ROOT; };
