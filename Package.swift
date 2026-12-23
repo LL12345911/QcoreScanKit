@@ -13,6 +13,8 @@ let package = Package(
         .target(
             name: "QcoreScanKit",
             path: "QcoreScanKit",
+            // Pod 集成使用 Classes/QcoreScanKit.h 作为伞形头；SwiftPM 通过公开目录下的
+            // QCoreScanner.h 导出同一组模块（Core / OneD / TwoD / Scanner / 可选模块），导入能力与 Pod 保持一致。
             exclude: ["PrivacyInfo.xcprivacy", "Classes/QcoreScanKit.h"],
             sources: ["Classes/Core", "Classes/Scanner"],
             resources: [
