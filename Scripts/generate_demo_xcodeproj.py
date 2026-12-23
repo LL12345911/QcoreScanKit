@@ -137,6 +137,7 @@ def main():
                 "-framework", "ImageIO", "-framework", "QuartzCore",
                 "-framework", "AVFoundation", "-framework", "CoreMedia",
                 "-framework", "CoreVideo", "-framework", "PhotosUI",
+                "-framework", "Vision",
             ])),
             ("WARNING_CFLAGS", q("$(inherited) -Wall -Wextra -Wno-unused-parameter")),
         ]

@@ -1,6 +1,6 @@
 # QcoreScanKit
 
-纯 Objective-C 的二维码/一维码图片编解码引擎与标准 iOS 扫描页面：支持从图片解码二维码、按文本生成二维码图片，并提供与 QR 核心解耦的一维码模块（EAN-13 / UPC-A / Code 128 / Code 39 / ITF / Codabar）。QR 核心由 Go 版 qcore 等价迁移而来，依赖 Foundation、CoreGraphics、ImageIO 与 AVFoundation，无第三方依赖。
+纯 Objective-C 的二维码/一维码图片编解码引擎与标准 iOS 扫描页面：支持从图片解码二维码、按文本生成二维码图片，并提供与 QR 核心解耦的一维码模块（EAN-13 / UPC-A / Code 128 / Code 39 / ITF / Codabar）与二维码模块（PDF417 / Data Matrix / Aztec，基于系统 Vision 框架）。QR 核心由 Go 版 qcore 等价迁移而来，依赖 Foundation、CoreGraphics、ImageIO 与 AVFoundation，无第三方依赖。
 
 ## Pod 库结构
 
@@ -20,7 +20,8 @@ QcoreScanKit/
 │   │   │   ├── Decoder/
 │   │   │   ├── Detector/
 │   │   │   ├── OneD/                   # 一维码独立模块（header-only C + QC1D.m）
-│   │   │   └── Public/                 # QCore.h / QCQR.h / QCQRCodec.h / QC1D.h
+│   │   │   ├── TwoD/                   # 二维码独立模块（PDF417 / Data Matrix / Aztec，基于 Vision）
+│   │   │   └── Public/                 # QCore.h / QCQR.h / QCQRCodec.h
 │   │   └── Scanner/                    # 标准扫描页面
 │   │       ├── QCScannerViewController.h/.m
 │   │       ├── QCScannerOverlayView.h/.m
@@ -80,7 +81,7 @@ end
 
 ### Subspec 按需接入
 
-Pod 已拆分为 `Core`、`OneD` 与 `Scanner` 三个 subspec，默认同时安装，既有 `pod 'QcoreScanKit'` 接入方式保持不变：
+Pod 已拆分为 `Core`、`OneD`、`TwoD` 与 `Scanner` 四个 subspec，默认同时安装，既有 `pod 'QcoreScanKit'` 接入方式保持不变：
 
 ```ruby
 # 仅使用 QR 图片编解码/生成引擎，不引入相机扫描页（不依赖 UIKit / AVFoundation）
@@ -89,7 +90,10 @@ pod 'QcoreScanKit/Core', :path => '../QcoreScanKit'
 # 仅使用一维码模块（EAN-13 / UPC-A / Code 128 / Code 39 / ITF / Codabar，不依赖 QR 核心、UIKit / AVFoundation）
 pod 'QcoreScanKit/OneD', :path => '../QcoreScanKit'
 
-# 同时使用核心引擎与标准扫描页面（自动包含 Core 与 OneD）
+# 仅使用二维码模块（PDF417 / Data Matrix / Aztec，基于系统 Vision，不依赖 QR 核心与 UIKit）
+pod 'QcoreScanKit/TwoD', :path => '../QcoreScanKit'
+
+# 同时使用核心引擎与标准扫描页面（自动包含 Core、OneD 与 TwoD）
 pod 'QcoreScanKit/Scanner', :path => '../QcoreScanKit'
 ```
 
@@ -123,25 +127,27 @@ let png = try QcoreScanKit.makePNGData("hello", options: nil)
 
 ## 支持的码制与能力
 
-QR 核心（`QCQRDecode*` / `QCQRGenerate*`）支持 QR Code（Model 2，ISO/IEC 18004）；独立的 OneD 模块（`QC1DDecode*`）支持 EAN-13、UPC-A、Code 128、Code 39、ITF / ITF-14、Codabar，并支持 EAN-13/UPC-A 2 位与 5 位附加码、ISBN/ISSN 业务校验。标准扫描页默认仍只走 QR 识别链路，OneD 按需独立调用，不改变 QR 识别能力与实时效率。
+QR 核心（`QCQRDecode*` / `QCQRGenerate*`）支持 QR Code（Model 2，ISO/IEC 18004）；独立的 OneD 模块（`QC1DDecode*`）支持 EAN-13、UPC-A、Code 128、Code 39、ITF / ITF-14、Codabar，并支持 EAN-13/UPC-A 2 位与 5 位附加码、ISBN/ISSN 业务校验；独立的 TwoD 模块（`QC2DDecode*`）支持 PDF417、Data Matrix、Aztec。标准扫描页默认仍只走 QR 识别链路，OneD 与 TwoD 均按需独立调用，不改变 QR / OneD 识别能力与实时效率。
 
 | 能力 | 支持范围 |
 | --- | --- |
 | 支持码制（QR 核心） | QR Code（Model 2） |
 | 支持码制（OneD 模块） | EAN-13、UPC-A（首位 0 自动识别并输出 12 位）、Code 128（A/B/C 字符集与校验位）、Code 39（43 字符、起止符 `*`、宽窄比 2/3）、ITF / ITF-14（偶数位数字，14 位校验）、Codabar（A/B/C/D 起止符）；EAN-13/UPC-A 自动解析 2/5 位附加码 |
+| 支持码制（TwoD 模块） | PDF417（堆叠式二维码）、Data Matrix（ECC 200）、Aztec；基于系统 Vision，支持旋转、多码与单码识别 |
 | QR 版本 | 版本 1–40（模块边长 21×21 至 177×177），生成时自动选择最小可容纳版本，也可显式指定 1–40 |
 | 纠错等级 | L（约 7%）、M（约 15%）、Q（约 25%）、H（约 30%） |
 | 解码内容模式 | Numeric、Alphanumeric、Byte、Kanji（Shift-JIS）、ECI（含 ECI 26 UTF-8 / ECI 20 Shift-JIS）、FNC1、结构化追加 |
 | 解码场景 | 单码 / 多码、旋转、镜像、透视 / 倾斜、模糊、小码、曲面、带 EXIF Orientation 的 JPEG |
 | 图片输入 | `CGImageRef`、内存图片数据 `NSData`（PNG / JPEG / GIF 等 ImageIO 支持格式）、文件路径、`QCGrayImage`、`UIImage` |
 | 一维码输入 | `CGImageRef`、8 位灰度缓冲区；支持多角度扫描线、水平/旋转/轻度模糊静态图与多码返回 |
+| 二维码输入（TwoD） | `CGImageRef`、8 位灰度缓冲区；支持单码 / 多码、旋转、按码制掩码筛选与超时控制 |
 | 生成内容模式 | Numeric、Alphanumeric、Byte（UTF-8；非 ASCII 文本自动写入 ECI 26）；Kanji 等其它文本按 UTF-8 Byte 段输出 |
 | 生成输出 | `CGImageRef`、PNG `NSData`、`UIImage`；支持指定纠错等级、版本、静区宽度与输出像素边长 |
 | 生成优化 | 自动选择最小版本；枚举 8 种掩码并按 ISO/IEC 18004 罚分规则选优；整数倍率最近邻放大，避免模块发虚 |
 | 容量上限 | 版本 40、L 级下最多约 7089 位数字 / 4296 位字母数字 / 2953 字节；具体容量随纠错等级降低 |
-| 不支持 | Data Matrix、Aztec、PDF417、Micro QR、汉信码 / 龙贝码等其他二维条码 |
+| 不支持 | Micro QR、MaxiCode、汉信码 / 龙贝码、ColorCode、水印码等其他二维条码 |
 
-> `QCQRDecode*` 只返回 QR Code 结果，`QC1DDecode*` 只返回一维码结果，两者互不干扰；需要同时支持时在业务层分别调用即可。生成 API 始终输出黑白 QR Code、默认四周 4 模块白色静区；静区设为 0 时由调用方自行保证周围留白。
+> `QCQRDecode*` 只返回 QR Code 结果，`QC1DDecode*` 只返回一维码结果，`QC2DDecode*` 只返回 PDF417 / Data Matrix / Aztec 结果，三者互不干扰；需要同时支持时在业务层分别调用即可。生成 API 始终输出黑白 QR Code、默认四周 4 模块白色静区；静区设为 0 时由调用方自行保证周围留白。
 
 ## 隐私与合规
 
@@ -586,7 +592,7 @@ scanner.completion = ^(QCQRResult * _Nullable result) {
 
 ## 核心 API
 
-公开头文件为 `QCore.h` / `QCQR.h` / `QCQRCodec.h` / `QC1D.h`（`#import <QcoreScanKit/QcoreScanKit.h>` 会自动导入；仅接入 OneD 时可单独 `#import <QcoreScanKit/QC1D.h>`）。
+公开头文件为 `QCore.h` / `QCQR.h` / `QCQRCodec.h` / `QC1D.h` / `QC2D.h`（`#import <QcoreScanKit/QcoreScanKit.h>` 会自动导入；仅接入 OneD / TwoD 时可单独 `#import <QcoreScanKit/QC1D.h>` / `#import <QcoreScanKit/QC2D.h>`）。
 
 ### 图片解码
 
@@ -654,6 +660,37 @@ NSArray<QC1DResult *> *all = QC1DDecodeAll(cgImage, &options, &error);
 - 每个结果包含 `text`、`addonText`、`rawBytes`、`symbology`、四角 `quad` 与 `orientation`；`enabledTypes` 可只开启需要识别的码制，`timeBudgetMs` 用于控制单次检测预算。
 - `QC1DDecode` / `QC1DDecodeAll` 同步执行多角度扫描，视频流或大图建议放在后台队列，并结合 `timeBudgetMs` 控制单帧耗时。
 - OneD 模块不依赖 QR 核心与 UIKit，可单独 `pod 'QcoreScanKit/OneD'` 或直接复制 `Core/OneD/` 到其他工程；未接入时 `QCScannerViewController` 默认链路仍只识别 QR Code，性能与识别能力不受影响。
+
+### 二维码识别（TwoD）
+
+```objc
+#import <QcoreScanKit/QC2D.h> // 仅接入 pod 'QcoreScanKit/TwoD' 时使用该头文件
+
+QC2DOptions options = QC2DOptionsDefault();
+options.multi = YES; // 多码场景；默认 NO 只返回首个结果
+options.maxResults = 4;
+options.timeBudgetMs = 300; // 可选：超过预算返回 QC2DErrorTimeout；<= 0 不限制
+options.enabledTypes = QC2DBarcodeTypeMaskPDF417 |
+                       QC2DBarcodeTypeMaskDataMatrix |
+                       QC2DBarcodeTypeMaskAztec;
+
+NSError *error = nil;
+QC2DResult *result = QC2DDecode(cgImage, &options, &error);
+if (result.decoded) {
+    NSLog(@"text=%@ symbology=%ld orientation=%.1f",
+          result.text, (long)result.symbology, result.orientation);
+}
+
+// 多码：返回数组，未识别到时为空数组并填充 QC2DErrorNotFound
+NSArray<QC2DResult *> *all = QC2DDecodeAll(cgImage, &options, &error);
+// 也可直接传入 8 位灰度缓冲，避免重复转图
+QC2DResult *grayResult = QC2DDecodeGray(gray, width, height, bytesPerRow, &options, &error);
+```
+
+- 支持码制：`PDF417`（`QC2DBarcodeTypePDF417`）、`Data Matrix`（`QC2DBarcodeTypeDataMatrix`，ECC 200）、`Aztec`（`QC2DBarcodeTypeAztec`）。
+- 结果包含 `text`、`rawBytes`、`symbology`、四角 `quad`（TL/TR/BR/BL，图像像素坐标）与 `orientation`（度，(-180, 180]）；`enabledTypes` 可只开启需要的码制，`timeBudgetMs` 控制单次识别预算。
+- TwoD 模块基于系统 `Vision` 框架，独立于 QR 核心与 OneD，可单独 `pod 'QcoreScanKit/TwoD'` 或直接复制 `Core/TwoD/` 到其他工程；未调用 `QC2D*` API 时不会进入 QR / OneD 识别链路，现有识别能力与效率不受影响。
+- 测试图片与校验脚本见 `TestImages/TwoD/`（PDF417 / Data Matrix / Aztec、90° 旋转与空白负样本）。
 
 ### 生成二维码图片
 

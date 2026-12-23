@@ -1,0 +1,93 @@
+[
+  {
+    "category" : "基础二维码",
+    "expect_no_decode" : false,
+    "expected" : [
+      "PDF417-TEST-2026"
+    ],
+    "expected_type" : "PDF417",
+    "file" : "01_pdf417_clean.png",
+    "multi" : false,
+    "notes" : "PDF417 正放清晰图，含白色静区。",
+    "scenario" : "pdf417_clean",
+    "symbology" : "PDF417"
+  },
+  {
+    "category" : "基础二维码",
+    "expect_no_decode" : false,
+    "expected" : [
+      "DM-TEST-2026"
+    ],
+    "expected_type" : "DataMatrix",
+    "file" : "02_datamatrix_clean.png",
+    "multi" : false,
+    "notes" : "Data Matrix ECC200（16x16）正放清晰图，含 4 模块白色静区。",
+    "scenario" : "datamatrix_clean",
+    "symbology" : "Data Matrix"
+  },
+  {
+    "category" : "基础二维码",
+    "expect_no_decode" : false,
+    "expected" : [
+      "AZTEC-TEST-2026"
+    ],
+    "expected_type" : "Aztec",
+    "file" : "03_aztec_clean.png",
+    "multi" : false,
+    "notes" : "Aztec 正放清晰图，含白色静区。",
+    "scenario" : "aztec_clean",
+    "symbology" : "Aztec"
+  },
+  {
+    "category" : "旋转",
+    "expect_no_decode" : false,
+    "expected" : [
+      "PDF417-TEST-2026"
+    ],
+    "expected_type" : "PDF417",
+    "file" : "04_pdf417_rotated_90deg.png",
+    "multi" : false,
+    "notes" : "正放清晰图顺时针旋转 90 度，验证方向鲁棒性。",
+    "scenario" : "pdf417_rotated_90deg",
+    "symbology" : "PDF417"
+  },
+  {
+    "category" : "旋转",
+    "expect_no_decode" : false,
+    "expected" : [
+      "DM-TEST-2026"
+    ],
+    "expected_type" : "DataMatrix",
+    "file" : "05_datamatrix_rotated_90deg.png",
+    "multi" : false,
+    "notes" : "正放清晰图顺时针旋转 90 度，验证方向鲁棒性。",
+    "scenario" : "datamatrix_rotated_90deg",
+    "symbology" : "Data Matrix"
+  },
+  {
+    "category" : "旋转",
+    "expect_no_decode" : false,
+    "expected" : [
+      "AZTEC-TEST-2026"
+    ],
+    "expected_type" : "Aztec",
+    "file" : "06_aztec_rotated_90deg.png",
+    "multi" : false,
+    "notes" : "正放清晰图顺时针旋转 90 度，验证方向鲁棒性。",
+    "scenario" : "aztec_rotated_90deg",
+    "symbology" : "Aztec"
+  },
+  {
+    "category" : "负样本",
+    "expect_no_decode" : true,
+    "expected" : [
+
+    ],
+    "expected_type" : "",
+    "file" : "07_negative_blank.png",
+    "multi" : false,
+    "notes" : "纯白空白图，应返回未找到。",
+    "scenario" : "negative_blank",
+    "symbology" : "无"
+  }
+]

@@ -33,7 +33,7 @@ ASSETS_ROOT = os.path.join("QcoreScanKit", "Assets")
 def compute_sources():
     qcore_sources = []
     qcore_headers = []
-    for sub in ("Geom", "ImageProc", "Decoder", "Detector", "OneD", "Public"):
+    for sub in ("Geom", "ImageProc", "Decoder", "Detector", "OneD", "TwoD", "Public"):
         d = os.path.join(ROOT, CORE_ROOT, sub)
         if not os.path.isdir(d):
             continue
@@ -70,7 +70,7 @@ def compute_sources():
 def _array(items):
     return "(\n" + "".join(f'\t\t\t\t\t"{x}",\n' for x in items) + "\t\t\t\t)"
 
-CORE_INCLUDE_DIRS = ["Geom", "ImageProc", "Decoder", "Detector", "OneD", "Public"]
+CORE_INCLUDE_DIRS = ["Geom", "ImageProc", "Decoder", "Detector", "OneD", "TwoD", "Public"]
 
 HEADER_SEARCH_PATHS = _array([
     "$(SRCROOT)/QcoreScanKit/Classes/Core/" + d for d in CORE_INCLUDE_DIRS
@@ -214,6 +214,7 @@ def main():
     public_headers = {
         os.path.join(CORE_ROOT, "OneD", "QC1D.h") if os.path.isfile(
             os.path.join(ROOT, CORE_ROOT, "OneD", "QC1D.h")) else os.path.join(CORE_ROOT, "Public", "QC1D.h"),
+        os.path.join(CORE_ROOT, "TwoD", "QC2D.h"),
         os.path.join(CORE_ROOT, "Geom", "QCGeom.h"),
         os.path.join(CORE_ROOT, "Geom", "QCGeomCurve.h"),
         os.path.join(CORE_ROOT, "ImageProc", "QCImage.h"),
@@ -262,6 +263,7 @@ def main():
             "WARNING_CFLAGS": '"-Wall -Wextra -Wno-unused-parameter"',
             "CODE_SIGNING_ALLOWED": "NO",
             "GENERATE_INFOPLIST_FILE": "YES",
+            "OTHER_LDFLAGS": '"-framework Vision"',
         },
     )
 
@@ -271,7 +273,7 @@ def main():
         {
             "PRODUCT_NAME": "qore",
             "HEADER_SEARCH_PATHS": HEADER_SEARCH_PATHS,
-            "OTHER_LDFLAGS": '"-framework Foundation -framework CoreGraphics -framework ImageIO"',
+            "OTHER_LDFLAGS": '"-framework Foundation -framework CoreGraphics -framework ImageIO -framework Vision"',
             "WARNING_CFLAGS": '"-Wall -Wextra -Wno-unused-parameter"',
             "CODE_SIGNING_ALLOWED": "NO",
         },
@@ -284,7 +286,7 @@ def main():
         {
             "PRODUCT_NAME": "qore-bench",
             "HEADER_SEARCH_PATHS": HEADER_SEARCH_PATHS,
-            "OTHER_LDFLAGS": '"-framework Foundation -framework CoreGraphics -framework ImageIO"',
+            "OTHER_LDFLAGS": '"-framework Foundation -framework CoreGraphics -framework ImageIO -framework Vision"',
             "WARNING_CFLAGS": '"-Wall -Wextra -Wno-unused-parameter"',
             "CODE_SIGNING_ALLOWED": "NO",
         },
@@ -303,11 +305,12 @@ def main():
                 "$(SRCROOT)/QcoreScanKit/Classes/Core/Decoder",
                 "$(SRCROOT)/QcoreScanKit/Classes/Core/Detector",
                 "$(SRCROOT)/QcoreScanKit/Classes/Core/OneD",
+                "$(SRCROOT)/QcoreScanKit/Classes/Core/TwoD",
                 "$(SRCROOT)/QcoreScanKit/Classes/Core/Public",
                 "$(SRCROOT)/Tests", "$(PLATFORM_DIR)/Developer/Library/Frameworks",
             ]),
             "FRAMEWORK_SEARCH_PATHS": _array(["$(inherited)", "$(PLATFORM_DIR)/Developer/Library/Frameworks"]),
-            "OTHER_LDFLAGS": '"-framework XCTest -framework Foundation -framework CoreGraphics -framework ImageIO -ldl"',
+            "OTHER_LDFLAGS": '"-framework XCTest -framework Foundation -framework CoreGraphics -framework ImageIO -framework Vision -framework CoreImage -ldl"',
             "LD_RUNPATH_SEARCH_PATHS": _array(["$(inherited)", "@loader_path/../Frameworks", "$(PLATFORM_DIR)/Developer/Library/Frameworks"]),
             "WARNING_CFLAGS": '"-Wall -Wextra -Wno-unused-parameter"',
             "CODE_SIGNING_ALLOWED": "NO",
@@ -338,11 +341,12 @@ def main():
                 "$(SRCROOT)/QcoreScanKit/Classes/Core/Decoder",
                 "$(SRCROOT)/QcoreScanKit/Classes/Core/Detector",
                 "$(SRCROOT)/QcoreScanKit/Classes/Core/OneD",
+                "$(SRCROOT)/QcoreScanKit/Classes/Core/TwoD",
                 "$(SRCROOT)/QcoreScanKit/Classes/Core/Public",
                 "$(SRCROOT)/QcoreScanKit/Classes/Scanner",
                 "$(SRCROOT)/QcoreScanKit/Classes",
             ]),
-            "OTHER_LDFLAGS": '"-framework Foundation -framework UIKit -framework AVFoundation -framework CoreMedia -framework CoreVideo -framework CoreGraphics -framework ImageIO -framework PhotosUI -framework QuartzCore"',
+            "OTHER_LDFLAGS": '"-framework Foundation -framework UIKit -framework AVFoundation -framework CoreMedia -framework CoreVideo -framework CoreGraphics -framework ImageIO -framework PhotosUI -framework QuartzCore -framework Vision"',
             "WARNING_CFLAGS": '"-Wall -Wextra -Wno-unused-parameter"',
             "CODE_SIGNING_ALLOWED": "NO",
             "GENERATE_INFOPLIST_FILE": "YES",

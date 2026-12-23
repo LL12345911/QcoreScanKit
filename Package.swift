@@ -26,6 +26,7 @@ let package = Package(
                 .headerSearchPath("Classes/Core/Decoder"),
                 .headerSearchPath("Classes/Core/Detector"),
                 .headerSearchPath("Classes/Core/OneD"),
+                .headerSearchPath("Classes/Core/TwoD"),
                 .headerSearchPath("Classes/Scanner")
             ],
             linkerSettings: [
@@ -38,7 +39,8 @@ let package = Package(
                 .linkedFramework("ImageIO"),
                 .linkedFramework("PhotosUI"),
                 .linkedFramework("QuartzCore"),
-                .linkedFramework("Accelerate")
+                .linkedFramework("Accelerate"),
+                .linkedFramework("Vision")
             ]
         )
     ]

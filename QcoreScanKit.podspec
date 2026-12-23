@@ -1,7 +1,7 @@
 Pod::Spec.new do |s|
   s.name             = 'QcoreScanKit'
   s.version          = '1.0.0'
-  s.summary          = '纯 Objective-C 二维码/一维码图片编解码引擎与标准 iOS 扫描页面。'
+  s.summary          = '纯 Objective-C 二维码/一维码/PDF417 等编解码引擎与标准 iOS 扫描页面。'
   s.description      = <<-DESC
 QcoreScanKit 提供从 Go qcore 等价迁移的二维码检测/解码核心（geom / imageproc / decoder / detector），并内置 QR Code 生成 API（CGImage / PNG / UIImage），同时提供与 QR 核心解耦的一维码模块（EAN-13 / UPC-A / Code 128 / Code 39，可单独作为 QcoreScanKit/OneD 子模块导入），
 以及开箱即用的标准扫描页面 QCScannerViewController：相机实时预览、取景框动画、手电筒、
@@ -19,7 +19,7 @@ QcoreScanKit 提供从 Go qcore 等价迁移的二维码检测/解码核心（ge
 
   # 标准 Pod 库结构：按 Core（QR 检测/解码/生成）、OneD（一维码独立模块）与 Scanner（标准扫描页）拆分 subspec；
   # 默认同时安装三个 subspec，保持 pod 'QcoreScanKit' 的既有接入方式不变。
-  s.default_subspecs = 'Core', 'OneD', 'Scanner'
+  s.default_subspecs = 'Core', 'OneD', 'TwoD', 'Scanner'
 
   s.subspec 'Core' do |core|
     core.source_files = 'QcoreScanKit/Classes/Core/**/*.{h,m}'
@@ -27,7 +27,8 @@ QcoreScanKit 提供从 Go qcore 等价迁移的二维码检测/解码核心（ge
     core.exclude_files = [
       'QcoreScanKit/Classes/Core/Public/QCoreScanner.h',
       'QcoreScanKit/Classes/Core/Public/QC1D.h',
-      'QcoreScanKit/Classes/Core/OneD/**/*'
+      'QcoreScanKit/Classes/Core/OneD/**/*',
+      'QcoreScanKit/Classes/Core/TwoD/**/*'
     ]
     core.public_header_files = [
       'QcoreScanKit/Classes/Core/Public/QCore.h',
@@ -61,6 +62,17 @@ QcoreScanKit 提供从 Go qcore 等价迁移的二维码检测/解码核心（ge
     one.frameworks = 'Foundation', 'CoreGraphics'
   end
 
+  # 二维码模块（PDF417 / Data Matrix / Aztec）：独立于 QR 与 OneD，可单独 pod 'QcoreScanKit/TwoD' 导入。
+  s.subspec 'TwoD' do |two|
+    two.source_files = [
+      'QcoreScanKit/Classes/Core/TwoD/**/*.{h,m}'
+    ]
+    two.public_header_files = [
+      'QcoreScanKit/Classes/Core/TwoD/QC2D.h'
+    ]
+    two.frameworks = 'Foundation', 'CoreGraphics', 'Vision'
+  end
+
   s.subspec 'Scanner' do |scanner|
     scanner.source_files = [
       'QcoreScanKit/Classes/QcoreScanKit.h',
@@ -76,6 +88,7 @@ QcoreScanKit 提供从 Go qcore 等价迁移的二维码检测/解码核心（ge
     scanner.frameworks = 'UIKit', 'AVFoundation', 'CoreMedia', 'CoreVideo', 'PhotosUI', 'QuartzCore'
     scanner.dependency 'QcoreScanKit/Core'
     scanner.dependency 'QcoreScanKit/OneD'
+    scanner.dependency 'QcoreScanKit/TwoD'
     # 标准 Pod 资源已由 Core subspec 统一打包至 QcoreScanKit.bundle（含图片与隐私清单），
     # 通过 +[NSBundle bundleForClass:] 定位并按 bundle 读取，避免与宿主同名图片冲突或找图失败。
     # 页面遮罩、四角取景框与扫描线由 CoreGraphics/CAShapeLayer 绘制，不依赖图片。
