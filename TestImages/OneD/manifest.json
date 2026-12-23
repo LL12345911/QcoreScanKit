@@ -121,6 +121,82 @@
     "symbology" : "Code 128"
   },
   {
+    "category" : "物流与工业",
+    "expect_no_decode" : false,
+    "expected" : [
+      "12345678901231"
+    ],
+    "file" : "12_itf14_clean.png",
+    "multi" : false,
+    "notes" : "ITF-14 正放清晰图，含上下保护条与 14 位校验位。",
+    "scenario" : "itf14_clean",
+    "symbology" : "ITF-14"
+  },
+  {
+    "category" : "物流与工业",
+    "expect_no_decode" : false,
+    "expected" : [
+      "123456"
+    ],
+    "file" : "13_codabar_clean.png",
+    "multi" : false,
+    "notes" : "Codabar 正放清晰图，A 起始 B 结束，文本不含起止符。",
+    "scenario" : "codabar_clean",
+    "symbology" : "Codabar"
+  },
+  {
+    "category" : "旋转与模糊",
+    "expect_no_decode" : false,
+    "expected" : [
+      "123456"
+    ],
+    "file" : "14_codabar_rotated_90deg.png",
+    "multi" : false,
+    "notes" : "Codabar 旋转 90 度，验证纵向扫描。",
+    "scenario" : "codabar_rotated_90deg",
+    "symbology" : "Codabar"
+  },
+  {
+    "category" : "图书与期刊",
+    "expect_no_decode" : false,
+    "expected" : [
+      "9787115428028"
+    ],
+    "expected_addon" : "25900",
+    "expected_book_kind" : "ISBN13",
+    "file" : "15_ean13_isbn_addon5.png",
+    "multi" : false,
+    "notes" : "ISBN-13 图书码 + 5 位附加码 25900，验证附加码解析。",
+    "scenario" : "ean13_isbn_addon5",
+    "symbology" : "EAN-13 + Add-on 5"
+  },
+  {
+    "category" : "图书与期刊",
+    "expect_no_decode" : false,
+    "expected" : [
+      "9771234567003"
+    ],
+    "expected_issn" : "12345679",
+    "file" : "16_ean13_issn.png",
+    "multi" : false,
+    "notes" : "ISSN 期刊 EAN-13（977 前缀），可还原 8 位 ISSN 12345679。",
+    "scenario" : "ean13_issn",
+    "symbology" : "EAN-13 (ISSN)"
+  },
+  {
+    "category" : "图书与期刊",
+    "expect_no_decode" : false,
+    "expected" : [
+      "9787115428028"
+    ],
+    "expected_addon" : "05",
+    "file" : "17_ean13_addon2.png",
+    "multi" : false,
+    "notes" : "ISBN-13 图书码 + 2 位附加码 05，验证短附加码解析。",
+    "scenario" : "ean13_addon2",
+    "symbology" : "EAN-13 + Add-on 2"
+  },
+  {
     "category" : "负样本",
     "expect_no_decode" : true,
     "expected" : [

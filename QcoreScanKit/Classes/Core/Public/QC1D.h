@@ -2,7 +2,7 @@
 //  QC1D.h
 //  QcoreScanKit
 //
-//  一维码（EAN-13 / UPC-A / Code 128 / Code 39）检测与解码公开 API。
+//  一维码（EAN-13 / UPC-A / Code 128 / Code 39 / ITF / Codabar）检测与解码公开 API。
 //  OneD 模块与 QR 核心解耦，可单独作为 QcoreScanKit/OneD 子模块导入其他项目。
 //
 
@@ -35,6 +35,8 @@ typedef NS_ENUM(NSInteger, QC1DBarcodeType) {
     QC1DBarcodeTypeUPCA = 2,    ///< UPC-A，12 位数字。
     QC1DBarcodeTypeCode128 = 3, ///< Code 128，支持 A/B/C 字符集与校验位。
     QC1DBarcodeTypeCode39 = 4,  ///< Code 39，支持标准 43 字符与起止符。
+    QC1DBarcodeTypeITF = 5,     ///< ITF / ITF-14（Interleaved 2 of 5），偶数位数字，14 位按 ITF-14 校验。
+    QC1DBarcodeTypeCodabar = 6, ///< Codabar，支持 A/B/C/D 起止符，输出不含起止符的数据文本。
 };
 
 /// 一维码码制掩码，用于选项筛选。
@@ -43,10 +45,14 @@ typedef NS_OPTIONS(NSUInteger, QC1DBarcodeTypeMask) {
     QC1DBarcodeTypeMaskUPCA = 1 << 1,    ///< 允许 UPC-A。
     QC1DBarcodeTypeMaskCode128 = 1 << 2, ///< 允许 Code 128。
     QC1DBarcodeTypeMaskCode39 = 1 << 3,  ///< 允许 Code 39。
+    QC1DBarcodeTypeMaskITF = 1 << 4,     ///< 允许 ITF / ITF-14。
+    QC1DBarcodeTypeMaskCodabar = 1 << 5, ///< 允许 Codabar。
     QC1DBarcodeTypeMaskAll = QC1DBarcodeTypeMaskEAN13 |
                              QC1DBarcodeTypeMaskUPCA |
                              QC1DBarcodeTypeMaskCode128 |
-                             QC1DBarcodeTypeMaskCode39,
+                             QC1DBarcodeTypeMaskCode39 |
+                             QC1DBarcodeTypeMaskITF |
+                             QC1DBarcodeTypeMaskCodabar,
 };
 
 /// 一维码检测与解码选项。
@@ -60,6 +66,14 @@ typedef struct {
 /// 推荐默认选项：识别全部支持码制、单结果、不限制时间。
 /// @return 返回默认选项结构体。
 FOUNDATION_EXPORT QC1DOptions QC1DOptionsDefault(void);
+
+/// 图书/期刊编号类型。
+typedef NS_ENUM(NSInteger, QC1DBookCodeKind) {
+    QC1DBookCodeKindUnknown = 0, ///< 非图书/期刊编号或校验失败。
+    QC1DBookCodeKindISBN10 = 1,  ///< 10 位 ISBN（末位可为 X）。
+    QC1DBookCodeKindISBN13 = 2,  ///< 13 位 ISBN（978/979 前缀且校验通过）。
+    QC1DBookCodeKindISSN = 3,    ///< 8 位 ISSN（末位可为 X）。
+};
 
 /// 一维码模块错误域。
 FOUNDATION_EXPORT NSErrorDomain const QC1DErrorDomain;
@@ -92,6 +106,9 @@ typedef NS_ENUM(NSInteger, QC1DErrorCode) {
 /// 条码方向角（度），范围 (-180, 180]，表示条码横向延伸方向。
 @property (nonatomic, readonly) double orientation;
 
+/// EAN-13 / UPC-A 右侧附加码文本（2 位或 5 位数字）；无附加码时为 nil。
+@property (nonatomic, readonly, copy, nullable) NSString *addonText;
+
 /// 是否成功解码；当前结果对象均为 YES。
 @property (nonatomic, readonly) BOOL decoded;
 
@@ -110,17 +127,69 @@ typedef NS_ENUM(NSInteger, QC1DErrorCode) {
 /// @param symbology 码制。
 /// @param quad 四角坐标。
 /// @param orientation 方向角。
+/// @return 返回初始化后的结果对象；addonText 为 nil。
+- (instancetype)initWithText:(NSString *)text
+                    rawBytes:(NSData *_Nullable)rawBytes
+                   symbology:(QC1DBarcodeType)symbology
+                        quad:(QC1DQuad)quad
+                 orientation:(double)orientation;
+
+/// 使用指定参数初始化结果对象（含 EAN 附加码）。
+/// @param text 解码文本。
+/// @param rawBytes 原始字节；可为 nil。
+/// @param symbology 码制。
+/// @param quad 四角坐标。
+/// @param orientation 方向角。
+/// @param addonText EAN-13 / UPC-A 附加码；无附加码传 nil。
 /// @return 返回初始化后的结果对象。
 - (instancetype)initWithText:(NSString *)text
                     rawBytes:(NSData *_Nullable)rawBytes
                    symbology:(QC1DBarcodeType)symbology
                         quad:(QC1DQuad)quad
-                 orientation:(double)orientation NS_DESIGNATED_INITIALIZER;
+                 orientation:(double)orientation
+                   addonText:(NSString *_Nullable)addonText NS_DESIGNATED_INITIALIZER;
 
 /// 不允许使用无参数初始化。
 - (instancetype)init NS_UNAVAILABLE;
 
 @end
+
+#pragma mark - ISBN / ISSN 业务辅助
+
+/// 归一化图书/期刊编号：移除空格、连字符与常见分隔符，并将小写 x 转为大写 X。
+/// @param code 原始编号；可为 nil。
+/// @return 返回归一化后的字符串；输入为 nil 或包含非法字符时返回 nil。
+FOUNDATION_EXPORT NSString *_Nullable QC1DNormalizeBookCode(NSString *_Nullable code);
+
+/// 校验 ISBN-10（允许带连字符/空格，末位可为 X）。
+/// @param code 10 位 ISBN；可为 nil。
+/// @return 归一化后为合法 ISBN-10 且校验位正确返回 YES。
+FOUNDATION_EXPORT BOOL QC1DValidateISBN10(NSString *_Nullable code);
+
+/// 将 ISBN-10 转换为 ISBN-13（978 前缀并重新计算校验位）。
+/// @param isbn10 10 位 ISBN；可为 nil。
+/// @return 合法时返回 13 位 ISBN-13 字符串；非法输入返回 nil。
+FOUNDATION_EXPORT NSString *_Nullable QC1DConvertISBN10ToISBN13(NSString *_Nullable isbn10);
+
+/// 校验 ISBN-13（978/979 前缀且 EAN-13 校验位正确）。
+/// @param code 13 位 ISBN；可为 nil。
+/// @return 合法 ISBN-13 返回 YES。
+FOUNDATION_EXPORT BOOL QC1DValidateISBN13(NSString *_Nullable code);
+
+/// 校验 ISSN（允许带连字符/空格，末位可为 X）。
+/// @param issn 8 位 ISSN；可为 nil。
+/// @return 校验位正确返回 YES。
+FOUNDATION_EXPORT BOOL QC1DValidateISSN(NSString *_Nullable issn);
+
+/// 识别图书/期刊编号类型并校验。
+/// @param code 编号文本；可为 nil。
+/// @return 返回 ISBN-10 / ISBN-13 / ISSN；非法或未知返回 QC1DBookCodeKindUnknown。
+FOUNDATION_EXPORT QC1DBookCodeKind QC1DClassifyBookCode(NSString *_Nullable code);
+
+/// 从 ISSN 的 EAN-13 条码文本（977 前缀）还原 8 位 ISSN（含重新计算的 ISSN 校验位）。
+/// @param ean13 13 位 EAN-13 文本；可为 nil。
+/// @return 977 前缀且 EAN-13 校验通过时返回 8 位 ISSN 字符串；否则返回 nil。
+FOUNDATION_EXPORT NSString *_Nullable QC1DISSNFromEAN13(NSString *_Nullable ean13);
 
 #pragma mark - 顶层 API
 

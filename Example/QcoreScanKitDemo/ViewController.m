@@ -58,6 +58,8 @@ static NSString *QCDemoOneDSymbologyName(QC1DBarcodeType symbology) {
         case QC1DBarcodeTypeUPCA: return @"UPC-A";
         case QC1DBarcodeTypeCode128: return @"Code 128";
         case QC1DBarcodeTypeCode39: return @"Code 39";
+        case QC1DBarcodeTypeITF: return @"ITF";
+        case QC1DBarcodeTypeCodabar: return @"Codabar";
         default: return @"未知";
     }
 }
@@ -489,15 +491,18 @@ static NSString *QCDemoOneDSymbologyName(QC1DBarcodeType symbology) {
                         NSMutableArray<NSString *> *texts = [NSMutableArray arrayWithCapacity:decodedResults.count];
                         NSUInteger index = 1;
                         for (QC1DResult *item in decodedResults) {
+                            NSString *displayText = item.addonText.length > 0
+                                ? [NSString stringWithFormat:@"%@  附加码：%@", item.text, item.addonText]
+                                : item.text;
                             [lines addObject:[NSString stringWithFormat:@"%lu. [%@] %@",
                                               (unsigned long)index++,
                                               QCDemoOneDSymbologyName(item.symbology),
-                                              item.text]];
+                                              displayText]];
                             [lines addObject:[NSString stringWithFormat:@"   方向 %.1f°  角点 (%.0f, %.0f)~(%.0f, %.0f)",
                                               item.orientation,
                                               item.quad.topLeft.x, item.quad.topLeft.y,
                                               item.quad.bottomRight.x, item.quad.bottomRight.y]];
-                            [texts addObject:item.text];
+                            [texts addObject:displayText];
                         }
                         copyText = [texts componentsJoinedByString:@"\n"];
                     }
@@ -537,8 +542,11 @@ static NSString *QCDemoOneDSymbologyName(QC1DBarcodeType symbology) {
             strongSelf.decodedText = nil;
             return;
         }
+        NSString *displayText = result.addonText.length > 0
+            ? [NSString stringWithFormat:@"%@ 附加码：%@", result.text ?: @"", result.addonText]
+            : (result.text ?: @"");
         if (strongScanner.continuousScan) {
-            NSString *text = result.text ?: @"";
+            NSString *text = displayText;
             if (text.length == 0) {
                 return;
             }
@@ -560,10 +568,10 @@ static NSString *QCDemoOneDSymbologyName(QC1DBarcodeType symbology) {
             return;
         }
         strongSelf.resultLabel.text = [NSString stringWithFormat:@"一维码识别成功：%@\n码制：%@\n方向：%.1f°",
-                                       result.text,
+                                       displayText,
                                        QCDemoOneDSymbologyName(result.symbology),
                                        result.orientation];
-        strongSelf.decodedText = result.text;
+        strongSelf.decodedText = displayText;
     };
     [self presentViewController:scanner animated:YES completion:nil];
 }

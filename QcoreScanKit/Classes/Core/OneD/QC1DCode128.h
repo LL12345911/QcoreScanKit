@@ -189,6 +189,15 @@ static inline bool QC1DDecodeCode128Runs(const int *runs, int runCount,
     if (!foundStop || symbolCount < 2 || !QC1DCode128VerifyChecksum(symbols, symbolCount)) {
         return false;
     }
+    // stop（2331112）后应有白色静区，过滤斜线采样产生的短误识别。
+    if (runIndex < runCount) {
+        double stopScale = ((double)runs[runIndex - 7] + runs[runIndex - 6] + runs[runIndex - 5] +
+                            runs[runIndex - 4] + runs[runIndex - 3] + runs[runIndex - 2] +
+                            runs[runIndex - 1]) / 14.0;
+        if (stopScale > 0.0 && (double)runs[runIndex] < stopScale * 2.0) {
+            return false;
+        }
+    }
 
     char decoded[QC1D_CODE128_MAX_TEXT + 1];
     int length = 0;

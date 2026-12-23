@@ -490,7 +490,11 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     self.pausedForContinuous = YES;
     [self.overlayView stopScanLineAnimation];
     NSString *symbology = [self qc_symbologyName:result.symbology];
-    self.hintLabel.text = [NSString stringWithFormat:@"已识别 [%@] %@，继续扫描...", symbology, result.text];
+    NSString *displayText = result.addonText.length > 0
+        ? [NSString stringWithFormat:@"%@ 附加码：%@", result.text, result.addonText]
+        : result.text;
+    self.hintLabel.text = [NSString stringWithFormat:@"已识别 [%@] %@，继续扫描...",
+                           symbology, displayText];
     NSTimeInterval interval = self.continuousScanInterval > 0.0 ? self.continuousScanInterval : 1.5;
     if (self.resumeTask) {
         dispatch_block_cancel(self.resumeTask);
@@ -546,6 +550,8 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
         case QC1DBarcodeTypeUPCA: return @"UPC-A";
         case QC1DBarcodeTypeCode128: return @"Code 128";
         case QC1DBarcodeTypeCode39: return @"Code 39";
+        case QC1DBarcodeTypeITF: return @"ITF";
+        case QC1DBarcodeTypeCodabar: return @"Codabar";
         default: return @"未知";
     }
 }

@@ -19,6 +19,8 @@
 #include "QC1DEAN.h"
 #include "QC1DCode128.h"
 #include "QC1DCode39.h"
+#include "QC1DITF.h"
+#include "QC1DCodabar.h"
 
 /// 扫描最大结果数（与公开 API 最大值保持一致）。
 #define QC1D_SCAN_MAX_RESULTS 16
@@ -32,11 +34,14 @@
 #define QC1D_SCAN_TYPE_UPCA 2
 #define QC1D_SCAN_TYPE_CODE128 3
 #define QC1D_SCAN_TYPE_CODE39 4
+#define QC1D_SCAN_TYPE_ITF 5
+#define QC1D_SCAN_TYPE_CODABAR 6
 
 /// 内部扫描结果。
 typedef struct {
     int type;                     ///< 码制编号。
     char text[QC1D_SCAN_MAX_TEXT]; ///< 解码文本。
+    char addonText[16];           ///< EAN-13/UPC-A 附加码文本；无附加码时为空串。
     double x[4];                  ///< 四角 x 坐标：TL, TR, BR, BL。
     double y[4];                  ///< 四角 y 坐标：TL, TR, BR, BL。
     double orientation;           ///< 条码方向角，范围 (-180, 180]。
@@ -383,6 +388,54 @@ static inline bool QC1DScanResultsContains(const QC1DScanResults *results,
     return false;
 }
 
+/// ITF 起始符快速闸门：4 段窄元素宽度接近才进入完整解码，降低新增码制对现有扫描耗时的影响。
+/// @param widths 条空宽度。
+/// @param runCount 段数。
+/// @param index 候选起始黑条索引。
+/// @return 可能为 ITF 起始符返回 true。
+static inline bool QC1DScanLooksLikeITFStart(const int *widths, int runCount, int index) {
+    if (index < 0 || index + 4 > runCount || !widths) {
+        return false;
+    }
+    int minWidth = widths[index];
+    int maxWidth = widths[index];
+    for (int i = 0; i < 4; i++) {
+        int width = widths[index + i];
+        if (width <= 0) {
+            return false;
+        }
+        if (width < minWidth) minWidth = width;
+        if (width > maxWidth) maxWidth = width;
+    }
+    return minWidth > 0 && maxWidth <= minWidth * 2.3;
+}
+
+/// Codabar 起始符快速闸门：7 段内必须同时存在窄元素与宽元素，再进入完整模板匹配。
+/// @param widths 条空宽度。
+/// @param runCount 段数。
+/// @param index 候选起始黑条索引。
+/// @return 可能为 Codabar 起始符返回 true。
+static inline bool QC1DScanLooksLikeCodabarStart(const int *widths, int runCount, int index) {
+    if (index < 0 || index + 7 > runCount || !widths) {
+        return false;
+    }
+    int minWidth = widths[index];
+    int maxWidth = widths[index];
+    for (int i = 0; i < 7; i++) {
+        int width = widths[index + i];
+        if (width <= 0) {
+            return false;
+        }
+        if (width < minWidth) minWidth = width;
+        if (width > maxWidth) maxWidth = width;
+    }
+    if (minWidth <= 0) {
+        return false;
+    }
+    double ratio = (double)maxWidth / (double)minWidth;
+    return ratio >= 1.4 && ratio <= 4.8;
+}
+
 /// 尝试从提取的条空序列中解码并追加结果。
 /// @param widths 条空宽度。
 /// @param starts 各段起始样本索引。
@@ -415,6 +468,7 @@ static inline bool QC1DScanDecodeRuns(const int *widths, const int *starts,
         int type = 0;
         bool found = false;
         bool isUPC = false;
+        char addonText[16] = {0};
 
         if (remaining >= 59 && (mask & 3u) != 0) {
             if (QC1DDecodeEANRuns(widths + index, remaining, text, (int)sizeof(text), &isUPC)) {
@@ -444,14 +498,41 @@ static inline bool QC1DScanDecodeRuns(const int *widths, const int *starts,
                 found = true;
             }
         }
+        if (!found && remaining >= 27 && (mask & 16u) != 0 &&
+            QC1DScanLooksLikeITFStart(widths, runCount, index)) {
+            if (QC1DDecodeITFRuns(widths + index, remaining, text, (int)sizeof(text), NULL)) {
+                type = QC1D_SCAN_TYPE_ITF;
+                found = true;
+            }
+        }
+        if (!found && remaining >= 23 && (mask & 32u) != 0 &&
+            QC1DScanLooksLikeCodabarStart(widths, runCount, index)) {
+            if (QC1DDecodeCodabarRuns(widths + index, remaining, text, (int)sizeof(text), NULL)) {
+                type = QC1D_SCAN_TYPE_CODABAR;
+                found = true;
+            }
+        }
         if (!found) {
             continue;
+        }
+        // EAN-13 / UPC-A 主码右侧若存在足够间隔，尝试解析图书/价格附加码；不改变主码文本。
+        if ((type == QC1D_SCAN_TYPE_EAN13 || type == QC1D_SCAN_TYPE_UPCA) &&
+            remaining >= 74 && widths[index + 59] > 0) {
+            double module = ((double)widths[index] + widths[index + 1] + widths[index + 2]) / 3.0;
+            if (module > 0.0 && (double)widths[index + 59] >= module * 4.0) {
+                QC1DDecodeEANAddonRuns(widths + index + 60, remaining - 60, module,
+                                       addonText, (int)sizeof(addonText), NULL);
+            }
         }
         QC1DScanResult candidate;
         memset(&candidate, 0, sizeof(candidate));
         candidate.type = type;
         strncpy(candidate.text, text, sizeof(candidate.text) - 1);
         candidate.text[sizeof(candidate.text) - 1] = '\0';
+        if (addonText[0] != '\0') {
+            strncpy(candidate.addonText, addonText, sizeof(candidate.addonText) - 1);
+            candidate.addonText[sizeof(candidate.addonText) - 1] = '\0';
+        }
         QC1DScanComputeGeometry(widths, starts, isBlack, runCount, index,
                                 originX, originY, dx, dy, width, height, gray, bytesPerRow,
                                 &candidate);
@@ -521,7 +602,7 @@ static inline bool QC1DScanDecodeLine(const uint8_t *line, int lineLength,
 /// @param width 图像宽度。
 /// @param height 图像高度。
 /// @param bytesPerRow 行跨度。
-/// @param mask 码制掩码（EAN13=1, UPCA=2, Code128=4, Code39=8）。
+/// @param mask 码制掩码（EAN13=1, UPCA=2, Code128=4, Code39=8, ITF=16, Codabar=32）。
 /// @param maxResults 最大结果数，1..QC1D_SCAN_MAX_RESULTS。
 /// @param timeBudgetMs 时间预算（毫秒）；<=0 不限制。
 /// @param out 输出结果集合，调用方初始化或由本函数清零。
@@ -540,7 +621,7 @@ static inline int QC1DScanGray(const uint8_t *gray, int width, int height, int b
         maxResults = QC1D_SCAN_MAX_RESULTS;
     }
     if (mask == 0) {
-        mask = 0xFu;
+        mask = 0x3Fu;
     }
     double startTime = QC1DScanNowMs();
 
@@ -559,8 +640,12 @@ static inline int QC1DScanGray(const uint8_t *gray, int width, int height, int b
     double cx = (double)width * 0.5;
     double cy = (double)height * 0.5;
     bool finished = false;
+    // 优先水平（0°）与垂直（90°），其余方向保持 10° 递增，兼顾横竖码速度与斜向码耗时。
+    static const int angleOrder[18] = {
+        0, 90, 10, 20, 30, 40, 50, 60, 70, 80, 100, 110, 120, 130, 140, 150, 160, 170,
+    };
     for (int angleIndex = 0; angleIndex < 18 && !finished; angleIndex++) {
-        double angle = (double)angleIndex * 10.0 * M_PI / 180.0;
+        double angle = (double)angleOrder[angleIndex] * M_PI / 180.0;
         double dx = cos(angle);
         double dy = sin(angle);
         double nx = -dy;

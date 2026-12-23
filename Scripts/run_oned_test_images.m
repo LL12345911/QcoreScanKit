@@ -68,11 +68,32 @@ int main(int argc, const char *argv[]) {
             BOOL ok = expectNoDecode
                 ? (results != nil && results.count == 0)
                 : (results != nil && [gotSet isEqualToSet:wantSet] && results.count == expected.count);
+            QC1DResult *first = results.firstObject;
+            NSString *expectedAddon = entry[@"expected_addon"];
+            if (ok && [expectedAddon isKindOfClass:[NSString class]]) {
+                ok = [first.addonText isEqualToString:expectedAddon];
+            }
+            NSString *expectedISSN = entry[@"expected_issn"];
+            if (ok && [expectedISSN isKindOfClass:[NSString class]]) {
+                ok = [[QC1DISSNFromEAN13(first.text) copy] isEqualToString:expectedISSN];
+            }
+            NSString *expectedBookKind = entry[@"expected_book_kind"];
+            if (ok && [expectedBookKind isKindOfClass:[NSString class]]) {
+                QC1DBookCodeKind kind = QC1DClassifyBookCode(first.text);
+                NSString *kindName = kind == QC1DBookCodeKindISBN13 ? @"ISBN13"
+                    : kind == QC1DBookCodeKindISBN10 ? @"ISBN10"
+                    : kind == QC1DBookCodeKindISSN ? @"ISSN" : @"Unknown";
+                ok = [kindName isEqualToString:expectedBookKind];
+            }
 
+            NSString *summary = [texts componentsJoinedByString:@","];
+            if (first.addonText.length > 0) {
+                summary = [summary stringByAppendingFormat:@" +%@", first.addonText];
+            }
             printf("%s %s -> %s\n",
                    ok ? "PASS" : "FAIL",
                    file.UTF8String ?: "unknown",
-                   [texts componentsJoinedByString:@","].UTF8String ?: "");
+                   summary.UTF8String ?: "");
             if (ok) {
                 passed++;
             } else {

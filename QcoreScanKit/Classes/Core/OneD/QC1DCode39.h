@@ -183,6 +183,10 @@ static inline bool QC1DDecodeCode39Runs(const int *runs, int runCount,
     if (!foundStop) {
         return false;
     }
+    // 终止符 '*' 后必须有白色静区；避免斜线穿过其他条码时被截断误识别为短 Code 39。
+    if (runIndex < runCount && (double)runs[runIndex] < narrow * 2.0) {
+        return false;
+    }
     if (length >= outCapacity) {
         return false;
     }

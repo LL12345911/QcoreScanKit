@@ -21,6 +21,8 @@ static NSString *QC1DBarcodeTypeName(QC1DBarcodeType type) {
         case QC1DBarcodeTypeUPCA: return @"UPC-A";
         case QC1DBarcodeTypeCode128: return @"Code128";
         case QC1DBarcodeTypeCode39: return @"Code39";
+        case QC1DBarcodeTypeITF: return @"ITF";
+        case QC1DBarcodeTypeCodabar: return @"Codabar";
         default: return @"unknown";
     }
 }
@@ -32,6 +34,20 @@ static NSString *QC1DBarcodeTypeName(QC1DBarcodeType type) {
                    symbology:(QC1DBarcodeType)symbology
                         quad:(QC1DQuad)quad
                  orientation:(double)orientation {
+    return [self initWithText:text
+                     rawBytes:rawBytes
+                    symbology:symbology
+                         quad:quad
+                  orientation:orientation
+                    addonText:nil];
+}
+
+- (instancetype)initWithText:(NSString *)text
+                    rawBytes:(NSData *)rawBytes
+                   symbology:(QC1DBarcodeType)symbology
+                        quad:(QC1DQuad)quad
+                 orientation:(double)orientation
+                   addonText:(NSString *)addonText {
     self = [super init];
     if (self) {
         _text = [text copy] ?: @"";
@@ -39,6 +55,7 @@ static NSString *QC1DBarcodeTypeName(QC1DBarcodeType type) {
         _symbology = symbology;
         _quad = quad;
         _orientation = orientation;
+        _addonText = [addonText copy];
         _decoded = YES;
     }
     return self;
@@ -66,6 +83,9 @@ static NSString *QC1DBarcodeTypeName(QC1DBarcodeType type) {
     dict[@"symbology"] = QC1DBarcodeTypeName(self.symbology);
     if (self.rawBytes.length > 0) {
         dict[@"raw_bytes"] = [self.rawBytes base64EncodedStringWithOptions:0];
+    }
+    if (self.addonText.length > 0) {
+        dict[@"addon_text"] = self.addonText;
     }
     dict[@"points"] = points;
     dict[@"orientation"] = @(self.orientation);
@@ -122,6 +142,170 @@ static uint8_t *QC1DCopyGrayFromImage(CGImageRef image, int *outWidth, int *outH
     *outWidth = (int)width;
     *outHeight = (int)height;
     return buffer;
+}
+
+#pragma mark - ISBN / ISSN 业务辅助
+
+/// 判断归一化编号是否只包含数字与可选的大写 X 末位。
+/// @param code 归一化编号。
+/// @param allowXLast 是否允许末位为 X。
+/// @return 字符集合合法返回 YES。
+static BOOL QC1DBookCodeCharactersValid(NSString *code, BOOL allowXLast) {
+    if (code.length == 0) {
+        return NO;
+    }
+    for (NSUInteger i = 0; i < code.length; i++) {
+        unichar ch = [code characterAtIndex:i];
+        BOOL isDigit = (ch >= '0' && ch <= '9');
+        BOOL isLastX = allowXLast && i == code.length - 1 && ch == 'X';
+        if (!isDigit && !isLastX) {
+            return NO;
+        }
+    }
+    return YES;
+}
+
+/// 计算 13 位 EAN/ISBN 的数字校验位。
+/// @param digits 前 12 位数字。
+/// @return 返回 0..9 校验位。
+static int QC1DBookEAN13CheckDigit(const char *digits) {
+    int sum = 0;
+    for (int i = 0; i < 12; i++) {
+        int value = digits[i] - '0';
+        sum += value * ((i % 2 == 0) ? 1 : 3);
+    }
+    return (10 - (sum % 10)) % 10;
+}
+
+NSString *QC1DNormalizeBookCode(NSString *code) {
+    if (![code isKindOfClass:[NSString class]] || code.length == 0) {
+        return nil;
+    }
+    NSMutableString *normalized = [NSMutableString stringWithCapacity:code.length];
+    NSCharacterSet *separators = [NSCharacterSet characterSetWithCharactersInString:@"- \t\r\n"];
+    for (NSUInteger i = 0; i < code.length; i++) {
+        unichar ch = [code characterAtIndex:i];
+        if ([separators characterIsMember:ch]) {
+            continue;
+        }
+        if (ch == 'x') {
+            ch = 'X';
+        }
+        if (!((ch >= '0' && ch <= '9') || ch == 'X')) {
+            return nil;
+        }
+        [normalized appendFormat:@"%C", ch];
+    }
+    return normalized.length > 0 ? [normalized copy] : nil;
+}
+
+BOOL QC1DValidateISBN10(NSString *code) {
+    NSString *normalized = QC1DNormalizeBookCode(code);
+    if (normalized.length != 10 || !QC1DBookCodeCharactersValid(normalized, YES)) {
+        return NO;
+    }
+    int sum = 0;
+    for (int i = 0; i < 10; i++) {
+        unichar ch = [normalized characterAtIndex:(NSUInteger)i];
+        int value = (ch == 'X') ? 10 : (int)(ch - '0');
+        sum += value * (10 - i);
+    }
+    return (sum % 11) == 0;
+}
+
+NSString *QC1DConvertISBN10ToISBN13(NSString *isbn10) {
+    NSString *normalized = QC1DNormalizeBookCode(isbn10);
+    if (!QC1DValidateISBN10(normalized)) {
+        return nil;
+    }
+    char digits[14];
+    digits[0] = '9';
+    digits[1] = '7';
+    digits[2] = '8';
+    for (int i = 0; i < 9; i++) {
+        digits[3 + i] = (char)[normalized characterAtIndex:(NSUInteger)i];
+    }
+    digits[12] = (char)('0' + QC1DBookEAN13CheckDigit(digits));
+    digits[13] = '\0';
+    return [NSString stringWithUTF8String:digits];
+}
+
+BOOL QC1DValidateISBN13(NSString *code) {
+    NSString *normalized = QC1DNormalizeBookCode(code);
+    if (normalized.length != 13 || !QC1DBookCodeCharactersValid(normalized, NO)) {
+        return NO;
+    }
+    const char *digits = normalized.UTF8String;
+    if (!digits) {
+        return NO;
+    }
+    if (!((digits[0] == '9' && digits[1] == '7' && (digits[2] == '8' || digits[2] == '9')))) {
+        return NO;
+    }
+    return digits[12] - '0' == QC1DBookEAN13CheckDigit(digits);
+}
+
+BOOL QC1DValidateISSN(NSString *code) {
+    NSString *normalized = QC1DNormalizeBookCode(code);
+    if (normalized.length != 8 || !QC1DBookCodeCharactersValid(normalized, YES)) {
+        return NO;
+    }
+    int sum = 0;
+    for (int i = 0; i < 8; i++) {
+        unichar ch = [normalized characterAtIndex:(NSUInteger)i];
+        if (i == 7 && ch == 'X') {
+            sum += 10;
+        } else {
+            sum += (int)(ch - '0') * (8 - i);
+        }
+    }
+    return (sum % 11) == 0;
+}
+
+QC1DBookCodeKind QC1DClassifyBookCode(NSString *code) {
+    NSString *normalized = QC1DNormalizeBookCode(code);
+    if (normalized.length == 10 && QC1DValidateISBN10(normalized)) {
+        return QC1DBookCodeKindISBN10;
+    }
+    if (normalized.length == 13 && QC1DValidateISBN13(normalized)) {
+        return QC1DBookCodeKindISBN13;
+    }
+    if (normalized.length == 8 && QC1DValidateISSN(normalized)) {
+        return QC1DBookCodeKindISSN;
+    }
+    return QC1DBookCodeKindUnknown;
+}
+
+NSString *QC1DISSNFromEAN13(NSString *ean13) {
+    NSString *normalized = QC1DNormalizeBookCode(ean13);
+    if (normalized.length != 13 || !QC1DBookCodeCharactersValid(normalized, NO)) {
+        return nil;
+    }
+    const char *digits = normalized.UTF8String;
+    if (!digits) {
+        return nil;
+    }
+    if (!(digits[0] == '9' && digits[1] == '7' && digits[2] == '7')) {
+        return nil;
+    }
+    if (digits[12] - '0' != QC1DBookEAN13CheckDigit(digits)) {
+        return nil;
+    }
+    int sum = 0;
+    for (int i = 0; i < 7; i++) {
+        sum += (digits[3 + i] - '0') * (8 - i);
+    }
+    int check = 11 - (sum % 11);
+    if (check == 11) {
+        check = 0;
+    }
+    char issn[10];
+    for (int i = 0; i < 7; i++) {
+        issn[i] = digits[3 + i];
+    }
+    issn[7] = (check == 10) ? 'X' : (char)('0' + check);
+    issn[8] = '\0';
+    return [NSString stringWithUTF8String:issn];
 }
 
 QC1DOptions QC1DOptionsDefault(void) {
@@ -190,7 +374,7 @@ NSArray<QC1DResult *> *QC1DDecodeGrayAll(const uint8_t *gray,
     QC1DOptions resolved = options ? *options : QC1DOptionsDefault();
     unsigned int mask = (unsigned int)(resolved.enabledTypes & QC1DBarcodeTypeMaskAll);
     if (mask == 0) {
-        mask = 0xFu;
+        mask = (unsigned int)QC1DBarcodeTypeMaskAll;
     }
     int maxResults = resolved.maxResults;
     if (maxResults <= 0) {
@@ -223,11 +407,15 @@ NSArray<QC1DResult *> *QC1DDecodeGrayAll(const uint8_t *gray,
             .bottomRight = {item->x[2], item->y[2]},
             .bottomLeft = {item->x[3], item->y[3]},
         };
+        NSString *addonText = item->addonText[0] != '\0'
+            ? [NSString stringWithUTF8String:item->addonText]
+            : nil;
         QC1DResult *result = [[QC1DResult alloc] initWithText:text
                                                      rawBytes:rawBytes
                                                     symbology:(QC1DBarcodeType)item->type
                                                          quad:quad
-                                                  orientation:item->orientation];
+                                                  orientation:item->orientation
+                                                    addonText:addonText];
         [results addObject:result];
     }
     return results;

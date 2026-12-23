@@ -1,6 +1,6 @@
 # QcoreScanKit
 
-纯 Objective-C 的二维码/一维码图片编解码引擎与标准 iOS 扫描页面：支持从图片解码二维码、按文本生成二维码图片，并提供与 QR 核心解耦的一维码模块（EAN-13 / UPC-A / Code 128 / Code 39）。QR 核心由 Go 版 qcore 等价迁移而来，依赖 Foundation、CoreGraphics、ImageIO 与 AVFoundation，无第三方依赖。
+纯 Objective-C 的二维码/一维码图片编解码引擎与标准 iOS 扫描页面：支持从图片解码二维码、按文本生成二维码图片，并提供与 QR 核心解耦的一维码模块（EAN-13 / UPC-A / Code 128 / Code 39 / ITF / Codabar）。QR 核心由 Go 版 qcore 等价迁移而来，依赖 Foundation、CoreGraphics、ImageIO 与 AVFoundation，无第三方依赖。
 
 ## Pod 库结构
 
@@ -86,7 +86,7 @@ Pod 已拆分为 `Core`、`OneD` 与 `Scanner` 三个 subspec，默认同时安�
 # 仅使用 QR 图片编解码/生成引擎，不引入相机扫描页（不依赖 UIKit / AVFoundation）
 pod 'QcoreScanKit/Core', :path => '../QcoreScanKit'
 
-# 仅使用一维码模块（EAN-13 / UPC-A / Code 128 / Code 39，不依赖 QR 核心、UIKit / AVFoundation）
+# 仅使用一维码模块（EAN-13 / UPC-A / Code 128 / Code 39 / ITF / Codabar，不依赖 QR 核心、UIKit / AVFoundation）
 pod 'QcoreScanKit/OneD', :path => '../QcoreScanKit'
 
 # 同时使用核心引擎与标准扫描页面（自动包含 Core 与 OneD）
@@ -123,12 +123,12 @@ let png = try QcoreScanKit.makePNGData("hello", options: nil)
 
 ## 支持的码制与能力
 
-QR 核心（`QCQRDecode*` / `QCQRGenerate*`）支持 QR Code（Model 2，ISO/IEC 18004）；独立的 OneD 模块（`QC1DDecode*`）支持 EAN-13、UPC-A、Code 128、Code 39。标准扫描页默认仍只走 QR 识别链路，OneD 按需独立调用，不改变 QR 识别能力与实时效率。
+QR 核心（`QCQRDecode*` / `QCQRGenerate*`）支持 QR Code（Model 2，ISO/IEC 18004）；独立的 OneD 模块（`QC1DDecode*`）支持 EAN-13、UPC-A、Code 128、Code 39、ITF / ITF-14、Codabar，并支持 EAN-13/UPC-A 2 位与 5 位附加码、ISBN/ISSN 业务校验。标准扫描页默认仍只走 QR 识别链路，OneD 按需独立调用，不改变 QR 识别能力与实时效率。
 
 | 能力 | 支持范围 |
 | --- | --- |
 | 支持码制（QR 核心） | QR Code（Model 2） |
-| 支持码制（OneD 模块） | EAN-13、UPC-A（首位 0 自动识别并输出 12 位）、Code 128（A/B/C 字符集与校验位）、Code 39（43 字符、起止符 `*`、宽窄比 2/3） |
+| 支持码制（OneD 模块） | EAN-13、UPC-A（首位 0 自动识别并输出 12 位）、Code 128（A/B/C 字符集与校验位）、Code 39（43 字符、起止符 `*`、宽窄比 2/3）、ITF / ITF-14（偶数位数字，14 位校验）、Codabar（A/B/C/D 起止符）；EAN-13/UPC-A 自动解析 2/5 位附加码 |
 | QR 版本 | 版本 1–40（模块边长 21×21 至 177×177），生成时自动选择最小可容纳版本，也可显式指定 1–40 |
 | 纠错等级 | L（约 7%）、M（约 15%）、Q（约 25%）、H（约 30%） |
 | 解码内容模式 | Numeric、Alphanumeric、Byte、Kanji（Shift-JIS）、ECI（含 ECI 26 UTF-8 / ECI 20 Shift-JIS）、FNC1、结构化追加 |
@@ -627,21 +627,31 @@ options.timeBudgetMs = 150; // 可选：限制本次扫描耗时，<= 0 表示�
 options.enabledTypes = QC1DBarcodeTypeMaskEAN13 |
                        QC1DBarcodeTypeMaskUPCA |
                        QC1DBarcodeTypeMaskCode128 |
-                       QC1DBarcodeTypeMaskCode39;
+                       QC1DBarcodeTypeMaskCode39 |
+                       QC1DBarcodeTypeMaskITF |
+                       QC1DBarcodeTypeMaskCodabar;
 
 NSError *error = nil;
 QC1DResult *result = QC1DDecode(cgImage, &options, &error);
 if (result.decoded) {
-    NSLog(@"text=%@ symbology=%ld orientation=%.1f",
-          result.text, (long)result.symbology, result.orientation);
+    NSLog(@"text=%@ addon=%@ symbology=%ld orientation=%.1f",
+          result.text, result.addonText, (long)result.symbology, result.orientation);
 }
+
+// 图书/期刊业务辅助：ISBN-10→ISBN-13、校验与 ISSN 还原
+NSString *isbn13 = QC1DConvertISBN10ToISBN13(@"7-115-42802-6"); // 9787115428028
+BOOL validISBN13 = QC1DValidateISBN13(isbn13);
+NSString *issn = QC1DISSNFromEAN13(@"9771234567003");          // 12345679
+QC1DBookCodeKind kind = QC1DClassifyBookCode(@"978-7-115-42802-8"); // ISBN13
 
 // 多码：返回数组，未识别到时为空数组；也可直接传入 8 位灰度缓冲避免重复转图
 NSArray<QC1DResult *> *all = QC1DDecodeAll(cgImage, &options, &error);
 ```
 
-- 支持码制：`EAN-13`（13 位）、`UPC-A`（首位 0 的 EAN-13 自动按 UPC-A 返回 12 位）、`Code 128`（A/B/C、SHIFT、FNC1 与校验位）、`Code 39`（标准 43 字符与起止符 `*`，兼容宽窄比 2/3）。
-- 每个结果包含 `text`、`rawBytes`、`symbology`、四角 `quad` 与 `orientation`；`enabledTypes` 可只开启需要识别的码制，`timeBudgetMs` 用于控制单次检测预算。
+- 支持码制：`EAN-13`（13 位）、`UPC-A`（首位 0 的 EAN-13 自动按 UPC-A 返回 12 位）、`Code 128`（A/B/C、SHIFT、FNC1 与校验位）、`Code 39`（标准 43 字符与起止符 `*`，兼容宽窄比 2/3）、`ITF / ITF-14`（偶数位数字，14 位按 GTIN-14 校验）、`Codabar`（A/B/C/D 起止符，输出不含起止符的数据文本）。
+- EAN-13 / UPC-A 右侧存在 2 位或 5 位附加码时，主码仍输出在 `text`，附加码写入 `addonText`（JSON 为 `addon_text`）；无附加码时为 `nil`。
+- ISBN / ISSN 复用 EAN-13 解码：提供 `QC1DNormalizeBookCode`、`QC1DValidateISBN10`、`QC1DConvertISBN10ToISBN13`、`QC1DValidateISBN13`、`QC1DValidateISSN`、`QC1DClassifyBookCode`、`QC1DISSNFromEAN13` 业务辅助函数。
+- 每个结果包含 `text`、`addonText`、`rawBytes`、`symbology`、四角 `quad` 与 `orientation`；`enabledTypes` 可只开启需要识别的码制，`timeBudgetMs` 用于控制单次检测预算。
 - `QC1DDecode` / `QC1DDecodeAll` 同步执行多角度扫描，视频流或大图建议放在后台队列，并结合 `timeBudgetMs` 控制单帧耗时。
 - OneD 模块不依赖 QR 核心与 UIKit，可单独 `pod 'QcoreScanKit/OneD'` 或直接复制 `Core/Public/QC1D.h`、`Core/OneD/` 到其他工程；未接入时 `QCScannerViewController` 默认链路仍只识别 QR Code，性能与识别能力不受影响。
 

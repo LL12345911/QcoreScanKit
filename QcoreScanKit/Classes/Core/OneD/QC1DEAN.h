@@ -30,6 +30,12 @@ static const char *const QC1DEANParityPatterns[10] = {
     "LGGLLG", "LGGGLL", "LGLGLG", "LGLGGL", "LGGLGL",
 };
 
+/// EAN-5 附加码 5 位数字对应的 L/G 奇偶模式。
+static const char *const QC1DEANAddon5Parity[10] = {
+    "GGLLL", "GLGLL", "GLLGL", "GLLLG", "LGGLL",
+    "LLGGL", "LLLGG", "LGLGL", "LGLLG", "LLGLG",
+};
+
 /// 比较 4 段实测宽度与 7 模块标准宽度的归一化误差。
 /// @param widths 4 段宽度；必须为正数。
 /// @param expected 4 段标准宽度。
@@ -236,6 +242,135 @@ static inline bool QC1DDecodeEANRuns(const int *runs, int runCount,
         *outIsUPC = (digits[0] == 0);
     }
     return true;
+}
+
+/// 按指定位数解析 EAN-2 / EAN-5 附加码条空序列。
+/// @param runs 附加码条空宽度数组，第 0 段为起始符 bar。
+/// @param runCount 可用段数。
+/// @param module 主码估计的模块像素宽度。
+/// @param digitCount 2 或 5。
+/// @param outText 输出数字文本缓冲。
+/// @param outCapacity 输出缓冲容量，至少 digitCount + 1。
+/// @return 结构、奇偶模式与静区均合法时返回 true。
+static inline bool QC1DDecodeEANAddonCount(const int *runs, int runCount, double module,
+                                           int digitCount, char *outText, int outCapacity) {
+    if (!runs || !outText || module <= 0.0 || (digitCount != 2 && digitCount != 5) ||
+        outCapacity < digitCount + 1) {
+        return false;
+    }
+    int neededRuns = 5 * digitCount + 3;
+    if (runCount < neededRuns) {
+        return false;
+    }
+    // 附加码起始符固定为 1011：narrow bar、narrow space、wide bar。
+    double startBar = (double)runs[0];
+    double startSpace = (double)runs[1];
+    double startWideBar = (double)runs[2];
+    if (startBar < module * 0.35 || startBar > module * 2.1 ||
+        startSpace < module * 0.35 || startSpace > module * 2.1 ||
+        startWideBar < module * 1.2 || startWideBar > module * 3.4) {
+        return false;
+    }
+    int digits[5];
+    char parity[6];
+    parity[5] = '\0';
+    int position = 3;
+    for (int i = 0; i < digitCount; i++) {
+        if (i > 0) {
+            if (runs[position] < module * 0.35 || runs[position] > module * 2.1 ||
+                runs[position + 1] < module * 0.35 || runs[position + 1] > module * 2.1) {
+                return false;
+            }
+            position += 2;
+        }
+        if (position + 4 > runCount) {
+            return false;
+        }
+        const int *w = runs + position;
+        double sum = (double)w[0] + w[1] + w[2] + w[3];
+        if (sum < module * 4.2 || sum > module * 9.8) {
+            return false;
+        }
+        int digit = 0;
+        bool isG = false;
+        if (!QC1DEANMatchLeftDigit(w, &digit, &isG)) {
+            return false;
+        }
+        digits[i] = digit;
+        if (digitCount == 5) {
+            parity[i] = isG ? 'G' : 'L';
+        } else if (i == 0) {
+            parity[0] = isG ? 'G' : 'L';
+        } else {
+            parity[1] = isG ? 'G' : 'L';
+        }
+        position += 4;
+    }
+    // 末尾必须是白色静区；EAN-2 前缀匹配到 EAN-5 时这里只有 1 模块间隔，会在此被拒绝。
+    if (position < runCount && (double)runs[position] < module * 1.8) {
+        return false;
+    }
+    int value = -1;
+    if (digitCount == 2) {
+        if (parity[0] == 'L' && parity[1] == 'L') value = 0;
+        else if (parity[0] == 'L' && parity[1] == 'G') value = 1;
+        else if (parity[0] == 'G' && parity[1] == 'L') value = 2;
+        else if (parity[0] == 'G' && parity[1] == 'G') value = 3;
+    } else {
+        for (int candidate = 0; candidate < 10; candidate++) {
+            bool match = true;
+            for (int i = 0; i < 5; i++) {
+                if (parity[i] != QC1DEANAddon5Parity[candidate][i]) {
+                    match = false;
+                    break;
+                }
+            }
+            if (match) {
+                value = candidate;
+                break;
+            }
+        }
+    }
+    if (value < 0) {
+        return false;
+    }
+    for (int i = 0; i < digitCount; i++) {
+        outText[i] = (char)('0' + digits[i]);
+    }
+    outText[digitCount] = '\0';
+    return true;
+}
+
+/// 解码 EAN-13 / UPC-A 右侧的 2 位或 5 位附加码。
+/// @param runs 附加码条空宽度数组，第 0 段为起始符 bar。
+/// @param runCount 可用段数。
+/// @param module 主码估计的模块像素宽度。
+/// @param outText 输出数字文本缓冲。
+/// @param outCapacity 输出缓冲容量，至少 6。
+/// @param outDigitCount 可为 NULL；输出 2 或 5。
+/// @return 成功解码返回 true；优先尝试 5 位以避免把长附加码截断为 2 位。
+static inline bool QC1DDecodeEANAddonRuns(const int *runs, int runCount, double module,
+                                          char *outText, int outCapacity,
+                                          int *outDigitCount) {
+    if (!runs || !outText || outCapacity < 6 || module <= 0.0) {
+        return false;
+    }
+    if (runCount >= 31) {
+        if (QC1DDecodeEANAddonCount(runs, runCount, module, 5, outText, outCapacity)) {
+            if (outDigitCount) {
+                *outDigitCount = 5;
+            }
+            return true;
+        }
+    }
+    if (runCount >= 13 &&
+        QC1DDecodeEANAddonCount(runs, runCount, module, 2, outText, outCapacity)) {
+        if (outDigitCount) {
+            *outDigitCount = 2;
+        }
+        return true;
+    }
+    return false;
 }
 
 #endif /* QC1DEAN_H */

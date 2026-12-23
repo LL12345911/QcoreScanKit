@@ -14,6 +14,8 @@
 #import "QC1DEAN.h"
 #import "QC1DCode128.h"
 #import "QC1DCode39.h"
+#import "QC1DITF.h"
+#import "QC1DCodabar.h"
 
 /// 将 0/1 位串追加为交替条空宽度；1 表示 bar，0 表示 space。
 /// @param bits 位串。
@@ -140,6 +142,93 @@ static void QCTestEncodeCode39(const char *text, int wide, int *runs, int *runCo
         }
     }
     *runCount = outCount;
+}
+
+/// 将 ITF / ITF-14 数字编码为条空宽度数组（含起始符和终止符）。
+/// @param digits 偶数位数字文本。
+/// @param wide 宽元素宽度（窄固定为 1）。
+/// @param runs 输出条空宽度。
+/// @param runCount 输出段数。
+static void QCTestEncodeITF(const char *digits, int wide, int *runs, int *runCount) {
+    int length = (int)strlen(digits);
+    int outCount = 0;
+    runs[outCount++] = 1;
+    runs[outCount++] = 1;
+    runs[outCount++] = 1;
+    runs[outCount++] = 1;
+    for (int i = 0; i < length; i += 2) {
+        int firstMask = QC1DITFDigitPatterns[digits[i] - '0'];
+        int secondMask = QC1DITFDigitPatterns[digits[i + 1] - '0'];
+        for (int j = 0; j < 5; j++) {
+            runs[outCount++] = ((firstMask >> (4 - j)) & 1) ? wide : 1;
+            runs[outCount++] = ((secondMask >> (4 - j)) & 1) ? wide : 1;
+        }
+    }
+    runs[outCount++] = wide;
+    runs[outCount++] = 1;
+    runs[outCount++] = 1;
+    *runCount = outCount;
+}
+
+/// 将 Codabar 文本编码为条空宽度数组（含起止符）。
+/// @param fullText 含起止符文本，例如 "A123456B"。
+/// @param wide 宽元素宽度（窄固定为 1）。
+/// @param runs 输出条空宽度。
+/// @param runCount 输出段数。
+static void QCTestEncodeCodabar(const char *fullText, int wide, int *runs, int *runCount) {
+    int length = (int)strlen(fullText);
+    int outCount = 0;
+    for (int i = 0; i < length; i++) {
+        int index = 0;
+        for (int k = 0; k < 20; k++) {
+            if (QC1DCodabarAlphabet[k] == fullText[i]) {
+                index = k;
+                break;
+            }
+        }
+        int encoding = QC1DCodabarEncodings[index];
+        for (int j = 0; j < 7; j++) {
+            runs[outCount++] = ((encoding >> (6 - j)) & 1) ? wide : 1;
+        }
+        if (i < length - 1) {
+            runs[outCount++] = 1;
+        }
+    }
+    *runCount = outCount;
+}
+
+/// 生成 EAN-2 / EAN-5 附加码模块位串（含 1011 起始符与 01 分隔符）。
+/// @param digits 附加码数字文本。
+/// @param count 附加码位数（2 或 5）。
+/// @param bits 输出位串缓冲，至少 64 字节。
+/// @return 返回位串长度。
+static int QCTestEncodeEANAddonBits(const char *digits, int count, char *bits) {
+    static const char *const L[10] = {
+        "0001101", "0011001", "0010011", "0111101", "0100011",
+        "0110001", "0101111", "0111011", "0110111", "0001011",
+    };
+    static const char *const G[10] = {
+        "0100111", "0110011", "0011011", "0100001", "0011101",
+        "0111001", "0000101", "0010001", "0001001", "0010111",
+    };
+    static const char *const parity2[4] = {"LL", "LG", "GL", "GG"};
+    const char *parity = (count == 2) ? parity2[digits[0] - '0']
+                                      : QC1DEANAddon5Parity[digits[0] - '0'];
+    int pos = 0;
+    strcpy(bits + pos, "1011");
+    pos += 4;
+    for (int i = 0; i < count; i++) {
+        if (i > 0) {
+            strcpy(bits + pos, "01");
+            pos += 2;
+        }
+        int value = digits[i] - '0';
+        const char *pattern = (parity[i] == 'G') ? G[value] : L[value];
+        strcpy(bits + pos, pattern);
+        pos += 7;
+    }
+    bits[pos] = '\0';
+    return pos;
 }
 
 /// 将条空宽度序列（首段为黑条）转换为模块位串。
@@ -556,6 +645,160 @@ static void QCTestBoxBlur(const uint8_t *source, uint8_t *dest, int width, int h
     CGDataProviderRelease(provider);
     CGColorSpaceRelease(colorSpace);
     free(gray);
+}
+
+
+- (void)testDecodeITFAndITF14Checksum {
+    int runs[512];
+    int runCount = 0;
+    char text[128];
+    bool isITF14 = false;
+    QCTestEncodeITF("12345678901231", 2, runs, &runCount);
+    XCTAssertEqual(runCount, 77);
+    XCTAssertTrue(QC1DDecodeITFRuns(runs, runCount, text, sizeof(text), &isITF14));
+    XCTAssertEqualObjects([NSString stringWithUTF8String:text], @"12345678901231");
+    XCTAssertTrue(isITF14);
+
+    QCTestEncodeITF("12345678901231", 3, runs, &runCount);
+    XCTAssertTrue(QC1DDecodeITFRuns(runs, runCount, text, sizeof(text), &isITF14));
+    XCTAssertEqualObjects([NSString stringWithUTF8String:text], @"12345678901231");
+
+    QCTestEncodeITF("12345678", 2, runs, &runCount);
+    XCTAssertTrue(QC1DDecodeITFRuns(runs, runCount, text, sizeof(text), &isITF14));
+    XCTAssertEqualObjects([NSString stringWithUTF8String:text], @"12345678");
+    XCTAssertFalse(isITF14);
+
+    // ITF-14 校验位错误必须拒绝。
+    QCTestEncodeITF("12345678901232", 2, runs, &runCount);
+    XCTAssertFalse(QC1DDecodeITFRuns(runs, runCount, text, sizeof(text), &isITF14));
+    XCTAssertFalse(QC1DDecodeITFRuns(runs, 20, text, sizeof(text), &isITF14));
+    XCTAssertFalse(QC1DDecodeITFRuns(NULL, runCount, text, sizeof(text), &isITF14));
+}
+
+- (void)testDecodeCodabarAndRejectInvalid {
+    int runs[512];
+    int runCount = 0;
+    char text[128];
+    char startStop[4] = {0};
+    QCTestEncodeCodabar("A123456B", 2, runs, &runCount);
+    XCTAssertTrue(QC1DDecodeCodabarRuns(runs, runCount, text, sizeof(text), startStop));
+    XCTAssertEqualObjects([NSString stringWithUTF8String:text], @"123456");
+    XCTAssertEqualObjects([NSString stringWithUTF8String:startStop], @"AB");
+
+    QCTestEncodeCodabar("C12-34$:/.+A", 3, runs, &runCount);
+    XCTAssertTrue(QC1DDecodeCodabarRuns(runs, runCount, text, sizeof(text), startStop));
+    XCTAssertEqualObjects([NSString stringWithUTF8String:text], @"12-34$:/.+");
+    XCTAssertEqualObjects([NSString stringWithUTF8String:startStop], @"CA");
+
+    // 缺少终止符或宽度数组过短应拒绝。
+    QCTestEncodeCodabar("A123B", 2, runs, &runCount);
+    XCTAssertFalse(QC1DDecodeCodabarRuns(runs, runCount - 7, text, sizeof(text), startStop));
+    XCTAssertFalse(QC1DDecodeCodabarRuns(runs, 12, text, sizeof(text), startStop));
+    XCTAssertFalse(QC1DDecodeCodabarRuns(NULL, runCount, text, sizeof(text), startStop));
+}
+
+- (void)testScanITFAndCodabarFromGray {
+    const int width = 760;
+    const int height = 300;
+    uint8_t *gray = (uint8_t *)malloc((size_t)width * (size_t)height);
+    int runs[512];
+    int runCount = 0;
+    char bits[1024];
+    NSError *error = nil;
+
+    QCTestEncodeITF("12345678901231", 2, runs, &runCount);
+    int modules = QCTestBitsFromRuns(runs, runCount, bits, (int)sizeof(bits));
+    XCTAssertGreaterThan(modules, 0);
+    QCTestDrawBarcodeAt(gray, width, height, bits, modules, 3, 110, 0, width * 0.5, height * 0.5);
+    QC1DResult *itf = QC1DDecodeGray(gray, width, height, width, NULL, &error);
+    XCTAssertNotNil(itf, @"ITF-14 识别失败：%@", error);
+    XCTAssertEqual(itf.symbology, QC1DBarcodeTypeITF);
+    XCTAssertEqualObjects(itf.text, @"12345678901231");
+
+    QCTestEncodeCodabar("A123456B", 2, runs, &runCount);
+    modules = QCTestBitsFromRuns(runs, runCount, bits, (int)sizeof(bits));
+    QCTestDrawBarcodeAt(gray, width, height, bits, modules, 3, 110, 90, width * 0.5, height * 0.5);
+    QC1DResult *codabar = QC1DDecodeGray(gray, width, height, width, NULL, &error);
+    XCTAssertNotNil(codabar, @"Codabar 旋转 90 度识别失败：%@", error);
+    XCTAssertEqual(codabar.symbology, QC1DBarcodeTypeCodabar);
+    XCTAssertEqualObjects(codabar.text, @"123456");
+    free(gray);
+}
+
+- (void)testScanEAN13WithAddon {
+    const int width = 760;
+    const int height = 280;
+    uint8_t *gray = (uint8_t *)malloc((size_t)width * (size_t)height);
+    char mainBits[256];
+    char addonBits[128];
+    char combined[512];
+    QCTestEncodeEAN13Bits("9787115428028", mainBits);
+    int mainModules = (int)strlen(mainBits);
+    NSError *error = nil;
+
+    int addonModules = QCTestEncodeEANAddonBits("25900", 5, addonBits);
+    int pos = 0;
+    memcpy(combined + pos, mainBits, (size_t)mainModules);
+    pos += mainModules;
+    memset(combined + pos, '0', 9);
+    pos += 9;
+    memcpy(combined + pos, addonBits, (size_t)addonModules);
+    pos += addonModules;
+    combined[pos] = '\0';
+    QCTestDrawBarcodeAt(gray, width, height, combined, pos, 4, 120, 0, width * 0.5, height * 0.5);
+    QC1DResult *five = QC1DDecodeGray(gray, width, height, width, NULL, &error);
+    XCTAssertNotNil(five, @"5 位附加码识别失败：%@", error);
+    XCTAssertEqualObjects(five.text, @"9787115428028");
+    XCTAssertEqualObjects(five.addonText, @"25900");
+    XCTAssertEqualObjects(five.jsonDictionary[@"addon_text"], @"25900");
+
+    addonModules = QCTestEncodeEANAddonBits("05", 2, addonBits);
+    pos = 0;
+    memcpy(combined + pos, mainBits, (size_t)mainModules);
+    pos += mainModules;
+    memset(combined + pos, '0', 9);
+    pos += 9;
+    memcpy(combined + pos, addonBits, (size_t)addonModules);
+    pos += addonModules;
+    combined[pos] = '\0';
+    QCTestDrawBarcodeAt(gray, width, height, combined, pos, 4, 120, 0, width * 0.5, height * 0.5);
+    QC1DResult *two = QC1DDecodeGray(gray, width, height, width, NULL, &error);
+    XCTAssertNotNil(two, @"2 位附加码识别失败：%@", error);
+    XCTAssertEqualObjects(two.text, @"9787115428028");
+    XCTAssertEqualObjects(two.addonText, @"05");
+
+    // 无附加码时 addonText 应为 nil。
+    QCTestDrawBarcodeAt(gray, width, height, mainBits, mainModules, 4, 120, 0,
+                        width * 0.5, height * 0.5);
+    QC1DResult *plain = QC1DDecodeGray(gray, width, height, width, NULL, &error);
+    XCTAssertNotNil(plain, @"%@", error);
+    XCTAssertNil(plain.addonText);
+    free(gray);
+}
+
+- (void)testBookCodeValidationAndConversion {
+    XCTAssertEqualObjects(QC1DNormalizeBookCode(@"7-115-42802-6"), @"7115428026");
+    XCTAssertEqualObjects(QC1DNormalizeBookCode(@" 1234-567x "), @"1234567X");
+    XCTAssertNil(QC1DNormalizeBookCode(@"7-115-42802-A"));
+
+    XCTAssertTrue(QC1DValidateISBN10(@"7-115-42802-6"));
+    XCTAssertFalse(QC1DValidateISBN10(@"7-115-42802-7"));
+    XCTAssertEqualObjects(QC1DConvertISBN10ToISBN13(@"7-115-42802-6"), @"9787115428028");
+    XCTAssertNil(QC1DConvertISBN10ToISBN13(@"7-115-42802-7"));
+
+    XCTAssertTrue(QC1DValidateISBN13(@"978-7-115-42802-8"));
+    XCTAssertFalse(QC1DValidateISBN13(@"978-7-115-42802-7"));
+    XCTAssertFalse(QC1DValidateISBN13(@"9771234567003"));
+    XCTAssertEqual(QC1DClassifyBookCode(@"7-115-42802-6"), QC1DBookCodeKindISBN10);
+    XCTAssertEqual(QC1DClassifyBookCode(@"978-7-115-42802-8"), QC1DBookCodeKindISBN13);
+    XCTAssertEqual(QC1DClassifyBookCode(@"1234-5679"), QC1DBookCodeKindISSN);
+    XCTAssertEqual(QC1DClassifyBookCode(@"12345670"), QC1DBookCodeKindUnknown);
+
+    XCTAssertTrue(QC1DValidateISSN(@"1234-5679"));
+    XCTAssertFalse(QC1DValidateISSN(@"1234-5678"));
+    XCTAssertEqualObjects(QC1DISSNFromEAN13(@"9771234567003"), @"12345679");
+    XCTAssertNil(QC1DISSNFromEAN13(@"4006381333931"));
+    XCTAssertNil(QC1DISSNFromEAN13(@"9771234567004"));
 }
 
 @end

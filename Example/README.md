@@ -35,7 +35,7 @@ python3 Scripts/generate_demo_xcodeproj.py
 - 相册选图路径使用 `Fast` 预检 + `Deep` 完整恢复，`albumDecodeTimeBudget` 默认 15 秒（`<= 0` 表示不限制），超时提示「识别超时，请尝试更清晰的图片」。
 - 内置示例二维码生成、保存与解码验证闭环。
 - 首页提供「一维码测试（选择图片识别）」入口：从相册选择图片后在后台调用 `QC1DDecodeAll`，展示码制、文本、方向、角点与耗时；有结果时「复制解码结果」按钮同步高亮可用。
-- 首页提供「一维码相机扫描」入口：打开独立 `QC1DScannerViewController`，支持实时 Y 平面扫描、EAN-13/UPC-A/Code 128/Code 39 全类型、手电筒、相册选图与连续扫描。
+- 首页提供「一维码相机扫描」入口：打开独立 `QC1DScannerViewController`，支持实时 Y 平面扫描、EAN-13/UPC-A/Code 128/Code 39/ITF/Codabar 全类型、EAN 2/5 位附加码、手电筒、相册选图与连续扫描。
 - 连续扫描实现见 `QcoreScanKitDemo/ViewController.m`，自定义扫描页实现见 `QcoreScanKitDemo/CustomScannerViewController.h/.m`。
 
 ## 一维码（OneD）模块
@@ -51,7 +51,8 @@ pod 'QcoreScanKit/OneD', :path => '../'
 
 QC1DOptions options = QC1DOptionsDefault();
 options.enabledTypes = QC1DBarcodeTypeMaskEAN13 | QC1DBarcodeTypeMaskUPCA |
-                       QC1DBarcodeTypeMaskCode128 | QC1DBarcodeTypeMaskCode39;
+                       QC1DBarcodeTypeMaskCode128 | QC1DBarcodeTypeMaskCode39 |
+                       QC1DBarcodeTypeMaskITF | QC1DBarcodeTypeMaskCodabar;
 NSError *error = nil;
 QC1DResult *result = QC1DDecode(cgImage, &options, &error);
 ```
