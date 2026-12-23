@@ -208,7 +208,7 @@
 		FFA28AD536C3F3FF1A7700AE /* QCQR.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = "QCQR.h"; path = "QcoreScanKit/Classes/Core/Public/QCQR.h"; sourceTree = SOURCE_ROOT; };
 		C7B15A1A169631B98A157A64 /* QCQR.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = "QCQR.m"; path = "QcoreScanKit/Classes/Core/Public/QCQR.m"; sourceTree = SOURCE_ROOT; };
 		B3D87A0F5FB9B63A2423E65F /* QCQRCodec.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = "QCQRCodec.h"; path = "QcoreScanKit/Classes/Core/Public/QCQRCodec.h"; sourceTree = SOURCE_ROOT; };
-		BB1000000000000000000001 /* QCQRCodecInternal.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = "QCQRCodecInternal.h"; path = "QcoreScanKit/Classes/Core/Public/QCQRCodecInternal.h"; sourceTree = SOURCE_ROOT; };
+		BB1000000000000000000001 /* QCQRCodecInternal.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = "QCQRCodecInternal.h"; path = "QcoreScanKit/Classes/Core/Decoder/QCQRCodecInternal.h"; sourceTree = SOURCE_ROOT; };
 		28E9AF75050EBCF8647EFB60 /* QCore.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = "QCore.h"; path = "QcoreScanKit/Classes/Core/Public/QCore.h"; sourceTree = SOURCE_ROOT; };
 		79044B7995D19D04AF032624 /* QCScannerOverlayView.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = "QCScannerOverlayView.h"; path = "QcoreScanKit/Classes/Scanner/QCScannerOverlayView.h"; sourceTree = SOURCE_ROOT; };
 		FCECB29B915B1D51AB160D21 /* QCScannerOverlayView.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = "QCScannerOverlayView.m"; path = "QcoreScanKit/Classes/Scanner/QCScannerOverlayView.m"; sourceTree = SOURCE_ROOT; };
@@ -352,6 +352,7 @@
 				FB37CA34A87A3BC6CBDBE870,
 				8D353F4C841DCE814F8E4635,
 				2A16F4FF7D07275CA0414068,
+				BB1000000000000000000001,
 			);
 			path = "QcoreScanKit/Classes/Core/Decoder";
 			sourceTree = "<group>";
@@ -415,7 +416,6 @@
 				FFA28AD536C3F3FF1A7700AE,
 				C7B15A1A169631B98A157A64,
 				B3D87A0F5FB9B63A2423E65F,
-				BB1000000000000000000001,
 				02587242DD849DE674DD18FE,
 				28E9AF75050EBCF8647EFB60,
 			);
