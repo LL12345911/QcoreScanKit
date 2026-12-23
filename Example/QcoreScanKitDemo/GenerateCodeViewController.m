@@ -36,6 +36,8 @@ typedef NS_ENUM(NSInteger, QCDemoGenerateSymbology) {
 @property (nonatomic, strong) UIView *inputCardView;
 /// 自定义内容输入框。
 @property (nonatomic, strong) UITextView *inputTextView;
+/// 恢复当前码类默认示例并重新生成预览的快捷按钮。
+@property (nonatomic, strong) UIButton *exampleButton;
 /// 输入框占位文案，随码类切换展示对应示例。
 @property (nonatomic, strong) UILabel *inputPlaceholderLabel;
 /// 分组标题：码类。
@@ -125,8 +127,23 @@ typedef NS_ENUM(NSInteger, QCDemoGenerateSymbology) {
     [self applySymbologySelection];
     self.inputTextView.text = self.autoFillText;
     [self updateInputPlaceholder];
+    [self updateExampleButtonState];
     self.typeHintLabel.text = self.symbologyHints.firstObject ?: @"";
-    [self invalidatePreviewWithMessage:@"输入内容后点击「生成码图」查看预览"];
+    // 首次进入直接生成默认示例预览，避免用户看到空预览还需额外点击一次。
+    [self generatePreviewWithScroll:NO];
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(keyboardWillChangeFrame:)
+                                                 name:UIKeyboardWillChangeFrameNotification
+                                               object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(keyboardWillHide:)
+                                                 name:UIKeyboardWillHideNotification
+                                               object:nil];
+}
+
+/// 移除键盘通知监听，避免页面释放后仍收到回调。
+- (void)dealloc {
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
 }
 
 /// 视图完成布局后同步滚动容器与所有子控件的 Frame。
@@ -140,7 +157,8 @@ typedef NS_ENUM(NSInteger, QCDemoGenerateSymbology) {
     self.contentScrollView.frame = self.view.bounds;
 
     CGFloat y = 16.0;
-    self.inputSectionLabel.frame = CGRectMake(left + 4.0, y, contentWidth - 8.0, 20.0);
+    self.inputSectionLabel.frame = CGRectMake(left + 4.0, y, contentWidth - 92.0, 20.0);
+    self.exampleButton.frame = CGRectMake(left + contentWidth - 80.0, y - 4.0, 76.0, 28.0);
     y = CGRectGetMaxY(self.inputSectionLabel.frame) + 10.0;
     self.inputCardView.frame = CGRectMake(left, y, contentWidth, 108.0);
     self.inputTextView.frame = CGRectMake(8.0, 8.0, contentWidth - 16.0, 92.0);
@@ -222,6 +240,14 @@ typedef NS_ENUM(NSInteger, QCDemoGenerateSymbology) {
     self.inputPlaceholderLabel.textColor = [UIColor tertiaryLabelColor];
     self.inputPlaceholderLabel.userInteractionEnabled = NO;
     [self.inputCardView addSubview:self.inputPlaceholderLabel];
+
+    self.exampleButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    self.exampleButton.titleLabel.font = [UIFont systemFontOfSize:13.0 weight:UIFontWeightMedium];
+    [self.exampleButton setTitle:@"恢复示例" forState:UIControlStateNormal];
+    self.exampleButton.contentHorizontalAlignment = UIControlContentHorizontalAlignmentRight;
+    self.exampleButton.accessibilityLabel = @"恢复当前码类的默认示例";
+    [self.exampleButton addTarget:self action:@selector(exampleButtonTapped) forControlEvents:UIControlEventTouchUpInside];
+    [self.contentScrollView addSubview:self.exampleButton];
 
     self.typeSectionLabel = [self makeSectionLabel:@"码类"];
     [self.contentScrollView addSubview:self.typeSectionLabel];
@@ -344,6 +370,16 @@ typedef NS_ENUM(NSInteger, QCDemoGenerateSymbology) {
         self.typeHintLabel.text = self.symbologyHints[(NSUInteger)self.selectedSymbologyIndex];
     }
     [self updateInputPlaceholder];
+    [self updateExampleButtonState];
+}
+
+/// 当前输入与码类默认示例不一致时允许一键恢复，保持一致时置灰避免无意义点击。
+- (void)updateExampleButtonState {
+    NSString *currentText = [self trimmedPayloadText];
+    NSString *exampleText = self.symbologyExamples[(NSUInteger)self.selectedSymbologyIndex] ?: @"";
+    BOOL canRestore = ![currentText isEqualToString:exampleText];
+    self.exampleButton.enabled = canRestore;
+    self.exampleButton.alpha = canRestore ? 1.0 : 0.35;
 }
 
 /// 按文本宽度逐个排布横向码类按钮并更新滚动内容尺寸。
@@ -413,21 +449,46 @@ typedef NS_ENUM(NSInteger, QCDemoGenerateSymbology) {
         self.inputTextView.text = self.autoFillText;
     }
     [self applySymbologySelection];
-    [self invalidatePreviewWithMessage:@"码类已切换，请重新生成"];
+    if (canReplaceWithExample) {
+        // 沿用默认示例时立即生成新码类预览，切换码类无需再手动点一次生成。
+        [self generatePreviewWithScroll:NO];
+    } else {
+        [self invalidatePreviewWithMessage:@"码类已切换，请重新生成"];
+    }
     [self.typeScrollView scrollRectToVisible:sender.frame animated:YES];
 }
 
 /// 输入内容变化时更新占位显示，并让旧预览失效，避免保存到与当前输入不一致的码图。
 - (void)textViewDidChange:(UITextView *)textView {
     [self updateInputPlaceholder];
+    [self updateExampleButtonState];
     if (self.generatedImage != nil) {
         [self invalidatePreviewWithMessage:@"内容已修改，请重新生成"];
     }
 }
 
-/// 点击“生成码图”：按当前码类和自定义值调用对应生成 API 并刷新预览。
+/// 点击“恢复示例”：填回当前码类默认示例并立即生成预览。
+- (void)exampleButtonTapped {
+    if (self.selectedSymbologyIndex < 0 || self.selectedSymbologyIndex >= (NSInteger)self.symbologyExamples.count) {
+        return;
+    }
+    [self dismissKeyboard];
+    self.autoFillText = self.symbologyExamples[(NSUInteger)self.selectedSymbologyIndex] ?: @"";
+    self.inputTextView.text = self.autoFillText;
+    [self updateInputPlaceholder];
+    [self updateExampleButtonState];
+    [self generatePreviewWithScroll:YES];
+}
+
+/// 点击“生成码图”：收起键盘并按当前码类和自定义值刷新预览。
 - (void)generateButtonTapped {
     [self dismissKeyboard];
+    [self generatePreviewWithScroll:YES];
+}
+
+/// 按当前输入生成预览；失败时保留可读错误提示与保存禁用状态。
+/// @param scroll 是否滚动到预览与操作按钮区域。
+- (void)generatePreviewWithScroll:(BOOL)scroll {
     NSString *payload = [self trimmedPayloadText];
     if (payload.length == 0) {
         [self invalidatePreviewWithMessage:@"请输入要生成的文本"];
@@ -454,7 +515,33 @@ typedef NS_ENUM(NSInteger, QCDemoGenerateSymbology) {
     self.statusLabel.textColor = [UIColor systemGreenColor];
     self.statusLabel.text = [NSString stringWithFormat:@"已生成：%@ · %zu × %zu 像素",
                              title, pixelWidth, pixelHeight];
-    [self.contentScrollView scrollRectToVisible:self.previewCardView.frame animated:YES];
+    if (scroll) {
+        CGFloat targetTop = MAX(0.0, CGRectGetMinY(self.previewCardView.frame) - 12.0);
+        CGRect targetRect = CGRectMake(0.0, targetTop, 1.0,
+                                       CGRectGetMaxY(self.generateButton.frame) - targetTop + 16.0);
+        [self.contentScrollView scrollRectToVisible:targetRect animated:YES];
+    }
+}
+
+/// 键盘弹出/收起时调整滚动容器底部内边距，保证预览与操作按钮可滚动到可见区域。
+/// @param notification 键盘 Frame 变化通知。
+- (void)keyboardWillChangeFrame:(NSNotification *)notification {
+    CGRect keyboardFrame = [notification.userInfo[UIKeyboardFrameEndUserInfoKey] CGRectValue];
+    CGRect keyboardFrameInView = [self.view convertRect:keyboardFrame fromView:nil];
+    CGFloat overlap = MAX(0.0, CGRectGetMaxY(self.view.bounds) - CGRectGetMinY(keyboardFrameInView));
+    CGFloat bottomInset = MAX(0.0, overlap - self.view.safeAreaInsets.bottom);
+    UIEdgeInsets insets = self.contentScrollView.contentInset;
+    insets.bottom = bottomInset;
+    self.contentScrollView.contentInset = insets;
+}
+
+/// 键盘完全收起时还原滚动容器底部内边距。
+/// @param notification 键盘隐藏通知。
+- (void)keyboardWillHide:(NSNotification *)notification {
+    (void)notification;
+    UIEdgeInsets insets = self.contentScrollView.contentInset;
+    insets.bottom = 0.0;
+    self.contentScrollView.contentInset = insets;
 }
 
 /// 点击“保存到相册”：请求仅写入权限后把当前生成图写入系统相册。
@@ -497,6 +584,8 @@ typedef NS_ENUM(NSInteger, QCDemoGenerateSymbology) {
                 if (success) {
                     strongSelf.statusLabel.textColor = [UIColor systemGreenColor];
                     strongSelf.statusLabel.text = @"已保存到相册";
+                    UINotificationFeedbackGenerator *feedback = [[UINotificationFeedbackGenerator alloc] init];
+                    [feedback notificationOccurred:UINotificationFeedbackTypeSuccess];
                 } else {
                     strongSelf.statusLabel.textColor = [UIColor systemRedColor];
                     strongSelf.statusLabel.text = [NSString stringWithFormat:@"保存失败：%@",

@@ -15,8 +15,6 @@
 /// @param session 参数 session，用于控制当前方法的处理逻辑。
 /// @param connectionOptions 参数 connectionOptions，用于控制当前方法的处理逻辑。
 - (void)scene:(UIScene *)scene willConnectToSession:(UISceneSession *)session options:(UISceneConnectionOptions *)connectionOptions {
-    (void)session;
-    (void)connectionOptions;
     if (![scene isKindOfClass:[UIWindowScene class]]) {
         return;
     }

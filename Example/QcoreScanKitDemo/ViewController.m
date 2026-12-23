@@ -14,6 +14,9 @@
 /// 连续扫描示例最多保留的不重复结果数量，避免长时间扫描导致结果列表无限增长。
 static const NSUInteger kQCDemoMaxContinuousResults = 200;
 
+/// 解码结果区为空时的引导文案，说明可通过扫码或相册测试获取结果。
+static NSString * const kQCDemoResultPlaceholder = @"暂无解码结果\n扫描或选择图片测试后，结果会显示在这里";
+
 /// QCDemoGradientView：带渐变背景的首页 Hero 容器。
 @interface QCDemoGradientView : UIView
 @end
@@ -263,6 +266,73 @@ static const NSUInteger kQCDemoMaxContinuousResults = 200;
 
 @end
 
+/// QCDemoFloatingScanButton：悬浮在首页右下角的快捷扫码入口，任意滚动位置都能一键开始扫描。
+@interface QCDemoFloatingScanButton : UIButton
+
+@property (nonatomic, strong) UIImageView *iconView;
+@property (nonatomic, strong) UILabel *textLabel;
+
+@end
+
+@implementation QCDemoFloatingScanButton
+
+/// 初始化快捷扫码按钮并配置图标、标题与阴影。
+/// @param frame 视图 Frame。
+/// @return 返回初始化后的按钮。
+- (instancetype)initWithFrame:(CGRect)frame {
+    self = [super initWithFrame:frame];
+    if (self) {
+        self.backgroundColor = [UIColor systemBlueColor];
+        self.layer.cornerRadius = 26.0;
+        self.layer.shadowColor = [UIColor blackColor].CGColor;
+        self.layer.shadowOpacity = 0.22;
+        self.layer.shadowRadius = 12.0;
+        self.layer.shadowOffset = CGSizeMake(0.0, 5.0);
+        self.accessibilityLabel = @"扫一扫，打开标准扫描页";
+
+        self.iconView = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"qrcode.viewfinder"]];
+        self.iconView.tintColor = [UIColor whiteColor];
+        self.iconView.contentMode = UIViewContentModeScaleAspectFit;
+        self.iconView.userInteractionEnabled = NO;
+        [self addSubview:self.iconView];
+
+        self.textLabel = [[UILabel alloc] init];
+        self.textLabel.text = @"扫一扫";
+        self.textLabel.font = [UIFont systemFontOfSize:15.0 weight:UIFontWeightSemibold];
+        self.textLabel.textColor = [UIColor whiteColor];
+        self.textLabel.userInteractionEnabled = NO;
+        [self addSubview:self.textLabel];
+    }
+    return self;
+}
+
+/// 同步图标与标题的居中排列。
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    CGFloat iconSide = 20.0;
+    CGFloat titleWidth = 45.0;
+    CGFloat spacing = 5.0;
+    CGFloat totalWidth = iconSide + spacing + titleWidth;
+    CGFloat startX = (CGRectGetWidth(self.bounds) - totalWidth) * 0.5;
+    self.iconView.frame = CGRectMake(startX, (CGRectGetHeight(self.bounds) - iconSide) * 0.5, iconSide, iconSide);
+    self.textLabel.frame = CGRectMake(CGRectGetMaxX(self.iconView.frame) + spacing,
+                                      (CGRectGetHeight(self.bounds) - 20.0) * 0.5,
+                                      titleWidth,
+                                      20.0);
+}
+
+/// 按压时轻微缩放并降低透明度，提供触控反馈。
+/// @param highlighted 是否高亮。
+- (void)setHighlighted:(BOOL)highlighted {
+    [super setHighlighted:highlighted];
+    [UIView animateWithDuration:0.12 animations:^{
+        self.transform = highlighted ? CGAffineTransformMakeScale(0.94, 0.94) : CGAffineTransformIdentity;
+        self.alpha = highlighted ? 0.86 : 1.0;
+    }];
+}
+
+@end
+
 /// QCDemoMakeButton：创建首页主操作按钮。
 /// @param title 标题文本。
 /// @param backgroundColor 背景颜色。
@@ -388,6 +458,12 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
 @property (nonatomic, strong) UITextView *resultLabel;
 /// 复制解码结果按钮。
 @property (nonatomic, strong) UIButton *resultCopyButton;
+/// 清空解码结果按钮，位于结果分组标题右侧。
+@property (nonatomic, strong) UIButton *resultClearButton;
+/// 相册图片识别中的加载指示器，覆盖在结果文本区域中央。
+@property (nonatomic, strong) UIActivityIndicatorView *resultActivityIndicator;
+/// 首页右下角悬浮快捷扫码入口。
+@property (nonatomic, strong) QCDemoFloatingScanButton *quickScanButton;
 /// 页面内容滚动容器：内容高度超出屏幕时允许上下滚动，防止底部控件被遮挡。
 @property (nonatomic, strong) UIScrollView *contentScrollView;
 /// 复制结果提示（Toast），直接加在页面视图上，不随内容滚动。
@@ -400,6 +476,8 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
 @property (nonatomic, nullable) dispatch_block_t toastHideTask;
 /// 页面重新可见后是否需要自动滚动到解码结果区。
 @property (nonatomic, assign) BOOL pendingResultScroll;
+/// 是否有相册图片正在识别；期间禁用三个图片测试入口，避免并发回调覆盖结果。
+@property (nonatomic, assign) BOOL imageDecoding;
 
 @end
 
@@ -554,18 +632,33 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
     self.resultLabel.selectable = YES;
     self.resultLabel.scrollEnabled = YES;
     self.resultLabel.font = [UIFont systemFontOfSize:14.0];
-    self.resultLabel.textColor = [UIColor labelColor];
+    self.resultLabel.textColor = [UIColor secondaryLabelColor];
     self.resultLabel.backgroundColor = [UIColor secondarySystemGroupedBackgroundColor];
     self.resultLabel.textContainerInset = UIEdgeInsetsMake(14.0, 14.0, 14.0, 14.0);
     self.resultLabel.textContainer.lineFragmentPadding = 0.0;
     self.resultLabel.layer.cornerRadius = 16.0;
     self.resultLabel.layer.masksToBounds = YES;
-    self.resultLabel.text = @"解码结果会显示在这里。";
+    self.resultLabel.text = kQCDemoResultPlaceholder;
     [self.contentScrollView addSubview:self.resultLabel];
+
+    self.resultActivityIndicator = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
+    self.resultActivityIndicator.color = [UIColor secondaryLabelColor];
+    self.resultActivityIndicator.hidesWhenStopped = YES;
+    self.resultActivityIndicator.userInteractionEnabled = NO;
+    [self.contentScrollView addSubview:self.resultActivityIndicator];
 
     self.resultCopyButton = QCDemoMakeButton(@"复制解码结果", [UIColor systemGrayColor]);
     [self.resultCopyButton addTarget:self action:@selector(resultCopyButtonTapped) forControlEvents:UIControlEventTouchUpInside];
     [self.contentScrollView addSubview:self.resultCopyButton];
+
+    self.resultClearButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    self.resultClearButton.titleLabel.font = [UIFont systemFontOfSize:13.0 weight:UIFontWeightSemibold];
+    [self.resultClearButton setTitle:@"清空" forState:UIControlStateNormal];
+    [self.resultClearButton setTitleColor:[UIColor systemBlueColor] forState:UIControlStateNormal];
+    self.resultClearButton.contentHorizontalAlignment = UIControlContentHorizontalAlignmentRight;
+    self.resultClearButton.accessibilityLabel = @"清空解码结果";
+    [self.resultClearButton addTarget:self action:@selector(resultClearButtonTapped) forControlEvents:UIControlEventTouchUpInside];
+    [self.contentScrollView addSubview:self.resultClearButton];
     [self refreshCopyButtonState];
 
     self.toastLabel = [[UILabel alloc] init];
@@ -577,6 +670,10 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
     self.toastLabel.layer.masksToBounds = YES;
     self.toastLabel.hidden = YES;
     [self.view addSubview:self.toastLabel];
+
+    self.quickScanButton = [[QCDemoFloatingScanButton alloc] initWithFrame:CGRectZero];
+    [self.quickScanButton addTarget:self action:@selector(openScanner) forControlEvents:UIControlEventTouchUpInside];
+    [self.view addSubview:self.quickScanButton];
 }
 
 /// 页面重新显示时滚动到最新解码结果，确保扫描页关闭后无需手动滚动即可看到结果。
@@ -652,28 +749,41 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
     self.generateCardButton.frame = CGRectMake(left, y, contentWidth, cardHeight);
     y = CGRectGetMaxY(self.generateCardButton.frame) + 24.0;
 
-    self.resultSectionLabel.frame = CGRectMake(left + 4.0, y, contentWidth - 8.0, 20.0);
+    self.resultSectionLabel.frame = CGRectMake(left + 4.0, y, contentWidth - 72.0, 20.0);
+    self.resultClearButton.frame = CGRectMake(left + contentWidth - 68.0, y - 2.0, 64.0, 24.0);
     y = CGRectGetMaxY(self.resultSectionLabel.frame) + 10.0;
     self.resultLabel.frame = CGRectMake(left, y, contentWidth, 150.0);
+    self.resultActivityIndicator.center = CGPointMake(CGRectGetMidX(self.resultLabel.frame),
+                                                      CGRectGetMidY(self.resultLabel.frame));
     y = CGRectGetMaxY(self.resultLabel.frame) + 12.0;
     self.resultCopyButton.frame = CGRectMake(left, y, contentWidth, 48.0);
-    y = CGRectGetMaxY(self.resultCopyButton.frame) + 28.0;
+    // 底部额外留出悬浮扫码按钮的高度，保证滚到底部时复制按钮不被遮挡。
+    y = CGRectGetMaxY(self.resultCopyButton.frame) + 92.0;
     // 内容高度不足一屏时也按一屏计算，避免底部出现可回弹的空白。
     self.contentScrollView.contentSize = CGSizeMake(width, MAX(y, CGRectGetHeight(self.view.bounds)));
-    // Toast 水平居中，底部对齐在 Home Indicator 安全区上方。
+    // Toast 位于悬浮扫码按钮上方并水平居中。
     CGFloat toastWidth = MIN(contentWidth, 220.0);
     self.toastLabel.frame = CGRectMake((width - toastWidth) * 0.5,
-                                       CGRectGetHeight(self.view.bounds) - insets.bottom - 36.0 - 36.0,
+                                       CGRectGetHeight(self.view.bounds) - insets.bottom - 80.0 - 36.0,
                                        toastWidth,
                                        36.0);
+    // 悬浮扫码按钮固定在右下角安全区上方，不随内容滚动。
+    CGFloat floatingWidth = 104.0;
+    CGFloat floatingHeight = 52.0;
+    self.quickScanButton.frame = CGRectMake(width - insets.right - 20.0 - floatingWidth,
+                                            CGRectGetHeight(self.view.bounds) - insets.bottom - 16.0 - floatingHeight,
+                                            floatingWidth,
+                                            floatingHeight);
 }
 
-/// 根据是否存在可复制的解码结果更新复制按钮的可用状态与高亮颜色：有结果时高亮为蓝色，无结果时置灰禁用。
+/// 根据是否存在可复制的解码结果更新复制按钮与清空按钮的可用状态。
 - (void)refreshCopyButtonState {
     BOOL hasResult = (self.decodedText.length > 0);
     self.resultCopyButton.enabled = hasResult;
     self.resultCopyButton.backgroundColor = hasResult ? [UIColor systemBlueColor] : [UIColor systemGrayColor];
     self.resultCopyButton.alpha = hasResult ? 1.0 : 0.45;
+    self.resultClearButton.enabled = hasResult;
+    self.resultClearButton.alpha = hasResult ? 1.0 : 0.35;
 }
 
 /// 显示复制结果提示，1.5 秒后自动隐藏；连续触发时取消上一次隐藏任务。
@@ -738,11 +848,13 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
     if (_decodedText.length == 0) {
         return;
     }
-    self.pendingResultScroll = YES;
+    self.resultLabel.textColor = [UIColor labelColor];
     [self.resultLabel setContentOffset:CGPointZero animated:NO];
     BOOL isPageVisible = self.view.window != nil
         && self.presentedViewController == nil
         && (self.navigationController == nil || self.navigationController.topViewController == self);
+    // 页面不可见时由 viewDidAppear 统一滚动；可见时立即滚动并清除待处理标记，避免重复触发。
+    self.pendingResultScroll = !isPageVisible;
     if (!isPageVisible) {
         return;
     }
@@ -760,6 +872,16 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
 /// 点击“复制解码结果”按钮（仅当有解码结果时可用）：复制最近一次解码成功的文本。
 - (void)resultCopyButtonTapped {
     [self writeDecodedTextToPasteboard];
+}
+
+/// 点击“清空”：清除最近结果与连续扫描累计内容，恢复结果区空状态提示。
+- (void)resultClearButtonTapped {
+    [self.continuousResultTexts removeAllObjects];
+    self.resultLabel.text = kQCDemoResultPlaceholder;
+    self.resultLabel.textColor = [UIColor secondaryLabelColor];
+    [self.resultLabel setContentOffset:CGPointZero animated:NO];
+    self.decodedText = nil;
+    [self showToast:@"已清空解码结果"];
 }
 
 /// 把最近一次解码成功的文本写入系统剪贴板并提示结果。
@@ -919,11 +1041,44 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
     [self presentImagePickerWithMode:QCDemoImagePickerModeTwoD];
 }
 
+/// 在结果区展示识别中状态、禁用三个图片测试入口，并立即滚动到结果区让用户看到进度。
+/// @param message 加载提示文案。
+- (void)beginImageDecodeWithMessage:(NSString *)message {
+    self.imageDecoding = YES;
+    [self setImageTestButtonsEnabled:NO];
+    self.resultLabel.textColor = [UIColor secondaryLabelColor];
+    self.resultLabel.text = message;
+    [self.resultLabel setContentOffset:CGPointZero animated:NO];
+    self.decodedText = nil;
+    [self.resultActivityIndicator startAnimating];
+    [self scrollToResultAnimated:YES];
+}
+
+/// 结束图片识别状态，恢复图片测试入口并停止加载指示器。
+- (void)finishImageDecoding {
+    self.imageDecoding = NO;
+    [self setImageTestButtonsEnabled:YES];
+    [self.resultActivityIndicator stopAnimating];
+}
+
+/// 统一启用或禁用三个相册图片测试入口，避免识别期间并发触发覆盖结果。
+/// @param enabled 是否允许点击。
+- (void)setImageTestButtonsEnabled:(BOOL)enabled {
+    self.qrImageTestButton.enabled = enabled;
+    self.oneDImageTestButton.enabled = enabled;
+    self.twoDImageTestButton.enabled = enabled;
+}
+
 /// 按测试类型弹出单张相册图片选择器。
 /// @param mode 选图完成后要执行的测试类型。
 - (void)presentImagePickerWithMode:(QCDemoImagePickerMode)mode {
     // 已有页面或图片选择器展示中时直接忽略，避免快速连点重复 present。
     if (self.presentedViewController != nil) {
+        return;
+    }
+    // 上一张图片仍在识别时拦截新选图，防止两个后台解码任务竞争结果区。
+    if (self.imageDecoding) {
+        [self showToast:@"正在识别上一张图片，请稍候"];
         return;
     }
     self.imagePickerMode = mode;
@@ -947,25 +1102,21 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
     }
     NSString *testName = @"QR 测试";
     NSString *loadingName = @"QR Code";
-    UIButton *testButton = self.qrImageTestButton;
     if (mode == QCDemoImagePickerModeTwoD) {
         testName = @"TwoD 测试";
         loadingName = @"PDF417 / Data Matrix / Aztec";
-        testButton = self.twoDImageTestButton;
     } else if (mode == QCDemoImagePickerModeOneD) {
         testName = @"一维码测试";
         loadingName = @"一维码";
-        testButton = self.oneDImageTestButton;
     }
     PHPickerResult *result = results.firstObject;
     if (![result.itemProvider canLoadObjectOfClass:[UIImage class]]) {
+        self.resultLabel.textColor = [UIColor labelColor];
         self.resultLabel.text = [NSString stringWithFormat:@"%@：所选文件不是可用图片。", testName];
         self.decodedText = nil;
         return;
     }
-    testButton.enabled = NO;
-    self.resultLabel.text = [NSString stringWithFormat:@"正在识别%@...", loadingName];
-    self.decodedText = nil;
+    [self beginImageDecodeWithMessage:[NSString stringWithFormat:@"正在识别%@，请稍候...", loadingName]];
     __weak typeof(self) weakSelf = self;
     [result.itemProvider loadObjectOfClass:[UIImage class]
                          completionHandler:^(__kindof id<NSItemProviderReading> _Nullable object,
@@ -977,18 +1128,19 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
                 return;
             }
             if (!image) {
+                [strongSelf finishImageDecoding];
+                strongSelf.resultLabel.textColor = [UIColor labelColor];
                 strongSelf.resultLabel.text = [NSString stringWithFormat:@"%@：读取图片失败（%@）。",
                                                testName, error.localizedDescription ?: @"未知错误"];
                 strongSelf.decodedText = nil;
-                testButton.enabled = YES;
                 return;
             }
             if (mode == QCDemoImagePickerModeTwoD) {
-                [strongSelf decodeTwoDImage:image button:testButton];
+                [strongSelf decodeTwoDImage:image];
             } else if (mode == QCDemoImagePickerModeOneD) {
-                [strongSelf decodeOneDImage:image button:testButton];
+                [strongSelf decodeOneDImage:image];
             } else {
-                [strongSelf decodeQRImage:image button:testButton];
+                [strongSelf decodeQRImage:image];
             }
         });
     }];
@@ -996,13 +1148,13 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
 
 /// 在后台解码选定图片中的标准 QR Code 并回到主线程展示结果。
 /// @param image 已整理方向的相册图片。
-/// @param button 当前测试入口按钮，解码结束后恢复可用。
-- (void)decodeQRImage:(UIImage *)image button:(UIButton *)button {
+- (void)decodeQRImage:(UIImage *)image {
     CGImageRef cgImage = QCDemoCreateCGImageWithOrientation(image);
     if (!cgImage) {
+        [self finishImageDecoding];
+        self.resultLabel.textColor = [UIColor labelColor];
         self.resultLabel.text = @"QR 测试：无法解析图片。";
         self.decodedText = nil;
-        button.enabled = YES;
         return;
     }
     __weak typeof(self) weakSelf = self;
@@ -1047,22 +1199,23 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
                 }
                 copyText = [texts componentsJoinedByString:@"\n"];
             }
+            [strongSelf finishImageDecoding];
+            strongSelf.resultLabel.textColor = [UIColor labelColor];
             strongSelf.resultLabel.text = [lines componentsJoinedByString:@"\n"];
             strongSelf.decodedText = copyText;
-            button.enabled = YES;
         });
     });
 }
 
 /// 在后台解码选定图片中的一维码并回到主线程展示结果。
 /// @param image 已整理方向的相册图片。
-/// @param button 当前测试入口按钮，解码结束后恢复可用。
-- (void)decodeOneDImage:(UIImage *)image button:(UIButton *)button {
+- (void)decodeOneDImage:(UIImage *)image {
     CGImageRef cgImage = QCDemoCreateCGImageWithOrientation(image);
     if (!cgImage) {
+        [self finishImageDecoding];
+        self.resultLabel.textColor = [UIColor labelColor];
         self.resultLabel.text = @"一维码测试：无法解析图片。";
         self.decodedText = nil;
-        button.enabled = YES;
         return;
     }
     __weak typeof(self) weakSelf = self;
@@ -1107,22 +1260,23 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
                 }
                 copyText = [texts componentsJoinedByString:@"\n"];
             }
+            [strongSelf finishImageDecoding];
+            strongSelf.resultLabel.textColor = [UIColor labelColor];
             strongSelf.resultLabel.text = [lines componentsJoinedByString:@"\n"];
             strongSelf.decodedText = copyText;
-            button.enabled = YES;
         });
     });
 }
 
 /// 在后台解码选定图片中的 PDF417 / Data Matrix / Aztec 并回到主线程展示结果。
 /// @param image 已整理方向的相册图片。
-/// @param button 当前测试入口按钮，解码结束后恢复可用。
-- (void)decodeTwoDImage:(UIImage *)image button:(UIButton *)button {
+- (void)decodeTwoDImage:(UIImage *)image {
     CGImageRef cgImage = QCDemoCreateCGImageWithOrientation(image);
     if (!cgImage) {
+        [self finishImageDecoding];
+        self.resultLabel.textColor = [UIColor labelColor];
         self.resultLabel.text = @"二维码测试：无法解析图片。";
         self.decodedText = nil;
-        button.enabled = YES;
         return;
     }
     __weak typeof(self) weakSelf = self;
@@ -1164,9 +1318,10 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
                 }
                 copyText = [texts componentsJoinedByString:@"\n"];
             }
+            [strongSelf finishImageDecoding];
+            strongSelf.resultLabel.textColor = [UIColor labelColor];
             strongSelf.resultLabel.text = [lines componentsJoinedByString:@"\n"];
             strongSelf.decodedText = copyText;
-            button.enabled = YES;
         });
     });
 }
