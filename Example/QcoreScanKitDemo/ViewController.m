@@ -353,6 +353,12 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
 @property (nonatomic, strong) UIButton *twoDImageTestButton;
 /// 二维码相机扫描入口。
 @property (nonatomic, strong) UIButton *twoDScannerButton;
+/// 可选模块分组标题。
+@property (nonatomic, strong) UILabel *optionalSectionLabel;
+/// MaxiCode 独立扫描页入口。
+@property (nonatomic, strong) UIButton *maxiCodeScannerButton;
+/// 水印码独立页面入口。
+@property (nonatomic, strong) UIButton *watermarkPageButton;
 /// 当前相册选图完成后要执行的测试类型。
 @property (nonatomic, assign) QCDemoImagePickerMode imagePickerMode;
 @property (nonatomic, strong) UILabel *continuousLabel;
@@ -482,6 +488,23 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
     [self.twoDScannerButton addTarget:self action:@selector(openTwoDScanner) forControlEvents:UIControlEventTouchUpInside];
     [self.contentScrollView addSubview:self.twoDScannerButton];
 
+    self.optionalSectionLabel = QCDemoMakeSectionLabel(@"可选模块");
+    [self.contentScrollView addSubview:self.optionalSectionLabel];
+
+    self.maxiCodeScannerButton = [[QCDemoCardButton alloc] initWithTitle:@"MaxiCode 独立扫描"
+                                                                 subtitle:@"独立相机 / 相册识别页，不影响默认扫码链路"
+                                                              iconName:@"hexagon"
+                                                           accentColor:[UIColor systemTealColor]];
+    [self.maxiCodeScannerButton addTarget:self action:@selector(openMaxiCodeScanner) forControlEvents:UIControlEventTouchUpInside];
+    [self.contentScrollView addSubview:self.maxiCodeScannerButton];
+
+    self.watermarkPageButton = [[QCDemoCardButton alloc] initWithTitle:@"水印码（生成 / 提取）"
+                                                              subtitle:@"隐藏式数字水印独立页面，支持相册提取"
+                                                           iconName:@"lock.doc"
+                                                        accentColor:[UIColor systemPurpleColor]];
+    [self.watermarkPageButton addTarget:self action:@selector(openWatermarkPage) forControlEvents:UIControlEventTouchUpInside];
+    [self.contentScrollView addSubview:self.watermarkPageButton];
+
     self.toolSectionLabel = QCDemoMakeSectionLabel(@"工具");
     [self.contentScrollView addSubview:self.toolSectionLabel];
 
@@ -571,6 +594,13 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
     y = CGRectGetMaxY(self.twoDImageTestButton.frame) + cardSpacing;
     self.twoDScannerButton.frame = CGRectMake(left, y, contentWidth, cardHeight);
     y = CGRectGetMaxY(self.twoDScannerButton.frame) + 24.0;
+
+    self.optionalSectionLabel.frame = CGRectMake(left + 4.0, y, contentWidth - 8.0, 20.0);
+    y = CGRectGetMaxY(self.optionalSectionLabel.frame) + 10.0;
+    self.maxiCodeScannerButton.frame = CGRectMake(left, y, contentWidth, cardHeight);
+    y = CGRectGetMaxY(self.maxiCodeScannerButton.frame) + cardSpacing;
+    self.watermarkPageButton.frame = CGRectMake(left, y, contentWidth, cardHeight);
+    y = CGRectGetMaxY(self.watermarkPageButton.frame) + 24.0;
 
     self.toolSectionLabel.frame = CGRectMake(left + 4.0, y, contentWidth - 8.0, 20.0);
     y = CGRectGetMaxY(self.toolSectionLabel.frame) + 10.0;
@@ -1084,6 +1114,87 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
         [strongSelf refreshCopyButtonState];
     };
     [self presentViewController:scanner animated:YES completion:nil];
+}
+
+/// 打开独立 MaxiCode 相机扫描页（可选模块；不参与默认扫码链路）。
+- (void)openMaxiCodeScanner {
+    QCMaxiCodeScannerViewController *scanner = [[QCMaxiCodeScannerViewController alloc] init];
+    scanner.continuousScan = self.continuousSwitch.isOn;
+    scanner.modalPresentationStyle = UIModalPresentationFullScreen;
+    if (scanner.continuousScan) {
+        [self.continuousResultTexts removeAllObjects];
+    }
+    __weak typeof(self) weakSelf = self;
+    __weak QCMaxiCodeScannerViewController *weakScanner = scanner;
+    scanner.completion = ^(QCMaxiCodeResult * _Nullable result) {
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (!strongSelf) {
+            return;
+        }
+        QCMaxiCodeScannerViewController *strongScanner = weakScanner;
+        if (!result) {
+            if (strongScanner.continuousScan && strongSelf.continuousResultTexts.count > 0) {
+                return;
+            }
+            strongSelf.resultLabel.text = @"已取消 MaxiCode 扫描。";
+            strongSelf.decodedText = nil;
+            return;
+        }
+        NSString *displayText = result.text ?: @"";
+        if (strongScanner.continuousScan) {
+            if (displayText.length == 0) {
+                return;
+            }
+            if (![strongSelf.continuousResultTexts containsObject:displayText]) {
+                [strongSelf.continuousResultTexts addObject:displayText];
+                if (strongSelf.continuousResultTexts.count > kQCDemoMaxContinuousResults) {
+                    [strongSelf.continuousResultTexts removeObjectAtIndex:0];
+                }
+            }
+            NSMutableArray<NSString *> *lines = [NSMutableArray arrayWithCapacity:strongSelf.continuousResultTexts.count + 1];
+            [lines addObject:[NSString stringWithFormat:@"MaxiCode 连续扫描结果（%lu）：",
+                              (unsigned long)strongSelf.continuousResultTexts.count]];
+            NSUInteger index = 1;
+            for (NSString *item in strongSelf.continuousResultTexts) {
+                [lines addObject:[NSString stringWithFormat:@"%lu. %@", (unsigned long)index++, item]];
+            }
+            strongSelf.resultLabel.text = [lines componentsJoinedByString:@"\n"];
+            strongSelf.decodedText = [[strongSelf.continuousResultTexts array] componentsJoinedByString:@"\n"];
+            return;
+        }
+        NSMutableString *detail = [NSMutableString stringWithFormat:@"MaxiCode 识别成功：%@\n模式：Mode %ld\n方向：%.1f°\n纠错码字：%lu",
+                                   displayText, (long)result.mode, result.orientation,
+                                   (unsigned long)result.corrections];
+        if (result.postalCode.length > 0) {
+            [detail appendFormat:@"\n邮编：%@  国家：%ld  服务类：%ld",
+             result.postalCode, (long)result.countryCode, (long)result.serviceClass];
+        }
+        strongSelf.resultLabel.text = detail;
+        strongSelf.decodedText = displayText;
+    };
+    [self presentViewController:scanner animated:YES completion:nil];
+}
+
+/// 打开隐藏水印独立页面（相册提取 / 生成水印图）。
+- (void)openWatermarkPage {
+    QCWatermarkViewController *page = [[QCWatermarkViewController alloc] init];
+    page.modalPresentationStyle = UIModalPresentationFullScreen;
+    __weak typeof(self) weakSelf = self;
+    page.completion = ^(QCWatermarkResult * _Nullable result) {
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (!strongSelf) {
+            return;
+        }
+        if (!result) {
+            strongSelf.resultLabel.text = @"水印提取失败：未检测到有效水印。";
+            strongSelf.decodedText = nil;
+            return;
+        }
+        strongSelf.resultLabel.text = [NSString stringWithFormat:@"水印提取成功：%@\n置信度：%.2f\n参与分块：%lu",
+                                       result.text, result.confidence, (unsigned long)result.blockCount];
+        strongSelf.decodedText = result.text;
+    };
+    [self presentViewController:page animated:YES completion:nil];
 }
 
 /// 打开自定义生成码图页面：选择码类、输入自定义值、预览并保存到相册。

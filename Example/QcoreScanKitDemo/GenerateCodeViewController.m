@@ -22,6 +22,8 @@ typedef NS_ENUM(NSInteger, QCDemoGenerateSymbology) {
     QCDemoGenerateSymbologyPDF417,
     QCDemoGenerateSymbologyDataMatrix,
     QCDemoGenerateSymbologyAztec,
+    QCDemoGenerateSymbologyMaxiCode,
+    QCDemoGenerateSymbologyWatermark,
 };
 
 @interface GenerateCodeViewController () <UITextViewDelegate>
@@ -86,7 +88,8 @@ typedef NS_ENUM(NSInteger, QCDemoGenerateSymbology) {
     self.view.backgroundColor = [UIColor systemGroupedBackgroundColor];
     self.symbologyTitles = @[
         @"QR Code", @"EAN-13", @"UPC-A", @"Code 128", @"Code 39",
-        @"ITF", @"Codabar", @"PDF417", @"Data Matrix", @"Aztec"
+        @"ITF", @"Codabar", @"PDF417", @"Data Matrix", @"Aztec",
+        @"MaxiCode", @"水印码"
     ];
     self.symbologyExamples = @[
         @"https://example.com/qcore-scankit-demo",
@@ -98,7 +101,9 @@ typedef NS_ENUM(NSInteger, QCDemoGenerateSymbology) {
         @"12345-67",
         @"HELLO PDF417",
         @"HELLO-DATA-MATRIX",
-        @"HELLO AZTEC"
+        @"HELLO AZTEC",
+        @"HELLO-MAXICODE-2026",
+        @"bridge-inspect-2026"
     ];
     self.symbologyHints = @[
         @"任意文本 / URL，自动选择版本，输出 600×600 像素",
@@ -110,7 +115,9 @@ typedef NS_ENUM(NSInteger, QCDemoGenerateSymbology) {
         @"0–9、- $ : / . +，1–120 位；可自带成对 A–D 起止符",
         @"任意文本 / URL，系统 CoreImage 生成",
         @"任意文本，最多 204 数据码字（52×52），中文自动 ECI 26",
-        @"任意文本 / URL，系统 CoreImage 生成"
+        @"任意文本 / URL，系统 CoreImage 生成",
+        @"ISO-8859-1 文本（ASCII 为主），Mode 4 生成，276×263 像素",
+        @"隐藏式数字水印文本，UTF-8 1–26 字节，生成 600×600 像素载体图"
     ];
     self.selectedSymbologyIndex = QCDemoGenerateSymbologyQRCode;
     self.autoFillText = self.symbologyExamples.firstObject ?: @"";
@@ -561,6 +568,32 @@ typedef NS_ENUM(NSInteger, QCDemoGenerateSymbology) {
         }
         UIImage *image = [UIImage imageWithCGImage:cgImage];
         CGImageRelease(cgImage);
+        return image;
+    }
+    if (symbology == QCDemoGenerateSymbologyMaxiCode) {
+        QCMaxiCodeGenerateOptions options = QCMaxiCodeGenerateOptionsDefault();
+        options.mode = QCMaxiCodeMode4;
+        options.scale = 8;
+        options.quietZone = 2;
+        CGImageRef cgImage = QCMaxiCodeCreateImage(payload, &options, error);
+        if (!cgImage) {
+            return nil;
+        }
+        UIImage *image = [UIImage imageWithCGImage:cgImage];
+        CGImageRelease(cgImage);
+        return image;
+    }
+    if (symbology == QCDemoGenerateSymbologyWatermark) {
+        NSData *pngData = QCWatermarkGeneratePNGData(payload, 0, 0, NULL, error);
+        if (!pngData) {
+            return nil;
+        }
+        UIImage *image = [UIImage imageWithData:pngData];
+        if (!image && error) {
+            *error = [NSError errorWithDomain:@"QcoreScanKitDemoGenerate"
+                                         code:2
+                                     userInfo:@{NSLocalizedDescriptionKey: @"水印图片数据解析失败"}];
+        }
         return image;
     }
     if (error) {
