@@ -8,6 +8,27 @@
 
 #import "QCDecoderInternal.h"
 
+// GF(256) 查表保持单份共享状态；QCGF256.h 为 header-only，仅保留内联多项式辅助函数。
+static const int QCGFPrimitive = 0x11D; // x^8 + x^4 + x^3 + x^2 + 1
+
+uint8_t QCGFExp[512];
+uint8_t QCGLog[256];
+
+__attribute__((constructor)) static void QCGF256InitTable(void) {
+    int x = 1;
+    for (int i = 0; i < 255; i++) {
+        QCGFExp[i] = (uint8_t)x;
+        QCGFExp[i + 255] = (uint8_t)x;
+        QCGLog[x] = (uint8_t)i;
+        x <<= 1;
+        if ((x & 0x100) != 0) {
+            x ^= QCGFPrimitive;
+        }
+    }
+    QCGFExp[510] = QCGFExp[0];
+    QCGFExp[511] = QCGFExp[1];
+}
+
 NSErrorDomain const QCDecoderErrorDomain = @"QCoreDecoderErrorDomain";
 
 /// QCDecoderMakeError：二维码解码相关计算。
