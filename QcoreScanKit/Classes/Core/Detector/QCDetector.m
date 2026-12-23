@@ -7,6 +7,12 @@
 //
 
 #import "QCSamplerInternal.h"
+#import "QCAlignment.h"
+#import "QCFinder.h"
+#import "QCGroup.h"
+#import "QCSamplerPlanar.h"
+#import "QCSamplerTiled.h"
+#import "QCSamplerCurved.h"
 #import "QCSamplerDeform.h"
 #import <stdatomic.h>
 #import <time.h>
