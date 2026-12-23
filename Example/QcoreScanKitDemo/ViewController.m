@@ -7,6 +7,7 @@
 
 #import "ViewController.h"
 #import "CustomScannerViewController.h"
+#import "GenerateCodeViewController.h"
 #import <PhotosUI/PhotosUI.h>
 #import <QcoreScanKit/QcoreScanKit.h>
 
@@ -333,6 +334,8 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
 @property (nonatomic, strong) UILabel *twoDSectionLabel;
 @property (nonatomic, strong) UILabel *toolSectionLabel;
 @property (nonatomic, strong) UILabel *resultSectionLabel;
+/// 自定义生成码图入口：选择码类、输入自定义值并保存到相册。
+@property (nonatomic, strong) UIButton *generateCardButton;
 /// 连续扫描设置卡片容器。
 @property (nonatomic, strong) UIView *continuousCardView;
 /// 连续扫描说明文本。
@@ -354,7 +357,6 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
 @property (nonatomic, assign) QCDemoImagePickerMode imagePickerMode;
 @property (nonatomic, strong) UILabel *continuousLabel;
 @property (nonatomic, strong) UISwitch *continuousSwitch;
-@property (nonatomic, strong) UIButton *decodeButton;
 @property (nonatomic, strong) UITextView *resultLabel;
 /// 复制解码结果按钮。
 @property (nonatomic, strong) UIButton *resultCopyButton;
@@ -483,12 +485,12 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
     self.toolSectionLabel = QCDemoMakeSectionLabel(@"工具");
     [self.contentScrollView addSubview:self.toolSectionLabel];
 
-    self.decodeButton = [[QCDemoCardButton alloc] initWithTitle:@"生成二维码图片（600px）并保存"
-                                                        subtitle:@"生成示例码并保存 PNG，再回读验证闭环"
-                                                        iconName:@"qrcode"
-                                                     accentColor:[UIColor systemGreenColor]];
-    [self.decodeButton addTarget:self action:@selector(decodeSampleQRCode) forControlEvents:UIControlEventTouchUpInside];
-    [self.contentScrollView addSubview:self.decodeButton];
+    self.generateCardButton = [[QCDemoCardButton alloc] initWithTitle:@"自定义生成码图"
+                                                              subtitle:@"选择码类、输入自定义值，预览并保存到相册"
+                                                              iconName:@"plus.viewfinder"
+                                                           accentColor:[UIColor systemGreenColor]];
+    [self.generateCardButton addTarget:self action:@selector(openGenerateCodePage) forControlEvents:UIControlEventTouchUpInside];
+    [self.contentScrollView addSubview:self.generateCardButton];
 
     self.resultSectionLabel = QCDemoMakeSectionLabel(@"解码结果");
     [self.contentScrollView addSubview:self.resultSectionLabel];
@@ -572,8 +574,8 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
 
     self.toolSectionLabel.frame = CGRectMake(left + 4.0, y, contentWidth - 8.0, 20.0);
     y = CGRectGetMaxY(self.toolSectionLabel.frame) + 10.0;
-    self.decodeButton.frame = CGRectMake(left, y, contentWidth, cardHeight);
-    y = CGRectGetMaxY(self.decodeButton.frame) + 24.0;
+    self.generateCardButton.frame = CGRectMake(left, y, contentWidth, cardHeight);
+    y = CGRectGetMaxY(self.generateCardButton.frame) + 24.0;
 
     self.resultSectionLabel.frame = CGRectMake(left + 4.0, y, contentWidth - 8.0, 20.0);
     y = CGRectGetMaxY(self.resultSectionLabel.frame) + 10.0;
@@ -1084,45 +1086,16 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
     [self presentViewController:scanner animated:YES completion:nil];
 }
 
-/// 使用生成码 API 按自定义尺寸生成图片并保存为 PNG，再从保存的文件解码验证完整闭环。
-- (void)decodeSampleQRCode {
-    NSString *payload = @"https://example.com/qcore-scankit-demo";
-    QCQRGenerateOptions options = QCQRGenerateOptionsDefault();
-    options.errorCorrectionLevel = QCQRErrorCorrectionLevelM;
-    options.version = 0;      // 0 表示自动选择最小版本
-    options.quietZone = 4;    // 四周各留 4 个模块白边
-    options.pixelSize = 600;  // 输出 600×600 像素图片
-
-    NSError *error = nil;
-    UIImage *qrImage = [UIImage qc_imageWithQRText:payload options:&options error:&error];
-    if (qrImage == nil) {
-        self.resultLabel.text = [NSString stringWithFormat:@"生成二维码图片失败：%@",
-                                 error.localizedDescription ?: @"未知错误"];
-        self.decodedText = nil;
+/// 打开自定义生成码图页面：选择码类、输入自定义值、预览并保存到相册。
+- (void)openGenerateCodePage {
+    GenerateCodeViewController *generator = [[GenerateCodeViewController alloc] init];
+    if (self.navigationController != nil) {
+        [self.navigationController pushViewController:generator animated:YES];
         return;
     }
-
-    NSString *filePath = [NSTemporaryDirectory() stringByAppendingPathComponent:@"qcore_demo_qr.png"];
-    error = nil;
-    if (![qrImage qc_writePNGToFile:filePath error:&error]) {
-        self.resultLabel.text = [NSString stringWithFormat:@"保存二维码图片失败：%@",
-                                 error.localizedDescription ?: @"未知错误"];
-        self.decodedText = nil;
-        return;
-    }
-
-    NSData *savedData = [NSData dataWithContentsOfFile:filePath];
-    error = nil;
-    QCQRResult *result = QCQRDecodeData(savedData, NULL, &error);
-    if (result && result.decoded) {
-        self.resultLabel.text = [NSString stringWithFormat:@"已生成并保存 600×600 图片\n解码成功：%@\n版本：%d  纠错：%@",
-                                 result.text, result.version, result.ecLevel];
-        self.decodedText = result.text;
-    } else {
-        self.resultLabel.text = [NSString stringWithFormat:@"已保存图片但解码失败：%@",
-                                 error.localizedDescription ?: @"未知错误"];
-        self.decodedText = nil;
-    }
+    UINavigationController *navigationController = [[UINavigationController alloc] initWithRootViewController:generator];
+    navigationController.modalPresentationStyle = UIModalPresentationFullScreen;
+    [self presentViewController:navigationController animated:YES completion:nil];
 }
 
 @end

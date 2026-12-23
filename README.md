@@ -175,6 +175,7 @@ Demo 首页演示了：
 - 首页内容支持上下滚动；结果区为可选中、可滚动的 `UITextView`；存在解码结果时「复制解码结果」按钮高亮可用，点击复制最近一次结果或连续扫描累计的全部去重结果。
 - 提供「自定义扫描页」入口，源码位于 `Example/QcoreScanKitDemo/CustomScannerViewController.h/.m`，演示主题色、取景框尺寸、按钮文案/颜色、自定义返回图片与二次确认关闭，以及安全区内叠加自定义控件。
 - 通过 `UIImage (QCQRCode)` 生成内置示例二维码图片，再调用图片解码 API 识别，验证生成与解码闭环。
+- 提供「自定义生成码图」入口，源码位于 `Example/QcoreScanKitDemo/GenerateCodeViewController.h/.m`：可选择 QR Code、EAN-13、UPC-A、Code 128、Code 39、ITF、Codabar、PDF417、Data Matrix、Aztec 共 10 种码类，输入自定义值后预览生成结果，并通过 Photos 框架保存到系统相册（已配置 `NSPhotoLibraryAddUsageDescription`）。
 - 通过 `completion` 回调接收扫描结果，单次扫描结束后按进入方式自动 dismiss 或 pop。
 
 ## 扫描页面使用

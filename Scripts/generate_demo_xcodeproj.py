@@ -62,12 +62,14 @@ def main():
         os.path.join(DEMO_DIR, "SceneDelegate.m"),
         os.path.join(DEMO_DIR, "ViewController.m"),
         os.path.join(DEMO_DIR, "CustomScannerViewController.m"),
+        os.path.join(DEMO_DIR, "GenerateCodeViewController.m"),
     ]
     demo_headers = [
         os.path.join(DEMO_DIR, "AppDelegate.h"),
         os.path.join(DEMO_DIR, "SceneDelegate.h"),
         os.path.join(DEMO_DIR, "ViewController.h"),
         os.path.join(DEMO_DIR, "CustomScannerViewController.h"),
+        os.path.join(DEMO_DIR, "GenerateCodeViewController.h"),
     ]
     info_plist = os.path.join(DEMO_DIR, "Info.plist")
     qcore_sources, qcore_headers = collect_qcore_files()
@@ -136,7 +138,7 @@ def main():
                 "-framework", "CoreGraphics", "-framework", "CoreImage",
                 "-framework", "ImageIO", "-framework", "QuartzCore",
                 "-framework", "AVFoundation", "-framework", "CoreMedia",
-                "-framework", "CoreVideo", "-framework", "PhotosUI",
+                "-framework", "CoreVideo", "-framework", "PhotosUI", "-framework", "Photos",
                 "-framework", "Vision",
             ])),
             ("WARNING_CFLAGS", q("$(inherited) -Wall -Wextra -Wno-unused-parameter")),
@@ -167,6 +169,7 @@ def main():
         "$(SRCROOT)/../QcoreScanKit/Classes/Core/Decoder",
         "$(SRCROOT)/../QcoreScanKit/Classes/Core/Detector",
         "$(SRCROOT)/../QcoreScanKit/Classes/Core/OneD",
+        "$(SRCROOT)/../QcoreScanKit/Classes/Core/TwoD",
         "$(SRCROOT)/../QcoreScanKit/Classes/Core/Public",
         "$(SRCROOT)/../QcoreScanKit/Classes/Scanner",
     ]
