@@ -1,6 +1,6 @@
 # QcoreScanKit
 
-纯 Objective-C 的二维码图片编解码引擎与标准 iOS 扫描页面：支持从图片解码二维码、按文本生成二维码图片，核心由 Go 版 qcore 等价迁移而来，依赖 Foundation、CoreGraphics、ImageIO 与 AVFoundation，无第三方依赖。
+纯 Objective-C 的二维码/一维码图片编解码引擎与标准 iOS 扫描页面：支持从图片解码二维码、按文本生成二维码图片，并提供与 QR 核心解耦的一维码模块（EAN-13 / UPC-A / Code 128 / Code 39）。QR 核心由 Go 版 qcore 等价迁移而来，依赖 Foundation、CoreGraphics、ImageIO 与 AVFoundation，无第三方依赖。
 
 ## Pod 库结构
 
@@ -19,7 +19,8 @@ QcoreScanKit/
 │   │   │   ├── ImageProc/
 │   │   │   ├── Decoder/
 │   │   │   ├── Detector/
-│   │   │   └── Public/                 # QCore.h / QCQR.h / QCQRCodec.h
+│   │   │   ├── OneD/                   # 一维码独立模块（header-only C + QC1D.m）
+│   │   │   └── Public/                 # QCore.h / QCQR.h / QCQRCodec.h / QC1D.h
 │   │   └── Scanner/                    # 标准扫描页面
 │   │       ├── QCScannerViewController.h/.m
 │   │       ├── QCScannerOverlayView.h/.m
@@ -79,13 +80,16 @@ end
 
 ### Subspec 按需接入
 
-Pod 已拆分为 `Core` 与 `Scanner` 两个 subspec，默认同时安装，既有 `pod 'QcoreScanKit'` 接入方式保持不变：
+Pod 已拆分为 `Core`、`OneD` 与 `Scanner` 三个 subspec，默认同时安装，既有 `pod 'QcoreScanKit'` 接入方式保持不变：
 
 ```ruby
-# 仅使用图片编解码/生成引擎，不引入相机扫描页（不依赖 UIKit / AVFoundation）
+# 仅使用 QR 图片编解码/生成引擎，不引入相机扫描页（不依赖 UIKit / AVFoundation）
 pod 'QcoreScanKit/Core', :path => '../QcoreScanKit'
 
-# 同时使用核心引擎与标准扫描页面（等价于默认 pod 'QcoreScanKit'）
+# 仅使用一维码模块（EAN-13 / UPC-A / Code 128 / Code 39，不依赖 QR 核心、UIKit / AVFoundation）
+pod 'QcoreScanKit/OneD', :path => '../QcoreScanKit'
+
+# 同时使用核心引擎与标准扫描页面（自动包含 Core 与 OneD）
 pod 'QcoreScanKit/Scanner', :path => '../QcoreScanKit'
 ```
 
@@ -119,23 +123,25 @@ let png = try QcoreScanKit.makePNGData("hello", options: nil)
 
 ## 支持的码制与能力
 
-**当前支持的码制只有 QR Code（Model 2，ISO/IEC 18004）**。检测、解码与生成均只针对 QR Code，不支持一维条码或其他二维条码。
+QR 核心（`QCQRDecode*` / `QCQRGenerate*`）支持 QR Code（Model 2，ISO/IEC 18004）；独立的 OneD 模块（`QC1DDecode*`）支持 EAN-13、UPC-A、Code 128、Code 39。标准扫描页默认仍只走 QR 识别链路，OneD 按需独立调用，不改变 QR 识别能力与实时效率。
 
 | 能力 | 支持范围 |
 | --- | --- |
-| 支持码制 | QR Code（Model 2） |
+| 支持码制（QR 核心） | QR Code（Model 2） |
+| 支持码制（OneD 模块） | EAN-13、UPC-A（首位 0 自动识别并输出 12 位）、Code 128（A/B/C 字符集与校验位）、Code 39（43 字符、起止符 `*`、宽窄比 2/3） |
 | QR 版本 | 版本 1–40（模块边长 21×21 至 177×177），生成时自动选择最小可容纳版本，也可显式指定 1–40 |
 | 纠错等级 | L（约 7%）、M（约 15%）、Q（约 25%）、H（约 30%） |
 | 解码内容模式 | Numeric、Alphanumeric、Byte、Kanji（Shift-JIS）、ECI（含 ECI 26 UTF-8 / ECI 20 Shift-JIS）、FNC1、结构化追加 |
 | 解码场景 | 单码 / 多码、旋转、镜像、透视 / 倾斜、模糊、小码、曲面、带 EXIF Orientation 的 JPEG |
 | 图片输入 | `CGImageRef`、内存图片数据 `NSData`（PNG / JPEG / GIF 等 ImageIO 支持格式）、文件路径、`QCGrayImage`、`UIImage` |
+| 一维码输入 | `CGImageRef`、8 位灰度缓冲区；支持多角度扫描线、水平/旋转/轻度模糊静态图与多码返回 |
 | 生成内容模式 | Numeric、Alphanumeric、Byte（UTF-8；非 ASCII 文本自动写入 ECI 26）；Kanji 等其它文本按 UTF-8 Byte 段输出 |
 | 生成输出 | `CGImageRef`、PNG `NSData`、`UIImage`；支持指定纠错等级、版本、静区宽度与输出像素边长 |
 | 生成优化 | 自动选择最小版本；枚举 8 种掩码并按 ISO/IEC 18004 罚分规则选优；整数倍率最近邻放大，避免模块发虚 |
 | 容量上限 | 版本 40、L 级下最多约 7089 位数字 / 4296 位字母数字 / 2953 字节；具体容量随纠错等级降低 |
-| 不支持 | 一维条码（EAN / UPC / Code 128 / Code 39 等）、Data Matrix、Aztec、PDF417、Micro QR、汉信码 / 龙贝码等 |
+| 不支持 | Data Matrix、Aztec、PDF417、Micro QR、汉信码 / 龙贝码等其他二维条码 |
 
-> 解码时输入可以是带条码的整体图片，但识别结果只包含 QR Code。生成 API 始终输出黑白 QR Code、默认四周 4 模块白色静区；静区设为 0 时由调用方自行保证周围留白。
+> `QCQRDecode*` 只返回 QR Code 结果，`QC1DDecode*` 只返回一维码结果，两者互不干扰；需要同时支持时在业务层分别调用即可。生成 API 始终输出黑白 QR Code、默认四周 4 模块白色静区；静区设为 0 时由调用方自行保证周围留白。
 
 ## 隐私与合规
 
@@ -580,7 +586,7 @@ scanner.completion = ^(QCQRResult * _Nullable result) {
 
 ## 核心 API
 
-公开头文件为 `QCore.h` / `QCQR.h` / `QCQRCodec.h`（`#import <QcoreScanKit/QcoreScanKit.h>` 会自动导入）。
+公开头文件为 `QCore.h` / `QCQR.h` / `QCQRCodec.h` / `QC1D.h`（`#import <QcoreScanKit/QcoreScanKit.h>` 会自动导入；仅接入 OneD 时可单独 `#import <QcoreScanKit/QC1D.h>`）。
 
 ### 图片解码
 
@@ -608,6 +614,36 @@ if (result.decoded) {
 - `QCQRDecode` / `QCQRDecodeData` 返回第一个成功解码的结果，未找到时返回 `QCoreErrorNotFound`。
 - `QCQRDecodeAll` / `QCQRDecodeAllData` 返回全部结果；未找到时为空数组，图片读取失败时返回 `nil` 并写入 `QCoreErrorImageRead`。
 - `QCQROptions.multi` 控制是否尝试多码，`maxResults` 限制返回数量；`QCQROptionsDefault()` 默认多码模式。
+
+### 一维码识别（OneD）
+
+```objc
+#import <QcoreScanKit/QC1D.h> // 仅接入 pod 'QcoreScanKit/OneD' 时使用该头文件
+
+QC1DOptions options = QC1DOptionsDefault();
+options.multi = YES; // 多码场景；默认 NO 只返回首个结果
+options.maxResults = 4;
+options.timeBudgetMs = 150; // 可选：限制本次扫描耗时，<= 0 表示不限制
+options.enabledTypes = QC1DBarcodeTypeMaskEAN13 |
+                       QC1DBarcodeTypeMaskUPCA |
+                       QC1DBarcodeTypeMaskCode128 |
+                       QC1DBarcodeTypeMaskCode39;
+
+NSError *error = nil;
+QC1DResult *result = QC1DDecode(cgImage, &options, &error);
+if (result.decoded) {
+    NSLog(@"text=%@ symbology=%ld orientation=%.1f",
+          result.text, (long)result.symbology, result.orientation);
+}
+
+// 多码：返回数组，未识别到时为空数组；也可直接传入 8 位灰度缓冲避免重复转图
+NSArray<QC1DResult *> *all = QC1DDecodeAll(cgImage, &options, &error);
+```
+
+- 支持码制：`EAN-13`（13 位）、`UPC-A`（首位 0 的 EAN-13 自动按 UPC-A 返回 12 位）、`Code 128`（A/B/C、SHIFT、FNC1 与校验位）、`Code 39`（标准 43 字符与起止符 `*`，兼容宽窄比 2/3）。
+- 每个结果包含 `text`、`rawBytes`、`symbology`、四角 `quad` 与 `orientation`；`enabledTypes` 可只开启需要识别的码制，`timeBudgetMs` 用于控制单次检测预算。
+- `QC1DDecode` / `QC1DDecodeAll` 同步执行多角度扫描，视频流或大图建议放在后台队列，并结合 `timeBudgetMs` 控制单帧耗时。
+- OneD 模块不依赖 QR 核心与 UIKit，可单独 `pod 'QcoreScanKit/OneD'` 或直接复制 `Core/Public/QC1D.h`、`Core/OneD/` 到其他工程；未接入时 `QCScannerViewController` 默认链路仍只识别 QR Code，性能与识别能力不受影响。
 
 ### 生成二维码图片
 

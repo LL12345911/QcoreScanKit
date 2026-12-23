@@ -35,3 +35,23 @@ python3 Scripts/generate_demo_xcodeproj.py
 - 相册选图路径使用 `Fast` 预检 + `Deep` 完整恢复，`albumDecodeTimeBudget` 默认 15 秒（`<= 0` 表示不限制），超时提示「识别超时，请尝试更清晰的图片」。
 - 内置示例二维码生成、保存与解码验证闭环。
 - 连续扫描实现见 `QcoreScanKitDemo/ViewController.m`，自定义扫描页实现见 `QcoreScanKitDemo/CustomScannerViewController.h/.m`。
+
+## 一维码（OneD）模块
+
+示例 Demo 默认只演示 QR Code 扫描流程，一维码模块独立于 QR 核心，可按需单独接入：
+
+```ruby
+pod 'QcoreScanKit/OneD', :path => '../'
+```
+
+```objc
+#import <QcoreScanKit/QC1D.h>
+
+QC1DOptions options = QC1DOptionsDefault();
+options.enabledTypes = QC1DBarcodeTypeMaskEAN13 | QC1DBarcodeTypeMaskUPCA |
+                       QC1DBarcodeTypeMaskCode128 | QC1DBarcodeTypeMaskCode39;
+NSError *error = nil;
+QC1DResult *result = QC1DDecode(cgImage, &options, &error);
+```
+
+更多多码与灰度缓冲区示例见仓库根目录 `README.md` 的「一维码识别（OneD）」章节。
