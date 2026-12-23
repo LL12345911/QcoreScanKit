@@ -7,6 +7,8 @@
 
 #import <UIKit/UIKit.h>
 
+NS_ASSUME_NONNULL_BEGIN
+
 /// 内容区最大宽度：宽屏下避免卡片被拉得过宽。
 static const CGFloat kQCDemoMaxContentWidth = 720.0;
 
@@ -34,3 +36,20 @@ static inline void QCDemoContentMetrics(CGFloat viewWidth,
         *outWidth = contentWidth;
     }
 }
+
+/// 生成随系统动态字体缩放、并带最大字号上限的字体，避免固定高度的卡片在大字号下溢出。
+/// @param textStyle 文本样式，决定缩放曲线。
+/// @param size 默认字号。
+/// @param weight 字重。
+/// @param maximumPointSize 最大字号上限。
+/// @return 返回缩放后的字体。
+static inline UIFont *QCDemoScaledFont(UIFontTextStyle textStyle,
+                                       CGFloat size,
+                                       UIFontWeight weight,
+                                       CGFloat maximumPointSize) {
+    UIFont *baseFont = [UIFont systemFontOfSize:size weight:weight];
+    return [[UIFontMetrics metricsForTextStyle:textStyle] scaledFontForFont:baseFont
+                                                          maximumPointSize:maximumPointSize];
+}
+
+NS_ASSUME_NONNULL_END

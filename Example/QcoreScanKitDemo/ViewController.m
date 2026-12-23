@@ -50,16 +50,31 @@ static NSString * const kQCDemoResultSessionKey = @"QCDemoResultSession";
     self = [super initWithFrame:frame];
     if (self) {
         CAGradientLayer *gradientLayer = (CAGradientLayer *)self.layer;
-        gradientLayer.colors = @[
-            (id)[UIColor systemIndigoColor].CGColor,
-            (id)[UIColor systemBlueColor].CGColor
-        ];
         gradientLayer.startPoint = CGPointMake(0.0, 0.0);
         gradientLayer.endPoint = CGPointMake(1.0, 1.0);
         self.layer.cornerRadius = 22.0;
         self.layer.masksToBounds = YES;
+        [self updateGradientColors];
     }
     return self;
+}
+
+/// 渐变图层使用 CGColor，不随系统深浅色自动切换，需要在颜色外观变化时手动刷新。
+- (void)updateGradientColors {
+    CAGradientLayer *gradientLayer = (CAGradientLayer *)self.layer;
+    gradientLayer.colors = @[
+        (id)[UIColor systemIndigoColor].CGColor,
+        (id)[UIColor systemBlueColor].CGColor
+    ];
+}
+
+/// 深浅色模式切换时刷新渐变颜色。
+/// @param previousTraitCollection 变化前的特征集合。
+- (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
+    [super traitCollectionDidChange:previousTraitCollection];
+    if ([self.traitCollection hasDifferentColorAppearanceComparedToTraitCollection:previousTraitCollection]) {
+        [self updateGradientColors];
+    }
 }
 
 @end
@@ -100,13 +115,15 @@ static NSString * const kQCDemoResultSessionKey = @"QCDemoResultSession";
 
         self.brandLabel = [[UILabel alloc] init];
         self.brandLabel.text = @"QcoreScanKit";
-        self.brandLabel.font = [UIFont systemFontOfSize:24.0 weight:UIFontWeightBold];
+        self.brandLabel.font = QCDemoScaledFont(UIFontTextStyleTitle2, 24.0, UIFontWeightBold, 30.0);
+        self.brandLabel.adjustsFontForContentSizeCategory = YES;
         self.brandLabel.textColor = [UIColor whiteColor];
         [self addSubview:self.brandLabel];
 
         self.subtitleLabel = [[UILabel alloc] init];
         self.subtitleLabel.text = @"全码类识别引擎";
-        self.subtitleLabel.font = [UIFont systemFontOfSize:14.0 weight:UIFontWeightMedium];
+        self.subtitleLabel.font = QCDemoScaledFont(UIFontTextStyleSubheadline, 14.0, UIFontWeightMedium, 18.0);
+        self.subtitleLabel.adjustsFontForContentSizeCategory = YES;
         self.subtitleLabel.textColor = [[UIColor whiteColor] colorWithAlphaComponent:0.95];
         self.subtitleLabel.adjustsFontSizeToFitWidth = YES;
         self.subtitleLabel.minimumScaleFactor = 0.85;
@@ -116,7 +133,8 @@ static NSString * const kQCDemoResultSessionKey = @"QCDemoResultSession";
         self.capabilityLabel.numberOfLines = 0;
         self.capabilityLabel.lineBreakMode = NSLineBreakByWordWrapping;
         self.capabilityLabel.text = @"支持码类（12 类）：QR、EAN-13、UPC-A、Code 128、Code 39、ITF / ITF-14、Codabar、PDF417、Data Matrix、Aztec、MaxiCode、水印码";
-        self.capabilityLabel.font = [UIFont systemFontOfSize:10.5 weight:UIFontWeightRegular];
+        self.capabilityLabel.font = QCDemoScaledFont(UIFontTextStyleCaption1, 10.5, UIFontWeightRegular, 13.0);
+        self.capabilityLabel.adjustsFontForContentSizeCategory = YES;
         self.capabilityLabel.textColor = [[UIColor whiteColor] colorWithAlphaComponent:0.82];
         [self addSubview:self.capabilityLabel];
     }
@@ -216,7 +234,8 @@ static NSString * const kQCDemoResultSessionKey = @"QCDemoResultSession";
 
         self.cardTitleLabel = [[UILabel alloc] init];
         self.cardTitleLabel.text = title;
-        self.cardTitleLabel.font = [UIFont systemFontOfSize:16.0 weight:UIFontWeightSemibold];
+        self.cardTitleLabel.font = QCDemoScaledFont(UIFontTextStyleHeadline, 16.0, UIFontWeightSemibold, 19.0);
+        self.cardTitleLabel.adjustsFontForContentSizeCategory = YES;
         self.cardTitleLabel.textColor = [UIColor labelColor];
         self.cardTitleLabel.adjustsFontSizeToFitWidth = YES;
         self.cardTitleLabel.minimumScaleFactor = 0.85;
@@ -225,7 +244,8 @@ static NSString * const kQCDemoResultSessionKey = @"QCDemoResultSession";
 
         self.cardSubtitleLabel = [[UILabel alloc] init];
         self.cardSubtitleLabel.text = subtitle;
-        self.cardSubtitleLabel.font = [UIFont systemFontOfSize:12.5];
+        self.cardSubtitleLabel.font = QCDemoScaledFont(UIFontTextStyleCaption1, 12.5, UIFontWeightRegular, 14.0);
+        self.cardSubtitleLabel.adjustsFontForContentSizeCategory = YES;
         self.cardSubtitleLabel.textColor = [UIColor secondaryLabelColor];
         self.cardSubtitleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
         self.cardSubtitleLabel.adjustsFontSizeToFitWidth = YES;
@@ -313,7 +333,8 @@ static NSString * const kQCDemoResultSessionKey = @"QCDemoResultSession";
 
         self.textLabel = [[UILabel alloc] init];
         self.textLabel.text = @"扫一扫";
-        self.textLabel.font = [UIFont systemFontOfSize:15.0 weight:UIFontWeightSemibold];
+        self.textLabel.font = QCDemoScaledFont(UIFontTextStyleSubheadline, 15.0, UIFontWeightSemibold, 17.0);
+        self.textLabel.adjustsFontForContentSizeCategory = YES;
         self.textLabel.textColor = [UIColor whiteColor];
         self.textLabel.userInteractionEnabled = NO;
         [self addSubview:self.textLabel];
@@ -355,7 +376,8 @@ static NSString * const kQCDemoResultSessionKey = @"QCDemoResultSession";
 static UIButton *QCDemoMakeButton(NSString *title, UIColor *backgroundColor) {
     UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
     button.translatesAutoresizingMaskIntoConstraints = YES;
-    button.titleLabel.font = [UIFont systemFontOfSize:16.0 weight:UIFontWeightSemibold];
+    button.titleLabel.font = QCDemoScaledFont(UIFontTextStyleHeadline, 16.0, UIFontWeightSemibold, 19.0);
+    button.titleLabel.adjustsFontForContentSizeCategory = YES;
     [button setTitle:title forState:UIControlStateNormal];
     [button setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
     button.backgroundColor = backgroundColor;
@@ -370,8 +392,9 @@ static UIButton *QCDemoMakeButton(NSString *title, UIColor *backgroundColor) {
 static UILabel *QCDemoMakeSectionLabel(NSString *text) {
     UILabel *label = [[UILabel alloc] init];
     label.text = text;
-    label.font = [UIFont systemFontOfSize:13.0 weight:UIFontWeightSemibold];
+    label.font = QCDemoScaledFont(UIFontTextStyleFootnote, 13.0, UIFontWeightSemibold, 16.0);
     label.textColor = [UIColor secondaryLabelColor];
+    label.adjustsFontForContentSizeCategory = YES;
     return label;
 }
 

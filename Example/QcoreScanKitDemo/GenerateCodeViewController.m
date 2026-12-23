@@ -250,6 +250,16 @@ static BOOL QCDemoDecodedMatchesPayload(NSString *decoded, NSString *payload) {
                                                object:nil];
 }
 
+/// 深浅色模式切换时刷新以 CGColor 缓存的边框与按钮配色。
+/// @param previousTraitCollection 变化前的特征集合。
+- (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
+    [super traitCollectionDidChange:previousTraitCollection];
+    if ([self.traitCollection hasDifferentColorAppearanceComparedToTraitCollection:previousTraitCollection]) {
+        [self applySymbologySelection];
+        self.previewCardView.layer.borderColor = [[UIColor systemGray4Color] colorWithAlphaComponent:0.35].CGColor;
+    }
+}
+
 /// 移除键盘通知监听，避免页面释放后仍收到回调。
 - (void)dealloc {
     [[NSNotificationCenter defaultCenter] removeObserver:self];
@@ -306,7 +316,7 @@ static BOOL QCDemoDecodedMatchesPayload(NSString *decoded, NSString *payload) {
     self.previewPlaceholderLabel.frame = CGRectMake(14.0, (238.0 - 22.0) * 0.5, contentWidth - 28.0, 22.0);
     y = CGRectGetMaxY(self.previewCardView.frame) + 10.0;
 
-    self.statusLabel.frame = CGRectMake(left + 4.0, y, contentWidth - 8.0, 40.0);
+    self.statusLabel.frame = CGRectMake(left + 4.0, y, contentWidth - 8.0, 44.0);
     y = CGRectGetMaxY(self.statusLabel.frame) + 10.0;
 
     CGFloat gap = 12.0;
@@ -317,7 +327,7 @@ static BOOL QCDemoDecodedMatchesPayload(NSString *decoded, NSString *payload) {
     self.verifyButton.frame = CGRectMake(left, y, buttonWidth, 44.0);
     self.shareButton.frame = CGRectMake(left + buttonWidth + gap, y, buttonWidth, 44.0);
     y = CGRectGetMaxY(self.verifyButton.frame) + 10.0;
-    self.verifyLabel.frame = CGRectMake(left + 4.0, y, contentWidth - 8.0, 40.0);
+    self.verifyLabel.frame = CGRectMake(left + 4.0, y, contentWidth - 8.0, 52.0);
     y = CGRectGetMaxY(self.verifyLabel.frame) + 24.0;
 
     self.contentScrollView.contentSize = CGSizeMake(width, MAX(y, CGRectGetHeight(self.view.bounds) - insets.bottom));
@@ -345,7 +355,8 @@ static BOOL QCDemoDecodedMatchesPayload(NSString *decoded, NSString *payload) {
     self.inputTextView = [[UITextView alloc] init];
     self.inputTextView.backgroundColor = [UIColor clearColor];
     self.inputTextView.textColor = [UIColor labelColor];
-    self.inputTextView.font = [UIFont systemFontOfSize:15.0];
+    self.inputTextView.font = QCDemoScaledFont(UIFontTextStyleBody, 15.0, UIFontWeightRegular, 17.0);
+    self.inputTextView.adjustsFontForContentSizeCategory = YES;
     self.inputTextView.textContainerInset = UIEdgeInsetsMake(10.0, 12.0, 10.0, 12.0);
     self.inputTextView.textContainer.lineFragmentPadding = 0.0;
     self.inputTextView.autocorrectionType = UITextAutocorrectionTypeNo;
@@ -366,7 +377,7 @@ static BOOL QCDemoDecodedMatchesPayload(NSString *decoded, NSString *payload) {
     [self.inputCardView addSubview:self.inputTextView];
 
     self.inputPlaceholderLabel = [[UILabel alloc] init];
-    self.inputPlaceholderLabel.font = [UIFont systemFontOfSize:15.0];
+    self.inputPlaceholderLabel.font = self.inputTextView.font;
     self.inputPlaceholderLabel.textColor = [UIColor tertiaryLabelColor];
     self.inputPlaceholderLabel.userInteractionEnabled = NO;
     [self.inputCardView addSubview:self.inputPlaceholderLabel];
@@ -466,14 +477,15 @@ static BOOL QCDemoDecodedMatchesPayload(NSString *decoded, NSString *payload) {
     [self.previewCardView addSubview:self.previewPlaceholderLabel];
 
     self.statusLabel = [[UILabel alloc] init];
-    self.statusLabel.font = [UIFont systemFontOfSize:12.5];
+    self.statusLabel.font = QCDemoScaledFont(UIFontTextStyleFootnote, 12.5, UIFontWeightRegular, 14.0);
     self.statusLabel.textColor = [UIColor secondaryLabelColor];
     self.statusLabel.numberOfLines = 2;
     self.statusLabel.textAlignment = NSTextAlignmentCenter;
     [self.contentScrollView addSubview:self.statusLabel];
 
     self.generateButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    self.generateButton.titleLabel.font = [UIFont systemFontOfSize:16.0 weight:UIFontWeightSemibold];
+    self.generateButton.titleLabel.font = QCDemoScaledFont(UIFontTextStyleHeadline, 16.0, UIFontWeightSemibold, 19.0);
+    self.generateButton.titleLabel.adjustsFontForContentSizeCategory = YES;
     [self.generateButton setTitle:@"生成码图" forState:UIControlStateNormal];
     [self.generateButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
     self.generateButton.backgroundColor = [UIColor systemBlueColor];
@@ -483,7 +495,8 @@ static BOOL QCDemoDecodedMatchesPayload(NSString *decoded, NSString *payload) {
     [self.contentScrollView addSubview:self.generateButton];
 
     self.saveButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    self.saveButton.titleLabel.font = [UIFont systemFontOfSize:16.0 weight:UIFontWeightSemibold];
+    self.saveButton.titleLabel.font = QCDemoScaledFont(UIFontTextStyleHeadline, 16.0, UIFontWeightSemibold, 19.0);
+    self.saveButton.titleLabel.adjustsFontForContentSizeCategory = YES;
     [self.saveButton setTitle:@"保存到相册" forState:UIControlStateNormal];
     [self.saveButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
     self.saveButton.backgroundColor = [UIColor systemGrayColor];
@@ -493,7 +506,8 @@ static BOOL QCDemoDecodedMatchesPayload(NSString *decoded, NSString *payload) {
     [self.contentScrollView addSubview:self.saveButton];
 
     self.verifyButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    self.verifyButton.titleLabel.font = [UIFont systemFontOfSize:16.0 weight:UIFontWeightSemibold];
+    self.verifyButton.titleLabel.font = QCDemoScaledFont(UIFontTextStyleHeadline, 16.0, UIFontWeightSemibold, 19.0);
+    self.verifyButton.titleLabel.adjustsFontForContentSizeCategory = YES;
     [self.verifyButton setTitle:@"识别验证" forState:UIControlStateNormal];
     [self.verifyButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
     self.verifyButton.backgroundColor = [UIColor systemGrayColor];
@@ -504,7 +518,8 @@ static BOOL QCDemoDecodedMatchesPayload(NSString *decoded, NSString *payload) {
     [self.contentScrollView addSubview:self.verifyButton];
 
     self.shareButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    self.shareButton.titleLabel.font = [UIFont systemFontOfSize:16.0 weight:UIFontWeightSemibold];
+    self.shareButton.titleLabel.font = QCDemoScaledFont(UIFontTextStyleHeadline, 16.0, UIFontWeightSemibold, 19.0);
+    self.shareButton.titleLabel.adjustsFontForContentSizeCategory = YES;
     [self.shareButton setTitle:@"分享" forState:UIControlStateNormal];
     [self.shareButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
     self.shareButton.backgroundColor = [UIColor systemGrayColor];
@@ -515,7 +530,7 @@ static BOOL QCDemoDecodedMatchesPayload(NSString *decoded, NSString *payload) {
     [self.contentScrollView addSubview:self.shareButton];
 
     self.verifyLabel = [[UILabel alloc] init];
-    self.verifyLabel.font = [UIFont systemFontOfSize:12.5];
+    self.verifyLabel.font = QCDemoScaledFont(UIFontTextStyleFootnote, 12.5, UIFontWeightRegular, 14.0);
     self.verifyLabel.textColor = [UIColor secondaryLabelColor];
     self.verifyLabel.numberOfLines = 3;
     [self.contentScrollView addSubview:self.verifyLabel];
@@ -529,8 +544,9 @@ static BOOL QCDemoDecodedMatchesPayload(NSString *decoded, NSString *payload) {
 - (UILabel *)makeSectionLabel:(NSString *)text {
     UILabel *label = [[UILabel alloc] init];
     label.text = text;
-    label.font = [UIFont systemFontOfSize:13.0 weight:UIFontWeightSemibold];
+    label.font = QCDemoScaledFont(UIFontTextStyleFootnote, 13.0, UIFontWeightSemibold, 16.0);
     label.textColor = [UIColor secondaryLabelColor];
+    label.adjustsFontForContentSizeCategory = YES;
     return label;
 }
 

@@ -232,20 +232,23 @@ static void QCDemoSampleDecode(QCDemoSampleCase *sample,
         self.layer.masksToBounds = YES;
 
         self.titleLabel = [[UILabel alloc] init];
-        self.titleLabel.font = [UIFont systemFontOfSize:15.0 weight:UIFontWeightMedium];
+        self.titleLabel.font = QCDemoScaledFont(UIFontTextStyleSubheadline, 15.0, UIFontWeightMedium, 17.0);
+        self.titleLabel.adjustsFontForContentSizeCategory = YES;
         self.titleLabel.textColor = [UIColor labelColor];
         self.titleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
         self.titleLabel.text = title;
         [self addSubview:self.titleLabel];
 
         self.detailLabel = [[UILabel alloc] init];
-        self.detailLabel.font = [UIFont systemFontOfSize:12.0];
+        self.detailLabel.font = QCDemoScaledFont(UIFontTextStyleCaption1, 12.0, UIFontWeightRegular, 13.5);
+        self.detailLabel.adjustsFontForContentSizeCategory = YES;
         self.detailLabel.textColor = [UIColor secondaryLabelColor];
         self.detailLabel.lineBreakMode = NSLineBreakByTruncatingTail;
         [self addSubview:self.detailLabel];
 
         self.statusLabel = [[UILabel alloc] init];
-        self.statusLabel.font = [UIFont systemFontOfSize:13.0 weight:UIFontWeightSemibold];
+        self.statusLabel.font = QCDemoScaledFont(UIFontTextStyleFootnote, 13.0, UIFontWeightSemibold, 15.0);
+        self.statusLabel.adjustsFontForContentSizeCategory = YES;
         self.statusLabel.textAlignment = NSTextAlignmentRight;
         [self addSubview:self.statusLabel];
 
@@ -309,14 +312,15 @@ static void QCDemoSampleDecode(QCDemoSampleCase *sample,
     [self.view addSubview:self.summaryCardView];
 
     self.summaryLabel = [[UILabel alloc] init];
-    self.summaryLabel.font = [UIFont systemFontOfSize:14.0 weight:UIFontWeightMedium];
+    self.summaryLabel.font = QCDemoScaledFont(UIFontTextStyleSubheadline, 14.0, UIFontWeightMedium, 16.0);
     self.summaryLabel.textColor = [UIColor secondaryLabelColor];
     self.summaryLabel.numberOfLines = 2;
     self.summaryLabel.textAlignment = NSTextAlignmentCenter;
     [self.summaryCardView addSubview:self.summaryLabel];
 
     self.runButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    self.runButton.titleLabel.font = [UIFont systemFontOfSize:16.0 weight:UIFontWeightSemibold];
+    self.runButton.titleLabel.font = QCDemoScaledFont(UIFontTextStyleHeadline, 16.0, UIFontWeightSemibold, 19.0);
+    self.runButton.titleLabel.adjustsFontForContentSizeCategory = YES;
     [self.runButton setTitle:@"开始测试" forState:UIControlStateNormal];
     [self.runButton setTitle:@"测试中…" forState:UIControlStateDisabled];
     [self.runButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];

@@ -6,6 +6,7 @@
 //
 
 #import "QCDemoResultCardView.h"
+#import "QCDemoLayout.h"
 
 /// 卡片内边距。
 static const CGFloat kQCDemoResultCardPadding = 14.0;
@@ -221,7 +222,7 @@ static NSURL * _Nullable QCDemoLinkURLFromText(NSString *text) {
 /// 创建并添加卡片内的全部子视图。
 - (void)buildSubviews {
     self.badgeLabel = [[UILabel alloc] init];
-    self.badgeLabel.font = [UIFont systemFontOfSize:11.0 weight:UIFontWeightSemibold];
+    self.badgeLabel.font = QCDemoScaledFont(UIFontTextStyleCaption2, 11.0, UIFontWeightSemibold, 13.0);
     self.badgeLabel.textColor = [UIColor systemBlueColor];
     self.badgeLabel.backgroundColor = [[UIColor systemBlueColor] colorWithAlphaComponent:0.12];
     self.badgeLabel.textAlignment = NSTextAlignmentCenter;
@@ -231,13 +232,13 @@ static NSURL * _Nullable QCDemoLinkURLFromText(NSString *text) {
     [self addSubview:self.badgeLabel];
 
     self.sourceLabel = [[UILabel alloc] init];
-    self.sourceLabel.font = [UIFont systemFontOfSize:12.0];
+    self.sourceLabel.font = QCDemoScaledFont(UIFontTextStyleCaption1, 12.0, UIFontWeightRegular, 13.5);
     self.sourceLabel.textColor = [UIColor secondaryLabelColor];
     self.sourceLabel.lineBreakMode = NSLineBreakByTruncatingTail;
     [self addSubview:self.sourceLabel];
 
     self.itemCopyButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    self.itemCopyButton.titleLabel.font = [UIFont systemFontOfSize:13.0 weight:UIFontWeightSemibold];
+    self.itemCopyButton.titleLabel.font = QCDemoScaledFont(UIFontTextStyleFootnote, 13.0, UIFontWeightSemibold, 15.0);
     [self.itemCopyButton setTitle:@"复制" forState:UIControlStateNormal];
     [self.itemCopyButton setTitleColor:[UIColor systemBlueColor] forState:UIControlStateNormal];
     self.itemCopyButton.backgroundColor = [UIColor tertiarySystemFillColor];
