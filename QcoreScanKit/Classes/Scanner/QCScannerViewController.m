@@ -1710,17 +1710,12 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
 - (void)updateTorchButtonAppearance {
     UIImage *image = self.torchOn ? self.torchButtonOnImage : self.torchButtonImage;
     if (!image) {
-        image = [UIImage qc_scannerImageNamed:(self.torchOn ? @"light_on" : @"light_off")];
-    }
-    if (!image) {
         NSString *symbolName = self.torchOn ? @"flashlight.on.fill" : @"flashlight.off.fill";
         image = [UIImage qc_scannerSymbolNamed:symbolName pointSize:22.0];
         if (!image) {
-            symbolName = self.torchOn ? @"bolt.fill" : @"bolt.slash.fill";
-            image = [UIImage qc_scannerSymbolNamed:symbolName pointSize:22.0];
+            image = [UIImage qc_scannerSymbolNamed:@"bolt.fill" pointSize:22.0];
         }
     }
-    image = [UIImage qc_scannerFittedImage:image maxSize:CGSizeMake(26.0, 26.0)];
     if (image) {
         [self.torchButton setImage:image forState:UIControlStateNormal];
     }
@@ -1738,10 +1733,7 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     if (!image) {
         image = [UIImage qc_scannerSymbolNamed:@"photo.on.rectangle" pointSize:22.0];
     }
-    if (!image) {
-        image = [UIImage qc_scannerSymbolNamed:@"photo.fill" pointSize:22.0];
-    }
-    image = [UIImage qc_scannerFittedImage:image maxSize:CGSizeMake(26.0, 26.0)];
+    image = [UIImage qc_scannerFittedImage:image maxSize:CGSizeMake(24.0, 24.0)];
     if (image) {
         [self.albumButton setImage:image forState:UIControlStateNormal];
     }
