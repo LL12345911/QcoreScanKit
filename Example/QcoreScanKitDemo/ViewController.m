@@ -71,7 +71,9 @@ static NSString *QCDemoOneDSymbologyName(QC1DBarcodeType symbology) {
 /// 多码手动选择示例入口。
 @property (nonatomic, strong) UIButton *manualMultiButton;
 /// 一维码测试入口：选择相册图片后调用 OneD 解码。
-@property (nonatomic, strong) UIButton *oneDTestButton;
+@property (nonatomic, strong) UIButton *oneDImageTestButton;
+/// 一维码相机扫描入口。
+@property (nonatomic, strong) UIButton *oneDScannerButton;
 @property (nonatomic, strong) UILabel *continuousLabel;
 @property (nonatomic, strong) UISwitch *continuousSwitch;
 @property (nonatomic, strong) UIButton *decodeButton;
@@ -130,9 +132,13 @@ static NSString *QCDemoOneDSymbologyName(QC1DBarcodeType symbology) {
     [self.manualMultiButton addTarget:self action:@selector(openManualMultiScanner) forControlEvents:UIControlEventTouchUpInside];
     [self.contentScrollView addSubview:self.manualMultiButton];
 
-    self.oneDTestButton = QCDemoMakeButton(@"一维码测试（选择图片识别）", [UIColor systemPurpleColor]);
-    [self.oneDTestButton addTarget:self action:@selector(openOneDImagePicker) forControlEvents:UIControlEventTouchUpInside];
-    [self.contentScrollView addSubview:self.oneDTestButton];
+    self.oneDImageTestButton = QCDemoMakeButton(@"一维码测试（选择图片识别）", [UIColor systemPurpleColor]);
+    [self.oneDImageTestButton addTarget:self action:@selector(openOneDImagePicker) forControlEvents:UIControlEventTouchUpInside];
+    [self.contentScrollView addSubview:self.oneDImageTestButton];
+
+    self.oneDScannerButton = QCDemoMakeButton(@"一维码相机扫描", [UIColor systemPinkColor]);
+    [self.oneDScannerButton addTarget:self action:@selector(openOneDScanner) forControlEvents:UIControlEventTouchUpInside];
+    [self.contentScrollView addSubview:self.oneDScannerButton];
 
     self.continuousLabel = [[UILabel alloc] init];
     self.continuousLabel.font = [UIFont systemFontOfSize:15.0];
@@ -198,8 +204,10 @@ static NSString *QCDemoOneDSymbologyName(QC1DBarcodeType symbology) {
     y = CGRectGetMaxY(self.customScanButton.frame) + 12.0;
     self.manualMultiButton.frame = CGRectMake(left, y, contentWidth, 52.0);
     y = CGRectGetMaxY(self.manualMultiButton.frame) + 12.0;
-    self.oneDTestButton.frame = CGRectMake(left, y, contentWidth, 52.0);
-    y = CGRectGetMaxY(self.oneDTestButton.frame) + 16.0;
+    self.oneDImageTestButton.frame = CGRectMake(left, y, contentWidth, 52.0);
+    y = CGRectGetMaxY(self.oneDImageTestButton.frame) + 12.0;
+    self.oneDScannerButton.frame = CGRectMake(left, y, contentWidth, 52.0);
+    y = CGRectGetMaxY(self.oneDScannerButton.frame) + 16.0;
     self.continuousLabel.frame = CGRectMake(left, y, contentWidth - 70.0, 31.0);
     self.continuousSwitch.frame = CGRectMake(CGRectGetMaxX(self.continuousLabel.frame) + 8.0,
                                              y,
@@ -428,7 +436,7 @@ static NSString *QCDemoOneDSymbologyName(QC1DBarcodeType symbology) {
         self.decodedText = nil;
         return;
     }
-    self.oneDTestButton.enabled = NO;
+    self.oneDImageTestButton.enabled = NO;
     self.resultLabel.text = @"正在识别一维码...";
     self.decodedText = nil;
     __weak typeof(self) weakSelf = self;
@@ -445,14 +453,14 @@ static NSString *QCDemoOneDSymbologyName(QC1DBarcodeType symbology) {
                 strongSelf.resultLabel.text = [NSString stringWithFormat:@"一维码测试：读取图片失败（%@）。",
                                                error.localizedDescription ?: @"未知错误"];
                 strongSelf.decodedText = nil;
-                strongSelf.oneDTestButton.enabled = YES;
+                strongSelf.oneDImageTestButton.enabled = YES;
                 return;
             }
             CGImageRef cgImage = QCDemoCreateCGImageWithOrientation(image);
             if (!cgImage) {
                 strongSelf.resultLabel.text = @"一维码测试：无法解析图片。";
                 strongSelf.decodedText = nil;
-                strongSelf.oneDTestButton.enabled = YES;
+                strongSelf.oneDImageTestButton.enabled = YES;
                 return;
             }
             dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
@@ -495,11 +503,69 @@ static NSString *QCDemoOneDSymbologyName(QC1DBarcodeType symbology) {
                     }
                     finalSelf.resultLabel.text = [lines componentsJoinedByString:@"\n"];
                     finalSelf.decodedText = copyText;
-                    finalSelf.oneDTestButton.enabled = YES;
+                    finalSelf.oneDImageTestButton.enabled = YES;
                 });
             });
         });
     }];
+}
+
+/// 打开独立一维码相机扫描页。
+- (void)openOneDScanner {
+    QC1DScannerViewController *scanner = [[QC1DScannerViewController alloc] init];
+    scanner.scanOptions = QC1DOptionsDefault();
+    scanner.continuousScan = self.continuousSwitch.isOn;
+    scanner.titleText = @"扫描一维码";
+    scanner.hintText = @"将一维码横向放入框内，即可自动扫描";
+    scanner.modalPresentationStyle = UIModalPresentationFullScreen;
+    if (scanner.continuousScan) {
+        [self.continuousResultTexts removeAllObjects];
+    }
+    __weak typeof(self) weakSelf = self;
+    __weak QC1DScannerViewController *weakScanner = scanner;
+    scanner.completion = ^(QC1DResult * _Nullable result) {
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (!strongSelf) {
+            return;
+        }
+        QC1DScannerViewController *strongScanner = weakScanner;
+        if (!result) {
+            if (strongScanner.continuousScan && strongSelf.continuousResultTexts.count > 0) {
+                return;
+            }
+            strongSelf.resultLabel.text = @"已取消扫描。";
+            strongSelf.decodedText = nil;
+            return;
+        }
+        if (strongScanner.continuousScan) {
+            NSString *text = result.text ?: @"";
+            if (text.length == 0) {
+                return;
+            }
+            if (![strongSelf.continuousResultTexts containsObject:text]) {
+                [strongSelf.continuousResultTexts addObject:text];
+                if (strongSelf.continuousResultTexts.count > kQCDemoMaxContinuousResults) {
+                    [strongSelf.continuousResultTexts removeObjectAtIndex:0];
+                }
+            }
+            NSMutableArray<NSString *> *lines = [NSMutableArray arrayWithCapacity:strongSelf.continuousResultTexts.count + 1];
+            [lines addObject:[NSString stringWithFormat:@"连续扫描结果（%lu）：",
+                              (unsigned long)strongSelf.continuousResultTexts.count]];
+            NSUInteger index = 1;
+            for (NSString *item in strongSelf.continuousResultTexts) {
+                [lines addObject:[NSString stringWithFormat:@"%lu. %@", (unsigned long)index++, item]];
+            }
+            strongSelf.resultLabel.text = [lines componentsJoinedByString:@"\n"];
+            strongSelf.decodedText = [[strongSelf.continuousResultTexts array] componentsJoinedByString:@"\n"];
+            return;
+        }
+        strongSelf.resultLabel.text = [NSString stringWithFormat:@"一维码识别成功：%@\n码制：%@\n方向：%.1f°",
+                                       result.text,
+                                       QCDemoOneDSymbologyName(result.symbology),
+                                       result.orientation];
+        strongSelf.decodedText = result.text;
+    };
+    [self presentViewController:scanner animated:YES completion:nil];
 }
 
 /// 使用生成码 API 按自定义尺寸生成图片并保存为 PNG，再从保存的文件解码验证完整闭环。

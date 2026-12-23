@@ -212,16 +212,18 @@ def main():
         return tid
 
     public_headers = {
+        os.path.join(CORE_ROOT, "OneD", "QC1D.h") if os.path.isfile(
+            os.path.join(ROOT, CORE_ROOT, "OneD", "QC1D.h")) else os.path.join(CORE_ROOT, "Public", "QC1D.h"),
         os.path.join(CORE_ROOT, "Geom", "QCGeom.h"),
         os.path.join(CORE_ROOT, "Geom", "QCGeomCurve.h"),
         os.path.join(CORE_ROOT, "ImageProc", "QCImage.h"),
         os.path.join(CORE_ROOT, "ImageProc", "QCImageProc.h"),
         os.path.join(CORE_ROOT, "Decoder", "QCDecoder.h"),
         os.path.join(CORE_ROOT, "Public", "QCQR.h"),
-        os.path.join(CORE_ROOT, "Public", "QC1D.h"),
         os.path.join(CORE_ROOT, "Public", "QCQRCodec.h"),
         os.path.join(CORE_ROOT, "Detector", "QCDetector.h"),
         os.path.join(CORE_ROOT, "Public", "QCore.h"),
+        os.path.join(SCANNER_ROOT, "QC1DScannerViewController.h"),
         os.path.join(SCANNER_ROOT, "QCScannerViewController.h"),
         os.path.join(SCANNER_ROOT, "QCScannerOverlayView.h"),
         os.path.join(SCANNER_ROOT, "UIImage+QCQRCode.h"),
@@ -300,6 +302,7 @@ def main():
                 "$(SRCROOT)/QcoreScanKit/Classes/Core/ImageProc",
                 "$(SRCROOT)/QcoreScanKit/Classes/Core/Decoder",
                 "$(SRCROOT)/QcoreScanKit/Classes/Core/Detector",
+                "$(SRCROOT)/QcoreScanKit/Classes/Core/OneD",
                 "$(SRCROOT)/QcoreScanKit/Classes/Core/Public",
                 "$(SRCROOT)/Tests", "$(PLATFORM_DIR)/Developer/Library/Frameworks",
             ]),
@@ -334,6 +337,7 @@ def main():
                 "$(SRCROOT)/QcoreScanKit/Classes/Core/ImageProc",
                 "$(SRCROOT)/QcoreScanKit/Classes/Core/Decoder",
                 "$(SRCROOT)/QcoreScanKit/Classes/Core/Detector",
+                "$(SRCROOT)/QcoreScanKit/Classes/Core/OneD",
                 "$(SRCROOT)/QcoreScanKit/Classes/Core/Public",
                 "$(SRCROOT)/QcoreScanKit/Classes/Scanner",
                 "$(SRCROOT)/QcoreScanKit/Classes",
