@@ -36,6 +36,7 @@ python3 Scripts/generate_demo_xcodeproj.py
 - 内置示例二维码生成、保存与解码验证闭环。
 - 首页提供「一维码测试（选择图片识别）」入口：从相册选择图片后在后台调用 `QC1DDecodeAll`，展示码制、文本、方向、角点与耗时；有结果时「复制解码结果」按钮同步高亮可用。
 - 首页提供「一维码相机扫描」入口：打开独立 `QC1DScannerViewController`，支持实时 Y 平面扫描、EAN-13/UPC-A/Code 128/Code 39/ITF/Codabar 全类型、EAN 2/5 位附加码、手电筒、相册选图与连续扫描。
+- 首页提供「二维码测试（选择图片识别）」入口：从相册选择图片后在后台调用 `QC2DDecodeAll`，识别 PDF417 / Data Matrix / Aztec，展示码制、文本、方向、角点与耗时；有结果时「复制解码结果」按钮同步高亮可用。
 - 连续扫描实现见 `QcoreScanKitDemo/ViewController.m`，自定义扫描页实现见 `QcoreScanKitDemo/CustomScannerViewController.h/.m`。
 
 ## 一维码（OneD）模块

@@ -64,6 +64,25 @@ static NSString *QCDemoOneDSymbologyName(QC1DBarcodeType symbology) {
     }
 }
 
+/// 返回二维码码制的可读名称。
+/// @param symbology 码制枚举。
+/// @return 返回展示名称。
+static NSString *QCDemoTwoDSymbologyName(QC2DBarcodeType symbology) {
+    switch (symbology) {
+        case QC2DBarcodeTypePDF417: return @"PDF417";
+        case QC2DBarcodeTypeDataMatrix: return @"Data Matrix";
+        case QC2DBarcodeTypeAztec: return @"Aztec";
+        default: return @"未知";
+    }
+}
+
+/// 相册图片测试类型，用于区分共享 PHPicker 回调后执行 OneD 还是 TwoD 解码。
+typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
+    QCDemoImagePickerModeNone = 0,
+    QCDemoImagePickerModeOneD = 1,
+    QCDemoImagePickerModeTwoD = 2,
+};
+
 @interface ViewController () <PHPickerViewControllerDelegate>
 
 @property (nonatomic, strong) UILabel *introLabel;
@@ -76,6 +95,10 @@ static NSString *QCDemoOneDSymbologyName(QC1DBarcodeType symbology) {
 @property (nonatomic, strong) UIButton *oneDImageTestButton;
 /// 一维码相机扫描入口。
 @property (nonatomic, strong) UIButton *oneDScannerButton;
+/// 二维码测试入口：选择相册图片后调用 TwoD 解码 PDF417 / Data Matrix / Aztec。
+@property (nonatomic, strong) UIButton *twoDImageTestButton;
+/// 当前相册选图完成后要执行的测试类型。
+@property (nonatomic, assign) QCDemoImagePickerMode imagePickerMode;
 @property (nonatomic, strong) UILabel *continuousLabel;
 @property (nonatomic, strong) UISwitch *continuousSwitch;
 @property (nonatomic, strong) UIButton *decodeButton;
@@ -141,6 +164,10 @@ static NSString *QCDemoOneDSymbologyName(QC1DBarcodeType symbology) {
     self.oneDScannerButton = QCDemoMakeButton(@"一维码相机扫描", [UIColor systemPinkColor]);
     [self.oneDScannerButton addTarget:self action:@selector(openOneDScanner) forControlEvents:UIControlEventTouchUpInside];
     [self.contentScrollView addSubview:self.oneDScannerButton];
+
+    self.twoDImageTestButton = QCDemoMakeButton(@"二维码测试（选择图片识别）", [UIColor systemBrownColor]);
+    [self.twoDImageTestButton addTarget:self action:@selector(openTwoDImagePicker) forControlEvents:UIControlEventTouchUpInside];
+    [self.contentScrollView addSubview:self.twoDImageTestButton];
 
     self.continuousLabel = [[UILabel alloc] init];
     self.continuousLabel.font = [UIFont systemFontOfSize:15.0];
@@ -209,7 +236,9 @@ static NSString *QCDemoOneDSymbologyName(QC1DBarcodeType symbology) {
     self.oneDImageTestButton.frame = CGRectMake(left, y, contentWidth, 52.0);
     y = CGRectGetMaxY(self.oneDImageTestButton.frame) + 12.0;
     self.oneDScannerButton.frame = CGRectMake(left, y, contentWidth, 52.0);
-    y = CGRectGetMaxY(self.oneDScannerButton.frame) + 16.0;
+    y = CGRectGetMaxY(self.oneDScannerButton.frame) + 12.0;
+    self.twoDImageTestButton.frame = CGRectMake(left, y, contentWidth, 52.0);
+    y = CGRectGetMaxY(self.twoDImageTestButton.frame) + 16.0;
     self.continuousLabel.frame = CGRectMake(left, y, contentWidth - 70.0, 31.0);
     self.continuousSwitch.frame = CGRectMake(CGRectGetMaxX(self.continuousLabel.frame) + 8.0,
                                              y,
@@ -416,6 +445,18 @@ static NSString *QCDemoOneDSymbologyName(QC1DBarcodeType symbology) {
 
 /// 打开相册图片选择器，选择图片后执行一维码识别测试。
 - (void)openOneDImagePicker {
+    [self presentImagePickerWithMode:QCDemoImagePickerModeOneD];
+}
+
+/// 打开相册图片选择器，选择图片后执行 PDF417 / Data Matrix / Aztec 识别测试。
+- (void)openTwoDImagePicker {
+    [self presentImagePickerWithMode:QCDemoImagePickerModeTwoD];
+}
+
+/// 按测试类型弹出单张相册图片选择器。
+/// @param mode 选图完成后要执行的测试类型。
+- (void)presentImagePickerWithMode:(QCDemoImagePickerMode)mode {
+    self.imagePickerMode = mode;
     PHPickerConfiguration *configuration = [[PHPickerConfiguration alloc] init];
     configuration.filter = [PHPickerFilter imagesFilter];
     configuration.selectionLimit = 1;
@@ -424,22 +465,27 @@ static NSString *QCDemoOneDSymbologyName(QC1DBarcodeType symbology) {
     [self presentViewController:picker animated:YES completion:nil];
 }
 
-/// 相册选图完成回调：整理图片方向后调用 QC1DDecodeAll 并展示结果。
+/// 相册选图完成回调：整理图片方向后按当前测试类型执行 QC1DDecodeAll 或 QC2DDecodeAll 并展示结果。
 /// @param picker 图片选择器。
 /// @param results 用户选择的图片结果。
 - (void)picker:(PHPickerViewController *)picker didFinishPicking:(NSArray<PHPickerResult *> *)results {
+    QCDemoImagePickerMode mode = self.imagePickerMode;
+    self.imagePickerMode = QCDemoImagePickerModeNone;
     [picker dismissViewControllerAnimated:YES completion:nil];
     if (results.count == 0) {
         return;
     }
+    UIButton *testButton = mode == QCDemoImagePickerModeTwoD ? self.twoDImageTestButton : self.oneDImageTestButton;
+    NSString *testName = mode == QCDemoImagePickerModeTwoD ? @"二维码测试" : @"一维码测试";
     PHPickerResult *result = results.firstObject;
     if (![result.itemProvider canLoadObjectOfClass:[UIImage class]]) {
-        self.resultLabel.text = @"一维码测试：所选文件不是可用图片。";
+        self.resultLabel.text = [NSString stringWithFormat:@"%@：所选文件不是可用图片。", testName];
         self.decodedText = nil;
         return;
     }
-    self.oneDImageTestButton.enabled = NO;
-    self.resultLabel.text = @"正在识别一维码...";
+    testButton.enabled = NO;
+    self.resultLabel.text = [NSString stringWithFormat:@"正在识别%@...",
+                             mode == QCDemoImagePickerModeTwoD ? @"二维码" : @"一维码"];
     self.decodedText = nil;
     __weak typeof(self) weakSelf = self;
     [result.itemProvider loadObjectOfClass:[UIImage class]
@@ -452,67 +498,136 @@ static NSString *QCDemoOneDSymbologyName(QC1DBarcodeType symbology) {
                 return;
             }
             if (!image) {
-                strongSelf.resultLabel.text = [NSString stringWithFormat:@"一维码测试：读取图片失败（%@）。",
-                                               error.localizedDescription ?: @"未知错误"];
+                strongSelf.resultLabel.text = [NSString stringWithFormat:@"%@：读取图片失败（%@）。",
+                                               testName, error.localizedDescription ?: @"未知错误"];
                 strongSelf.decodedText = nil;
-                strongSelf.oneDImageTestButton.enabled = YES;
+                testButton.enabled = YES;
                 return;
             }
-            CGImageRef cgImage = QCDemoCreateCGImageWithOrientation(image);
-            if (!cgImage) {
-                strongSelf.resultLabel.text = @"一维码测试：无法解析图片。";
-                strongSelf.decodedText = nil;
-                strongSelf.oneDImageTestButton.enabled = YES;
-                return;
+            if (mode == QCDemoImagePickerModeTwoD) {
+                [strongSelf decodeTwoDImage:image button:testButton];
+            } else {
+                [strongSelf decodeOneDImage:image button:testButton];
             }
-            dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-                CFTimeInterval begin = CFAbsoluteTimeGetCurrent();
-                QC1DOptions options = QC1DOptionsDefault();
-                options.multi = YES;
-                options.maxResults = 8;
-                NSError *decodeError = nil;
-                NSArray<QC1DResult *> *decodedResults = QC1DDecodeAll(cgImage, &options, &decodeError);
-                double elapsedMs = (CFAbsoluteTimeGetCurrent() - begin) * 1000.0;
-                CGImageRelease(cgImage);
-                dispatch_async(dispatch_get_main_queue(), ^{
-                    __strong typeof(weakSelf) finalSelf = weakSelf;
-                    if (!finalSelf) {
-                        return;
-                    }
-                    NSMutableArray<NSString *> *lines = [NSMutableArray array];
-                    [lines addObject:[NSString stringWithFormat:@"一维码识别完成（耗时 %.1f ms）", elapsedMs]];
-                    NSString *copyText = nil;
-                    if (decodedResults.count == 0) {
-                        [lines addObject:[NSString stringWithFormat:@"未识别到一维码：%@",
-                                          decodeError.localizedDescription ?: @"未知原因"]];
-                    } else {
-                        [lines addObject:[NSString stringWithFormat:@"共识别 %lu 个结果",
-                                          (unsigned long)decodedResults.count]];
-                        NSMutableArray<NSString *> *texts = [NSMutableArray arrayWithCapacity:decodedResults.count];
-                        NSUInteger index = 1;
-                        for (QC1DResult *item in decodedResults) {
-                            NSString *displayText = item.addonText.length > 0
-                                ? [NSString stringWithFormat:@"%@  附加码：%@", item.text, item.addonText]
-                                : item.text;
-                            [lines addObject:[NSString stringWithFormat:@"%lu. [%@] %@",
-                                              (unsigned long)index++,
-                                              QCDemoOneDSymbologyName(item.symbology),
-                                              displayText]];
-                            [lines addObject:[NSString stringWithFormat:@"   方向 %.1f°  角点 (%.0f, %.0f)~(%.0f, %.0f)",
-                                              item.orientation,
-                                              item.quad.topLeft.x, item.quad.topLeft.y,
-                                              item.quad.bottomRight.x, item.quad.bottomRight.y]];
-                            [texts addObject:displayText];
-                        }
-                        copyText = [texts componentsJoinedByString:@"\n"];
-                    }
-                    finalSelf.resultLabel.text = [lines componentsJoinedByString:@"\n"];
-                    finalSelf.decodedText = copyText;
-                    finalSelf.oneDImageTestButton.enabled = YES;
-                });
-            });
         });
     }];
+}
+
+/// 在后台解码选定图片中的一维码并回到主线程展示结果。
+/// @param image 已整理方向的相册图片。
+/// @param button 当前测试入口按钮，解码结束后恢复可用。
+- (void)decodeOneDImage:(UIImage *)image button:(UIButton *)button {
+    CGImageRef cgImage = QCDemoCreateCGImageWithOrientation(image);
+    if (!cgImage) {
+        self.resultLabel.text = @"一维码测试：无法解析图片。";
+        self.decodedText = nil;
+        button.enabled = YES;
+        return;
+    }
+    __weak typeof(self) weakSelf = self;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        CFTimeInterval begin = CFAbsoluteTimeGetCurrent();
+        QC1DOptions options = QC1DOptionsDefault();
+        options.multi = YES;
+        options.maxResults = 8;
+        NSError *decodeError = nil;
+        NSArray<QC1DResult *> *decodedResults = QC1DDecodeAll(cgImage, &options, &decodeError);
+        double elapsedMs = (CFAbsoluteTimeGetCurrent() - begin) * 1000.0;
+        CGImageRelease(cgImage);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            __strong typeof(weakSelf) strongSelf = weakSelf;
+            if (!strongSelf) {
+                return;
+            }
+            NSMutableArray<NSString *> *lines = [NSMutableArray array];
+            [lines addObject:[NSString stringWithFormat:@"一维码识别完成（耗时 %.1f ms）", elapsedMs]];
+            NSString *copyText = nil;
+            if (decodedResults.count == 0) {
+                [lines addObject:[NSString stringWithFormat:@"未识别到一维码：%@",
+                                  decodeError.localizedDescription ?: @"未知原因"]];
+            } else {
+                [lines addObject:[NSString stringWithFormat:@"共识别 %lu 个结果",
+                                  (unsigned long)decodedResults.count]];
+                NSMutableArray<NSString *> *texts = [NSMutableArray arrayWithCapacity:decodedResults.count];
+                NSUInteger index = 1;
+                for (QC1DResult *item in decodedResults) {
+                    NSString *displayText = item.addonText.length > 0
+                        ? [NSString stringWithFormat:@"%@  附加码：%@", item.text, item.addonText]
+                        : item.text;
+                    [lines addObject:[NSString stringWithFormat:@"%lu. [%@] %@",
+                                      (unsigned long)index++,
+                                      QCDemoOneDSymbologyName(item.symbology),
+                                      displayText]];
+                    [lines addObject:[NSString stringWithFormat:@"   方向 %.1f°  角点 (%.0f, %.0f)~(%.0f, %.0f)",
+                                      item.orientation,
+                                      item.quad.topLeft.x, item.quad.topLeft.y,
+                                      item.quad.bottomRight.x, item.quad.bottomRight.y]];
+                    [texts addObject:displayText];
+                }
+                copyText = [texts componentsJoinedByString:@"\n"];
+            }
+            strongSelf.resultLabel.text = [lines componentsJoinedByString:@"\n"];
+            strongSelf.decodedText = copyText;
+            button.enabled = YES;
+        });
+    });
+}
+
+/// 在后台解码选定图片中的 PDF417 / Data Matrix / Aztec 并回到主线程展示结果。
+/// @param image 已整理方向的相册图片。
+/// @param button 当前测试入口按钮，解码结束后恢复可用。
+- (void)decodeTwoDImage:(UIImage *)image button:(UIButton *)button {
+    CGImageRef cgImage = QCDemoCreateCGImageWithOrientation(image);
+    if (!cgImage) {
+        self.resultLabel.text = @"二维码测试：无法解析图片。";
+        self.decodedText = nil;
+        button.enabled = YES;
+        return;
+    }
+    __weak typeof(self) weakSelf = self;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        CFTimeInterval begin = CFAbsoluteTimeGetCurrent();
+        QC2DOptions options = QC2DOptionsDefault();
+        options.multi = YES;
+        options.maxResults = 8;
+        NSError *decodeError = nil;
+        NSArray<QC2DResult *> *decodedResults = QC2DDecodeAll(cgImage, &options, &decodeError);
+        double elapsedMs = (CFAbsoluteTimeGetCurrent() - begin) * 1000.0;
+        CGImageRelease(cgImage);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            __strong typeof(weakSelf) strongSelf = weakSelf;
+            if (!strongSelf) {
+                return;
+            }
+            NSMutableArray<NSString *> *lines = [NSMutableArray array];
+            [lines addObject:[NSString stringWithFormat:@"二维码识别完成（耗时 %.1f ms）", elapsedMs]];
+            NSString *copyText = nil;
+            if (decodedResults.count == 0) {
+                [lines addObject:[NSString stringWithFormat:@"未识别到 PDF417 / Data Matrix / Aztec：%@",
+                                  decodeError.localizedDescription ?: @"未知原因"]];
+            } else {
+                [lines addObject:[NSString stringWithFormat:@"共识别 %lu 个结果",
+                                  (unsigned long)decodedResults.count]];
+                NSMutableArray<NSString *> *texts = [NSMutableArray arrayWithCapacity:decodedResults.count];
+                NSUInteger index = 1;
+                for (QC2DResult *item in decodedResults) {
+                    [lines addObject:[NSString stringWithFormat:@"%lu. [%@] %@",
+                                      (unsigned long)index++,
+                                      QCDemoTwoDSymbologyName(item.symbology),
+                                      item.text]];
+                    [lines addObject:[NSString stringWithFormat:@"   方向 %.1f°  角点 (%.0f, %.0f)~(%.0f, %.0f)",
+                                      item.orientation,
+                                      item.quad.topLeft.x, item.quad.topLeft.y,
+                                      item.quad.bottomRight.x, item.quad.bottomRight.y]];
+                    [texts addObject:item.text];
+                }
+                copyText = [texts componentsJoinedByString:@"\n"];
+            }
+            strongSelf.resultLabel.text = [lines componentsJoinedByString:@"\n"];
+            strongSelf.decodedText = copyText;
+            button.enabled = YES;
+        });
+    });
 }
 
 /// 打开独立一维码相机扫描页。

@@ -2,7 +2,7 @@
 //  ViewController.h
 //  QcoreScanKitDemo
 //
-//  示例 Demo 主页面声明，提供模态与 Push 打开扫描页入口、连续扫描结果累计与复制功能。
+//  示例 Demo 主页面声明，提供模态与 Push 打开扫描页入口、一维码/二维码图片测试入口、连续扫描结果累计与复制功能。
 //
 
 #import <UIKit/UIKit.h>
