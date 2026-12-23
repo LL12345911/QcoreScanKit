@@ -2,6 +2,8 @@
 
 纯 Objective-C 的二维码/一维码图片编解码引擎与标准 iOS 扫描页面：支持从图片解码二维码、按文本生成 QR Code / 一维码 / PDF417 / Data Matrix / Aztec 图片，并提供与 QR 核心解耦的一维码模块（EAN-13 / UPC-A / Code 128 / Code 39 / ITF / Codabar）与二维码模块（PDF417 / Data Matrix / Aztec，基于系统 Vision 解码、CoreImage 与内置 ECC 200 生成）。QR 核心由 Go 版 qcore 等价迁移而来，依赖 Foundation、CoreGraphics、ImageIO 与 AVFoundation，无第三方依赖。
 
+> **Android（Kotlin）版本**：见 [QcoreScanKit-Kotlin](https://github.com/LL12345911/QcoreScanKit-Kotlin.git)，与本仓库对应 Android 平台的实现。
+
 ## Pod 库结构
 
 采用标准 CocoaPods 库目录：
@@ -83,7 +85,7 @@ end
 
 ### Subspec 按需接入
 
-Pod 已拆分为 `Core`、`OneD`、`TwoD`、`Scanner`、`OneDScanner`、`TwoDScanner` 六个默认 subspec，默认同时安装，既有 `pod 'QcoreScanKit'` 接入方式保持不变；另有 `MaxiCode` 与 `Watermark` 两个可选 subspec，按需显式声明才会编译，不进入现有 QR / OneD / TwoD 识别热路径：
+Pod 已拆分为 `Core`、`OneD`、`TwoD`、`Scanner`、`OneDScanner`、`TwoDScanner` 六个默认 subspec，默认同时安装，既有 `pod 'QcoreScanKit'` 接入方式保持不变；另有 `MaxiCode`、`Watermark` 与 `MixedScanner` 三个可选 subspec，按需显式声明才会编译，不进入现有 QR / OneD / TwoD 识别热路径：
 
 ```ruby
 # 仅使用 QR 图片编解码/生成引擎，不引入相机扫描页（不依赖 UIKit / AVFoundation）
@@ -112,7 +114,12 @@ pod 'QcoreScanKit/MaxiCode', :path => '../QcoreScanKit'
 
 # 可选：隐藏式数字水印生成/提取与独立页面（依赖 Core 资源包与 UIKit，不影响默认扫码链路）
 pod 'QcoreScanKit/Watermark', :path => '../QcoreScanKit'
+
+# 可选：混合扫码页（单页相机 / 相册识别 QR、OneD、TwoD、MaxiCode，相册额外尝试水印）
+pod 'QcoreScanKit/MixedScanner', :path => '../QcoreScanKit'
 ```
+
+`MixedScanner` 不会回写进 `Scanner`：仅声明 `['Core', 'Scanner']` 时仍只编译 QR 核心与标准扫描页，不会带入 OneD / TwoD / MaxiCode / Watermark；只有显式勾选 `MixedScanner` 时才自动带入这些模块。
 
 ### Swift Package Manager
 
@@ -134,6 +141,40 @@ let png = try QcoreScanKit.makePNGData("hello", options: nil)
 ```
 
 公开 C API 已通过 `NS_SWIFT_NAME` 提供 Swift 友好方法名（如 `decode(_:options:error:)`、`makePNGData(_:options:error:)`），扫描页相关类可通过 `import QcoreScanKit` 直接使用（SwiftPM 聚合头为 `QCoreScanner.h`）。
+
+Swift 中直接使用扫描页：
+
+```swift
+import UIKit
+import QcoreScanKit
+
+final class ScanViewController: UIViewController {
+    func openQRScanner() {
+        let scanner = QCScannerViewController()
+        scanner.titleText = "扫描二维码"
+        scanner.hintText = "将二维码放入框内，即可自动扫描"
+        scanner.continuousScan = true
+        scanner.completion = { [weak self] result in
+            guard let result = result else { return }
+            self?.handle(text: result.text, symbology: "QR Code")
+        }
+        present(scanner, animated: true)
+    }
+
+    func openMixedScanner() {
+        let scanner = QCMixedScannerViewController()
+        scanner.completion = { [weak self] result in
+            guard let result = result else { return }
+            self?.handle(text: result.text, symbology: result.symbologyName)
+        }
+        present(scanner, animated: true)
+    }
+
+    private func handle(text: String, symbology: String) {
+        print("\(symbology): \(text)")
+    }
+}
+```
 
 ### CI
 
@@ -194,6 +235,7 @@ Demo 首页演示了：
 - 提供「自定义扫描页」入口，源码位于 `Example/QcoreScanKitDemo/CustomScannerViewController.h/.m`，演示主题色、取景框尺寸、按钮文案/颜色、自定义返回图片与二次确认关闭，以及安全区内叠加自定义控件。
 - 通过 `UIImage (QCQRCode)` 生成内置示例二维码图片，再调用图片解码 API 识别，验证生成与解码闭环。
 - 提供「自定义生成码图」入口，源码位于 `Example/QcoreScanKitDemo/GenerateCodeViewController.h/.m`：可选择 QR Code、EAN-13、UPC-A、Code 128、Code 39、ITF、Codabar、PDF417、Data Matrix、Aztec、MaxiCode、水印码共 12 种码类，输入自定义值后预览生成结果，并通过 Photos 框架保存到系统相册（已配置 `NSPhotoLibraryAddUsageDescription`）。
+- 新增「混合扫码（全部码类）」入口：单页相机识别 QR / 一维码 / PDF417 / Data Matrix / Aztec / MaxiCode，相册选图额外尝试隐藏水印；源码位于 `QcoreScanKit/Classes/Scanner/QCMixedScannerViewController.h/.m`。
 - 新增「可选模块」分组：「MaxiCode 独立扫描」打开独立相机 / 相册扫描页；「水印码（生成 / 提取）」打开独立页面，支持生成 600×600 隐藏水印图、保存到相册及从相册图片提取水印文本。
 - 通过 `completion` 回调接收扫描结果，单次扫描结束后按进入方式自动 dismiss 或 pop。
 
@@ -241,6 +283,230 @@ scanner.modalPresentationStyle = UIModalPresentationFullScreen;
 - (void)scannerViewControllerDidCancel:(QCScannerViewController *)scannerController {
     // 用户点击关闭
 }
+```
+
+### 完整接入示例（扫码 + 混合扫码 + 识图 + 生成）
+
+下面是一个可直接放入业务 `UIViewController` 的完整示例，覆盖二维码扫描、混合码扫描、相册/文件图片全码类识别、生成 QR 并回读校验、保存到相册：
+
+```objc
+#import <QcoreScanKit/QcoreScanKit.h>
+
+@interface ScanDemoViewController () <QCScannerViewControllerDelegate,
+                                      QCMixedScannerViewControllerDelegate>
+@property (nonatomic, strong) UILabel *resultLabel;
+@property (nonatomic, strong) NSMutableOrderedSet<NSString *> *results;
+@end
+
+@implementation ScanDemoViewController
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.results = [NSMutableOrderedSet orderedSet];
+    self.resultLabel = [[UILabel alloc] initWithFrame:CGRectMake(16.0, 80.0,
+                                                                 CGRectGetWidth(self.view.bounds) - 32.0, 120.0)];
+    self.resultLabel.numberOfLines = 0;
+    [self.view addSubview:self.resultLabel];
+}
+
+#pragma mark - 1. 标准 QR 扫描页
+
+- (void)openQRScanner {
+    QCScannerViewController *scanner = [[QCScannerViewController alloc] init];
+    scanner.delegate = self;
+    scanner.titleText = @"扫描二维码";
+    scanner.hintText = @"将二维码放入框内，即可自动扫描";
+    scanner.continuousScan = YES;
+    scanner.continuousScanInterval = 1.2;
+    scanner.qrOptions = QCQROptionsDefault();
+    scanner.qrOptions.effort = QCDetectorEffortBalanced;
+    scanner.liveScanMode = QCScannerLiveScanModeAuto;
+    scanner.liveFrameTimeBudget = 0.15;
+    scanner.albumDecodeTimeBudget = 15.0;
+    scanner.captureSessionPreset = AVCaptureSessionPreset1280x720;
+    scanner.preferredFramesPerSecond = 30;
+    scanner.modalPresentationStyle = UIModalPresentationFullScreen;
+
+    __weak typeof(self) weakSelf = self;
+    __weak QCScannerViewController *weakScanner = scanner;
+    scanner.completion = ^(QCQRResult * _Nullable result) {
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (!strongSelf) {
+            return;
+        }
+        if (!result) {
+            // 关闭页面时若已有累计结果则保留，不覆盖为“已取消”。
+            if (strongSelf.results.count == 0) {
+                strongSelf.resultLabel.text = @"已取消扫描";
+            }
+            return;
+        }
+        if (![strongSelf.results containsObject:result.text]) {
+            [strongSelf.results addObject:result.text];
+        }
+        strongSelf.resultLabel.text = [NSString stringWithFormat:@"QR（版本 %d，纠错 %@）\n%@",
+                                       result.version, result.ecLevel, result.text];
+        weakScanner.hintText = [NSString stringWithFormat:@"已扫描 %lu 个，继续扫描",
+                                (unsigned long)strongSelf.results.count];
+    };
+    [self presentViewController:scanner animated:YES completion:nil];
+}
+
+/// 代理回调（主线程）；与 completion 可同时使用。
+- (void)scannerViewController:(QCScannerViewController *)scannerController
+           didRecognizeResult:(QCQRResult *)result {
+    NSLog(@"delegate QR: %@", result.text);
+}
+
+- (void)scannerViewControllerDidCancel:(QCScannerViewController *)scannerController {
+    NSLog(@"扫描页已关闭");
+}
+
+#pragma mark - 2. 混合扫码页
+
+- (void)openMixedScanner {
+    QCMixedScannerViewController *scanner = [[QCMixedScannerViewController alloc] init];
+    scanner.delegate = self;
+    scanner.continuousScan = NO;          // YES 时每次识别都会回调，间隔由 continuousScanInterval 控制
+    scanner.continuousScanInterval = 1.5;
+    scanner.frameTimeBudget = 0.15;       // QR / TwoD / OneD 单阶段预算（秒）
+    scanner.albumDecodeTimeBudget = 15.0; // 相册静态图总预算（秒）
+    scanner.modalPresentationStyle = UIModalPresentationFullScreen;
+    [self presentViewController:scanner animated:YES completion:nil];
+}
+
+/// 混合扫码代理回调：按 kind 取对应子模块原始结果展示详情。
+- (void)mixedScannerViewController:(QCMixedScannerViewController *)scanner
+               didRecognizeResult:(QCMixedScanResult *)result {
+    NSString *detail = @"";
+    switch (result.kind) {
+        case QCMixedScanCodeKindQRCode: {
+            QCQRResult *qr = (QCQRResult *)result.rawResult;
+            detail = [NSString stringWithFormat:@"版本 %d · 纠错 %@", qr.version, qr.ecLevel];
+            break;
+        }
+        case QCMixedScanCodeKindOneD: {
+            QC1DResult *oneD = (QC1DResult *)result.rawResult;
+            detail = oneD.addonText.length > 0
+                ? [NSString stringWithFormat:@"附加码 %@", oneD.addonText] : @"";
+            break;
+        }
+        case QCMixedScanCodeKindTwoD: {
+            QC2DResult *twoD = (QC2DResult *)result.rawResult;
+            detail = [NSString stringWithFormat:@"方向 %.1f°", twoD.orientation];
+            break;
+        }
+        case QCMixedScanCodeKindMaxiCode: {
+            QCMaxiCodeResult *maxi = (QCMaxiCodeResult *)result.rawResult;
+            detail = [NSString stringWithFormat:@"Mode %ld · 纠错码字 %lu",
+                      (long)maxi.mode, (unsigned long)maxi.corrections];
+            break;
+        }
+        case QCMixedScanCodeKindWatermark: {
+            QCWatermarkResult *wm = (QCWatermarkResult *)result.rawResult;
+            detail = [NSString stringWithFormat:@"置信度 %.2f", wm.confidence];
+            break;
+        }
+    }
+    self.resultLabel.text = [NSString stringWithFormat:@"%@ %@\n%@",
+                             result.symbologyName, detail, result.text];
+}
+
+#pragma mark - 3. 相册 / 文件图片全码类识别
+
+- (void)decodeImageData:(NSData *)imageData {
+    NSError *error = nil;
+
+    // 3.1 QR（支持 JPEG EXIF Orientation；多码可设 multi = YES）
+    QCQROptions qrOptions = QCQROptionsDefault();
+    qrOptions.multi = NO;
+    qrOptions.maxResults = 1;
+    qrOptions.effort = QCDetectorEffortDeep;
+    qrOptions.timeBudgetMs = 3000.0;
+    QCQRResult *qr = QCQRDecodeData(imageData, &qrOptions, &error);
+    if (qr.decoded) {
+        self.resultLabel.text = qr.text;
+        return;
+    }
+
+    UIImage *image = [UIImage imageWithData:imageData];
+    CGImageRef cgImage = image ? image.CGImage : NULL;
+    if (cgImage == NULL) {
+        self.resultLabel.text = @"图片读取失败";
+        return;
+    }
+
+    // 3.2 一维码（多码时可改用 QC1DDecodeAll）
+    QC1DOptions oneOptions = QC1DOptionsDefault();
+    oneOptions.multi = NO;
+    oneOptions.maxResults = 1;
+    oneOptions.timeBudgetMs = 300.0;
+    QC1DResult *oneD = QC1DDecode(cgImage, &oneOptions, &error);
+    if (oneD.decoded) {
+        self.resultLabel.text = oneD.addonText.length > 0
+            ? [NSString stringWithFormat:@"%@（附加码 %@）", oneD.text, oneD.addonText]
+            : oneD.text;
+        return;
+    }
+
+    // 3.3 PDF417 / Data Matrix / Aztec
+    QC2DOptions twoOptions = QC2DOptionsDefault();
+    twoOptions.multi = NO;
+    twoOptions.maxResults = 1;
+    twoOptions.timeBudgetMs = 500.0;
+    QC2DResult *twoD = QC2DDecode(cgImage, &twoOptions, &error);
+    if (twoD.decoded) {
+        self.resultLabel.text = twoD.text;
+        return;
+    }
+
+    // 以下两个模块需安装 MaxiCode / Watermark 子模块（或 MixedScanner）；
+    // 未安装时可用 #if __has_include("QCMaxiCode.h") 包裹。
+    QCMaxiCodeResult *maxi = QCMaxiCodeDecode(cgImage, &error);
+    if (maxi.decoded) {
+        self.resultLabel.text = maxi.text;
+        return;
+    }
+    QCWatermarkResult *wm = QCWatermarkExtract(cgImage, &error);
+    if (wm.valid) {
+        self.resultLabel.text = wm.text;
+        return;
+    }
+    self.resultLabel.text = @"未识别到支持的码类";
+}
+
+#pragma mark - 4. 生成 QR 并回读校验、保存到相册
+
+- (void)generateQRAndSave {
+    QCQRGenerateOptions options = QCQRGenerateOptionsDefault();
+    options.errorCorrectionLevel = QCQRErrorCorrectionLevelQ;
+    options.version = 0;        // 0 = 自动最小版本
+    options.quietZone = 4;
+    options.pixelSize = 600;    // 600×600 像素
+
+    NSError *error = nil;
+    NSData *png = QCQRGeneratePNGData(@"https://example.com/order/2026", &options, &error);
+    if (png == nil) {
+        NSLog(@"生成失败：%@", error.localizedDescription);
+        return;
+    }
+
+    // 生成后立即回读校验。
+    QCQRResult *verified = QCQRDecodeData(png, NULL, &error);
+    if (!verified.decoded) {
+        NSLog(@"生成图片未通过回读校验：%@", error.localizedDescription);
+        return;
+    }
+
+    // 保存到系统相册：宿主 Info.plist 需配置 NSPhotoLibraryAddUsageDescription。
+    UIImage *image = [UIImage imageWithData:png];
+    if (image != nil) {
+        UIImageWriteToSavedPhotosAlbum(image, nil, nil, nil);
+    }
+    NSLog(@"生成并校验成功：%@", verified.text);
+}
+
+@end
 ```
 
 ### 连续扫描与结果收集
@@ -601,20 +867,138 @@ scanner.completion = ^(QCQRResult * _Nullable result) {
 
 `QCScannerOverlayView` 负责遮罩、四角取景框与循环扫描线；相机采集、权限处理、结果提示与页面关闭由宿主自行控制。标准页已内置相机权限引导、手电筒、相册选图与 Toast，除非有特殊 UI 需求，优先使用 `QCScannerViewController`。
 
+### 可选模块：混合扫码
+
+`MixedScanner` subspec 提供独立页面 `QCMixedScannerViewController`，在一个相机页里识别全部支持的码类：QR Code、一维码（EAN-13 / UPC-A / Code 128 / Code 39 / ITF / Codabar）、矩阵二维码（PDF417 / Data Matrix / Aztec）、MaxiCode；相册静态图额外尝试隐藏式水印提取。页面不依赖也不改动 `QCScannerViewController` 等独立扫描页，未接入 `MixedScanner` 的宿主不受任何影响。
+
+```objc
+#import <QcoreScanKit/QcoreScanKit.h> // 安装 MixedScanner 后自动导入
+
+QCMixedScannerViewController *scanner = [[QCMixedScannerViewController alloc] init];
+scanner.continuousScan = YES;            // 连续扫描，默认 NO（识别首个结果后自动关闭）
+scanner.continuousScanInterval = 1.5;    // 连续扫描间隔（秒）
+scanner.frameTimeBudget = 0.15;          // QR / TwoD / OneD 单阶段预算（秒）
+scanner.albumDecodeTimeBudget = 15.0;    // 相册静态图总预算（秒）
+scanner.modalPresentationStyle = UIModalPresentationFullScreen;
+
+// completion 与 delegate 可同时使用，均在主线程回调；取消时 result 为 nil。
+__weak typeof(self) weakSelf = self;
+scanner.completion = ^(QCMixedScanResult * _Nullable result) {
+    if (!result) {
+        return; // 用户取消
+    }
+    weakSelf.resultLabel.text = [NSString stringWithFormat:@"%@：%@", result.symbologyName, result.text];
+
+    // 按码类读取子模块原始结果（版本、角点、模式、置信度等）。
+    switch (result.kind) {
+        case QCMixedScanCodeKindQRCode: {
+            QCQRResult *qr = (QCQRResult *)result.rawResult;
+            NSLog(@"QR v%d ec=%@ text=%@", qr.version, qr.ecLevel, qr.text);
+            break;
+        }
+        case QCMixedScanCodeKindOneD: {
+            QC1DResult *oneD = (QC1DResult *)result.rawResult;
+            NSLog(@"OneD symbol=%ld addon=%@ text=%@",
+                  (long)oneD.symbology, oneD.addonText, oneD.text);
+            break;
+        }
+        case QCMixedScanCodeKindTwoD: {
+            QC2DResult *twoD = (QC2DResult *)result.rawResult;
+            NSLog(@"TwoD symbol=%ld orientation=%.1f text=%@",
+                  (long)twoD.symbology, twoD.orientation, twoD.text);
+            break;
+        }
+        case QCMixedScanCodeKindMaxiCode: {
+            QCMaxiCodeResult *maxi = (QCMaxiCodeResult *)result.rawResult;
+            NSLog(@"MaxiCode mode=%ld text=%@", (long)maxi.mode, maxi.text);
+            break;
+        }
+        case QCMixedScanCodeKindWatermark: {
+            QCWatermarkResult *wm = (QCWatermarkResult *)result.rawResult;
+            NSLog(@"Watermark confidence=%.2f text=%@", wm.confidence, wm.text);
+            break;
+        }
+    }
+};
+[self presentViewController:scanner animated:YES completion:nil];
+```
+
+代理方式：
+
+```objc
+@interface MixedDemoViewController () <QCMixedScannerViewControllerDelegate>
+@end
+
+- (void)openMixedScannerWithDelegate {
+    QCMixedScannerViewController *scanner = [[QCMixedScannerViewController alloc] init];
+    scanner.delegate = self;
+    [self presentViewController:scanner animated:YES completion:nil];
+}
+
+- (void)mixedScannerViewController:(QCMixedScannerViewController *)scanner
+               didRecognizeResult:(QCMixedScanResult *)result {
+    NSString *display = result.addonText.length > 0
+        ? [NSString stringWithFormat:@"%@（附加码 %@）", result.text, result.addonText]
+        : result.text;
+    NSLog(@"[%@] %@", result.symbologyName, display);
+}
+
+- (void)mixedScannerViewControllerDidCancel:(QCMixedScannerViewController *)scanner {
+    NSLog(@"混合扫码已取消");
+}
+```
+
+- 回调结果 `QCMixedScanResult` 包含 `kind`（`QRCode` / `OneD` / `TwoD` / `MaxiCode` / `Watermark`）、`symbologyName`、`text`、`addonText`（一维码附加码）与 `rawResult`（对应子模块原始结果，可按类型取版本、角点等详情）。
+- 实时帧调度：每帧都优先以 Fast 模式尝试 QR，未命中时在后续帧轮转调度单个二级解码器（TwoD → OneD → TwoD → OneD → MaxiCode），避免每帧同时跑全部解码器拖慢预览；每个阶段使用 `frameTimeBudget`（默认 0.15s），MaxiCode 低频轮转，不进入 QR 热路径。
+- 相册静态图：在 `albumDecodeTimeBudget`（默认 15s）内依次尝试 QR（Deep）、TwoD、OneD、MaxiCode 与水印提取，命中首个结果即返回。
+- 支持连续扫描、手电筒、相册选图、`delegate` 与 `completion` 两种回调；布局为纯 Frame，适配安全区与暗色模式。
+- 宿主需在 Info.plist 中配置 `NSCameraUsageDescription`；Demo 首页「扫码」分组提供「混合扫码（全部码类）」入口，并可在设置页开关显隐。
+
 ### 可选模块：MaxiCode
 
 `MaxiCode` subspec 默认不编译，仅显式添加 `pod 'QcoreScanKit/MaxiCode'` 时可用；核心 API 不依赖 UIKit，独立页面提供相机与相册识别。
 
 ```objc
 #import <QcoreScanKit/QCMaxiCode.h>
+#import <QcoreScanKit/QCMaxiCodeScannerViewController.h>
 
-// 生成（默认 Mode 4）
+// 1. 生成 Mode 4（默认）：通用消息
 QCMaxiCodeGenerateOptions options = QCMaxiCodeGenerateOptionsDefault();
+options.scale = 8;      // 六边形模块宽度（1..32）
+options.quietZone = 2;  // 白色静区模块数（0..16）
 NSError *error = nil;
 NSData *png = QCMaxiCodeGeneratePNGData(@"HELLO-MAXICODE", &options, &error);
+NSString *path = [NSTemporaryDirectory() stringByAppendingPathComponent:@"maxicode.png"];
+BOOL saved = QCMaxiCodeWritePNGDataToFile(@"HELLO-MAXICODE", path, &options, &error);
 
-// 识别（支持 0° / 90° / 180° / 270°、小角度倾斜与轻微透视，支持正色与反色）
+// 2. 生成 Mode 2：携带结构化邮政信息（Mode 3 使用字符邮编）
+QCMaxiCodeGenerateOptions mode2 = QCMaxiCodeGenerateOptionsDefault();
+mode2.mode = QCMaxiCodeMode2;
+mode2.postalCode = "95101";
+mode2.countryCode = 840; // 美国
+mode2.serviceClass = 1;
+NSData *mode2PNG = QCMaxiCodeGeneratePNGData(@"UPS MESSAGE", &mode2, &error);
+
+// 3. 识别（支持 0° / 90° / 180° / 270°、小角度倾斜与轻微透视，支持正色与反色）
 QCMaxiCodeResult *result = QCMaxiCodeDecode(image, &error);
+if (result.decoded) {
+    NSLog(@"mode=%ld text=%@ corrections=%lu postal=%@ country=%ld service=%ld",
+          (long)result.mode, result.text, (unsigned long)result.corrections,
+          result.postalCode, (long)result.countryCode, (long)result.serviceClass);
+}
+
+// 4. 独立扫描页（相机 + 相册 + 连续扫描）
+QCMaxiCodeScannerViewController *scanner = [[QCMaxiCodeScannerViewController alloc] init];
+scanner.continuousScan = NO;
+scanner.titleText = @"扫描 MaxiCode";
+scanner.hintText = @"将 MaxiCode 完整放入框内，即可自动扫描";
+scanner.completion = ^(QCMaxiCodeResult * _Nullable scanResult) {
+    if (scanResult) {
+        NSLog(@"扫描到 MaxiCode：%@", scanResult.text);
+    }
+};
+scanner.modalPresentationStyle = UIModalPresentationFullScreen;
+[self presentViewController:scanner animated:YES completion:nil];
 ```
 
 - Mode 2 / 3 可通过 `postalCode`、`countryCode`、`serviceClass` 携带结构化邮政信息。
@@ -630,13 +1014,33 @@ QCMaxiCodeResult *result = QCMaxiCodeDecode(image, &error);
 
 ```objc
 #import <QcoreScanKit/QCWatermark.h>
+#import <QcoreScanKit/QCWatermarkViewController.h>
 
-// 生成 600×600 载体图并嵌入水印
+// 1. 生成 600×600 载体图并嵌入水印
+QCWatermarkOptions options = QCWatermarkOptionsDefault();
+options.strength = 28.0; // 默认 24，允许 8..64；越大越抗压缩
 NSError *error = nil;
-NSData *png = QCWatermarkGeneratePNGData(@"bridge-inspect-2026", 0, 0, NULL, &error);
+NSData *png = QCWatermarkGeneratePNGData(@"bridge-inspect-2026", 600, 600, &options, &error);
+NSString *path = [NSTemporaryDirectory() stringByAppendingPathComponent:@"watermark.png"];
+BOOL saved = QCWatermarkWritePNGDataToFile(@"bridge-inspect-2026", path, 600, 600, &options, &error);
 
-// 从同尺寸图片提取
+// 2. 从图片提取（同尺寸最优先，失败自动尝试旋转与缩放回退）
 QCWatermarkResult *result = QCWatermarkExtract(image, &error);
+if (result.valid) {
+    NSLog(@"水印文本=%@ confidence=%.2f blocks=%lu",
+          result.text, result.confidence, (unsigned long)result.blockCount);
+} else {
+    NSLog(@"未提取到有效水印：%@", error.localizedDescription ?: @"未知原因");
+}
+
+// 3. 独立页面：支持相册提取、输入文本生成、预览与保存到相册
+QCWatermarkViewController *wmPage = [[QCWatermarkViewController alloc] init];
+wmPage.completion = ^(QCWatermarkResult * _Nullable extracted) {
+    if (extracted.valid) {
+        NSLog(@"页面提取到水印：%@", extracted.text);
+    }
+};
+[self presentViewController:wmPage animated:YES completion:nil];
 ```
 
 - 默认载荷上限 26 个 UTF-8 字节，载体最小 128×128；支持 PNG 及 JPEG（实测质量 0.7 以上）。
@@ -753,6 +1157,29 @@ BOOL saved = QC1DWritePNGDataToFile(@"Hello-128!", QC1DBarcodeTypeCode128, path,
 - 选项范围：`quietZone` 0..64、`moduleWidth` 1..16、`height` 1..1024；输出边长最大 16384 像素。
 - 错误码：文本规则不符为 `QC1DErrorEncodeInvalidText`，超长为 `QC1DErrorEncodeTooLong`，选项/码制非法为 `QC1DErrorInvalidArgument`，PNG 写入失败为 `QC1DErrorImageWrite`。
 
+生成后回读校验与保存到相册：
+
+```objc
+#import <QcoreScanKit/QC1D.h>
+
+NSError *error = nil;
+QC1DGenerateOptions options = QC1DGenerateOptionsDefault();
+options.moduleWidth = 3;
+options.height = 100;
+
+NSData *png = QC1DGeneratePNGData(@"6901234567892", QC1DBarcodeTypeEAN13, &options, &error);
+if (png != nil) {
+    UIImage *image = [UIImage imageWithData:png];
+    QC1DOptions decodeOptions = QC1DOptionsDefault();
+    decodeOptions.multi = NO;
+    decodeOptions.maxResults = 1;
+    decodeOptions.timeBudgetMs = 300;
+    QC1DResult *verified = QC1DDecode(image.CGImage, &decodeOptions, &error);
+    NSLog(@"OneD 校验：%@ text=%@", verified.decoded ? @"通过" : @"失败", verified.text);
+    UIImageWriteToSavedPhotosAlbum(image, nil, nil, nil);
+}
+```
+
 ### 二维码识别（TwoD）
 
 ```objc
@@ -810,6 +1237,28 @@ BOOL saved = QC2DWritePNGDataToFile(@"HELLO AZTEC", QC2DBarcodeTypeAztec, path, 
 - 选项范围：`scale` 1..32、`quietZone` 0..64；输出边长最大 16384 像素。
 - 错误码：文本为空/非法为 `QC2DErrorEncodeInvalidText`，超出容量为 `QC2DErrorEncodeTooLong`，选项/码制非法为 `QC2DErrorInvalidArgument`，系统生成器不可用为 `QC2DErrorUnavailable`，PNG/文件写入失败为 `QC2DErrorImageWrite`。
 - 解码结果文本对未声明 ECI 的 UTF-8 载荷（常见于 PDF417 / Aztec）会做一次安全归一化：若 Vision 按 Latin-1 返回的字节可还原为合法 UTF-8，则恢复为原始中文文本。
+
+生成后回读校验与保存到相册：
+
+```objc
+#import <QcoreScanKit/QC2D.h>
+
+NSError *error = nil;
+QC2DGenerateOptions options = QC2DGenerateOptionsDefault();
+options.scale = 5;
+
+NSData *png = QC2DGeneratePNGData(@"HELLO DATA MATRIX", QC2DBarcodeTypeDataMatrix, &options, &error);
+if (png != nil) {
+    UIImage *image = [UIImage imageWithData:png];
+    QC2DOptions decodeOptions = QC2DOptionsDefault();
+    decodeOptions.multi = NO;
+    decodeOptions.maxResults = 1;
+    decodeOptions.timeBudgetMs = 500;
+    QC2DResult *verified = QC2DDecode(image.CGImage, &decodeOptions, &error);
+    NSLog(@"TwoD 校验：%@ text=%@", verified.decoded ? @"通过" : @"失败", verified.text);
+    UIImageWriteToSavedPhotosAlbum(image, nil, nil, nil);
+}
+```
 
 ### 生成 QR Code 图片
 
@@ -878,6 +1327,34 @@ if (qrImage != nil) {
 - 文件写入失败返回 `QCoreErrorImageWrite`。
 - 非 ASCII 文本自动使用 UTF-8 Byte 段并写入 ECI 26，可被本库解码器及其他支持 ECI 的扫码器还原为原文本。
 
+生成后回读校验、保存到系统相册（宿主需配置 `NSPhotoLibraryAddUsageDescription`）：
+
+```objc
+NSError *error = nil;
+QCQRGenerateOptions options = QCQRGenerateOptionsDefault();
+options.errorCorrectionLevel = QCQRErrorCorrectionLevelM;
+options.pixelSize = 600;
+
+NSData *png = QCQRGeneratePNGData(@"https://example.com/pay?id=2026", &options, &error);
+if (png != nil) {
+    // 回读校验：确认生成图片可被本库解码。
+    QCQRResult *verified = QCQRDecodeData(png, NULL, &error);
+    if (verified.decoded) {
+        NSLog(@"校验通过：%@（版本 %d，纠错 %@）", verified.text, verified.version, verified.ecLevel);
+    }
+    UIImage *image = [UIImage imageWithData:png];
+    UIImageWriteToSavedPhotosAlbum(image, nil, nil, nil);
+}
+
+// 也可以直接生成 CGImage 后自行写入相册或文件。
+CGImageRef cgImage = QCQRCreateImage(@"订单 20261223", &options, &error);
+if (cgImage != NULL) {
+    UIImage *image = [UIImage imageWithCGImage:cgImage];
+    UIImageWriteToSavedPhotosAlbum(image, nil, nil, nil);
+    CGImageRelease(cgImage);
+}
+```
+
 ### 识别强度与鲁棒性（斜拍 / 遮挡 / 重污损 / 反光 / 褶皱 / 远距离小码）
 
 `QCQROptions.effort` 提供三档识别强度，可按场景在速度与鲁棒性之间取舍：
@@ -915,6 +1392,210 @@ QCQRResult *result = QCQRDecode(cgImage, &opts, &error);
 - **视频流多帧最佳 ROI 补丁**：实时扫描页为最近最多 3 个未识别 ROI 维护历史最佳清晰度灰度补丁（稀疏中心差分梯度能量评估，清晰度超过 1.02 倍才替换，单补丁长边不超过 384 像素，超过 6 帧淘汰）；当前帧 ROI 解码失败后在单次 30ms 限制内回查最佳补丁（每帧最多 2 次），结果四边形自动映射回当前帧，成功后清空补丁。用于缓解运动模糊、瞬时失焦或反光闪烁导致的单帧退化。
 - **自动短时变焦重试**：`Auto` 模式下连续 6 帧未识别且仍有候选时，按 `1.5x → 2.0x → 复位` 分级变焦重试（每级约 2 秒，复位后约 2 秒冷却），识别成功或连续无候选 10 帧立即复位；不改变手动变焦/多码手动选择行为，严重发热时禁用。
 - **效率评估（53 张 `TestImages` 全量 `568/568` 项通过）**：相比改动前基线，`single_mode` 全档位耗时中位数差约 `-0.01 ms`，P95 比值约 `1.14`（主要来自失败候选上追加的少量 TPS 尝试）；`52_normal_on_dark_scene_1080p`、`53_real_bridge_photo`、`16_curved_surface` 等关键样本耗时与基线基本持平（如 `52` Fast `22.8 → 22.9 ms`，`53` Deep `35.0 → 35.5 ms`）。TPS 对低可信候选增加 `(ctx.plausible || set.score >= 0.88)` 门控，避免在暗场景等非曲面候选上产生无效开销。
+
+## Bench 与 CLI 使用
+
+仓库内置两个 macOS 命令行工具，均直接链接 `QCore` 静态库、不编入 Pod：
+
+- `qore`（`CLI/main.m`）：命令行 QR 解码工具，支持单文件、目录递归、JSON 输出与 stdin 批处理。
+- `qore-bench`（`Bench/main.m`）：基准评测工具，支持 Synthetic 清单与 BoofCV 数据集两种基准模式。
+
+> 两个工具当前封装的是 QR 核心（`QCQR.h`）；OneD / TwoD / MaxiCode / 水印码请使用库 API 或对应扫描页。仓库未内置 Bench 基准数据集，需按下方目录结构自行准备。
+
+### 构建
+
+在仓库根目录执行（Release 构建计时更接近实际性能）：
+
+```bash
+# CLI：产物位于 build/Build/Products/Release/qore
+xcodebuild -project QcoreScanKit.xcodeproj -scheme qore -configuration Release \
+  -destination 'platform=macOS' -derivedDataPath build build
+
+# Bench：产物位于 build/Build/Products/Release/qore-bench
+xcodebuild -project QcoreScanKit.xcodeproj -scheme qore-bench -configuration Release \
+  -destination 'platform=macOS' -derivedDataPath build build
+```
+
+以下示例假设已设置：
+
+```bash
+CLI=build/Build/Products/Release/qore
+BENCH=build/Build/Products/Release/qore-bench
+```
+
+### CLI（qore）
+
+基本用法：
+
+```bash
+# 解码单张图片
+"$CLI" TestImages/03_clean_v4_byte_url.png
+
+# 递归扫描目录（仅收集 png / jpg / jpeg / gif），按路径字典序输出
+"$CLI" TestImages
+
+# 同时传入多个文件或目录
+"$CLI" TestImages/01_clean_v1_numeric.png TestImages/03_clean_v4_byte_url.png
+```
+
+文本输出格式：
+
+```text
+TestImages/03_clean_v4_byte_url.png [0] DECODED (9.03ms): https://example.com/qcore/scan?id=2026
+```
+
+- `[0]` 为同一图片中的结果序号；`DECODED` 表示解码成功，`DETECTED` 表示仅检测到疑似码（配合 `-unreadable`）。
+- 未识别到结果时输出 `文件路径: (none) [耗时ms]`。
+- 文件不存在、读取失败等错误输出到 stderr。
+
+参数：
+
+| 参数 | 默认值 | 说明 |
+| --- | --- | --- |
+| `-json` | 关 | 以 JSON 数组输出所有文件的结果；支持单文件与目录 |
+| `-multi` | 开 | 多码模式；单码场景可传 `-multi=false` 仅返回首个结果 |
+| `-raw` | 关 | 跳过文件入口预处理，直接按亮度通道读取原始灰度后调用灰度解码 |
+| `-unreadable` | 关 | 返回未通过 RS 校验的检测结果（文本输出为 `DETECTED`） |
+| `-batch-stdin` | 关 | 从 stdin 逐行读取图片路径，固定每行输出一条 JSON（JSON Lines），无需再传 `-json` |
+| `-h` / `-help` | — | 打印用法并退出 |
+| `--` | — | 结束参数解析，后续内容全部视为路径（支持以 `-` 开头的文件名） |
+
+布尔参数支持 `-flag`、`-flag=true/false`、`-flag=1/0`、`-flag=yes/no`，也支持双横线写法（如 `--json`）。
+
+JSON 输出示例：
+
+```bash
+"$CLI" -json TestImages/03_clean_v4_byte_url.png
+```
+
+```json
+[
+  {
+    "file": "TestImages/03_clean_v4_byte_url.png",
+    "results": [
+      {
+        "text": "https://example.com/qcore/scan?id=2026",
+        "raw_bytes": "aHR0cHM6Ly9leGFtcGxlLmNvbS9xY29yZS9zY2FuP2lkPTIwMjY=",
+        "points": [
+          {"x": 32, "y": 32},
+          {"x": 296, "y": 32},
+          {"x": 296, "y": 296},
+          {"x": 32, "y": 296}
+        ],
+        "version": 4,
+        "ec_level": "M",
+        "orientation": 0,
+        "decoded": true
+      }
+    ],
+    "elapsed_ms": 9.03
+  }
+]
+```
+
+结果字段说明：
+
+- `points`：二维码四角坐标（原图像素坐标，顺序为左上、右上、右下、左下）。
+- `raw_bytes`：有字节载荷时输出的 Base64 原文，没有则省略。
+- `version`：QR 版本号（1–40）；仅 QR 结果输出。`ec_level`：纠错等级（`L` / `M` / `Q` / `H`）。`orientation`：旋转角度（度）。
+- `elapsed_ms`：该文件解码耗时（毫秒）；含 `error` 字段时表示读取/解码失败原因。
+- 退出码：`0` 成功；`1` 路径不存在；`2` 参数错误或缺少路径。
+
+批处理示例（大目录回归时可显著减少进程启动开销）：
+
+```bash
+# 每行一个图片路径，输出 JSON Lines，可直接重定向到文件
+find TestImages -type f -name '*.png' | "$CLI" -batch-stdin > qr_results.jsonl
+
+# 单码快速模式 + 批处理
+find TestImages -type f -name '*.png' | "$CLI" -batch-stdin -multi=false > qr_single.jsonl
+```
+
+### Bench（qore-bench）
+
+用法：
+
+```text
+"$BENCH" -synthetic <dir> [-out <outdir>]
+"$BENCH" -boofcv <dir>
+```
+
+参数：
+
+| 参数 | 说明 |
+| --- | --- |
+| `-synthetic <dir>` | 运行 Synthetic 基准，读取 `<dir>/manifest.json` |
+| `-boofcv <dir>` | 运行 BoofCV 基准，读取 `<dir>/decoding` 与 `<dir>/detection`；若存在 `<dir>/boofcv-v3` 则自动使用该子目录 |
+| `-out <outdir>` | Synthetic 失败明细 CSV 输出目录，默认 `benchmark/results`，文件名固定为 `qore_synthetic_failures.csv` |
+
+参数同时支持 `-flag value`、`-flag=value` 与 `--flag value` 写法；`-synthetic` 与 `-boofcv` 可同时传入，按 Synthetic → BoofCV 顺序执行。
+
+#### Synthetic 基准
+
+目录结构：
+
+```text
+<dir>/
+├── manifest.json
+└── 图片文件（manifest 中 filename 指向的文件）
+```
+
+`manifest.json` 为数组，每个元素示例：
+
+```json
+[
+  {
+    "filename": "01_clean_v1_numeric.png",
+    "scenario": "A1_clean",
+    "data_name": "numeric_16",
+    "expected": ["0123456789012345"]
+  },
+  {
+    "filename": "30_multi_4_codes.png",
+    "scenario": "M1_multi",
+    "data_name": "multi_4",
+    "expected": ["code-1", "code-2", "code-3", "code-4"]
+  }
+]
+```
+
+- `expected` 可为单个字符串或字符串数组；同一张图解码结果覆盖全部期望值才计为通过。
+- 按 `manifest.json` 顺序逐张计数，输出总通过率、平均耗时、按 `scenario` 首字母分类的通过率，以及未达 100% 的场景列表。
+- 指定 `-out`（或使用默认目录）会将失败样本写入 `<outdir>/qore_synthetic_failures.csv`，列为 `filename,scenario,data_name,found,decoded,ms`。
+
+运行：
+
+```bash
+"$BENCH" -synthetic /path/to/synthetic -out benchmark/results
+```
+
+#### BoofCV 基准
+
+目录结构：
+
+```text
+<dir>/
+├── boofcv-v3/                 # 可选；存在时自动作为数据根目录
+│   ├── decoding/
+│   │   ├── xxx.png
+│   │   └── xxx.txt            # 与图片同名的期望文本
+│   └── detection/
+│       ├── category_a/
+│       │   ├── yyy.png
+│       │   └── yyy.txt        # 期望四边形坐标
+│       └── category_b/
+└── ...
+```
+
+- `decoding`：每张图片配同名 `.txt` 期望文本；输出规范化匹配（统一换行并去除首尾空白）与原始精确匹配数量及耗时。
+- `detection`：`txt` 支持两种格式：首行为 `SETS` 时每行 8 个数字（4 个角点的 x/y）；否则每行 2 个数字，每 4 行组成一个四边形。按 IoU ≥ 0.3 或双向中心包含匹配预测框与真值框，按分类目录输出图片数、GT 数、解码率、检测率与平均耗时。
+- 检测子集使用 `returnUnreadableDetections = YES`，可统计“检测到但未解码”的候选。
+
+运行：
+
+```bash
+"$BENCH" -boofcv /path/to/boofcv
+```
 
 ## 性能基准与回归阈值
 
