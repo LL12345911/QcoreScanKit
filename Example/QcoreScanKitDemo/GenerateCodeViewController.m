@@ -26,6 +26,17 @@ typedef NS_ENUM(NSInteger, QCDemoGenerateSymbology) {
     QCDemoGenerateSymbologyWatermark,
 };
 
+/// QR 图片尺寸候选（像素），顺序与尺寸分段控件一致。
+static const NSInteger kQCDemoQRPixelSizes[3] = {300, 600, 1000};
+
+/// QR 纠错等级分段控件顺序：L / M / Q / H。
+static const NSInteger kQCDemoQRErrorCorrectionLevels[4] = {
+    QCQRErrorCorrectionLevelL,
+    QCQRErrorCorrectionLevelM,
+    QCQRErrorCorrectionLevelQ,
+    QCQRErrorCorrectionLevelH,
+};
+
 @interface GenerateCodeViewController () <UITextViewDelegate>
 
 /// 页面滚动容器，避免键盘弹出或小屏时底部按钮被遮挡。
@@ -56,12 +67,30 @@ typedef NS_ENUM(NSInteger, QCDemoGenerateSymbology) {
 @property (nonatomic, strong) UIImageView *previewImageView;
 /// 无预览时的占位提示。
 @property (nonatomic, strong) UILabel *previewPlaceholderLabel;
+/// QR 生成选项卡片：仅选中 QR Code 时显示，包含纠错等级与图片尺寸。
+@property (nonatomic, strong) UIView *qrOptionsCardView;
+/// 纠错等级标签。
+@property (nonatomic, strong) UILabel *ecLevelLabel;
+/// 纠错等级分段控件：L / M / Q / H。
+@property (nonatomic, strong) UISegmentedControl *ecLevelControl;
+/// 图片尺寸标签。
+@property (nonatomic, strong) UILabel *pixelSizeLabel;
+/// 图片尺寸分段控件：300 / 600 / 1000 像素。
+@property (nonatomic, strong) UISegmentedControl *pixelSizeControl;
 /// 生成/保存状态提示。
 @property (nonatomic, strong) UILabel *statusLabel;
 /// 生成码图按钮。
 @property (nonatomic, strong) UIButton *generateButton;
 /// 保存到相册按钮。
 @property (nonatomic, strong) UIButton *saveButton;
+/// 识别验证按钮：使用生成的图片调用解码接口，验证码值是否可被识别。
+@property (nonatomic, strong) UIButton *verifyButton;
+/// 分享按钮：通过系统分享面板分享生成的图片。
+@property (nonatomic, strong) UIButton *shareButton;
+/// 识别验证结果文本。
+@property (nonatomic, strong) UILabel *verifyLabel;
+/// 识别验证序号：生成新图或切换码类后递增，用于丢弃过期的后台验证结果。
+@property (nonatomic, assign) NSInteger verifyToken;
 /// 当前选中的码类索引。
 @property (nonatomic, assign) NSInteger selectedSymbologyIndex;
 /// 各码类展示名称。
@@ -78,6 +107,85 @@ typedef NS_ENUM(NSInteger, QCDemoGenerateSymbology) {
 @property (nonatomic, assign) BOOL savingToAlbum;
 
 @end
+
+/// 用生成的图片调用对应码类的解码接口。
+/// @param image 生成的码图位图。
+/// @param symbology 生成的码类。
+/// @param outText 输出：解码到的第一个非空文本；未解码时为 nil。
+/// @param outReason 输出：未解码时的原因说明。
+static void QCDemoVerifyGeneratedImage(CGImageRef image,
+                                       QCDemoGenerateSymbology symbology,
+                                       NSString * _Nullable * _Nullable outText,
+                                       NSString * _Nullable * _Nullable outReason) {
+    NSString *firstText = nil;
+    NSString *reason = nil;
+    NSError *error = nil;
+    if (symbology == QCDemoGenerateSymbologyQRCode) {
+        QCQROptions options = QCQROptionsDefault();
+        options.multi = NO;
+        NSArray<QCQRResult *> *results = QCQRDecodeAll(image, &options, &error);
+        for (QCQRResult *item in results) {
+            if (item.text.length > 0) {
+                firstText = item.text;
+                break;
+            }
+        }
+    } else if (symbology >= QCDemoGenerateSymbologyEAN13 && symbology <= QCDemoGenerateSymbologyCodabar) {
+        QC1DOptions options = QC1DOptionsDefault();
+        NSArray<QC1DResult *> *results = QC1DDecodeAll(image, &options, &error);
+        for (QC1DResult *item in results) {
+            if (item.text.length > 0) {
+                firstText = item.text;
+                break;
+            }
+        }
+    } else if (symbology >= QCDemoGenerateSymbologyPDF417 && symbology <= QCDemoGenerateSymbologyAztec) {
+        QC2DOptions options = QC2DOptionsDefault();
+        NSArray<QC2DResult *> *results = QC2DDecodeAll(image, &options, &error);
+        for (QC2DResult *item in results) {
+            if (item.text.length > 0) {
+                firstText = item.text;
+                break;
+            }
+        }
+    } else if (symbology == QCDemoGenerateSymbologyMaxiCode) {
+        QCMaxiCodeResult *result = QCMaxiCodeDecode(image, &error);
+        if (result.text.length > 0) {
+            firstText = result.text;
+        }
+    } else if (symbology == QCDemoGenerateSymbologyWatermark) {
+        QCWatermarkResult *result = QCWatermarkExtract(image, &error);
+        if (result.text.length > 0) {
+            firstText = result.text;
+        }
+    }
+    if (firstText == nil) {
+        reason = error.localizedDescription ?: @"未识别到码值";
+    }
+    if (outText != NULL) {
+        *outText = firstText;
+    }
+    if (outReason != NULL) {
+        *outReason = reason;
+    }
+}
+
+/// 判断解码文本是否与输入内容一致：完全一致、带校验位 / 起止符的补全（前缀）或包含关系均视为一致。
+/// @param decoded 解码文本。
+/// @param payload 用户输入内容。
+/// @return 一致返回 YES。
+static BOOL QCDemoDecodedMatchesPayload(NSString *decoded, NSString *payload) {
+    if (decoded.length == 0 || payload.length == 0) {
+        return NO;
+    }
+    if ([decoded isEqualToString:payload]) {
+        return YES;
+    }
+    if ([decoded hasPrefix:payload] || [payload hasPrefix:decoded]) {
+        return YES;
+    }
+    return [decoded containsString:payload];
+}
 
 @implementation GenerateCodeViewController
 
@@ -108,7 +216,7 @@ typedef NS_ENUM(NSInteger, QCDemoGenerateSymbology) {
         @"bridge-inspect-2026"
     ];
     self.symbologyHints = @[
-        @"任意文本 / URL，自动选择版本，输出 600×600 像素",
+        @"任意文本 / URL，自动选择版本，可设置纠错等级与图片尺寸",
         @"12 位数字自动补校验位，或 13 位校验通过",
         @"11 位数字自动补校验位，或 12 位校验通过",
         @"ASCII 字符 1–160 位（0x20–0x7E）",
@@ -172,7 +280,23 @@ typedef NS_ENUM(NSInteger, QCDemoGenerateSymbology) {
     y = CGRectGetMaxY(self.typeScrollView.frame) + 6.0;
 
     self.typeHintLabel.frame = CGRectMake(left + 4.0, y, contentWidth - 8.0, 34.0);
-    y = CGRectGetMaxY(self.typeHintLabel.frame) + 16.0;
+    y = CGRectGetMaxY(self.typeHintLabel.frame) + 12.0;
+
+    // QR 选项卡片仅在选中 QR Code 时显示；其他码类不占用纵向空间。
+    if (!self.qrOptionsCardView.hidden) {
+        self.qrOptionsCardView.frame = CGRectMake(left, y, contentWidth, 96.0);
+        CGFloat labelWidth = 72.0;
+        CGFloat controlLeft = 14.0 + labelWidth;
+        CGFloat controlWidth = MAX(contentWidth - controlLeft - 14.0, 40.0);
+        self.ecLevelLabel.frame = CGRectMake(14.0, 12.0, labelWidth, 32.0);
+        self.ecLevelControl.frame = CGRectMake(controlLeft, 12.0, controlWidth, 32.0);
+        self.pixelSizeLabel.frame = CGRectMake(14.0, 52.0, labelWidth, 32.0);
+        self.pixelSizeControl.frame = CGRectMake(controlLeft, 52.0, controlWidth, 32.0);
+        y = CGRectGetMaxY(self.qrOptionsCardView.frame) + 16.0;
+    } else {
+        self.qrOptionsCardView.frame = CGRectZero;
+        y += 4.0;
+    }
 
     self.previewSectionLabel.frame = CGRectMake(left + 4.0, y, contentWidth - 8.0, 20.0);
     y = CGRectGetMaxY(self.previewSectionLabel.frame) + 10.0;
@@ -188,7 +312,12 @@ typedef NS_ENUM(NSInteger, QCDemoGenerateSymbology) {
     CGFloat buttonWidth = (contentWidth - gap) * 0.5;
     self.generateButton.frame = CGRectMake(left, y, buttonWidth, 50.0);
     self.saveButton.frame = CGRectMake(left + buttonWidth + gap, y, buttonWidth, 50.0);
-    y = CGRectGetMaxY(self.generateButton.frame) + 24.0;
+    y = CGRectGetMaxY(self.generateButton.frame) + 10.0;
+    self.verifyButton.frame = CGRectMake(left, y, buttonWidth, 44.0);
+    self.shareButton.frame = CGRectMake(left + buttonWidth + gap, y, buttonWidth, 44.0);
+    y = CGRectGetMaxY(self.verifyButton.frame) + 10.0;
+    self.verifyLabel.frame = CGRectMake(left + 4.0, y, contentWidth - 8.0, 40.0);
+    y = CGRectGetMaxY(self.verifyLabel.frame) + 24.0;
 
     self.contentScrollView.contentSize = CGSizeMake(width, MAX(y, CGRectGetHeight(self.view.bounds) - insets.bottom));
 }
@@ -279,6 +408,36 @@ typedef NS_ENUM(NSInteger, QCDemoGenerateSymbology) {
     self.typeHintLabel.numberOfLines = 2;
     [self.contentScrollView addSubview:self.typeHintLabel];
 
+    self.qrOptionsCardView = [[UIView alloc] init];
+    self.qrOptionsCardView.backgroundColor = [UIColor secondarySystemGroupedBackgroundColor];
+    self.qrOptionsCardView.layer.cornerRadius = 16.0;
+    self.qrOptionsCardView.layer.masksToBounds = YES;
+    [self.contentScrollView addSubview:self.qrOptionsCardView];
+
+    self.ecLevelLabel = [[UILabel alloc] init];
+    self.ecLevelLabel.font = [UIFont systemFontOfSize:13.0];
+    self.ecLevelLabel.textColor = [UIColor secondaryLabelColor];
+    self.ecLevelLabel.text = @"纠错等级";
+    [self.qrOptionsCardView addSubview:self.ecLevelLabel];
+
+    self.ecLevelControl = [[UISegmentedControl alloc] initWithItems:@[@"L", @"M", @"Q", @"H"]];
+    self.ecLevelControl.selectedSegmentIndex = 1;
+    self.ecLevelControl.accessibilityLabel = @"QR 纠错等级";
+    [self.ecLevelControl addTarget:self action:@selector(qrOptionChanged:) forControlEvents:UIControlEventValueChanged];
+    [self.qrOptionsCardView addSubview:self.ecLevelControl];
+
+    self.pixelSizeLabel = [[UILabel alloc] init];
+    self.pixelSizeLabel.font = [UIFont systemFontOfSize:13.0];
+    self.pixelSizeLabel.textColor = [UIColor secondaryLabelColor];
+    self.pixelSizeLabel.text = @"图片尺寸";
+    [self.qrOptionsCardView addSubview:self.pixelSizeLabel];
+
+    self.pixelSizeControl = [[UISegmentedControl alloc] initWithItems:@[@"300px", @"600px", @"1000px"]];
+    self.pixelSizeControl.selectedSegmentIndex = 1;
+    self.pixelSizeControl.accessibilityLabel = @"QR 图片尺寸";
+    [self.pixelSizeControl addTarget:self action:@selector(qrOptionChanged:) forControlEvents:UIControlEventValueChanged];
+    [self.qrOptionsCardView addSubview:self.pixelSizeControl];
+
     self.previewSectionLabel = [self makeSectionLabel:@"预览"];
     [self.contentScrollView addSubview:self.previewSectionLabel];
 
@@ -331,6 +490,35 @@ typedef NS_ENUM(NSInteger, QCDemoGenerateSymbology) {
     self.saveButton.layer.masksToBounds = YES;
     [self.saveButton addTarget:self action:@selector(saveButtonTapped) forControlEvents:UIControlEventTouchUpInside];
     [self.contentScrollView addSubview:self.saveButton];
+
+    self.verifyButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    self.verifyButton.titleLabel.font = [UIFont systemFontOfSize:16.0 weight:UIFontWeightSemibold];
+    [self.verifyButton setTitle:@"识别验证" forState:UIControlStateNormal];
+    [self.verifyButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    self.verifyButton.backgroundColor = [UIColor systemGrayColor];
+    self.verifyButton.layer.cornerRadius = 14.0;
+    self.verifyButton.layer.masksToBounds = YES;
+    self.verifyButton.accessibilityLabel = @"识别验证生成的码图";
+    [self.verifyButton addTarget:self action:@selector(verifyButtonTapped) forControlEvents:UIControlEventTouchUpInside];
+    [self.contentScrollView addSubview:self.verifyButton];
+
+    self.shareButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    self.shareButton.titleLabel.font = [UIFont systemFontOfSize:16.0 weight:UIFontWeightSemibold];
+    [self.shareButton setTitle:@"分享" forState:UIControlStateNormal];
+    [self.shareButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    self.shareButton.backgroundColor = [UIColor systemGrayColor];
+    self.shareButton.layer.cornerRadius = 14.0;
+    self.shareButton.layer.masksToBounds = YES;
+    self.shareButton.accessibilityLabel = @"分享生成的码图";
+    [self.shareButton addTarget:self action:@selector(shareButtonTapped) forControlEvents:UIControlEventTouchUpInside];
+    [self.contentScrollView addSubview:self.shareButton];
+
+    self.verifyLabel = [[UILabel alloc] init];
+    self.verifyLabel.font = [UIFont systemFontOfSize:12.5];
+    self.verifyLabel.textColor = [UIColor secondaryLabelColor];
+    self.verifyLabel.numberOfLines = 3;
+    [self.contentScrollView addSubview:self.verifyLabel];
+
     [self refreshSaveButtonState];
 }
 
@@ -369,8 +557,40 @@ typedef NS_ENUM(NSInteger, QCDemoGenerateSymbology) {
     if (self.selectedSymbologyIndex >= 0 && self.selectedSymbologyIndex < (NSInteger)self.symbologyHints.count) {
         self.typeHintLabel.text = self.symbologyHints[(NSUInteger)self.selectedSymbologyIndex];
     }
+    self.qrOptionsCardView.hidden = (self.selectedSymbologyIndex != QCDemoGenerateSymbologyQRCode);
     [self updateInputPlaceholder];
     [self updateExampleButtonState];
+    [self.view setNeedsLayout];
+}
+
+/// 当前选中的 QR 纠错等级。
+/// @return 纠错等级枚举。
+- (QCQRErrorCorrectionLevel)selectedECLevel {
+    NSInteger index = self.ecLevelControl.selectedSegmentIndex;
+    if (index < 0 || index >= 4) {
+        index = 1;
+    }
+    return (QCQRErrorCorrectionLevel)kQCDemoQRErrorCorrectionLevels[index];
+}
+
+/// 当前选中的 QR 图片尺寸（像素）。
+/// @return 图片边长像素。
+- (NSInteger)selectedPixelSize {
+    NSInteger index = self.pixelSizeControl.selectedSegmentIndex;
+    if (index < 0 || index >= 3) {
+        index = 1;
+    }
+    return kQCDemoQRPixelSizes[index];
+}
+
+/// 切换 QR 纠错等级或尺寸后，若当前已有预览则按新选项重新生成。
+/// @param sender 分段控件。
+- (void)qrOptionChanged:(UISegmentedControl *)sender {
+    (void)sender;
+    if ([self trimmedPayloadText].length == 0) {
+        return;
+    }
+    [self generatePreviewWithScroll:NO];
 }
 
 /// 当前输入与码类默认示例不一致时允许一键恢复，保持一致时置灰避免无意义点击。
@@ -412,6 +632,13 @@ typedef NS_ENUM(NSInteger, QCDemoGenerateSymbology) {
     self.saveButton.enabled = canSave;
     self.saveButton.backgroundColor = canSave ? [UIColor systemGreenColor] : [UIColor systemGrayColor];
     self.saveButton.alpha = canSave ? 1.0 : 0.45;
+    BOOL hasImage = (self.generatedImage != nil);
+    self.verifyButton.enabled = hasImage;
+    self.verifyButton.backgroundColor = hasImage ? [UIColor systemBlueColor] : [UIColor systemGrayColor];
+    self.verifyButton.alpha = hasImage ? 1.0 : 0.45;
+    self.shareButton.enabled = hasImage;
+    self.shareButton.backgroundColor = hasImage ? [UIColor systemIndigoColor] : [UIColor systemGrayColor];
+    self.shareButton.alpha = hasImage ? 1.0 : 0.45;
 }
 
 /// 清空预览并恢复保存按钮为不可用状态。
@@ -421,6 +648,8 @@ typedef NS_ENUM(NSInteger, QCDemoGenerateSymbology) {
     self.previewImageView.image = nil;
     self.previewImageView.hidden = YES;
     self.previewPlaceholderLabel.hidden = NO;
+    self.verifyToken++;
+    self.verifyLabel.text = nil;
     [self refreshSaveButtonState];
     self.statusLabel.textColor = [UIColor secondaryLabelColor];
     self.statusLabel.text = message;
@@ -507,6 +736,8 @@ typedef NS_ENUM(NSInteger, QCDemoGenerateSymbology) {
     self.previewImageView.image = image;
     self.previewImageView.hidden = NO;
     self.previewPlaceholderLabel.hidden = YES;
+    self.verifyToken++;
+    self.verifyLabel.text = nil;
     [self refreshSaveButtonState];
 
     NSString *title = self.symbologyTitles[(NSUInteger)self.selectedSymbologyIndex];
@@ -518,7 +749,7 @@ typedef NS_ENUM(NSInteger, QCDemoGenerateSymbology) {
     if (scroll) {
         CGFloat targetTop = MAX(0.0, CGRectGetMinY(self.previewCardView.frame) - 12.0);
         CGRect targetRect = CGRectMake(0.0, targetTop, 1.0,
-                                       CGRectGetMaxY(self.generateButton.frame) - targetTop + 16.0);
+                                       CGRectGetMaxY(self.verifyLabel.frame) - targetTop + 16.0);
         [self.contentScrollView scrollRectToVisible:targetRect animated:YES];
     }
 }
@@ -596,6 +827,74 @@ typedef NS_ENUM(NSInteger, QCDemoGenerateSymbology) {
     }];
 }
 
+/// 点击「识别验证」：在后台用生成的图片调用对应码类的解码接口，并在页面上显示是否识别出与输入一致的码值。
+- (void)verifyButtonTapped {
+    UIImage *image = self.generatedImage;
+    if (!image) {
+        return;
+    }
+    [self dismissKeyboard];
+    QCDemoGenerateSymbology symbology = (QCDemoGenerateSymbology)self.selectedSymbologyIndex;
+    NSString *payload = [self trimmedPayloadText];
+    NSInteger token = ++self.verifyToken;
+    self.verifyLabel.textColor = [UIColor secondaryLabelColor];
+    self.verifyLabel.text = @"正在进行识别验证…";
+    __weak typeof(self) weakSelf = self;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        CFTimeInterval begin = CFAbsoluteTimeGetCurrent();
+        CGImageRef cgImage = image.CGImage;
+        if (cgImage != NULL) {
+            CGImageRetain(cgImage);
+        }
+        NSString *decodedText = nil;
+        NSString *failureReason = nil;
+        if (cgImage != NULL) {
+            QCDemoVerifyGeneratedImage(cgImage, symbology, &decodedText, &failureReason);
+            CGImageRelease(cgImage);
+        } else {
+            failureReason = @"生成的图片没有可用的位图数据";
+        }
+        double elapsedMs = (CFAbsoluteTimeGetCurrent() - begin) * 1000.0;
+        BOOL matched = QCDemoDecodedMatchesPayload(decodedText, payload);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            __strong typeof(weakSelf) strongSelf = weakSelf;
+            if (!strongSelf || strongSelf.verifyToken != token) {
+                return;
+            }
+            if (matched) {
+                strongSelf.verifyLabel.textColor = [UIColor systemGreenColor];
+                strongSelf.verifyLabel.text = [NSString stringWithFormat:@"识别验证通过（%.1f ms）：%@", elapsedMs, decodedText];
+            } else {
+                strongSelf.verifyLabel.textColor = [UIColor systemRedColor];
+                if (decodedText.length > 0) {
+                    strongSelf.verifyLabel.text = [NSString stringWithFormat:@"识别验证未通过（%.1f ms）：解码结果为「%@」，与输入不一致",
+                                                   elapsedMs, decodedText];
+                } else {
+                    strongSelf.verifyLabel.text = [NSString stringWithFormat:@"识别验证未通过（%.1f ms）：%@",
+                                                   elapsedMs, failureReason ?: @"未识别到码值"];
+                }
+            }
+        });
+    });
+}
+
+/// 点击「分享」：弹出系统分享面板分享当前生成的码图，iPad 上以 Popover 锚定分享按钮。
+- (void)shareButtonTapped {
+    UIImage *image = self.generatedImage;
+    if (!image) {
+        return;
+    }
+    [self dismissKeyboard];
+    UIActivityViewController *activity = [[UIActivityViewController alloc] initWithActivityItems:@[image]
+                                                                          applicationActivities:nil];
+    UIPopoverPresentationController *popover = activity.popoverPresentationController;
+    if (popover != nil) {
+        popover.sourceView = self.shareButton;
+        popover.sourceRect = self.shareButton.bounds;
+    }
+    [self presentViewController:activity animated:YES completion:nil];
+}
+
 #pragma mark - Data
 
 /// 返回去除首尾空白与换行后的待编码文本。
@@ -613,8 +912,8 @@ typedef NS_ENUM(NSInteger, QCDemoGenerateSymbology) {
     QCDemoGenerateSymbology symbology = (QCDemoGenerateSymbology)self.selectedSymbologyIndex;
     if (symbology == QCDemoGenerateSymbologyQRCode) {
         QCQRGenerateOptions options = QCQRGenerateOptionsDefault();
-        options.errorCorrectionLevel = QCQRErrorCorrectionLevelM;
-        options.pixelSize = 600;
+        options.errorCorrectionLevel = [self selectedECLevel];
+        options.pixelSize = (int)[self selectedPixelSize];
         options.quietZone = 4;
         return [UIImage qc_imageWithQRText:payload options:&options error:error];
     }
