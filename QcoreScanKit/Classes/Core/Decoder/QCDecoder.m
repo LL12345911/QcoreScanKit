@@ -11,6 +11,7 @@
 #import "QCFormat.h"
 #import "QCReedSolomon.h"
 #import "QCVersion.h"
+#import "QCQRCodecInternal.h"
 
 // GF(256) 查表保持单份共享状态；QCGF256.h 为 header-only，仅保留内联多项式辅助函数。
 static const int QCGFPrimitive = 0x11D; // x^8 + x^4 + x^3 + x^2 + 1

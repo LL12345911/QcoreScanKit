@@ -1,8 +1,9 @@
 //
-//  QCQRCodec.m
+//  QCQRCodecInternal.h
 //  QcoreScanKit
 //
-//  二维码图片编解码实现：内存图片数据解码、QR 模块矩阵编码与位图/PNG 输出。
+//  QR 图片编解码内部实现（公开声明见 QCQRCodec.h）。
+//  由 QCDecoder.m 唯一包含一次，避免与公开头声明冲突或产生重复符号。
 //
 
 #import "QCQRCodec.h"
@@ -14,6 +15,9 @@
 #import <math.h>
 #import <stdlib.h>
 #import <string.h>
+
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wnullability-completeness"
 
 #pragma mark - 内部类型与常量
 
@@ -41,7 +45,7 @@ static const char *const kQCQRAlnumAlphabet = "0123456789ABCDEFGHIJKLMNOPQRSTUVW
 /// @param code 错误码。
 /// @param message 错误描述文本。
 /// @return 返回错误对象。
-static NSError *QCQRCodecError(QCoreErrorCode code, NSString *message) {
+static inline NSError *QCQRCodecError(QCoreErrorCode code, NSString *message) {
     return [NSError errorWithDomain:QCoreErrorDomain
                                code:code
                            userInfo:@{NSLocalizedDescriptionKey: message}];
@@ -53,7 +57,7 @@ static NSError *QCQRCodecError(QCoreErrorCode code, NSString *message) {
 /// @param level 公开纠错等级。
 /// @param outValue 输出内部纠错等级值。
 /// @return 映射成功返回 YES；非法等级返回 NO。
-static BOOL QCQRMapECLevel(QCQRErrorCorrectionLevel level, int *outValue) {
+static inline BOOL QCQRMapECLevel(QCQRErrorCorrectionLevel level, int *outValue) {
     switch (level) {
         case QCQRErrorCorrectionLevelL: *outValue = QCECLevelL; return YES;
         case QCQRErrorCorrectionLevelM: *outValue = QCECLevelM; return YES;
@@ -67,7 +71,7 @@ static BOOL QCQRMapECLevel(QCQRErrorCorrectionLevel level, int *outValue) {
 /// @param mode 编码段模式。
 /// @param version QR 版本 1..40。
 /// @return 字符计数位宽（位数）。
-static int QCQRCharCountBits(QCQREncodeMode mode, int version) {
+static inline int QCQRCharCountBits(QCQREncodeMode mode, int version) {
     int t = version <= 9 ? 0 : (version <= 26 ? 1 : 2);
     switch (mode) {
         case QCQREncodeModeNumeric: return (int[]){10, 12, 14}[t];
@@ -81,7 +85,7 @@ static int QCQRCharCountBits(QCQREncodeMode mode, int version) {
 /// @param version QR 版本 1..40。
 /// @param ecValue 内部纠错等级值。
 /// @return 总数据码字数。
-static int QCQRDataCodewordCount(int version, int ecValue) {
+static inline int QCQRDataCodewordCount(int version, int ecValue) {
     const QCECBlockSpec spec = QCECBlocks[version][ecValue];
     return spec.group1.count * spec.group1.dataCodewords +
            spec.group2.count * spec.group2.dataCodewords;
@@ -90,7 +94,7 @@ static int QCQRDataCodewordCount(int version, int ecValue) {
 /// 判断字符串是否全部由 ASCII 数字组成。
 /// @param text 输入字符串。
 /// @return YES 表示可走 Numeric 模式。
-static BOOL QCQRIsNumericText(NSString *text) {
+static inline BOOL QCQRIsNumericText(NSString *text) {
     if (text.length == 0) { return NO; }
     for (NSUInteger i = 0; i < text.length; i++) {
         unichar c = [text characterAtIndex:i];
@@ -102,7 +106,7 @@ static BOOL QCQRIsNumericText(NSString *text) {
 /// 返回字符在字母数字模式表中的下标；不在表中返回 -1。
 /// @param c UTF-16 字符。
 /// @return 下标 0..44，或 -1。
-static int QCQRAlnumIndex(unichar c) {
+static inline int QCQRAlnumIndex(unichar c) {
     if (c > 127) { return -1; }
     for (int i = 0; kQCQRAlnumAlphabet[i] != '\0'; i++) {
         if (kQCQRAlnumAlphabet[i] == (char)c) { return i; }
@@ -113,7 +117,7 @@ static int QCQRAlnumIndex(unichar c) {
 /// 判断字符串是否全部为 QR 字母数字模式字符。
 /// @param text 输入字符串。
 /// @return YES 表示可走 Alphanumeric 模式。
-static BOOL QCQRIsAlnumText(NSString *text) {
+static inline BOOL QCQRIsAlnumText(NSString *text) {
     if (text.length == 0) { return NO; }
     for (NSUInteger i = 0; i < text.length; i++) {
         if (QCQRAlnumIndex([text characterAtIndex:i]) < 0) { return NO; }
@@ -124,7 +128,7 @@ static BOOL QCQRIsAlnumText(NSString *text) {
 /// 判断字符串是否包含非 ASCII 字符（决定 Byte 段是否需要 ECI 26）。
 /// @param text 输入字符串。
 /// @return YES 表示需要写出 ECI 26。
-static BOOL QCQRNeedsUTF8ECI(NSString *text) {
+static inline BOOL QCQRNeedsUTF8ECI(NSString *text) {
     for (NSUInteger i = 0; i < text.length; i++) {
         if ([text characterAtIndex:i] > 0x7F) { return YES; }
     }
@@ -138,7 +142,7 @@ static BOOL QCQRNeedsUTF8ECI(NSString *text) {
 /// @param byteLength UTF-8 字节数。
 /// @param needsECI 是否写入 ECI 26。
 /// @return 段比特数；字符数超过计数指示符上限时返回 -1。
-static int QCQRSegmentBitLength(QCQREncodeMode mode, int version, NSString *text,
+static inline int QCQRSegmentBitLength(QCQREncodeMode mode, int version, NSString *text,
                                 int byteLength, BOOL needsECI) {
     int ccBits = QCQRCharCountBits(mode, version);
     uint32_t charCount = mode == QCQREncodeModeByte ? (uint32_t)byteLength : (uint32_t)text.length;
@@ -167,7 +171,7 @@ static int QCQRSegmentBitLength(QCQREncodeMode mode, int version, NSString *text
 /// @param buf 目标缓冲。
 /// @param byteCapacity 可容纳字节数（额外预留 8 字节余量）。
 /// @return 内存分配成功返回 YES。
-static BOOL QCQRBitBufferInit(QCQRBitBuffer *buf, int byteCapacity) {
+static inline BOOL QCQRBitBufferInit(QCQRBitBuffer *buf, int byteCapacity) {
     memset(buf, 0, sizeof(*buf));
     int cap = byteCapacity + 8;
     buf->bytes = (uint8_t *)calloc((size_t)cap, 1);
@@ -179,7 +183,7 @@ static BOOL QCQRBitBufferInit(QCQRBitBuffer *buf, int byteCapacity) {
 
 /// 释放位缓冲内存。
 /// @param buf 位缓冲。
-static void QCQRBitBufferFree(QCQRBitBuffer *buf) {
+static inline void QCQRBitBufferFree(QCQRBitBuffer *buf) {
     free(buf->bytes);
     buf->bytes = NULL;
     buf->bitLength = 0;
@@ -191,7 +195,7 @@ static void QCQRBitBufferFree(QCQRBitBuffer *buf) {
 /// @param value 待写入的低位对齐数值。
 /// @param bitCount 写入位数（1..32）。
 /// @return 容量不足或缓冲非法返回 NO。
-static BOOL QCQRBitBufferAppend(QCQRBitBuffer *buf, uint32_t value, int bitCount) {
+static inline BOOL QCQRBitBufferAppend(QCQRBitBuffer *buf, uint32_t value, int bitCount) {
     if (!buf->bytes || bitCount < 0 || bitCount > 32) { return NO; }
     int neededBytes = (buf->bitLength + bitCount + 7) / 8;
     if (neededBytes > buf->byteCapacity) { return NO; }
@@ -214,7 +218,7 @@ static BOOL QCQRBitBufferAppend(QCQRBitBuffer *buf, uint32_t value, int bitCount
 /// @param needsECI 是否使用 ECI 26。
 /// @param version QR 版本。
 /// @return 写入成功返回 YES。
-static BOOL QCQRWriteSegment(QCQRBitBuffer *buf, QCQREncodeMode mode, NSString *text,
+static inline BOOL QCQRWriteSegment(QCQRBitBuffer *buf, QCQREncodeMode mode, NSString *text,
                              NSData *utf8Data, BOOL needsECI, int version) {
     int ccBits = QCQRCharCountBits(mode, version);
     if (mode == QCQREncodeModeByte) {
@@ -277,7 +281,7 @@ static BOOL QCQRWriteSegment(QCQRBitBuffer *buf, QCQREncodeMode mode, NSString *
 /// @param length 数据码字数量。
 /// @param nEC 纠错码字数（1..30）。
 /// @param outEC 输出缓冲，至少 nEC 字节。
-static void QCQRComputeEC(const uint8_t *data, int length, int nEC, uint8_t *outEC) {
+static inline void QCQRComputeEC(const uint8_t *data, int length, int nEC, uint8_t *outEC) {
     uint8_t gen[64];
     uint8_t next[65];
     memset(gen, 0, sizeof(gen));
@@ -316,7 +320,7 @@ static void QCQRComputeEC(const uint8_t *data, int length, int nEC, uint8_t *out
 /// @param totalDataCodewords 数据码字总数。
 /// @param outTotalCodewords 输出最终码字总数（可为 NULL）。
 /// @return 新分配的交织码字数组（调用方 free）；失败返回 NULL。
-static uint8_t *QCQRInterleaveCodewords(const uint8_t *payload, int version, int ecValue,
+static inline uint8_t *QCQRInterleaveCodewords(const uint8_t *payload, int version, int ecValue,
                                         int totalDataCodewords, int *outTotalCodewords) {
     const QCECBlockSpec spec = QCECBlocks[version][ecValue];
     int numBlocks = spec.group1.count + spec.group2.count;
@@ -385,7 +389,7 @@ static uint8_t *QCQRInterleaveCodewords(const uint8_t *payload, int version, int
 /// 计算 15 位格式信息 BCH 码（未加掩码）。
 /// @param data 5 位格式数据（3 位纠错等级 + 3 位掩码中的低 5 位组合）。
 /// @return 15 位 BCH 编码。
-static uint16_t QCQRFormatBCH(uint16_t data) {
+static inline uint16_t QCQRFormatBCH(uint16_t data) {
     uint16_t v = (uint16_t)(data << 10);
     for (int i = 4; i >= 0; i--) {
         if ((v & (1u << (i + 10))) != 0) {
@@ -400,7 +404,7 @@ static uint16_t QCQRFormatBCH(uint16_t data) {
 /// @param dim 矩阵边长。
 /// @param r0 图案左上角行号。
 /// @param c0 图案左上角列号。
-static void QCQRDrawFinder(bool *mat, int dim, int r0, int c0) {
+static inline void QCQRDrawFinder(bool *mat, int dim, int r0, int c0) {
     for (int dr = 0; dr < 7; dr++) {
         for (int dc = 0; dc < 7; dc++) {
             bool dark = dr == 0 || dr == 6 || dc == 0 || dc == 6 ||
@@ -417,7 +421,7 @@ static void QCQRDrawFinder(bool *mat, int dim, int r0, int c0) {
 /// @param ecValue 内部纠错等级值。
 /// @param mask 掩码编号 0..7。
 /// @return 新分配的 dim*dim 矩阵（调用方 free）；失败返回 NULL。
-static bool *QCQRBuildMatrix(const uint8_t *interleaved, int totalCodewords,
+static inline bool *QCQRBuildMatrix(const uint8_t *interleaved, int totalCodewords,
                              int version, int ecValue, int mask) {
     int dim = QCDimensionForVersion(version);
     if (dim <= 0) { return NULL; }
@@ -510,7 +514,7 @@ static bool *QCQRBuildMatrix(const uint8_t *interleaved, int totalCodewords,
 /// @param mat 行优先模块矩阵（true = 黑）。
 /// @param dim 矩阵边长。
 /// @return 罚分总和。
-static int QCQRMatrixPenalty(const bool *mat, int dim) {
+static inline int QCQRMatrixPenalty(const bool *mat, int dim) {
     int penalty = 0;
 
     // 规则 1：行/列中连续同色长度 >= 5，罚分 3 + (长度 - 5)。
@@ -593,7 +597,7 @@ static int QCQRMatrixPenalty(const bool *mat, int dim) {
 /// @param info 未使用的上下文。
 /// @param data 像素数据指针。
 /// @param size 数据长度（未使用）。
-static void QCQRReleasePixelData(void *info, const void *data, size_t size) {
+static inline void QCQRReleasePixelData(void *info, const void *data, size_t size) {
     (void)info;
     (void)size;
     free((void *)data);
@@ -606,7 +610,7 @@ static void QCQRReleasePixelData(void *info, const void *data, size_t size) {
 /// @param pixelSize 目标边长（像素）。
 /// @param error 失败时写入错误对象。
 /// @return 新创建的 CGImageRef（需 CGImageRelease）；失败返回 NULL。
-static CGImageRef _Nullable QCQRRasterizeMatrix(const bool *mat, int dim, int quietZone,
+static inline CGImageRef _Nullable QCQRRasterizeMatrix(const bool *mat, int dim, int quietZone,
                                                  int pixelSize, NSError **error) CF_RETURNS_RETAINED {
     int totalModules = dim + quietZone * 2;
     int scale = pixelSize / totalModules;
@@ -678,7 +682,7 @@ QCQRGenerateOptions QCQRGenerateOptionsDefault(void) {
 
 /// 读取单调时钟毫秒数，用于内存数据复合解码共享时间预算。
 /// @return 单调时钟毫秒数。
-static double QCQRCodecMonotonicMs(void) {
+static inline double QCQRCodecMonotonicMs(void) {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (double)ts.tv_sec * 1000.0 + (double)ts.tv_nsec / 1000000.0;
@@ -687,7 +691,7 @@ static double QCQRCodecMonotonicMs(void) {
 /// 生成内存数据复合解码的截止时间。
 /// @param opts 检测与解码选项；可为 NULL。
 /// @return 截止时间（毫秒）；未设置预算时返回 0。
-static double QCQRCodecDeadlineFromOptions(const QCQROptions *opts) {
+static inline double QCQRCodecDeadlineFromOptions(const QCQROptions *opts) {
     if (opts == NULL || opts->timeBudgetMs <= 0.0) { return 0.0; }
     return QCQRCodecMonotonicMs() + opts->timeBudgetMs;
 }
@@ -698,7 +702,7 @@ static double QCQRCodecDeadlineFromOptions(const QCQROptions *opts) {
 /// @param scratch 临时选项存储。
 /// @param outOptions 输出本次尝试选项。
 /// @return YES 表示仍可尝试；NO 表示预算已耗尽。
-static BOOL QCQRCodecPrepareAttemptOptions(const QCQROptions *opts, double deadline,
+static inline BOOL QCQRCodecPrepareAttemptOptions(const QCQROptions *opts, double deadline,
                                            QCQROptions *scratch, const QCQROptions **outOptions) {
     if (opts == NULL) {
         *outOptions = NULL;
@@ -1053,3 +1057,5 @@ BOOL QCQRWritePNGDataToFile(NSString *text, NSString *filePath, const QCQRGenera
     }
     return YES;
 }
+
+#pragma clang diagnostic pop

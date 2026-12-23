@@ -15,7 +15,6 @@
 		431CB2433D49ACFCE2D44BF8 /* QCVersionTables.m in Sources */ = {isa = PBXBuildFile; fileRef = 2A16F4FF7D07275CA0414068 /* QCVersionTables.m */; settings = {ATTRIBUTES = (); }; };
 		53F005F1375E274FA4262015 /* QCDetector.m in Sources */ = {isa = PBXBuildFile; fileRef = 6A0ADD92D30A36BA6A95E487 /* QCDetector.m */; settings = {ATTRIBUTES = (); }; };
 		6DDE4FDBABB08D8FA1E6B35A /* QCQR.m in Sources */ = {isa = PBXBuildFile; fileRef = C7B15A1A169631B98A157A64 /* QCQR.m */; settings = {ATTRIBUTES = (); }; };
-		18F93C548089F15E4AFE2C31 /* QCQRCodec.m in Sources */ = {isa = PBXBuildFile; fileRef = 02587242DD849DE674DD18FE /* QCQRCodec.m */; settings = {ATTRIBUTES = (); }; };
 		6D2829E783B6F704EAFB06EF /* QCGeom.h in Sources */ = {isa = PBXBuildFile; fileRef = 248E6AA3CB19F1B0D6359AF4 /* QCGeom.h */; settings = {ATTRIBUTES = (Public,); }; };
 		3C43EC5A5ED86078A7D8E40F /* QCGeomCurve.h in Sources */ = {isa = PBXBuildFile; fileRef = 35082C7765F05E69C5DFD294 /* QCGeomCurve.h */; settings = {ATTRIBUTES = (Public,); }; };
 		4CF454EC9001DECC93186665 /* QCBinarizer.h in Sources */ = {isa = PBXBuildFile; fileRef = C0DD33246372D2B11A3B3C07 /* QCBinarizer.h */; settings = {ATTRIBUTES = (Project,); }; };
@@ -44,6 +43,9 @@
 		65B3D994CA549F871CC9F44F /* QCSamplerTiled.h in Sources */ = {isa = PBXBuildFile; fileRef = D967C2B1D3DF156F83CD2DE7 /* QCSamplerTiled.h */; settings = {ATTRIBUTES = (Project,); }; };
 		C77D04E559B01A88E2C8FA97 /* QCQR.h in Sources */ = {isa = PBXBuildFile; fileRef = FFA28AD536C3F3FF1A7700AE /* QCQR.h */; settings = {ATTRIBUTES = (Public,); }; };
 		F8F908F75435AA869ACF9994 /* QCQRCodec.h in Sources */ = {isa = PBXBuildFile; fileRef = B3D87A0F5FB9B63A2423E65F /* QCQRCodec.h */; settings = {ATTRIBUTES = (Public,); }; };
+		AA1000000000000000000001 /* QCQRCodecInternal.h in Sources */ = {isa = PBXBuildFile; fileRef = BB1000000000000000000001 /* QCQRCodecInternal.h */; settings = {ATTRIBUTES = (Project,); }; };
+		AA1000000000000000000002 /* QCQRCodecInternal.h in Sources */ = {isa = PBXBuildFile; fileRef = BB1000000000000000000001 /* QCQRCodecInternal.h */; settings = {ATTRIBUTES = (Project,); }; };
+		AA1000000000000000000003 /* QCQRCodecInternal.h in Sources */ = {isa = PBXBuildFile; fileRef = BB1000000000000000000001 /* QCQRCodecInternal.h */; settings = {ATTRIBUTES = (Project,); }; };
 		E2A5F4558CAD5E0D60E2E716 /* QCore.h in Sources */ = {isa = PBXBuildFile; fileRef = 28E9AF75050EBCF8647EFB60 /* QCore.h */; settings = {ATTRIBUTES = (Public,); }; };
 		F7CBDAC51571688A25B85EAF /* QCGeom.m in Sources */ = {isa = PBXBuildFile; fileRef = 7D34B2662286EE92D34F9158 /* QCGeom.m */; settings = {ATTRIBUTES = (); }; };
 		479FE46018432422F5E963AE /* QCGeomCurve.m in Sources */ = {isa = PBXBuildFile; fileRef = 2E07618F60D97E3024E79230 /* QCGeomCurve.m */; settings = {ATTRIBUTES = (); }; };
@@ -53,7 +55,6 @@
 		C3D6E6A3237AEFEE3CAC5B2E /* QCVersionTables.m in Sources */ = {isa = PBXBuildFile; fileRef = 2A16F4FF7D07275CA0414068 /* QCVersionTables.m */; settings = {ATTRIBUTES = (); }; };
 		9211DD00B051650DC3E8CF58 /* QCDetector.m in Sources */ = {isa = PBXBuildFile; fileRef = 6A0ADD92D30A36BA6A95E487 /* QCDetector.m */; settings = {ATTRIBUTES = (); }; };
 		2775758E4C86E11586DAF003 /* QCQR.m in Sources */ = {isa = PBXBuildFile; fileRef = C7B15A1A169631B98A157A64 /* QCQR.m */; settings = {ATTRIBUTES = (); }; };
-		714E3692B362E90C033A1BF4 /* QCQRCodec.m in Sources */ = {isa = PBXBuildFile; fileRef = 02587242DD849DE674DD18FE /* QCQRCodec.m */; settings = {ATTRIBUTES = (); }; };
 		1061CD3F758AF7573235AD9C /* QCGeom.h in Sources */ = {isa = PBXBuildFile; fileRef = 248E6AA3CB19F1B0D6359AF4 /* QCGeom.h */; settings = {ATTRIBUTES = (Public,); }; };
 		1C55283FBD52118B7DE9C8B7 /* QCGeomCurve.h in Sources */ = {isa = PBXBuildFile; fileRef = 35082C7765F05E69C5DFD294 /* QCGeomCurve.h */; settings = {ATTRIBUTES = (Public,); }; };
 		36855777CEFFAAA8BBFB107A /* QCBinarizer.h in Sources */ = {isa = PBXBuildFile; fileRef = C0DD33246372D2B11A3B3C07 /* QCBinarizer.h */; settings = {ATTRIBUTES = (Project,); }; };
@@ -102,7 +103,6 @@
 		7F90414991381CF5B38A03DA /* QCVersionTables.m in Sources */ = {isa = PBXBuildFile; fileRef = 2A16F4FF7D07275CA0414068 /* QCVersionTables.m */; settings = {ATTRIBUTES = (); }; };
 		D0F5099BF1784D5C25CD1F26 /* QCDetector.m in Sources */ = {isa = PBXBuildFile; fileRef = 6A0ADD92D30A36BA6A95E487 /* QCDetector.m */; settings = {ATTRIBUTES = (); }; };
 		CC5A88B959B125C48A0D957D /* QCQR.m in Sources */ = {isa = PBXBuildFile; fileRef = C7B15A1A169631B98A157A64 /* QCQR.m */; settings = {ATTRIBUTES = (); }; };
-		FFA3F63334280F4BBCB674A2 /* QCQRCodec.m in Sources */ = {isa = PBXBuildFile; fileRef = 02587242DD849DE674DD18FE /* QCQRCodec.m */; settings = {ATTRIBUTES = (); }; };
 		668EE211FEA89D846DADF73B /* QCScannerOverlayView.m in Sources */ = {isa = PBXBuildFile; fileRef = FCECB29B915B1D51AB160D21 /* QCScannerOverlayView.m */; settings = {ATTRIBUTES = (); }; };
 		26C9367516965D00B23FB745 /* QCScannerResource.m in Sources */ = {isa = PBXBuildFile; fileRef = 071F8219314E8779E8F93F22 /* QCScannerResource.m */; settings = {ATTRIBUTES = (); }; };
 		04F6F7F54B75AD9385BCAE94 /* QCScannerViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = 94C92A2970BA28D960F5638C /* QCScannerViewController.m */; settings = {ATTRIBUTES = (); }; };
@@ -208,7 +208,7 @@
 		FFA28AD536C3F3FF1A7700AE /* QCQR.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = "QCQR.h"; path = "QcoreScanKit/Classes/Core/Public/QCQR.h"; sourceTree = SOURCE_ROOT; };
 		C7B15A1A169631B98A157A64 /* QCQR.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = "QCQR.m"; path = "QcoreScanKit/Classes/Core/Public/QCQR.m"; sourceTree = SOURCE_ROOT; };
 		B3D87A0F5FB9B63A2423E65F /* QCQRCodec.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = "QCQRCodec.h"; path = "QcoreScanKit/Classes/Core/Public/QCQRCodec.h"; sourceTree = SOURCE_ROOT; };
-		02587242DD849DE674DD18FE /* QCQRCodec.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = "QCQRCodec.m"; path = "QcoreScanKit/Classes/Core/Public/QCQRCodec.m"; sourceTree = SOURCE_ROOT; };
+		BB1000000000000000000001 /* QCQRCodecInternal.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = "QCQRCodecInternal.h"; path = "QcoreScanKit/Classes/Core/Public/QCQRCodecInternal.h"; sourceTree = SOURCE_ROOT; };
 		28E9AF75050EBCF8647EFB60 /* QCore.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = "QCore.h"; path = "QcoreScanKit/Classes/Core/Public/QCore.h"; sourceTree = SOURCE_ROOT; };
 		79044B7995D19D04AF032624 /* QCScannerOverlayView.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = "QCScannerOverlayView.h"; path = "QcoreScanKit/Classes/Scanner/QCScannerOverlayView.h"; sourceTree = SOURCE_ROOT; };
 		FCECB29B915B1D51AB160D21 /* QCScannerOverlayView.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = "QCScannerOverlayView.m"; path = "QcoreScanKit/Classes/Scanner/QCScannerOverlayView.m"; sourceTree = SOURCE_ROOT; };
@@ -415,6 +415,7 @@
 				FFA28AD536C3F3FF1A7700AE,
 				C7B15A1A169631B98A157A64,
 				B3D87A0F5FB9B63A2423E65F,
+				BB1000000000000000000001,
 				02587242DD849DE674DD18FE,
 				28E9AF75050EBCF8647EFB60,
 			);
@@ -488,6 +489,7 @@
 				65B3D994CA549F871CC9F44F,
 				C77D04E559B01A88E2C8FA97,
 				F8F908F75435AA869ACF9994,
+				AA1000000000000000000001,
 				E2A5F4558CAD5E0D60E2E716,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -524,6 +526,7 @@
 				844D27FCCD021084777F22D9,
 				4EC5DB32BC21729FE1E30EEB,
 				5DEABE885F60C0103F387150,
+				AA1000000000000000000002,
 				AD33B5E72F174B08B92E205A,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -568,6 +571,7 @@
 				592D9EEC4C5E05315F0C6656,
 				ABF8D55668763E538ABDAA38,
 				F91681BD83AE584F4527D3A2,
+				AA1000000000000000000003,
 				1DDDC504D5B258DA314C1CEF,
 				4A770B84C37AF33593258AC8,
 				ECE9A77B6E90CDBED2E7153C,
