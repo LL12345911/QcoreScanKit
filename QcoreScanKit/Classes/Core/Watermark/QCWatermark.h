@@ -1,0 +1,138 @@
+//
+//  QCWatermark.h
+//  QcoreScanKit
+//
+//  隐藏式图片数字水印（水印码）生成与提取公开 API。
+//  独立可选模块：不参与 QR / OneD / TwoD / MaxiCode 扫码链路，默认不引入。
+//  采用 8×8 DCT 中频系数差分嵌入，支持同尺寸图片（含 PNG / JPEG 再压缩）提取。
+//
+
+#import <Foundation/Foundation.h>
+#import <CoreGraphics/CoreGraphics.h>
+
+NS_ASSUME_NONNULL_BEGIN
+
+/// 水印模块错误域。
+FOUNDATION_EXPORT NSErrorDomain const QCWatermarkErrorDomain;
+
+/// 水印模块错误码。
+typedef NS_ENUM(NSInteger, QCWatermarkErrorCode) {
+    QCWatermarkErrorInvalidArgument = 1,   ///< 尺寸、选项或输出路径非法。
+    QCWatermarkErrorInvalidPayload = 2,    ///< 水印文本为空或 UTF-8 长度超限。
+    QCWatermarkErrorNilImage = 3,          ///< 输入图像为空。
+    QCWatermarkErrorImageTooSmall = 4,     ///< 输入图像过小，无法容纳完整水印帧。
+    QCWatermarkErrorImageRead = 5,         ///< 图像像素读取失败。
+    QCWatermarkErrorImageWrite = 6,        ///< PNG 生成或文件写出失败。
+    QCWatermarkErrorNotDetected = 7,       ///< 未检测到有效水印，或校验失败。
+};
+
+/// 水印容量与默认载体尺寸。
+typedef NS_ENUM(NSInteger, QCWatermarkLimits) {
+    QCWatermarkMaxPayloadBytes = 26,       ///< 水印文本 UTF-8 最大字节数。
+    QCWatermarkDefaultCarrierSize = 600,   ///< 默认载体图片边长（像素）。
+};
+
+/// 水印嵌入选项。
+typedef struct {
+    /// 中频系数差分强度（DCT 系数单位），默认 24；允许范围 8..64。
+    /// 数值越大越抗压缩，但对图像细节影响越明显。
+    double strength;
+} QCWatermarkOptions;
+
+/// 默认水印嵌入选项：strength = 24。
+/// @return 返回初始化后的选项。
+FOUNDATION_EXPORT QCWatermarkOptions QCWatermarkOptionsDefault(void);
+
+/// 单个图片水印提取结果。
+@interface QCWatermarkResult : NSObject
+
+/// 提取到的水印文本。
+@property (nonatomic, readonly, copy) NSString *text;
+
+/// 水印帧 CRC 校验是否通过；当前成功返回的结果均为 YES。
+@property (nonatomic, readonly) BOOL valid;
+
+/// 平均投票置信度，范围 0..1；越接近 1 表示各分块判定越一致。
+@property (nonatomic, readonly) double confidence;
+
+/// 参与投票的 8×8 分块总数。
+@property (nonatomic, readonly) NSUInteger blockCount;
+
+/// 转为字典表示，便于日志与跨进程传输。
+/// @return 返回包含 text、valid、confidence、block_count 的字典。
+- (NSDictionary<NSString *, id> *)jsonDictionary;
+
+@end
+
+#pragma mark - 嵌入 / 生成 API
+
+/// 向已有图片嵌入隐藏水印，返回同尺寸新图片。
+/// 图像最小尺寸为 128×128 像素（至少 256 个 8×8 分块）。
+/// @param image 输入图像，不能为 NULL。
+/// @param payload 水印文本，不能为空，UTF-8 编码不超过 QCWatermarkMaxPayloadBytes 字节。
+/// @param opts 嵌入选项；传 NULL 使用默认强度 24。
+/// @param error 失败时写入错误对象；成功时可传 NULL。
+/// @return 返回嵌入水印后的新 CGImageRef（调用方负责 CGImageRelease）；失败返回 NULL。
+FOUNDATION_EXPORT CGImageRef _Nullable QCWatermarkEmbedImage(CGImageRef _Nullable image,
+                                                             NSString *payload,
+                                                             const QCWatermarkOptions *_Nullable opts,
+                                                             NSError *_Nullable *_Nullable error)
+    CF_RETURNS_RETAINED NS_SWIFT_NAME(embed(image:payload:options:error:));
+
+/// 生成一张带隐藏水印的默认视觉载体图片。
+/// @param payload 水印文本，不能为空，UTF-8 编码不超过 QCWatermarkMaxPayloadBytes 字节。
+/// @param width 输出图片宽度（像素），默认 600，至少 128。
+/// @param height 输出图片高度（像素），默认 600，至少 128；width*height 需容纳至少 256 个 8×8 分块。
+/// @param opts 嵌入选项；传 NULL 使用默认强度。
+/// @param error 失败时写入错误对象；成功时可传 NULL。
+/// @return 返回新 CGImageRef（调用方负责 CGImageRelease）；失败返回 NULL。
+FOUNDATION_EXPORT CGImageRef _Nullable QCWatermarkCreateCarrierImage(NSString *payload,
+                                                                     int width,
+                                                                     int height,
+                                                                     const QCWatermarkOptions *_Nullable opts,
+                                                                     NSError *_Nullable *_Nullable error)
+    CF_RETURNS_RETAINED NS_SWIFT_NAME(makeCarrierImage(payload:width:height:options:error:));
+
+/// 生成带隐藏水印的 PNG 图片数据。
+/// 编码规则与 QCWatermarkCreateCarrierImage 一致。
+/// @param payload 水印文本。
+/// @param width 输出图片宽度（像素）；传 0 使用默认 600。
+/// @param height 输出图片高度（像素）；传 0 使用默认 600。
+/// @param opts 嵌入选项；传 NULL 使用默认强度。
+/// @param error 失败时写入错误对象。
+/// @return PNG 数据；失败返回 nil。
+FOUNDATION_EXPORT NSData *_Nullable QCWatermarkGeneratePNGData(NSString *payload,
+                                                               int width,
+                                                               int height,
+                                                               const QCWatermarkOptions *_Nullable opts,
+                                                               NSError *_Nullable *_Nullable error)
+    NS_SWIFT_NAME(makePNGData(payload:width:height:options:error:));
+
+/// 生成带隐藏水印的 PNG 图片并保存为文件；采用原子写入，已存在同名文件会被覆盖。
+/// @param payload 水印文本。
+/// @param filePath 输出 PNG 文件路径，不能为空。
+/// @param width 输出图片宽度（像素）；传 0 使用默认 600。
+/// @param height 输出图片高度（像素）；传 0 使用默认 600。
+/// @param opts 嵌入选项；传 NULL 使用默认强度。
+/// @param error 失败时写入错误对象。
+/// @return 保存成功返回 YES；失败返回 NO。
+FOUNDATION_EXPORT BOOL QCWatermarkWritePNGDataToFile(NSString *payload,
+                                                     NSString *filePath,
+                                                     int width,
+                                                     int height,
+                                                     const QCWatermarkOptions *_Nullable opts,
+                                                     NSError *_Nullable *_Nullable error)
+    NS_SWIFT_NAME(writePNGData(payload:to:width:height:options:error:));
+
+#pragma mark - 提取 API
+
+/// 从同尺寸图片中提取隐藏水印。
+/// 对 PNG 与高质量 JPEG 再压缩有较好容忍度；图片被重缩放、旋转、裁剪或强透视后不在保证范围内。
+/// @param image 输入图像，不能为 NULL。
+/// @param error 未检测到有效水印或参数非法时写入错误对象；成功时可传 NULL。
+/// @return 提取成功返回结果对象；失败返回 nil。
+FOUNDATION_EXPORT QCWatermarkResult *_Nullable QCWatermarkExtract(CGImageRef image,
+                                                                  NSError *_Nullable *_Nullable error)
+    NS_SWIFT_NAME(extract(_:error:));
+
+NS_ASSUME_NONNULL_END

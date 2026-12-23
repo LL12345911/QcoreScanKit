@@ -28,7 +28,9 @@ QcoreScanKit 提供从 Go qcore 等价迁移的二维码检测/解码核心（ge
       'QcoreScanKit/Classes/Core/Public/QCoreScanner.h',
       'QcoreScanKit/Classes/Core/Public/QC1D.h',
       'QcoreScanKit/Classes/Core/OneD/**/*',
-      'QcoreScanKit/Classes/Core/TwoD/**/*'
+      'QcoreScanKit/Classes/Core/TwoD/**/*',
+      'QcoreScanKit/Classes/Core/MaxiCode/**/*',
+      'QcoreScanKit/Classes/Core/Watermark/**/*'
     ]
     core.public_header_files = [
       'QcoreScanKit/Classes/Core/Public/QCore.h',
@@ -73,10 +75,42 @@ QcoreScanKit 提供从 Go qcore 等价迁移的二维码检测/解码核心（ge
     two.frameworks = 'Foundation', 'CoreGraphics', 'Vision', 'CoreImage', 'ImageIO'
   end
 
+  # 可选 MaxiCode 模块（ISO/IEC 16023）：独立生成 / 识别 API 与独立扫描页，不进入默认 subspec。
+  s.subspec 'MaxiCode' do |maxicode|
+    maxicode.source_files = [
+      'QcoreScanKit/Classes/Core/MaxiCode/**/*.{h,m}',
+      'QcoreScanKit/Classes/Scanner/QCMaxiCodeScannerViewController.{h,m}'
+    ]
+    maxicode.public_header_files = [
+      'QcoreScanKit/Classes/Core/MaxiCode/QCMaxiCode.h',
+      'QcoreScanKit/Classes/Scanner/QCMaxiCodeScannerViewController.h'
+    ]
+    maxicode.frameworks = 'Foundation', 'CoreGraphics', 'ImageIO', 'UIKit', 'AVFoundation',
+                          'CoreMedia', 'CoreVideo', 'PhotosUI', 'QuartzCore'
+    maxicode.dependency 'QcoreScanKit/Scanner'
+  end
+
+  # 可选隐藏式数字水印模块：独立生成 / 提取 API 与独立页面，不进入默认 subspec。
+  s.subspec 'Watermark' do |watermark|
+    watermark.source_files = [
+      'QcoreScanKit/Classes/Core/Watermark/**/*.{h,m}',
+      'QcoreScanKit/Classes/Scanner/QCWatermarkViewController.{h,m}'
+    ]
+    watermark.public_header_files = [
+      'QcoreScanKit/Classes/Core/Watermark/QCWatermark.h',
+      'QcoreScanKit/Classes/Scanner/QCWatermarkViewController.h'
+    ]
+    watermark.frameworks = 'Foundation', 'CoreGraphics', 'ImageIO', 'UIKit', 'PhotosUI'
+  end
+
   s.subspec 'Scanner' do |scanner|
     scanner.source_files = [
       'QcoreScanKit/Classes/QcoreScanKit.h',
       'QcoreScanKit/Classes/Scanner/**/*.{h,m}'
+    ]
+    scanner.exclude_files = [
+      'QcoreScanKit/Classes/Scanner/QCMaxiCodeScannerViewController.{h,m}',
+      'QcoreScanKit/Classes/Scanner/QCWatermarkViewController.{h,m}'
     ]
     scanner.public_header_files = [
       'QcoreScanKit/Classes/QcoreScanKit.h',

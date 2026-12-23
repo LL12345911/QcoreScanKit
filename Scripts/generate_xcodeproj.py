@@ -33,7 +33,7 @@ ASSETS_ROOT = os.path.join("QcoreScanKit", "Assets")
 def compute_sources():
     qcore_sources = []
     qcore_headers = []
-    for sub in ("Geom", "ImageProc", "Decoder", "Detector", "OneD", "TwoD", "Public"):
+    for sub in ("Geom", "ImageProc", "Decoder", "Detector", "OneD", "TwoD", "MaxiCode", "Watermark", "Public"):
         d = os.path.join(ROOT, CORE_ROOT, sub)
         if not os.path.isdir(d):
             continue
@@ -70,7 +70,7 @@ def compute_sources():
 def _array(items):
     return "(\n" + "".join(f'\t\t\t\t\t"{x}",\n' for x in items) + "\t\t\t\t)"
 
-CORE_INCLUDE_DIRS = ["Geom", "ImageProc", "Decoder", "Detector", "OneD", "TwoD", "Public"]
+CORE_INCLUDE_DIRS = ["Geom", "ImageProc", "Decoder", "Detector", "OneD", "TwoD", "MaxiCode", "Watermark", "Public"]
 
 HEADER_SEARCH_PATHS = _array([
     "$(SRCROOT)/QcoreScanKit/Classes/Core/" + d for d in CORE_INCLUDE_DIRS
@@ -215,6 +215,8 @@ def main():
         os.path.join(CORE_ROOT, "OneD", "QC1D.h") if os.path.isfile(
             os.path.join(ROOT, CORE_ROOT, "OneD", "QC1D.h")) else os.path.join(CORE_ROOT, "Public", "QC1D.h"),
         os.path.join(CORE_ROOT, "TwoD", "QC2D.h"),
+        os.path.join(CORE_ROOT, "MaxiCode", "QCMaxiCode.h"),
+        os.path.join(CORE_ROOT, "Watermark", "QCWatermark.h"),
         os.path.join(CORE_ROOT, "Geom", "QCGeom.h"),
         os.path.join(CORE_ROOT, "Geom", "QCGeomCurve.h"),
         os.path.join(CORE_ROOT, "ImageProc", "QCImage.h"),
@@ -226,6 +228,8 @@ def main():
         os.path.join(CORE_ROOT, "Public", "QCore.h"),
         os.path.join(SCANNER_ROOT, "QC1DScannerViewController.h"),
         os.path.join(SCANNER_ROOT, "QC2DScannerViewController.h"),
+        os.path.join(SCANNER_ROOT, "QCMaxiCodeScannerViewController.h"),
+        os.path.join(SCANNER_ROOT, "QCWatermarkViewController.h"),
         os.path.join(SCANNER_ROOT, "QCScannerViewController.h"),
         os.path.join(SCANNER_ROOT, "QCScannerOverlayView.h"),
         os.path.join(SCANNER_ROOT, "UIImage+QCQRCode.h"),
@@ -307,6 +311,8 @@ def main():
                 "$(SRCROOT)/QcoreScanKit/Classes/Core/Detector",
                 "$(SRCROOT)/QcoreScanKit/Classes/Core/OneD",
                 "$(SRCROOT)/QcoreScanKit/Classes/Core/TwoD",
+                "$(SRCROOT)/QcoreScanKit/Classes/Core/MaxiCode",
+                "$(SRCROOT)/QcoreScanKit/Classes/Core/Watermark",
                 "$(SRCROOT)/QcoreScanKit/Classes/Core/Public",
                 "$(SRCROOT)/Tests", "$(PLATFORM_DIR)/Developer/Library/Frameworks",
             ]),
@@ -343,6 +349,8 @@ def main():
                 "$(SRCROOT)/QcoreScanKit/Classes/Core/Detector",
                 "$(SRCROOT)/QcoreScanKit/Classes/Core/OneD",
                 "$(SRCROOT)/QcoreScanKit/Classes/Core/TwoD",
+                "$(SRCROOT)/QcoreScanKit/Classes/Core/MaxiCode",
+                "$(SRCROOT)/QcoreScanKit/Classes/Core/Watermark",
                 "$(SRCROOT)/QcoreScanKit/Classes/Core/Public",
                 "$(SRCROOT)/QcoreScanKit/Classes/Scanner",
                 "$(SRCROOT)/QcoreScanKit/Classes",

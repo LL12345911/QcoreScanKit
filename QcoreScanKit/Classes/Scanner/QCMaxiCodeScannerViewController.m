@@ -1,0 +1,670 @@
+//
+//  QCMaxiCodeScannerViewController.m
+//  QcoreScanKit
+//
+//  独立 MaxiCode 相机扫描页实现：AVCapture Y 平面采样 → QCMaxiCodeDecodeGray → 结果回调。
+//
+
+#import "QCMaxiCodeScannerViewController.h"
+#import <AVFoundation/AVFoundation.h>
+#import <PhotosUI/PhotosUI.h>
+#import <CoreMedia/CoreMedia.h>
+#import <CoreVideo/CoreVideo.h>
+#import "QCScannerOverlayView.h"
+#import "QCScannerResource.h"
+
+/// MaxiCode 独立相机扫描页；连续扫描结果暂停期间忽略相机帧。
+@interface QCMaxiCodeScannerViewController () <AVCaptureVideoDataOutputSampleBufferDelegate,
+                                         PHPickerViewControllerDelegate>
+
+@property (nonatomic, strong) AVCaptureSession *captureSession;
+@property (nonatomic, strong) AVCaptureVideoPreviewLayer *previewLayer;
+@property (nonatomic, strong) AVCaptureDevice *videoDevice;
+@property (nonatomic, strong) AVCaptureVideoDataOutput *videoOutput;
+@property (nonatomic, strong) dispatch_queue_t sessionQueue;
+@property (nonatomic, strong) dispatch_queue_t videoQueue;
+@property (nonatomic, assign) BOOL configured;
+@property (atomic, assign) BOOL scanning;
+@property (atomic, assign) BOOL processingFrame;
+@property (atomic, assign) BOOL finishing;
+@property (atomic, assign) BOOL torchOn;
+@property (atomic, assign) BOOL pausedForContinuous;
+@property (nonatomic, assign) BOOL permissionAlertShown;
+@property (nonatomic, nullable, copy) dispatch_block_t resumeTask;
+@property (nonatomic, strong) UIView *previewContainer;
+@property (nonatomic, strong) QCScannerOverlayView *overlayView;
+@property (nonatomic, strong) UILabel *titleLabel;
+@property (nonatomic, strong) UILabel *hintLabel;
+@property (nonatomic, strong) UIButton *backButton;
+@property (nonatomic, strong) UIButton *torchButton;
+@property (nonatomic, strong) UIButton *albumButton;
+@property (atomic, assign, readwrite) CFTimeInterval lastFrameProcessingDuration;
+
+/// 按 UIImage 当前方向生成可用于解码的 CGImage；调用方负责 CGImageRelease。
+- (CGImageRef)qc_createCGImageWithOrientation:(UIImage *)image CF_RETURNS_RETAINED;
+
+@end
+
+@implementation QCMaxiCodeScannerViewController
+
+#pragma mark - Life Cycle
+
+/// 初始化二维码扫描页面默认配置。
+/// @param nibNameOrNil nib 名称。
+/// @param nibBundleOrNil bundle。
+/// @return 返回初始化后的实例。
+- (instancetype)initWithNibName:(NSString *)nibNameOrNil bundle:(NSBundle *)nibBundleOrNil {
+    self = [super initWithNibName:nibNameOrNil bundle:nibBundleOrNil];
+    if (self) {
+        [self qc_commonInit];
+    }
+    return self;
+}
+
+/// 通过 NSCoder 解码初始化页面。
+/// @param coder coder。
+/// @return 返回初始化后的实例。
+- (instancetype)initWithCoder:(NSCoder *)coder {
+    self = [super initWithCoder:coder];
+    if (self) {
+        [self qc_commonInit];
+    }
+    return self;
+}
+
+/// 初始化页面默认配置与队列。
+- (void)qc_commonInit {
+    _continuousScan = NO;
+    _continuousScanInterval = 1.5;
+        _showsTorchButton = YES;
+    _showsAlbumButton = YES;
+    _showsBackButton = YES;
+    _titleText = @"扫描 MaxiCode";
+    _hintText = @"将 MaxiCode 完整放入框内，支持 0° / 180° 自动识别";
+    _buttonBackgroundColor = [[UIColor blackColor] colorWithAlphaComponent:0.45];
+    _buttonTintColor = [UIColor whiteColor];
+    _scanAreaMaxSide = 300.0;
+    _scanAreaHorizontalInset = 24.0;
+    _scanAreaHeight = 240.0;
+    _accentColor = [UIColor colorWithRed:0.20 green:0.78 blue:0.55 alpha:1.0];
+    _captureSessionPreset = AVCaptureSessionPreset1280x720;
+    _preferredFramesPerSecond = 30;
+    _sessionQueue = dispatch_queue_create("com.qcore.maxicode.scanner.session", DISPATCH_QUEUE_SERIAL);
+    _videoQueue = dispatch_queue_create("com.qcore.maxicode.scanner.video", DISPATCH_QUEUE_SERIAL);
+    _captureSession = [[AVCaptureSession alloc] init];
+}
+
+/// 页面加载完成后搭建相机预览、遮罩与操作按钮。
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.view.backgroundColor = [UIColor blackColor];
+    self.view.clipsToBounds = YES;
+
+    self.previewContainer = [[UIView alloc] initWithFrame:self.view.bounds];
+    self.previewContainer.backgroundColor = [UIColor blackColor];
+    self.previewContainer.userInteractionEnabled = NO;
+    [self.view addSubview:self.previewContainer];
+
+    self.previewLayer = [AVCaptureVideoPreviewLayer layerWithSession:self.captureSession];
+    self.previewLayer.videoGravity = AVLayerVideoGravityResizeAspectFill;
+    [self.previewContainer.layer addSublayer:self.previewLayer];
+
+    self.overlayView = [[QCScannerOverlayView alloc] initWithFrame:self.view.bounds];
+    self.overlayView.maskColor = [[UIColor blackColor] colorWithAlphaComponent:0.55];
+    self.overlayView.accentColor = self.accentColor;
+    [self.view addSubview:self.overlayView];
+
+    self.titleLabel = [[UILabel alloc] init];
+    self.titleLabel.font = [UIFont systemFontOfSize:17.0 weight:UIFontWeightSemibold];
+    self.titleLabel.textColor = self.buttonTintColor;
+    self.titleLabel.textAlignment = NSTextAlignmentCenter;
+    self.titleLabel.text = self.titleText;
+    self.titleLabel.hidden = (self.titleText.length == 0);
+    [self.view addSubview:self.titleLabel];
+
+    self.hintLabel = [[UILabel alloc] init];
+    self.hintLabel.font = [UIFont systemFontOfSize:15.0];
+    self.hintLabel.textColor = [UIColor whiteColor];
+    self.hintLabel.textAlignment = NSTextAlignmentCenter;
+    self.hintLabel.numberOfLines = 0;
+    self.hintLabel.text = self.hintText;
+    [self.view addSubview:self.hintLabel];
+
+    self.backButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    self.backButton.backgroundColor = self.buttonBackgroundColor;
+    self.backButton.tintColor = self.buttonTintColor;
+    self.backButton.layer.cornerRadius = 20.0;
+    self.backButton.layer.masksToBounds = YES;
+    self.backButton.accessibilityLabel = @"关闭";
+    UIImage *backImage = [UIImage qc_scannerImageNamed:@"scankit_back"];
+    if (!backImage) {
+        backImage = [UIImage qc_scannerSymbolNamed:@"chevron.left" pointSize:18.0];
+    }
+    [self.backButton setImage:backImage forState:UIControlStateNormal];
+    self.backButton.imageView.contentMode = UIViewContentModeScaleAspectFit;
+    [self.backButton addTarget:self action:@selector(closeScanner) forControlEvents:UIControlEventTouchUpInside];
+    self.backButton.hidden = !self.showsBackButton;
+    [self.view addSubview:self.backButton];
+
+    self.torchButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    self.torchButton.backgroundColor = self.buttonBackgroundColor;
+    self.torchButton.tintColor = self.buttonTintColor;
+    self.torchButton.layer.cornerRadius = 28.0;
+    self.torchButton.layer.masksToBounds = YES;
+    self.torchButton.accessibilityLabel = @"手电筒";
+    [self.torchButton addTarget:self action:@selector(toggleTorch) forControlEvents:UIControlEventTouchUpInside];
+    self.torchButton.hidden = !self.showsTorchButton;
+    [self.view addSubview:self.torchButton];
+    [self updateTorchButtonIcon];
+
+    self.albumButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    self.albumButton.backgroundColor = self.buttonBackgroundColor;
+    self.albumButton.tintColor = self.buttonTintColor;
+    self.albumButton.layer.cornerRadius = 28.0;
+    self.albumButton.layer.masksToBounds = YES;
+    self.albumButton.accessibilityLabel = @"相册";
+    UIImage *albumImage = [UIImage qc_scannerImageNamed:@"scankit_album"];
+    if (!albumImage) {
+        albumImage = [UIImage qc_scannerSymbolNamed:@"photo.on.rectangle" pointSize:22.0];
+    }
+    albumImage = [UIImage qc_scannerFittedImage:albumImage maxSize:CGSizeMake(24.0, 24.0)];
+    [self.albumButton setImage:albumImage forState:UIControlStateNormal];
+    [self.albumButton addTarget:self action:@selector(openAlbumPicker) forControlEvents:UIControlEventTouchUpInside];
+    self.albumButton.hidden = !self.showsAlbumButton;
+    [self.view addSubview:self.albumButton];
+}
+
+/// 页面即将显示时自动开始扫描。
+/// @param animated 是否动画。
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    [self startScanning];
+}
+
+/// 页面即将消失时停止相机与扫描动画。
+/// @param animated 是否动画。
+- (void)viewWillDisappear:(BOOL)animated {
+    [super viewWillDisappear:animated];
+    [self stopScanning];
+}
+
+/// 更新预览层、遮罩与控件布局。
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    UIEdgeInsets insets = self.view.safeAreaInsets;
+    CGFloat width = CGRectGetWidth(self.view.bounds);
+    CGFloat height = CGRectGetHeight(self.view.bounds);
+    self.previewContainer.frame = self.view.bounds;
+    self.previewLayer.frame = self.previewContainer.bounds;
+    self.overlayView.frame = self.view.bounds;
+
+    CGFloat horizontalInset = self.scanAreaHorizontalInset + MAX(insets.left, insets.right);
+    CGFloat scanWidth = MIN(self.scanAreaMaxSide, MAX(160.0, width - horizontalInset * 2.0));
+    CGFloat scanHeight = MIN(self.scanAreaHeight, MAX(80.0, height * 0.28));
+    CGFloat scanCenterY = height * 0.42;
+    CGRect scanRect = CGRectMake((width - scanWidth) * 0.5,
+                                 scanCenterY - scanHeight * 0.5,
+                                 scanWidth,
+                                 scanHeight);
+    self.overlayView.scanRect = scanRect;
+    [self.overlayView setNeedsLayout];
+
+    self.titleLabel.frame = CGRectMake(72.0 + insets.left,
+                                       insets.top + 10.0,
+                                       MAX(0.0, width - 144.0 - insets.left - insets.right),
+                                       40.0);
+    self.backButton.frame = CGRectMake(16.0 + insets.left, insets.top + 10.0, 40.0, 40.0);
+    self.hintLabel.frame = CGRectMake(24.0 + insets.left,
+                                      CGRectGetMaxY(scanRect) + 18.0,
+                                      MAX(0.0, width - 48.0 - insets.left - insets.right),
+                                      48.0);
+    CGFloat buttonY = height - insets.bottom - 24.0 - 56.0;
+    self.albumButton.frame = CGRectMake(24.0 + insets.left, buttonY, 56.0, 56.0);
+    self.torchButton.frame = CGRectMake(width - 24.0 - insets.right - 56.0, buttonY, 56.0, 56.0);
+    [self applyPortraitVideoOrientationToConnection:self.previewLayer.connection];
+}
+
+#pragma mark - Public
+
+/// 开始相机权限检查并启动扫描。
+- (void)startScanning {
+    if (self.scanning || self.finishing) {
+        return;
+    }
+    AVAuthorizationStatus status = [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeVideo];
+    if (status == AVAuthorizationStatusAuthorized) {
+        [self qc_beginSession];
+        return;
+    }
+    if (status == AVAuthorizationStatusNotDetermined) {
+        __weak typeof(self) weakSelf = self;
+        [AVCaptureDevice requestAccessForMediaType:AVMediaTypeVideo
+                                 completionHandler:^(BOOL granted) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                __strong typeof(weakSelf) strongSelf = weakSelf;
+                if (!strongSelf) {
+                    return;
+                }
+                if (granted) {
+                    [strongSelf qc_beginSession];
+                } else {
+                    [strongSelf qc_showPermissionDenied];
+                }
+            });
+        }];
+        return;
+    }
+    [self qc_showPermissionDenied];
+}
+
+/// 停止扫描并停止相机会话。
+- (void)stopScanning {
+    self.scanning = NO;
+    self.pausedForContinuous = NO;
+    if (self.resumeTask) {
+        dispatch_block_cancel(self.resumeTask);
+        self.resumeTask = nil;
+    }
+    [self.overlayView stopScanLineAnimation];
+    dispatch_async(self.sessionQueue, ^{
+        if (self.captureSession.isRunning) {
+            [self.captureSession stopRunning];
+        }
+    });
+}
+
+/// 关闭扫描页：取消回调并关闭页面。
+- (void)closeScanner {
+    if (self.finishing) {
+        return;
+    }
+    self.finishing = YES;
+    [self stopScanning];
+    if ([self.delegate respondsToSelector:@selector(maxiCodeScannerViewControllerDidCancel:)]) {
+        [self.delegate maxiCodeScannerViewControllerDidCancel:self];
+    }
+    if (self.completion) {
+        self.completion(nil);
+    }
+    [self qc_dismissOrPop];
+}
+
+#pragma mark - Session
+
+/// 在会话队列配置相机输入、视频输出与帧率，并开始运行。
+- (void)qc_beginSession {
+    if (self.scanning || self.finishing) {
+        return;
+    }
+    self.scanning = YES;
+    __weak typeof(self) weakSelf = self;
+    dispatch_async(self.sessionQueue, ^{
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (!strongSelf) {
+            return;
+        }
+        if (!strongSelf.configured) {
+            [strongSelf qc_configureSessionLocked];
+        }
+        if (strongSelf.scanning && !strongSelf.captureSession.isRunning) {
+            [strongSelf.captureSession startRunning];
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            __strong typeof(weakSelf) mainSelf = weakSelf;
+            if (!mainSelf || !mainSelf.scanning) {
+                return;
+            }
+            [mainSelf updateTorchButtonIcon];
+            mainSelf.torchButton.hidden = !(mainSelf.showsTorchButton &&
+                                            mainSelf.videoDevice.hasTorch &&
+                                            mainSelf.videoDevice.isTorchAvailable);
+            [mainSelf.overlayView startScanLineAnimation];
+        });
+    });
+}
+
+/// 配置相机会话（必须在 sessionQueue 上调用）。
+- (void)qc_configureSessionLocked {
+    if (self.configured) {
+        return;
+    }
+    AVCaptureDevice *device = [AVCaptureDevice defaultDeviceWithMediaType:AVMediaTypeVideo];
+    if (!device) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            self.hintLabel.text = @"当前设备没有可用相机。";
+        });
+        return;
+    }
+    NSError *error = nil;
+    AVCaptureDeviceInput *input = [AVCaptureDeviceInput deviceInputWithDevice:device error:&error];
+    if (!input) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            self.hintLabel.text = [NSString stringWithFormat:@"相机初始化失败：%@",
+                                   error.localizedDescription ?: @"未知错误"];
+        });
+        return;
+    }
+    [self.captureSession beginConfiguration];
+    if ([self.captureSession canSetSessionPreset:self.captureSessionPreset]) {
+        self.captureSession.sessionPreset = self.captureSessionPreset;
+    } else if ([self.captureSession canSetSessionPreset:AVCaptureSessionPresetHigh]) {
+        self.captureSession.sessionPreset = AVCaptureSessionPresetHigh;
+    }
+    if ([self.captureSession canAddInput:input]) {
+        [self.captureSession addInput:input];
+        self.videoDevice = device;
+    }
+    AVCaptureVideoDataOutput *output = [[AVCaptureVideoDataOutput alloc] init];
+    output.alwaysDiscardsLateVideoFrames = YES;
+    output.videoSettings = @{
+        (id)kCVPixelBufferPixelFormatTypeKey: @(kCVPixelFormatType_420YpCbCr8BiPlanarFullRange)
+    };
+    [output setSampleBufferDelegate:self queue:self.videoQueue];
+    if ([self.captureSession canAddOutput:output]) {
+        [self.captureSession addOutput:output];
+        self.videoOutput = output;
+    }
+    [self.captureSession commitConfiguration];
+
+    if (self.preferredFramesPerSecond > 0) {
+        [self qc_applyFrameRateLocked:device];
+    }
+    self.configured = YES;
+}
+
+/// 设置相机帧率上限（必须在持有 device 配置锁时调用）。
+/// @param device 视频设备。
+- (void)qc_applyFrameRateLocked:(AVCaptureDevice *)device {
+    if (!device || self.preferredFramesPerSecond <= 0) {
+        return;
+    }
+    NSError *lockError = nil;
+    if ([device lockForConfiguration:&lockError]) {
+        NSInteger target = self.preferredFramesPerSecond;
+        CMTime duration = CMTimeMake(1, (int32_t)MAX(1, target));
+        device.activeVideoMinFrameDuration = duration;
+        device.activeVideoMaxFrameDuration = duration;
+        [device unlockForConfiguration];
+    }
+}
+
+/// 将连接方向调整为竖屏。
+/// @param connection 视频连接。
+- (void)applyPortraitVideoOrientationToConnection:(AVCaptureConnection *)connection {
+    if (!connection) {
+        return;
+    }
+    if (@available(iOS 17.0, *)) {
+        if ([connection isVideoRotationAngleSupported:90.0]) {
+            connection.videoRotationAngle = 90.0;
+        }
+    } else {
+        if ([[connection valueForKey:@"videoOrientationSupported"] boolValue]) {
+            [connection setValue:@1 forKey:@"videoOrientation"];
+        }
+    }
+}
+
+/// 显示相机权限被拒绝提示。
+- (void)qc_showPermissionDenied {
+    self.hintLabel.text = @"未获得相机权限，请在系统设置中允许访问相机。";
+    if (self.permissionAlertShown || self.view.window == nil) {
+        return;
+    }
+    self.permissionAlertShown = YES;
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"需要相机权限"
+                                                                   message:@"请在系统设置中允许 QcoreScanKit 访问相机后重试。"
+                                                            preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"去设置" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        (void)action;
+        NSURL *url = [NSURL URLWithString:UIApplicationOpenSettingsURLString];
+        if (url && [[UIApplication sharedApplication] canOpenURL:url]) {
+            [[UIApplication sharedApplication] openURL:url options:@{} completionHandler:nil];
+        }
+    }]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
+#pragma mark - Video Frames
+
+/// 相机输出帧回调：提取 Y 平面并调用 MaxiCode 灰度解码。
+/// @param output 视频输出。
+/// @param sampleBuffer 帧样本缓冲。
+/// @param connection 连接。
+- (void)captureOutput:(AVCaptureOutput *)output
+didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
+       fromConnection:(AVCaptureConnection *)connection {
+    if (!self.scanning || self.finishing || self.pausedForContinuous || self.processingFrame) {
+        return;
+    }
+    CVPixelBufferRef pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer);
+    if (!pixelBuffer || CVPixelBufferGetPlaneCount(pixelBuffer) < 1) {
+        return;
+    }
+    self.processingFrame = YES;
+    CFTimeInterval begin = CFAbsoluteTimeGetCurrent();
+    CVPixelBufferLockBaseAddress(pixelBuffer, kCVPixelBufferLock_ReadOnly);
+    uint8_t *baseAddress = (uint8_t *)CVPixelBufferGetBaseAddressOfPlane(pixelBuffer, 0);
+    size_t width = CVPixelBufferGetWidthOfPlane(pixelBuffer, 0);
+    size_t height = CVPixelBufferGetHeightOfPlane(pixelBuffer, 0);
+    size_t bytesPerRow = CVPixelBufferGetBytesPerRowOfPlane(pixelBuffer, 0);
+    QCMaxiCodeResult *decodedResult = nil;
+    if (baseAddress && width > 0 && height > 0 && width <= (size_t)INT_MAX && height <= (size_t)INT_MAX) {
+        decodedResult = QCMaxiCodeDecodeGray(baseAddress,
+                                             (int)width,
+                                             (int)height,
+                                             (int)bytesPerRow,
+                                             NULL);
+    }
+    CVPixelBufferUnlockBaseAddress(pixelBuffer, kCVPixelBufferLock_ReadOnly);
+    self.lastFrameProcessingDuration = CFAbsoluteTimeGetCurrent() - begin;
+    self.processingFrame = NO;
+
+    if (decodedResult) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self qc_handleRecognizedResult:decodedResult];
+        });
+    }
+}
+
+/// 处理识别结果：非连续扫描回调后关闭；连续扫描暂停并按间隔恢复。
+/// @param result 识别结果。
+- (void)qc_handleRecognizedResult:(QCMaxiCodeResult *)result {
+    if (self.finishing || !result) {
+        return;
+    }
+    [self qc_notifyResult:result];
+    if (!self.continuousScan) {
+        self.finishing = YES;
+        [self stopScanning];
+        [self qc_dismissOrPop];
+        return;
+    }
+    self.pausedForContinuous = YES;
+    [self.overlayView stopScanLineAnimation];
+    self.hintLabel.text = [NSString stringWithFormat:@"已识别 MaxiCode %@，继续扫描...",
+                           result.text ?: @""];
+    NSTimeInterval interval = self.continuousScanInterval > 0.0 ? self.continuousScanInterval : 1.5;
+    if (self.resumeTask) {
+        dispatch_block_cancel(self.resumeTask);
+    }
+    __weak typeof(self) weakSelf = self;
+    dispatch_block_t task = dispatch_block_create(DISPATCH_BLOCK_INHERIT_QOS_CLASS, ^{
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (!strongSelf) {
+            return;
+        }
+        strongSelf.resumeTask = nil;
+        if (strongSelf.finishing || !strongSelf.scanning) {
+            return;
+        }
+        strongSelf.pausedForContinuous = NO;
+        strongSelf.hintLabel.text = strongSelf.hintText;
+        [strongSelf.overlayView startScanLineAnimation];
+    });
+    self.resumeTask = task;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(interval * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), task);
+}
+
+/// 通知 delegate 与 completion 识别结果。
+/// @param result 识别结果。
+- (void)qc_notifyResult:(QCMaxiCodeResult *)result {
+    if ([self.delegate respondsToSelector:@selector(maxiCodeScannerViewController:didRecognizeResult:)]) {
+        [self.delegate maxiCodeScannerViewController:self didRecognizeResult:result];
+    }
+    if (self.completion) {
+        self.completion(result);
+    }
+}
+
+/// 模态进入时 dismiss，导航栈进入时 pop。
+- (void)qc_dismissOrPop {
+    UIViewController *presenting = self.presentingViewController;
+    if (presenting) {
+        [presenting dismissViewControllerAnimated:YES completion:nil];
+        return;
+    }
+    if (self.navigationController && self.navigationController.viewControllers.count > 1) {
+        [self.navigationController popViewControllerAnimated:YES];
+    }
+}
+
+#pragma mark - Torch
+
+/// 切换手电筒开关。
+- (void)toggleTorch {
+    AVCaptureDevice *device = self.videoDevice;
+    if (!device || !device.hasTorch || !device.isTorchAvailable) {
+        return;
+    }
+    BOOL newState = !self.torchOn;
+    self.torchOn = newState;
+    [self updateTorchButtonIcon];
+    __weak typeof(self) weakSelf = self;
+    dispatch_async(self.sessionQueue, ^{
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (!strongSelf) {
+            return;
+        }
+        NSError *error = nil;
+        if ([device lockForConfiguration:&error]) {
+            if ([device isTorchModeSupported:newState ? AVCaptureTorchModeOn : AVCaptureTorchModeOff]) {
+                device.torchMode = newState ? AVCaptureTorchModeOn : AVCaptureTorchModeOff;
+            }
+            [device unlockForConfiguration];
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [strongSelf updateTorchButtonIcon];
+        });
+    });
+}
+
+/// 刷新手电筒按钮图标。
+- (void)updateTorchButtonIcon {
+    NSString *symbolName = self.torchOn ? @"flashlight.on.fill" : @"flashlight.off.fill";
+    UIImage *image = [UIImage qc_scannerSymbolNamed:symbolName pointSize:22.0];
+    if (!image) {
+        image = [UIImage qc_scannerSymbolNamed:@"bolt.fill" pointSize:22.0];
+    }
+    [self.torchButton setImage:image forState:UIControlStateNormal];
+}
+
+#pragma mark - Album
+
+/// 打开相册选择器进行静态图 MaxiCode 识别。
+- (void)openAlbumPicker {
+    [self stopScanning];
+    PHPickerConfiguration *configuration = [[PHPickerConfiguration alloc] init];
+    configuration.filter = [PHPickerFilter imagesFilter];
+    configuration.selectionLimit = 1;
+    PHPickerViewController *picker = [[PHPickerViewController alloc] initWithConfiguration:configuration];
+    picker.delegate = self;
+    [self presentViewController:picker animated:YES completion:nil];
+}
+
+/// 相册选图完成回调。
+/// @param picker 选择器。
+/// @param results 选中结果。
+- (void)picker:(PHPickerViewController *)picker didFinishPicking:(NSArray<PHPickerResult *> *)results {
+    [picker dismissViewControllerAnimated:YES completion:nil];
+    if (results.count == 0) {
+        [self startScanning];
+        return;
+    }
+    PHPickerResult *result = results.firstObject;
+    if (![result.itemProvider canLoadObjectOfClass:[UIImage class]]) {
+        self.hintLabel.text = @"所选文件不是可用图片。";
+        [self startScanning];
+        return;
+    }
+    __weak typeof(self) weakSelf = self;
+    [result.itemProvider loadObjectOfClass:[UIImage class]
+                         completionHandler:^(__kindof id<NSItemProviderReading> _Nullable object,
+                                             NSError * _Nullable error) {
+        UIImage *image = [object isKindOfClass:[UIImage class]] ? (UIImage *)object : nil;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            __strong typeof(weakSelf) strongSelf = weakSelf;
+            if (!strongSelf) {
+                return;
+            }
+            if (!image) {
+                strongSelf.hintLabel.text = [NSString stringWithFormat:@"读取图片失败：%@",
+                                             error.localizedDescription ?: @"未知错误"];
+                [strongSelf startScanning];
+                return;
+            }
+            CGImageRef cgImage = [strongSelf qc_createCGImageWithOrientation:image];
+            if (!cgImage) {
+                strongSelf.hintLabel.text = @"无法解析所选图片。";
+                [strongSelf startScanning];
+                return;
+            }
+            dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+                NSError *decodeError = nil;
+                QCMaxiCodeResult *decoded = QCMaxiCodeDecode(cgImage, &decodeError);
+                CGImageRelease(cgImage);
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    __strong typeof(weakSelf) finalSelf = weakSelf;
+                    if (!finalSelf) {
+                        return;
+                    }
+                    if (decoded) {
+                        if (finalSelf.continuousScan) {
+                            [finalSelf startScanning];
+                        }
+                        [finalSelf qc_handleRecognizedResult:decoded];
+                    } else {
+                        finalSelf.hintLabel.text = [NSString stringWithFormat:@"未识别到 MaxiCode：%@",
+                                                    decodeError.localizedDescription ?: @"未知原因"];
+                        [finalSelf startScanning];
+                    }
+                });
+            });
+        });
+    }];
+}
+
+/// 按 UIImage 当前方向生成可用于解码的 CGImage。
+/// @param image 输入图片。
+/// @return 返回 CGImageRef，调用方释放；失败返回 NULL。
+- (CGImageRef)qc_createCGImageWithOrientation:(UIImage *)image {
+    if (!image) {
+        return NULL;
+    }
+    if (image.imageOrientation == UIImageOrientationUp && image.CGImage != NULL) {
+        return CGImageRetain(image.CGImage);
+    }
+    UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
+    format.scale = image.scale;
+    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:image.size
+                                                                              format:format];
+    UIImage *normalized = [renderer imageWithActions:^(UIGraphicsImageRendererContext * _Nonnull context) {
+        (void)context;
+        [image drawInRect:CGRectMake(0.0, 0.0, image.size.width, image.size.height)];
+    }];
+    return normalized.CGImage != NULL ? CGImageRetain(normalized.CGImage) : NULL;
+}
+
+@end

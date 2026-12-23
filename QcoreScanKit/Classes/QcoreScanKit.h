@@ -15,3 +15,15 @@
 #import "QCScannerViewController.h"
 #import "QCScannerOverlayView.h"
 #import "UIImage+QCQRCode.h"
+#if __has_include("QCMaxiCode.h")
+#import "QCMaxiCode.h"
+#endif
+#if __has_include("QCMaxiCodeScannerViewController.h")
+#import "QCMaxiCodeScannerViewController.h"
+#endif
+#if __has_include("QCWatermark.h")
+#import "QCWatermark.h"
+#endif
+#if __has_include("QCWatermarkViewController.h")
+#import "QCWatermarkViewController.h"
+#endif

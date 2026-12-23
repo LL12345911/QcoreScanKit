@@ -1,0 +1,40 @@
+//
+//  QCWatermarkViewController.h
+//  QcoreScanKit
+//
+//  独立的隐藏水印（水印码）页面：相册选图提取隐藏水印，或输入文本生成带隐藏水印的载体图片。
+//  不依赖相机与条码扫码链路，可作为可选模块单独使用。
+//
+
+#import <UIKit/UIKit.h>
+#import "QCWatermark.h"
+
+NS_ASSUME_NONNULL_BEGIN
+
+/// 水印提取完成回调；未提取成功时 result 为 nil。回调在主线程执行。
+typedef void (^QCWatermarkCompletion)(QCWatermarkResult * _Nullable result);
+
+/// 隐藏水印独立页面。
+@interface QCWatermarkViewController : UIViewController
+
+/// 提取完成回调；仅相册提取流程触发。
+@property (nonatomic, copy, nullable) QCWatermarkCompletion completion;
+
+/// 顶部标题，默认“水印码”；设为空字符串时隐藏。
+@property (nonatomic, copy) NSString *titleText;
+
+/// 顶部提示文案，默认“选择带隐藏水印的原图提取，或输入文本生成 600×600 水印图”。
+@property (nonatomic, copy) NSString *hintText;
+
+/// 生成水印图时输入框默认文本。
+@property (nonatomic, copy) NSString *defaultPayload;
+
+/// 是否显示顶部返回按钮，默认 YES。
+@property (nonatomic, assign) BOOL showsBackButton;
+
+/// 关闭页面：模态进入时 dismiss，导航栈进入时 pop。
+- (void)closeScanner;
+
+@end
+
+NS_ASSUME_NONNULL_END

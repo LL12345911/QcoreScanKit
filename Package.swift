@@ -27,6 +27,8 @@ let package = Package(
                 .headerSearchPath("Classes/Core/Detector"),
                 .headerSearchPath("Classes/Core/OneD"),
                 .headerSearchPath("Classes/Core/TwoD"),
+                .headerSearchPath("Classes/Core/MaxiCode"),
+                .headerSearchPath("Classes/Core/Watermark"),
                 .headerSearchPath("Classes/Scanner")
             ],
             linkerSettings: [

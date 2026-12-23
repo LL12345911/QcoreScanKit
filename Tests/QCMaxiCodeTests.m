@@ -1,0 +1,248 @@
+//
+//  QCMaxiCodeTests.m
+//  QCoreTests
+//
+//  MaxiCode 可选模块测试：生成选项、Mode 2/3/4/5 编解码、PNG/文件输出、180° 旋转与错误语义。
+//
+
+#import <XCTest/XCTest.h>
+#import <CoreGraphics/CoreGraphics.h>
+#import <ImageIO/ImageIO.h>
+#import <string.h>
+#import "QCMaxiCode.h"
+
+/// 生成临时 PNG 路径。
+/// @param name 文件名。
+/// @return 返回临时目录绝对路径。
+static NSString *QCMaxiTestTempPath(NSString *name) {
+    return [NSTemporaryDirectory() stringByAppendingPathComponent:name];
+}
+
+/// 校验 PNG 文件头。
+/// @param data PNG 数据。
+/// @return 是 PNG 返回 YES。
+static BOOL QCMaxiTestIsPNG(NSData *data) {
+    static const uint8_t signature[8] = {0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A};
+    if (data.length < sizeof(signature)) {
+        return NO;
+    }
+    return memcmp(data.bytes, signature, sizeof(signature)) == 0;
+}
+
+/// 将图像旋转 180°；调用方释放返回图像。
+/// @param image 输入图像。
+/// @return 返回旋转后的新图像；失败返回 NULL。
+static CGImageRef QCMaxiTestRotate180(CGImageRef image) {
+    size_t width = CGImageGetWidth(image);
+    size_t height = CGImageGetHeight(image);
+    uint8_t *pixels = (uint8_t *)calloc(height, width);
+    if (!pixels) {
+        return NULL;
+    }
+    CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceGray();
+    CGContextRef context = CGBitmapContextCreate(pixels, width, height, 8, width, colorSpace, kCGImageAlphaNone);
+    CGColorSpaceRelease(colorSpace);
+    if (!context) {
+        free(pixels);
+        return NULL;
+    }
+    CGContextSetInterpolationQuality(context, kCGInterpolationNone);
+    CGContextDrawImage(context, CGRectMake(0.0, 0.0, (CGFloat)width, (CGFloat)height), image);
+    size_t pixelCount = width * height;
+    for (size_t i = 0; i < pixelCount / 2; i++) {
+        uint8_t tmp = pixels[i];
+        pixels[i] = pixels[pixelCount - 1 - i];
+        pixels[pixelCount - 1 - i] = tmp;
+    }
+    CGImageRef rotated = CGBitmapContextCreateImage(context);
+    CGContextRelease(context);
+    free(pixels);
+    return rotated;
+}
+
+@interface QCMaxiCodeTests : XCTestCase
+@end
+
+@implementation QCMaxiCodeTests
+
+#pragma mark - 基础配置
+
+- (void)testDefaultOptions {
+    QCMaxiCodeGenerateOptions options = QCMaxiCodeGenerateOptionsDefault();
+    XCTAssertEqual(options.mode, QCMaxiCodeMode4);
+    XCTAssertEqual(options.scale, 8);
+    XCTAssertEqual(options.quietZone, 2);
+    XCTAssertTrue(options.postalCode == NULL);
+    XCTAssertEqual(options.countryCode, 0);
+    XCTAssertEqual(options.serviceClass, 0);
+}
+
+- (void)testErrorDomain {
+    XCTAssertEqualObjects(QCMaxiCodeErrorDomain, @"com.qcore.maxicode.error");
+}
+
+#pragma mark - 生成与回读
+
+- (void)testMode4RoundTrip {
+    NSError *error = nil;
+    QCMaxiCodeGenerateOptions options = QCMaxiCodeGenerateOptionsDefault();
+    CGImageRef image = QCMaxiCodeCreateImage(@"HELLO-MAXICODE-2026", &options, &error);
+    XCTAssertTrue(image != NULL, @"生成失败：%@", error);
+    XCTAssertNil(error);
+    XCTAssertEqual(CGImageGetWidth(image), (size_t)276);
+    XCTAssertEqual(CGImageGetHeight(image), (size_t)263);
+    QCMaxiCodeResult *result = QCMaxiCodeDecode(image, &error);
+    XCTAssertNotNil(result, @"解码失败：%@", error);
+    XCTAssertEqualObjects(result.text, @"HELLO-MAXICODE-2026");
+    XCTAssertEqual(result.mode, QCMaxiCodeMode4);
+    XCTAssertTrue(result.decoded);
+    XCTAssertEqual(result.corrections, (NSUInteger)0);
+    XCTAssertNil(result.postalCode);
+    NSDictionary<NSString *, id> *json = [result jsonDictionary];
+    XCTAssertEqualObjects(json[@"text"], @"HELLO-MAXICODE-2026");
+    XCTAssertEqualObjects(json[@"mode"], @4);
+    XCTAssertEqual([(NSArray *)json[@"points"] count], (NSUInteger)4);
+    CGImageRelease(image);
+}
+
+- (void)testMode5RoundTrip {
+    NSError *error = nil;
+    QCMaxiCodeGenerateOptions options = QCMaxiCodeGenerateOptionsDefault();
+    options.mode = QCMaxiCodeMode5;
+    options.scale = 6;
+    NSString *text = @"THE QUICK BROWN FOX JUMPS OVER THE LAZY DOG 0123456789";
+    CGImageRef image = QCMaxiCodeCreateImage(text, &options, &error);
+    XCTAssertTrue(image != NULL, @"生成失败：%@", error);
+    QCMaxiCodeResult *result = QCMaxiCodeDecode(image, &error);
+    XCTAssertNotNil(result, @"解码失败：%@", error);
+    XCTAssertEqualObjects(result.text, text);
+    XCTAssertEqual(result.mode, QCMaxiCodeMode5);
+    CGImageRelease(image);
+}
+
+- (void)testMode2StructuredRoundTrip {
+    NSError *error = nil;
+    QCMaxiCodeGenerateOptions options = QCMaxiCodeGenerateOptionsDefault();
+    options.mode = QCMaxiCodeMode2;
+    options.postalCode = "152382802";
+    options.countryCode = 840;
+    options.serviceClass = 1;
+    CGImageRef image = QCMaxiCodeCreateImage(@"Mode2 payload 123", &options, &error);
+    XCTAssertTrue(image != NULL, @"生成失败：%@", error);
+    QCMaxiCodeResult *result = QCMaxiCodeDecode(image, &error);
+    XCTAssertNotNil(result, @"解码失败：%@", error);
+    XCTAssertEqualObjects(result.text, @"Mode2 payload 123");
+    XCTAssertEqual(result.mode, QCMaxiCodeMode2);
+    XCTAssertEqualObjects(result.postalCode, @"152382802");
+    XCTAssertEqual(result.countryCode, 840);
+    XCTAssertEqual(result.serviceClass, 1);
+    CGImageRelease(image);
+}
+
+- (void)testMode3StructuredRoundTrip {
+    NSError *error = nil;
+    QCMaxiCodeGenerateOptions options = QCMaxiCodeGenerateOptionsDefault();
+    options.mode = QCMaxiCodeMode3;
+    options.postalCode = "B1050";
+    options.countryCode = 56;
+    options.serviceClass = 999;
+    CGImageRef image = QCMaxiCodeCreateImage(@"Mode3 payload", &options, &error);
+    XCTAssertTrue(image != NULL, @"生成失败：%@", error);
+    QCMaxiCodeResult *result = QCMaxiCodeDecode(image, &error);
+    XCTAssertNotNil(result, @"解码失败：%@", error);
+    XCTAssertEqualObjects(result.text, @"Mode3 payload");
+    XCTAssertEqual(result.mode, QCMaxiCodeMode3);
+    XCTAssertEqualObjects(result.postalCode, @"B1050");
+    XCTAssertEqual(result.countryCode, 56);
+    XCTAssertEqual(result.serviceClass, 999);
+    CGImageRelease(image);
+}
+
+- (void)testRotated180Decode {
+    NSError *error = nil;
+    QCMaxiCodeGenerateOptions options = QCMaxiCodeGenerateOptionsDefault();
+    CGImageRef image = QCMaxiCodeCreateImage(@"ROTATE-180", &options, &error);
+    XCTAssertTrue(image != NULL);
+    CGImageRef rotated = QCMaxiTestRotate180(image);
+    XCTAssertTrue(rotated != NULL);
+    QCMaxiCodeResult *result = QCMaxiCodeDecode(rotated, &error);
+    XCTAssertNotNil(result, @"倒置识别失败：%@", error);
+    XCTAssertEqualObjects(result.text, @"ROTATE-180");
+    CGImageRelease(rotated);
+    CGImageRelease(image);
+}
+
+- (void)testPNGDataAndWriteToFile {
+    NSError *error = nil;
+    QCMaxiCodeGenerateOptions options = QCMaxiCodeGenerateOptionsDefault();
+    NSData *pngData = QCMaxiCodeGeneratePNGData(@"PNG-DATA", &options, &error);
+    XCTAssertNotNil(pngData, @"%@", error);
+    XCTAssertTrue(QCMaxiTestIsPNG(pngData));
+    NSString *path = QCMaxiTestTempPath(@"qcore_maxicode_test.png");
+    XCTAssertTrue(QCMaxiCodeWritePNGDataToFile(@"FILE-MAXICODE", path, &options, &error), @"%@", error);
+    NSData *fileData = [NSData dataWithContentsOfFile:path];
+    XCTAssertTrue(QCMaxiTestIsPNG(fileData));
+    CGImageSourceRef source = CGImageSourceCreateWithURL((__bridge CFURLRef)[NSURL fileURLWithPath:path], NULL);
+    XCTAssertTrue(source != NULL);
+    CGImageRef image = CGImageSourceCreateImageAtIndex(source, 0, NULL);
+    CFRelease(source);
+    XCTAssertTrue(image != NULL);
+    QCMaxiCodeResult *result = QCMaxiCodeDecode(image, &error);
+    XCTAssertEqualObjects(result.text, @"FILE-MAXICODE");
+    CGImageRelease(image);
+    [[NSFileManager defaultManager] removeItemAtPath:path error:nil];
+}
+
+#pragma mark - 错误语义
+
+- (void)testEncodeErrors {
+    NSError *error = nil;
+    XCTAssertTrue(QCMaxiCodeCreateImage(@"", NULL, &error) == NULL);
+    XCTAssertEqual(error.code, QCMaxiCodeErrorEncodeInvalidText);
+    error = nil;
+    XCTAssertTrue(QCMaxiCodeCreateImage(@"中文", NULL, &error) == NULL);
+    XCTAssertEqual(error.code, QCMaxiCodeErrorEncodeInvalidText);
+    error = nil;
+    NSMutableString *longText = [NSMutableString string];
+    while (longText.length < 240) {
+        [longText appendString:@"A"];
+    }
+    XCTAssertTrue(QCMaxiCodeCreateImage(longText, NULL, &error) == NULL);
+    XCTAssertEqual(error.code, QCMaxiCodeErrorEncodeTooLong);
+    error = nil;
+    QCMaxiCodeGenerateOptions options = QCMaxiCodeGenerateOptionsDefault();
+    options.mode = QCMaxiCodeMode2;
+    options.postalCode = "ABC";
+    XCTAssertTrue(QCMaxiCodeCreateImage(@"payload", &options, &error) == NULL);
+    XCTAssertEqual(error.code, QCMaxiCodeErrorInvalidArgument);
+    error = nil;
+    options = QCMaxiCodeGenerateOptionsDefault();
+    options.scale = 0;
+    XCTAssertTrue(QCMaxiCodeCreateImage(@"payload", &options, &error) == NULL);
+    XCTAssertEqual(error.code, QCMaxiCodeErrorInvalidArgument);
+    error = nil;
+    XCTAssertTrue(QCMaxiCodeGeneratePNGData(@"payload", NULL, &error) != nil);
+    error = nil;
+    XCTAssertFalse(QCMaxiCodeWritePNGDataToFile(@"payload", @"", NULL, &error));
+    XCTAssertEqual(error.code, QCMaxiCodeErrorInvalidArgument);
+}
+
+- (void)testDecodeErrors {
+    NSError *error = nil;
+    XCTAssertNil(QCMaxiCodeDecode(NULL, &error));
+    XCTAssertEqual(error.code, QCMaxiCodeErrorNilImage);
+    error = nil;
+    XCTAssertNil(QCMaxiCodeDecodeGray(NULL, 10, 10, 10, &error));
+    XCTAssertEqual(error.code, QCMaxiCodeErrorNilImage);
+    error = nil;
+    uint8_t gray[16] = {0};
+    XCTAssertNil(QCMaxiCodeDecodeGray(gray, 0, 4, 4, &error));
+    XCTAssertEqual(error.code, QCMaxiCodeErrorInvalidArgument);
+    error = nil;
+    uint8_t blank[100 * 100];
+    memset(blank, 255, sizeof(blank));
+    XCTAssertNil(QCMaxiCodeDecodeGray(blank, 100, 100, 100, &error));
+    XCTAssertEqual(error.code, QCMaxiCodeErrorNotFound);
+}
+
+@end

@@ -1,0 +1,768 @@
+//
+//  QCWatermark.m
+//  QcoreScanKit
+//
+//  隐藏式图片数字水印（8×8 DCT 中频系数差分）实现，独立于条码引擎。
+//
+
+#import "QCWatermark.h"
+#import <ImageIO/ImageIO.h>
+#import <math.h>
+#import <stdlib.h>
+#import <string.h>
+
+NSErrorDomain const QCWatermarkErrorDomain = @"com.qcore.watermark.error";
+
+enum {
+    QCWatermarkBlockSize = 8,
+    QCWatermarkFrameBits = 256,
+    QCWatermarkFrameBytes = 32,
+    QCWatermarkHeaderBytes = 4,
+    QCWatermarkPayloadBytes = 26,
+    QCWatermarkCRCIndex = 30,
+};
+
+static const uint8_t QCWatermarkMagic0 = 0x51;
+static const uint8_t QCWatermarkMagic1 = 0x57;
+static const uint8_t QCWatermarkVersion = 1;
+
+/// 8×8 正交 DCT 基矩阵，初始化后只读。
+static double gQCWatermarkBasis[8][8];
+
+#pragma mark - 基础工具
+
+/// 构造水印模块错误。
+/// @param code 错误码。
+/// @param message 错误描述。
+/// @return 返回 NSError 对象。
+static NSError *QCWatermarkMakeError(QCWatermarkErrorCode code, NSString *message) {
+    return [NSError errorWithDomain:QCWatermarkErrorDomain
+                               code:code
+                           userInfo:@{NSLocalizedDescriptionKey: message}];
+}
+
+/// 初始化 DCT 基矩阵与余弦缓存。
+static void QCWatermarkInitBasis(void) {
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        const double pi = 3.14159265358979323846;
+        for (int k = 0; k < 8; k++) {
+            double alpha = k == 0 ? sqrt(1.0 / 8.0) : 0.5;
+            for (int n = 0; n < 8; n++) {
+                gQCWatermarkBasis[k][n] = alpha * cos((2.0 * n + 1.0) * k * pi / 16.0);
+            }
+        }
+    });
+}
+
+/// 计算 CRC-16/CCITT（poly 0x1021，init 0xFFFF）。
+/// @param bytes 输入字节。
+/// @param length 字节数量。
+/// @return 返回 16 位校验值。
+static uint16_t QCWatermarkCRC16(const uint8_t *bytes, int length) {
+    uint16_t crc = 0xFFFF;
+    for (int i = 0; i < length; i++) {
+        crc ^= (uint16_t)bytes[i] << 8;
+        for (int bit = 0; bit < 8; bit++) {
+            if (crc & 0x8000) {
+                crc = (uint16_t)((crc << 1) ^ 0x1021);
+            } else {
+                crc = (uint16_t)(crc << 1);
+            }
+        }
+    }
+    return crc;
+}
+
+/// 将帧字节拆成 256 个比特（大端位序）。
+/// @param frame 32 字节帧。
+/// @param bits 输出 256 比特数组。
+static void QCWatermarkFrameToBits(const uint8_t frame[QCWatermarkFrameBytes], uint8_t *bits) {
+    for (int i = 0; i < QCWatermarkFrameBytes; i++) {
+        for (int b = 0; b < 8; b++) {
+            bits[i * 8 + b] = (uint8_t)((frame[i] >> (7 - b)) & 1);
+        }
+    }
+}
+
+/// 校验强度选项。
+/// @param opts 输入选项；可为 NULL。
+/// @param outStrength 输出强度。
+/// @param error 错误输出。
+/// @return 合法返回 YES。
+static BOOL QCWatermarkResolveOptions(const QCWatermarkOptions *opts,
+                                      double *outStrength,
+                                      NSError **error) {
+    QCWatermarkOptions resolved = opts ? *opts : QCWatermarkOptionsDefault();
+    if (resolved.strength < 8.0 || resolved.strength > 64.0 || !isfinite(resolved.strength)) {
+        if (error) {
+            *error = QCWatermarkMakeError(QCWatermarkErrorInvalidArgument,
+                                          @"水印生成失败：strength 需在 8..64。");
+        }
+        return NO;
+    }
+    *outStrength = resolved.strength;
+    return YES;
+}
+
+/// 校验水印文本并生成 32 字节帧。
+/// @param payload 水印文本。
+/// @param outFrame 输出帧。
+/// @param error 错误输出。
+/// @return 成功返回 YES。
+static BOOL QCWatermarkBuildFrame(NSString *payload,
+                                  uint8_t outFrame[QCWatermarkFrameBytes],
+                                  NSError **error) {
+    if (![payload isKindOfClass:[NSString class]] || payload.length == 0) {
+        if (error) {
+            *error = QCWatermarkMakeError(QCWatermarkErrorInvalidPayload,
+                                          @"水印生成失败：payload 不能为空。");
+        }
+        return NO;
+    }
+    NSData *data = [payload dataUsingEncoding:NSUTF8StringEncoding allowLossyConversion:NO];
+    if (!data || data.length == 0 || data.length > QCWatermarkPayloadBytes) {
+        if (error) {
+            *error = QCWatermarkMakeError(QCWatermarkErrorInvalidPayload,
+                                          [NSString stringWithFormat:@"水印生成失败：payload 的 UTF-8 长度需为 1..%d 字节。",
+                                           QCWatermarkPayloadBytes]);
+        }
+        return NO;
+    }
+    memset(outFrame, 0, QCWatermarkFrameBytes);
+    outFrame[0] = QCWatermarkMagic0;
+    outFrame[1] = QCWatermarkMagic1;
+    outFrame[2] = QCWatermarkVersion;
+    outFrame[3] = (uint8_t)data.length;
+    memcpy(outFrame + QCWatermarkHeaderBytes, data.bytes, data.length);
+    uint16_t crc = QCWatermarkCRC16(outFrame, QCWatermarkCRCIndex);
+    outFrame[QCWatermarkCRCIndex] = (uint8_t)(crc >> 8);
+    outFrame[QCWatermarkCRCIndex + 1] = (uint8_t)(crc & 0xff);
+    return YES;
+}
+
+/// 解析 32 字节帧并校验。
+/// @param frame 候选帧。
+/// @return 校验通过返回文本；失败返回 nil。
+static NSString *QCWatermarkParseFrame(const uint8_t frame[QCWatermarkFrameBytes]) {
+    if (frame[0] != QCWatermarkMagic0 || frame[1] != QCWatermarkMagic1 ||
+        frame[2] != QCWatermarkVersion) {
+        return nil;
+    }
+    int length = frame[3];
+    if (length <= 0 || length > QCWatermarkPayloadBytes) {
+        return nil;
+    }
+    uint16_t expected = (uint16_t)(((uint16_t)frame[QCWatermarkCRCIndex] << 8) |
+                                   (uint16_t)frame[QCWatermarkCRCIndex + 1]);
+    uint16_t actual = QCWatermarkCRC16(frame, QCWatermarkCRCIndex);
+    if (expected != actual) {
+        return nil;
+    }
+    NSString *text = [[NSString alloc] initWithBytes:frame + QCWatermarkHeaderBytes
+                                              length:(NSUInteger)length
+                                            encoding:NSUTF8StringEncoding];
+    return text.length > 0 ? text : nil;
+}
+
+#pragma mark - 图像像素读写
+
+/// 将 CGImage 读取为不透明 RGBA8 缓冲区；透明区域铺白底。
+/// @param image 输入图像。
+/// @param width 输出宽度。
+/// @param height 输出高度。
+/// @param error 错误输出。
+/// @return 新分配的像素缓冲区，调用方 free；失败返回 NULL。
+static uint8_t *QCWatermarkCopyRGBAPixels(CGImageRef image,
+                                          size_t width,
+                                          size_t height,
+                                          NSError **error) {
+    uint8_t *pixels = (uint8_t *)calloc(height, width * 4);
+    if (!pixels) {
+        if (error) {
+            *error = QCWatermarkMakeError(QCWatermarkErrorImageRead, @"水印处理失败：内存分配失败。");
+        }
+        return NULL;
+    }
+    CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
+    CGContextRef context = CGBitmapContextCreate(pixels,
+                                                 width,
+                                                 height,
+                                                 8,
+                                                 width * 4,
+                                                 colorSpace,
+                                                 ((CGBitmapInfo)kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big));
+    CGColorSpaceRelease(colorSpace);
+    if (!context) {
+        free(pixels);
+        if (error) {
+            *error = QCWatermarkMakeError(QCWatermarkErrorImageRead, @"水印处理失败：无法创建 RGB 位图上下文。");
+        }
+        return NULL;
+    }
+    CGContextSetRGBFillColor(context, 1.0, 1.0, 1.0, 1.0);
+    CGContextFillRect(context, CGRectMake(0.0, 0.0, (CGFloat)width, (CGFloat)height));
+    CGContextSetInterpolationQuality(context, kCGInterpolationNone);
+    CGContextDrawImage(context, CGRectMake(0.0, 0.0, (CGFloat)width, (CGFloat)height), image);
+    CGContextRelease(context);
+    return pixels;
+}
+
+/// 由 RGBA8 缓冲区创建 CGImage。
+/// @param pixels RGBA 像素。
+/// @param width 宽度。
+/// @param height 高度。
+/// @param error 错误输出。
+/// @return 新图像；失败返回 NULL。
+static CGImageRef QCWatermarkCreateImageFromPixels(uint8_t *pixels,
+                                                   size_t width,
+                                                   size_t height,
+                                                   NSError **error) {
+    CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
+    CGContextRef context = CGBitmapContextCreate(pixels,
+                                                 width,
+                                                 height,
+                                                 8,
+                                                 width * 4,
+                                                 colorSpace,
+                                                 ((CGBitmapInfo)kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big));
+    CGColorSpaceRelease(colorSpace);
+    if (!context) {
+        if (error) {
+            *error = QCWatermarkMakeError(QCWatermarkErrorImageRead, @"水印处理失败：无法创建输出位图上下文。");
+        }
+        return NULL;
+    }
+    CGImageRef image = CGBitmapContextCreateImage(context);
+    CGContextRelease(context);
+    if (!image && error) {
+        *error = QCWatermarkMakeError(QCWatermarkErrorImageRead, @"水印处理失败：无法创建输出 CGImage。");
+    }
+    return image;
+}
+
+/// 校验图像尺寸至少可容纳 256 个 8×8 分块。
+/// @param width 宽度。
+/// @param height 高度。
+/// @param error 错误输出。
+/// @return 可用返回 YES。
+static BOOL QCWatermarkValidateSize(size_t width, size_t height, NSError **error) {
+    if (width == 0 || height == 0) {
+        if (error) {
+            *error = QCWatermarkMakeError(QCWatermarkErrorInvalidArgument, @"水印处理失败：图像尺寸不能为 0。");
+        }
+        return NO;
+    }
+    size_t cols = width / QCWatermarkBlockSize;
+    size_t rows = height / QCWatermarkBlockSize;
+    if (cols * rows < (size_t)QCWatermarkFrameBits) {
+        if (error) {
+            *error = QCWatermarkMakeError(QCWatermarkErrorImageTooSmall,
+                                          @"水印处理失败：图片至少需要 128×128 像素（256 个 8×8 分块）。");
+        }
+        return NO;
+    }
+    return YES;
+}
+
+#pragma mark - DCT 变换
+
+/// 8×8 二维正向 DCT。
+/// @param block 输入像素块（0..255）。
+/// @param coef 输出系数。
+static void QCWatermarkDCT(const double block[8][8], double coef[8][8]) {
+    QCWatermarkInitBasis();
+    double temp[8][8];
+    for (int y = 0; y < 8; y++) {
+        for (int u = 0; u < 8; u++) {
+            double sum = 0.0;
+            for (int x = 0; x < 8; x++) {
+                sum += block[y][x] * gQCWatermarkBasis[u][x];
+            }
+            temp[y][u] = sum;
+        }
+    }
+    for (int v = 0; v < 8; v++) {
+        for (int u = 0; u < 8; u++) {
+            double sum = 0.0;
+            for (int y = 0; y < 8; y++) {
+                sum += temp[y][u] * gQCWatermarkBasis[v][y];
+            }
+            coef[v][u] = sum;
+        }
+    }
+}
+
+/// 8×8 二维逆向 DCT。
+/// @param coef 输入系数。
+/// @param out 输出像素增量。
+static void QCWatermarkIDCT(const double coef[8][8], double out[8][8]) {
+    QCWatermarkInitBasis();
+    double temp[8][8];
+    for (int y = 0; y < 8; y++) {
+        for (int u = 0; u < 8; u++) {
+            double sum = 0.0;
+            for (int v = 0; v < 8; v++) {
+                sum += coef[v][u] * gQCWatermarkBasis[v][y];
+            }
+            temp[y][u] = sum;
+        }
+    }
+    for (int y = 0; y < 8; y++) {
+        for (int x = 0; x < 8; x++) {
+            double sum = 0.0;
+            for (int u = 0; u < 8; u++) {
+                sum += temp[y][u] * gQCWatermarkBasis[u][x];
+            }
+            out[y][x] = sum;
+        }
+    }
+}
+
+/// 计算像素亮度。
+/// @param r 红通道。
+/// @param g 绿通道。
+/// @param b 蓝通道。
+/// @return 返回 0..255 亮度值。
+static inline double QCWatermarkLuminance(uint8_t r, uint8_t g, uint8_t b) {
+    return 0.299 * (double)r + 0.587 * (double)g + 0.114 * (double)b;
+}
+
+/// 约束浮点值到 0..255。
+/// @param value 输入值。
+/// @return 返回截断并取整后的像素值。
+static inline uint8_t QCWatermarkClampPixel(double value) {
+    if (value <= 0.0) {
+        return 0;
+    }
+    if (value >= 255.0) {
+        return 255;
+    }
+    return (uint8_t)lrint(value);
+}
+
+#pragma mark - 结果对象
+
+@interface QCWatermarkResult ()
+
+@property (nonatomic, readwrite, copy) NSString *text;
+@property (nonatomic, readwrite) BOOL valid;
+@property (nonatomic, readwrite) double confidence;
+@property (nonatomic, readwrite) NSUInteger blockCount;
+
+@end
+
+@implementation QCWatermarkResult
+
+- (instancetype)initWithText:(NSString *)text
+                   confidence:(double)confidence
+                   blockCount:(NSUInteger)blockCount {
+    self = [super init];
+    if (self) {
+        _text = [text copy] ?: @"";
+        _valid = YES;
+        _confidence = confidence;
+        _blockCount = blockCount;
+    }
+    return self;
+}
+
+- (NSDictionary<NSString *, id> *)jsonDictionary {
+    return @{
+        @"text": self.text,
+        @"valid": @(self.valid),
+        @"confidence": @(self.confidence),
+        @"block_count": @(self.blockCount),
+    };
+}
+
+@end
+
+#pragma mark - 公开 API
+
+QCWatermarkOptions QCWatermarkOptionsDefault(void) {
+    QCWatermarkOptions options;
+    options.strength = 24.0;
+    return options;
+}
+
+CGImageRef QCWatermarkEmbedImage(CGImageRef image,
+                                 NSString *payload,
+                                 const QCWatermarkOptions *opts,
+                                 NSError **error) {
+    if (error) {
+        *error = nil;
+    }
+    if (!image) {
+        if (error) {
+            *error = QCWatermarkMakeError(QCWatermarkErrorNilImage, @"水印生成失败：输入图像为空。");
+        }
+        return NULL;
+    }
+    uint8_t frame[QCWatermarkFrameBytes];
+    if (!QCWatermarkBuildFrame(payload, frame, error)) {
+        return NULL;
+    }
+    double strength = 24.0;
+    if (!QCWatermarkResolveOptions(opts, &strength, error)) {
+        return NULL;
+    }
+    size_t width = CGImageGetWidth(image);
+    size_t height = CGImageGetHeight(image);
+    if (!QCWatermarkValidateSize(width, height, error)) {
+        return NULL;
+    }
+    uint8_t *pixels = QCWatermarkCopyRGBAPixels(image, width, height, error);
+    if (!pixels) {
+        return NULL;
+    }
+    uint8_t bits[QCWatermarkFrameBits];
+    QCWatermarkFrameToBits(frame, bits);
+
+    int cols = (int)(width / QCWatermarkBlockSize);
+    int rows = (int)(height / QCWatermarkBlockSize);
+    long long totalBlocks = (long long)cols * rows;
+    QCWatermarkInitBasis();
+
+    for (long long blockIndex = 0; blockIndex < totalBlocks; blockIndex++) {
+        int col = (int)(blockIndex % cols);
+        int row = (int)(blockIndex / cols);
+        int bitIndex = (int)(blockIndex % QCWatermarkFrameBits);
+        int bit = bits[bitIndex];
+
+        double block[8][8];
+        for (int y = 0; y < 8; y++) {
+            const uint8_t *rowPtr = pixels + ((size_t)(row * 8 + y) * width + (size_t)(col * 8)) * 4;
+            for (int x = 0; x < 8; x++) {
+                block[y][x] = QCWatermarkLuminance(rowPtr[x * 4], rowPtr[x * 4 + 1], rowPtr[x * 4 + 2]);
+            }
+        }
+        double coef[8][8];
+        QCWatermarkDCT(block, coef);
+
+        double a = coef[2][3];
+        double b = coef[3][2];
+        double target = bit ? strength : -strength;
+        double diff = a - b;
+        if ((bit && diff >= strength) || (!bit && diff <= -strength)) {
+            continue;
+        }
+        double newA = (a + b + target) * 0.5;
+        double newB = (a + b - target) * 0.5;
+        double deltaCoef[8][8];
+        memset(deltaCoef, 0, sizeof(deltaCoef));
+        deltaCoef[2][3] = newA - a;
+        deltaCoef[3][2] = newB - b;
+        double residual[8][8];
+        QCWatermarkIDCT(deltaCoef, residual);
+
+        for (int y = 0; y < 8; y++) {
+            uint8_t *rowPtr = pixels + ((size_t)(row * 8 + y) * width + (size_t)(col * 8)) * 4;
+            for (int x = 0; x < 8; x++) {
+                double delta = residual[y][x];
+                rowPtr[x * 4] = QCWatermarkClampPixel((double)rowPtr[x * 4] + delta);
+                rowPtr[x * 4 + 1] = QCWatermarkClampPixel((double)rowPtr[x * 4 + 1] + delta);
+                rowPtr[x * 4 + 2] = QCWatermarkClampPixel((double)rowPtr[x * 4 + 2] + delta);
+                rowPtr[x * 4 + 3] = 255;
+            }
+        }
+    }
+
+    CGImageRef result = QCWatermarkCreateImageFromPixels(pixels, width, height, error);
+    free(pixels);
+    return result;
+}
+
+CGImageRef QCWatermarkCreateCarrierImage(NSString *payload,
+                                         int width,
+                                         int height,
+                                         const QCWatermarkOptions *opts,
+                                         NSError **error) {
+    if (error) {
+        *error = nil;
+    }
+    uint8_t frame[QCWatermarkFrameBytes];
+    if (!QCWatermarkBuildFrame(payload, frame, error)) {
+        return NULL;
+    }
+    (void)frame;
+    double strength = 24.0;
+    if (!QCWatermarkResolveOptions(opts, &strength, error)) {
+        return NULL;
+    }
+    (void)strength;
+    int resolvedWidth = width == 0 ? QCWatermarkDefaultCarrierSize : width;
+    int resolvedHeight = height == 0 ? QCWatermarkDefaultCarrierSize : height;
+    if (resolvedWidth <= 0 || resolvedHeight <= 0 || resolvedWidth > 4096 || resolvedHeight > 4096) {
+        if (error) {
+            *error = QCWatermarkMakeError(QCWatermarkErrorInvalidArgument,
+                                          @"水印载体生成失败：尺寸需在 1..4096。");
+        }
+        return NULL;
+    }
+    if (!QCWatermarkValidateSize((size_t)resolvedWidth, (size_t)resolvedHeight, error)) {
+        return NULL;
+    }
+
+    uint8_t *pixels = (uint8_t *)calloc((size_t)resolvedHeight, (size_t)resolvedWidth * 4);
+    if (!pixels) {
+        if (error) {
+            *error = QCWatermarkMakeError(QCWatermarkErrorImageRead, @"水印载体生成失败：内存分配失败。");
+        }
+        return NULL;
+    }
+    CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
+    CGContextRef context = CGBitmapContextCreate(pixels,
+                                                 (size_t)resolvedWidth,
+                                                 (size_t)resolvedHeight,
+                                                 8,
+                                                 (size_t)resolvedWidth * 4,
+                                                 colorSpace,
+                                                 ((CGBitmapInfo)kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big));
+    if (!context) {
+        CGColorSpaceRelease(colorSpace);
+        free(pixels);
+        if (error) {
+            *error = QCWatermarkMakeError(QCWatermarkErrorImageRead, @"水印载体生成失败：无法创建位图上下文。");
+        }
+        return NULL;
+    }
+
+    CGColorRef topColor = CGColorCreateGenericRGB(0.87, 0.92, 0.99, 1.0);
+    CGColorRef midColor = CGColorCreateGenericRGB(0.96, 0.97, 0.99, 1.0);
+    CGColorRef bottomColor = CGColorCreateGenericRGB(0.91, 0.89, 0.99, 1.0);
+    CFArrayRef colors = CFArrayCreate(kCFAllocatorDefault,
+                                      (const void *[]){topColor, midColor, bottomColor},
+                                      3,
+                                      &kCFTypeArrayCallBacks);
+    CGFloat locations[3] = {0.0, 0.52, 1.0};
+    CGGradientRef gradient = CGGradientCreateWithColors(colorSpace, colors, locations);
+    CGContextDrawLinearGradient(context,
+                                gradient,
+                                CGPointMake(0.0, (CGFloat)resolvedHeight),
+                                CGPointMake((CGFloat)resolvedWidth, 0.0),
+                                0);
+    CGGradientRelease(gradient);
+    CFRelease(colors);
+    CGColorRelease(topColor);
+    CGColorRelease(midColor);
+    CGColorRelease(bottomColor);
+
+    // 柔和圆形光斑，避开高饱和颜色，便于水印嵌入。
+    CGContextSetRGBFillColor(context, 0.76, 0.84, 0.99, 0.45);
+    CGContextFillEllipseInRect(context,
+                               CGRectMake((CGFloat)resolvedWidth * 0.58,
+                                          (CGFloat)resolvedHeight * 0.56,
+                                          (CGFloat)resolvedWidth * 0.52,
+                                          (CGFloat)resolvedWidth * 0.52));
+    CGContextSetRGBFillColor(context, 0.86, 0.80, 0.99, 0.40);
+    CGContextFillEllipseInRect(context,
+                               CGRectMake(-(CGFloat)resolvedWidth * 0.18,
+                                          0.06 * (CGFloat)resolvedHeight,
+                                          0.55 * (CGFloat)resolvedWidth,
+                                          0.55 * (CGFloat)resolvedWidth));
+    CGContextSetRGBFillColor(context, 1.0, 1.0, 1.0, 0.38);
+    CGContextFillEllipseInRect(context,
+                               CGRectMake(0.36 * (CGFloat)resolvedWidth,
+                                          0.68 * (CGFloat)resolvedHeight,
+                                          0.38 * (CGFloat)resolvedWidth,
+                                          0.38 * (CGFloat)resolvedWidth));
+
+    // 中央卡片，保持浅色留白。
+    CGFloat cardInsetX = 0.20 * (CGFloat)resolvedWidth;
+    CGFloat cardInsetY = 0.24 * (CGFloat)resolvedHeight;
+    CGRect cardRect = CGRectMake(cardInsetX,
+                                 cardInsetY,
+                                 (CGFloat)resolvedWidth - cardInsetX * 2.0,
+                                 (CGFloat)resolvedHeight - cardInsetY * 2.0);
+    CGPathRef cardPath = CGPathCreateWithRoundedRect(cardRect, 28.0, 28.0, NULL);
+    CGContextSetRGBFillColor(context, 1.0, 1.0, 1.0, 0.55);
+    CGContextAddPath(context, cardPath);
+    CGContextFillPath(context);
+    CGContextSetRGBStrokeColor(context, 0.72, 0.80, 0.96, 0.75);
+    CGContextSetLineWidth(context, 2.0);
+    CGContextAddPath(context, cardPath);
+    CGContextStrokePath(context);
+    CGPathRelease(cardPath);
+
+    // 卡片内淡色横线，作为轻微纹理。
+    CGContextSetRGBStrokeColor(context, 0.70, 0.78, 0.95, 0.35);
+    CGContextSetLineWidth(context, 2.0);
+    NSUInteger lineCount = 4;
+    for (NSUInteger i = 0; i < lineCount; i++) {
+        CGFloat t = (CGFloat)(i + 1) / (CGFloat)(lineCount + 1);
+        CGFloat y = cardRect.origin.y + cardRect.size.height * t;
+        CGFloat inset = cardRect.size.width * 0.14;
+        CGContextMoveToPoint(context, cardRect.origin.x + inset, y);
+        CGContextAddLineToPoint(context, CGRectGetMaxX(cardRect) - inset, y);
+        CGContextStrokePath(context);
+    }
+
+    CGImageRef carrier = CGBitmapContextCreateImage(context);
+    CGContextRelease(context);
+    CGColorSpaceRelease(colorSpace);
+    free(pixels);
+    if (!carrier) {
+        if (error) {
+            *error = QCWatermarkMakeError(QCWatermarkErrorImageWrite, @"水印载体生成失败：无法创建 CGImage。");
+        }
+        return NULL;
+    }
+    CGImageRef embedded = QCWatermarkEmbedImage(carrier, payload, opts, error);
+    CGImageRelease(carrier);
+    return embedded;
+}
+
+NSData *QCWatermarkGeneratePNGData(NSString *payload,
+                                   int width,
+                                   int height,
+                                   const QCWatermarkOptions *opts,
+                                   NSError **error) {
+    CGImageRef image = QCWatermarkCreateCarrierImage(payload, width, height, opts, error);
+    if (!image) {
+        return nil;
+    }
+    NSMutableData *pngData = [NSMutableData data];
+    CGImageDestinationRef destination = CGImageDestinationCreateWithData((__bridge CFMutableDataRef)pngData,
+                                                                         CFSTR("public.png"),
+                                                                         1,
+                                                                         NULL);
+    if (!destination) {
+        CGImageRelease(image);
+        if (error) {
+            *error = QCWatermarkMakeError(QCWatermarkErrorImageWrite, @"水印 PNG 写出失败：无法创建图像目标。");
+        }
+        return nil;
+    }
+    CGImageDestinationAddImage(destination, image, NULL);
+    BOOL ok = CGImageDestinationFinalize(destination);
+    CFRelease(destination);
+    CGImageRelease(image);
+    if (!ok || pngData.length == 0) {
+        if (error) {
+            *error = QCWatermarkMakeError(QCWatermarkErrorImageWrite, @"水印 PNG 写出失败。");
+        }
+        return nil;
+    }
+    return [pngData copy];
+}
+
+BOOL QCWatermarkWritePNGDataToFile(NSString *payload,
+                                   NSString *filePath,
+                                   int width,
+                                   int height,
+                                   const QCWatermarkOptions *opts,
+                                   NSError **error) {
+    if (error) {
+        *error = nil;
+    }
+    if (![filePath isKindOfClass:[NSString class]] || filePath.length == 0) {
+        if (error) {
+            *error = QCWatermarkMakeError(QCWatermarkErrorInvalidArgument, @"水印写出失败：文件路径不能为空。");
+        }
+        return NO;
+    }
+    NSData *pngData = QCWatermarkGeneratePNGData(payload, width, height, opts, error);
+    if (!pngData) {
+        return NO;
+    }
+    NSError *writeError = nil;
+    if (![pngData writeToFile:filePath options:NSDataWritingAtomic error:&writeError]) {
+        if (error) {
+            *error = QCWatermarkMakeError(QCWatermarkErrorImageWrite,
+                                          [NSString stringWithFormat:@"水印写出失败：%@",
+                                           writeError.localizedDescription ?: @"未知错误"]);
+        }
+        return NO;
+    }
+    return YES;
+}
+
+QCWatermarkResult *QCWatermarkExtract(CGImageRef image, NSError **error) {
+    if (error) {
+        *error = nil;
+    }
+    if (!image) {
+        if (error) {
+            *error = QCWatermarkMakeError(QCWatermarkErrorNilImage, @"水印提取失败：输入图像为空。");
+        }
+        return nil;
+    }
+    size_t width = CGImageGetWidth(image);
+    size_t height = CGImageGetHeight(image);
+    if (!QCWatermarkValidateSize(width, height, error)) {
+        return nil;
+    }
+    uint8_t *pixels = QCWatermarkCopyRGBAPixels(image, width, height, error);
+    if (!pixels) {
+        return nil;
+    }
+
+    int cols = (int)(width / QCWatermarkBlockSize);
+    int rows = (int)(height / QCWatermarkBlockSize);
+    long long totalBlocks = (long long)cols * rows;
+    NSUInteger votesOne[QCWatermarkFrameBits];
+    NSUInteger votesTotal[QCWatermarkFrameBits];
+    memset(votesOne, 0, sizeof(votesOne));
+    memset(votesTotal, 0, sizeof(votesTotal));
+    QCWatermarkInitBasis();
+
+    for (long long blockIndex = 0; blockIndex < totalBlocks; blockIndex++) {
+        int col = (int)(blockIndex % cols);
+        int row = (int)(blockIndex / cols);
+        int bitIndex = (int)(blockIndex % QCWatermarkFrameBits);
+        double block[8][8];
+        for (int y = 0; y < 8; y++) {
+            const uint8_t *rowPtr = pixels + ((size_t)(row * 8 + y) * width + (size_t)(col * 8)) * 4;
+            for (int x = 0; x < 8; x++) {
+                block[y][x] = QCWatermarkLuminance(rowPtr[x * 4], rowPtr[x * 4 + 1], rowPtr[x * 4 + 2]);
+            }
+        }
+        double coef[8][8];
+        QCWatermarkDCT(block, coef);
+        double diff = coef[2][3] - coef[3][2];
+        if (diff > 0.0) {
+            votesOne[bitIndex]++;
+        }
+        votesTotal[bitIndex]++;
+    }
+    free(pixels);
+
+    uint8_t rawBits[QCWatermarkFrameBits];
+    double confidenceSum = 0.0;
+    NSUInteger countedBits = 0;
+    for (int i = 0; i < QCWatermarkFrameBits; i++) {
+        NSUInteger total = votesTotal[i];
+        NSUInteger one = votesOne[i];
+        rawBits[i] = (total > 0 && one * 2 > total) ? 1 : 0;
+        if (total > 0) {
+            NSUInteger majority = one * 2 > total ? one : total - one;
+            confidenceSum += (double)majority / (double)total;
+            countedBits++;
+        }
+    }
+    double confidence = countedBits > 0 ? confidenceSum / (double)countedBits : 0.0;
+
+    NSString *foundText = nil;
+    for (int invert = 0; invert < 2 && !foundText; invert++) {
+        uint8_t frame[QCWatermarkFrameBytes];
+        memset(frame, 0, sizeof(frame));
+        for (int i = 0; i < QCWatermarkFrameBits; i++) {
+            int bit = rawBits[i] ^ invert;
+            if (bit) {
+                frame[i / 8] |= (uint8_t)(1 << (7 - (i % 8)));
+            }
+        }
+        foundText = QCWatermarkParseFrame(frame);
+    }
+    if (!foundText) {
+        if (error) {
+            *error = QCWatermarkMakeError(QCWatermarkErrorNotDetected,
+                                          @"水印提取失败：未检测到有效水印，或图片已被缩放、裁剪、旋转。");
+        }
+        return nil;
+    }
+    return [[QCWatermarkResult alloc] initWithText:foundText
+                                        confidence:confidence
+                                        blockCount:(NSUInteger)totalBlocks];
+}
