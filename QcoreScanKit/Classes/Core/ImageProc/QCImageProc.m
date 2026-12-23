@@ -6,6 +6,8 @@
 //
 
 #import "QCImageProc.h"
+#import "QCBinarizer.h"
+#import "QCFilters.h"
 #import <math.h>
 #import <stdlib.h>
 #import <string.h>
