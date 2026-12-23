@@ -40,6 +40,9 @@
 @property (nonatomic, strong) UIButton *albumButton;
 @property (atomic, assign, readwrite) CFTimeInterval lastFrameProcessingDuration;
 
+/// 按 UIImage 当前方向生成可用于解码的 CGImage；调用方负责 CGImageRelease。
+- (CGImageRef)qc_createCGImageWithOrientation:(UIImage *)image CF_RETURNS_RETAINED;
+
 @end
 
 @implementation QC2DScannerViewController
