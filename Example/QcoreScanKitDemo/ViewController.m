@@ -36,7 +36,7 @@ static UIButton *QCDemoMakeButton(NSString *title, UIColor *backgroundColor) {
 @property (nonatomic, strong) UILabel *continuousLabel;
 @property (nonatomic, strong) UISwitch *continuousSwitch;
 @property (nonatomic, strong) UIButton *decodeButton;
-@property (nonatomic, strong) UILabel *resultLabel;
+@property (nonatomic, strong) UITextView *resultLabel;
 /// 复制解码结果按钮。
 @property (nonatomic, strong) UIButton *resultCopyButton;
 /// 页面内容滚动容器：内容高度超出屏幕时允许上下滚动，防止底部控件被遮挡。
@@ -101,14 +101,18 @@ static UIButton *QCDemoMakeButton(NSString *title, UIColor *backgroundColor) {
     [self.decodeButton addTarget:self action:@selector(decodeSampleQRCode) forControlEvents:UIControlEventTouchUpInside];
     [self.contentScrollView addSubview:self.decodeButton];
 
-    self.resultLabel = [[UILabel alloc] init];
-    self.resultLabel.numberOfLines = 0;
+    self.resultLabel = [[UITextView alloc] init];
+    self.resultLabel.editable = NO;
+    self.resultLabel.selectable = YES;
+    self.resultLabel.scrollEnabled = YES;
     self.resultLabel.font = [UIFont systemFontOfSize:14.0];
     self.resultLabel.textColor = [UIColor labelColor];
     self.resultLabel.backgroundColor = [UIColor secondarySystemGroupedBackgroundColor];
+    self.resultLabel.textContainerInset = UIEdgeInsetsMake(12.0, 12.0, 12.0, 12.0);
+    self.resultLabel.textContainer.lineFragmentPadding = 0.0;
     self.resultLabel.layer.cornerRadius = 12.0;
     self.resultLabel.layer.masksToBounds = YES;
-    self.resultLabel.text = @"  解码结果会显示在这里。";
+    self.resultLabel.text = @"解码结果会显示在这里。";
     [self.contentScrollView addSubview:self.resultLabel];
 
     self.resultCopyButton = QCDemoMakeButton(@"复制解码结果", [UIColor systemGrayColor]);
@@ -248,11 +252,11 @@ static UIButton *QCDemoMakeButton(NSString *title, UIColor *backgroundColor) {
             return;
         }
         if (!result) {
-            strongSelf.resultLabel.text = @"  已取消扫描。";
+            strongSelf.resultLabel.text = @"已取消扫描。";
             strongSelf.decodedText = nil;
             return;
         }
-        strongSelf.resultLabel.text = [NSString stringWithFormat:@"  识别成功：%@\n  版本：%d  纠错：%@",
+        strongSelf.resultLabel.text = [NSString stringWithFormat:@"识别成功：%@\n版本：%d  纠错：%@",
                                        result.text, result.version, result.ecLevel];
         // 记录解码文本，供复制按钮使用。
         strongSelf.decodedText = result.text;
@@ -319,7 +323,7 @@ static UIButton *QCDemoMakeButton(NSString *title, UIColor *backgroundColor) {
     NSError *error = nil;
     UIImage *qrImage = [UIImage qc_imageWithQRText:payload options:&options error:&error];
     if (qrImage == nil) {
-        self.resultLabel.text = [NSString stringWithFormat:@"  生成二维码图片失败：%@",
+        self.resultLabel.text = [NSString stringWithFormat:@"生成二维码图片失败：%@",
                                  error.localizedDescription ?: @"未知错误"];
         self.decodedText = nil;
         return;
@@ -328,7 +332,7 @@ static UIButton *QCDemoMakeButton(NSString *title, UIColor *backgroundColor) {
     NSString *filePath = [NSTemporaryDirectory() stringByAppendingPathComponent:@"qcore_demo_qr.png"];
     error = nil;
     if (![qrImage qc_writePNGToFile:filePath error:&error]) {
-        self.resultLabel.text = [NSString stringWithFormat:@"  保存二维码图片失败：%@",
+        self.resultLabel.text = [NSString stringWithFormat:@"保存二维码图片失败：%@",
                                  error.localizedDescription ?: @"未知错误"];
         self.decodedText = nil;
         return;
@@ -338,11 +342,11 @@ static UIButton *QCDemoMakeButton(NSString *title, UIColor *backgroundColor) {
     error = nil;
     QCQRResult *result = QCQRDecodeData(savedData, NULL, &error);
     if (result && result.decoded) {
-        self.resultLabel.text = [NSString stringWithFormat:@"  已生成并保存 600×600 图片\n  解码成功：%@\n  版本：%d  纠错：%@",
+        self.resultLabel.text = [NSString stringWithFormat:@"已生成并保存 600×600 图片\n解码成功：%@\n版本：%d  纠错：%@",
                                  result.text, result.version, result.ecLevel];
         self.decodedText = result.text;
     } else {
-        self.resultLabel.text = [NSString stringWithFormat:@"  已保存图片但解码失败：%@",
+        self.resultLabel.text = [NSString stringWithFormat:@"已保存图片但解码失败：%@",
                                  error.localizedDescription ?: @"未知错误"];
         self.decodedText = nil;
     }
