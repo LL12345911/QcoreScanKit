@@ -11,6 +11,7 @@
 #import "GenerateCodeViewController.h"
 #import "QCDemoResultCardView.h"
 #import "QCDemoSampleTestViewController.h"
+#import "QCDemoSettingsViewController.h"
 #import <PhotosUI/PhotosUI.h>
 #import <QcoreScanKit/QcoreScanKit.h>
 
@@ -25,6 +26,22 @@ static const CGFloat kQCDemoCardSpacing = 10.0;
 static const CGFloat kQCDemoSectionSpacing = 24.0;
 /// 分组标题与首张卡片之间的间距。
 static const CGFloat kQCDemoSectionHeaderSpacing = 10.0;
+
+/// 首页功能入口的唯一标识：与设置页开关一一对应，用于持久化显隐状态。
+static NSString * const kQCDemoEntryScan = @"home.scan";
+static NSString * const kQCDemoEntryOneDScanner = @"home.scan.oned";
+static NSString * const kQCDemoEntryTwoDScanner = @"home.scan.twod";
+static NSString * const kQCDemoEntryMaxiCodeScanner = @"home.scan.maxicode";
+static NSString * const kQCDemoEntrySmartImage = @"home.image.smart";
+static NSString * const kQCDemoEntryQRImage = @"home.image.qr";
+static NSString * const kQCDemoEntryOneDImage = @"home.image.oned";
+static NSString * const kQCDemoEntryTwoDImage = @"home.image.twod";
+static NSString * const kQCDemoEntryGenerate = @"home.tool.generate";
+static NSString * const kQCDemoEntrySampleTest = @"home.tool.sample";
+static NSString * const kQCDemoEntryWatermark = @"home.tool.watermark";
+static NSString * const kQCDemoEntryPushScan = @"home.integration.push";
+static NSString * const kQCDemoEntryCustomScan = @"home.integration.custom";
+static NSString * const kQCDemoEntryManualMulti = @"home.integration.multi";
 
 /// 解码结果区为空时的引导文案，说明可通过扫码或相册测试获取结果。
 static NSString * const kQCDemoResultPlaceholder = @"暂无解码结果\n扫描或选择图片测试后，结果会显示在这里";
@@ -651,6 +668,7 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
     [super viewDidLoad];
     self.title = @"QcoreScanKit Demo";
     self.view.backgroundColor = [UIColor systemGroupedBackgroundColor];
+    [self setupSettingsBarButton];
     self.continuousResultTexts = [NSMutableOrderedSet orderedSet];
     self.continuousResultItems = [NSMutableArray array];
     self.resultCardViews = [NSMutableArray array];
@@ -866,7 +884,15 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
     [self.quickScanButton addTarget:self action:@selector(openScanner) forControlEvents:UIControlEventTouchUpInside];
     [self.view addSubview:self.quickScanButton];
 
+    [self applyEntryVisibility];
     [self restoreResultSession];
+}
+
+/// 页面重新出现时同步一次入口显隐，确保从设置页返回后首页立即按最新开关布局。
+/// @param animated 是否带动画。
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    [self applyEntryVisibility];
 }
 
 /// 页面重新显示时滚动到最新解码结果，确保扫描页关闭后无需手动滚动即可看到结果。
@@ -902,18 +928,18 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
     y = CGRectGetMaxY(self.continuousCardView.frame) + 24.0;
 
     // 按用户任务分组：相机扫码、图片识别、生成与工具在前，接入方式示例下沉到结果区之前。
-    y = QCDemoLayoutSection(self.scanSectionLabel,
-                            @[self.scanButton, self.oneDScannerButton, self.twoDScannerButton, self.maxiCodeScannerButton],
-                            left, contentWidth, y);
-    y = QCDemoLayoutSection(self.imageSectionLabel,
-                            @[self.smartImageTestButton, self.qrImageTestButton, self.oneDImageTestButton, self.twoDImageTestButton],
-                            left, contentWidth, y);
-    y = QCDemoLayoutSection(self.toolSectionLabel,
-                            @[self.generateCardButton, self.sampleTestButton, self.watermarkPageButton],
-                            left, contentWidth, y);
-    y = QCDemoLayoutSection(self.integrationSectionLabel,
-                            @[self.pushScanButton, self.customScanButton, self.manualMultiButton],
-                            left, contentWidth, y);
+    y = [self layoutSection:self.scanSectionLabel
+                    buttons:@[self.scanButton, self.oneDScannerButton, self.twoDScannerButton, self.maxiCodeScannerButton]
+                       left:left width:contentWidth top:y];
+    y = [self layoutSection:self.imageSectionLabel
+                    buttons:@[self.smartImageTestButton, self.qrImageTestButton, self.oneDImageTestButton, self.twoDImageTestButton]
+                       left:left width:contentWidth top:y];
+    y = [self layoutSection:self.toolSectionLabel
+                    buttons:@[self.generateCardButton, self.sampleTestButton, self.watermarkPageButton]
+                       left:left width:contentWidth top:y];
+    y = [self layoutSection:self.integrationSectionLabel
+                    buttons:@[self.pushScanButton, self.customScanButton, self.manualMultiButton]
+                       left:left width:contentWidth top:y];
 
     self.resultSectionLabel.frame = CGRectMake(left + 4.0, y, contentWidth - 72.0, 20.0);
     self.resultClearButton.frame = CGRectMake(left + contentWidth - 68.0, y - 2.0, 64.0, 24.0);
@@ -1934,6 +1960,119 @@ static void QCDemoSmartDecodeStep(CGImageRef image,
 }
 
 /// 打开内置样本测试页：批量识别内置样本并展示通过率与耗时。
+#pragma mark - Settings
+
+/// 配置导航栏右侧设置按钮。
+- (void)setupSettingsBarButton {
+    UIImage *gearImage = [UIImage systemImageNamed:@"gearshape"];
+    UIBarButtonItem *settingsItem = [[UIBarButtonItem alloc] initWithImage:gearImage
+                                                                     style:UIBarButtonItemStylePlain
+                                                                    target:self
+                                                                    action:@selector(openSettingsPage)];
+    settingsItem.accessibilityLabel = @"设置";
+    self.navigationItem.rightBarButtonItem = settingsItem;
+}
+
+/// 入口标识与入口卡片按钮的映射表，用于按设置统一控制显隐。
+/// @return 标识到按钮的字典。
+- (NSDictionary<NSString *, QCDemoCardButton *> *)entryButtonsByIdentifier {
+    return @{
+        kQCDemoEntryScan: self.scanButton,
+        kQCDemoEntryOneDScanner: self.oneDScannerButton,
+        kQCDemoEntryTwoDScanner: self.twoDScannerButton,
+        kQCDemoEntryMaxiCodeScanner: self.maxiCodeScannerButton,
+        kQCDemoEntrySmartImage: self.smartImageTestButton,
+        kQCDemoEntryQRImage: self.qrImageTestButton,
+        kQCDemoEntryOneDImage: self.oneDImageTestButton,
+        kQCDemoEntryTwoDImage: self.twoDImageTestButton,
+        kQCDemoEntryGenerate: self.generateCardButton,
+        kQCDemoEntrySampleTest: self.sampleTestButton,
+        kQCDemoEntryWatermark: self.watermarkPageButton,
+        kQCDemoEntryPushScan: self.pushScanButton,
+        kQCDemoEntryCustomScan: self.customScanButton,
+        kQCDemoEntryManualMulti: self.manualMultiButton,
+    };
+}
+
+/// 提供给设置页的入口分组描述，分组与标题和首页保持一致。
+/// @return 设置分组列表。
+- (NSArray<QCDemoSettingSection *> *)configurableSections {
+    return @[
+        [[QCDemoSettingSection alloc] initWithTitle:@"扫码" items:@[
+            [[QCDemoSettingItem alloc] initWithIdentifier:kQCDemoEntryScan title:@"二维码扫描"],
+            [[QCDemoSettingItem alloc] initWithIdentifier:kQCDemoEntryOneDScanner title:@"一维码扫描"],
+            [[QCDemoSettingItem alloc] initWithIdentifier:kQCDemoEntryTwoDScanner title:@"PDF417 / Data Matrix / Aztec 扫描"],
+            [[QCDemoSettingItem alloc] initWithIdentifier:kQCDemoEntryMaxiCodeScanner title:@"MaxiCode 扫描"],
+        ]],
+        [[QCDemoSettingSection alloc] initWithTitle:@"图片识别" items:@[
+            [[QCDemoSettingItem alloc] initWithIdentifier:kQCDemoEntrySmartImage title:@"智能识别"],
+            [[QCDemoSettingItem alloc] initWithIdentifier:kQCDemoEntryQRImage title:@"二维码图片识别"],
+            [[QCDemoSettingItem alloc] initWithIdentifier:kQCDemoEntryOneDImage title:@"一维码图片识别"],
+            [[QCDemoSettingItem alloc] initWithIdentifier:kQCDemoEntryTwoDImage title:@"PDF417 / Data Matrix / Aztec 图片识别"],
+        ]],
+        [[QCDemoSettingSection alloc] initWithTitle:@"生成与工具" items:@[
+            [[QCDemoSettingItem alloc] initWithIdentifier:kQCDemoEntryGenerate title:@"自定义生成码图"],
+            [[QCDemoSettingItem alloc] initWithIdentifier:kQCDemoEntrySampleTest title:@"样本测试"],
+            [[QCDemoSettingItem alloc] initWithIdentifier:kQCDemoEntryWatermark title:@"水印码（生成 / 提取）"],
+        ]],
+        [[QCDemoSettingSection alloc] initWithTitle:@"接入方式示例" items:@[
+            [[QCDemoSettingItem alloc] initWithIdentifier:kQCDemoEntryPushScan title:@"Push 扫描页"],
+            [[QCDemoSettingItem alloc] initWithIdentifier:kQCDemoEntryCustomScan title:@"自定义扫描页"],
+            [[QCDemoSettingItem alloc] initWithIdentifier:kQCDemoEntryManualMulti title:@"手动多码示例"],
+        ]],
+    ];
+}
+
+/// 按设置同步首页各入口卡片与悬浮扫一扫按钮的显隐，并触发布局刷新。
+- (void)applyEntryVisibility {
+    NSSet<NSString *> *hidden = [QCDemoSettingsViewController hiddenEntryIdentifiers];
+    NSDictionary<NSString *, QCDemoCardButton *> *buttons = [self entryButtonsByIdentifier];
+    for (NSString *identifier in buttons) {
+        QCDemoCardButton *button = buttons[identifier];
+        button.hidden = [hidden containsObject:identifier];
+    }
+    self.quickScanButton.hidden = [QCDemoSettingsViewController isFloatingScanButtonHidden];
+    [self.view setNeedsLayout];
+}
+
+/// 排布一个分组：跳过被设置隐藏的卡片，分组内卡片全部隐藏时同时隐藏分组标题。
+/// @param label 分组标题。
+/// @param buttons 分组内全部入口卡片。
+/// @param left 内容左边距。
+/// @param width 内容宽度。
+/// @param top 分组顶部位置。
+/// @return 返回分组排布后的下一个顶部位置。
+- (CGFloat)layoutSection:(UILabel *)label
+                 buttons:(NSArray<QCDemoCardButton *> *)buttons
+                    left:(CGFloat)left
+                   width:(CGFloat)width
+                     top:(CGFloat)top {
+    NSMutableArray<UIButton *> *visibleButtons = [NSMutableArray array];
+    for (QCDemoCardButton *button in buttons) {
+        if (!button.hidden) {
+            [visibleButtons addObject:button];
+        }
+    }
+    label.hidden = (visibleButtons.count == 0);
+    if (visibleButtons.count == 0) {
+        return top;
+    }
+    return QCDemoLayoutSection(label, [visibleButtons copy], left, width, top);
+}
+
+/// 打开首页设置页：配置首页显示哪些功能入口与悬浮扫一扫按钮。
+- (void)openSettingsPage {
+    QCDemoSettingsViewController *page =
+        [[QCDemoSettingsViewController alloc] initWithSections:[self configurableSections]];
+    if (self.navigationController != nil) {
+        [self.navigationController pushViewController:page animated:YES];
+        return;
+    }
+    UINavigationController *navigationController = [[UINavigationController alloc] initWithRootViewController:page];
+    navigationController.modalPresentationStyle = UIModalPresentationFullScreen;
+    [self presentViewController:navigationController animated:YES completion:nil];
+}
+
 - (void)openSampleTestPage {
     QCDemoSampleTestViewController *page = [[QCDemoSampleTestViewController alloc] init];
     if (self.navigationController != nil) {
