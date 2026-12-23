@@ -81,6 +81,7 @@ QcoreScanKit 提供从 Go qcore 等价迁移的二维码检测/解码核心（ge
     scanner.public_header_files = [
       'QcoreScanKit/Classes/QcoreScanKit.h',
       'QcoreScanKit/Classes/Scanner/QC1DScannerViewController.h',
+      'QcoreScanKit/Classes/Scanner/QC2DScannerViewController.h',
       'QcoreScanKit/Classes/Scanner/QCScannerViewController.h',
       'QcoreScanKit/Classes/Scanner/QCScannerOverlayView.h',
       'QcoreScanKit/Classes/Scanner/UIImage+QCQRCode.h'

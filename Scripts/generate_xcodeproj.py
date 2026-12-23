@@ -225,6 +225,7 @@ def main():
         os.path.join(CORE_ROOT, "Detector", "QCDetector.h"),
         os.path.join(CORE_ROOT, "Public", "QCore.h"),
         os.path.join(SCANNER_ROOT, "QC1DScannerViewController.h"),
+        os.path.join(SCANNER_ROOT, "QC2DScannerViewController.h"),
         os.path.join(SCANNER_ROOT, "QCScannerViewController.h"),
         os.path.join(SCANNER_ROOT, "QCScannerOverlayView.h"),
         os.path.join(SCANNER_ROOT, "UIImage+QCQRCode.h"),

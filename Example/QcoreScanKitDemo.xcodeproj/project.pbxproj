@@ -7,6 +7,8 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		06B71BEE696401B3D9BCD7C1 /* QC2DScannerViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = AF0DB028EE4CB4ED8617AA38 /* QC2DScannerViewController.m */; settings = {ATTRIBUTES = (); }; };
+		0A41753ED7E5D57D63AA6479 /* Pods_QcoreScanKitDemo.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = B1453F7DAD663BFB64F8ED33 /* Pods_QcoreScanKitDemo.framework */; };
 		0B423582BCAED6691DCF4667 /* main.m in Sources */ = {isa = PBXBuildFile; fileRef = 7261C682C9500E8661874908 /* main.m */; settings = {ATTRIBUTES = (); }; };
 		241EA0C7E5FD13AB42490AFA /* ViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = F9756073BB7CAE7245758DD1 /* ViewController.m */; settings = {ATTRIBUTES = (); }; };
 		2D35FB53A052F2E57D180E68 /* QCVersionTables.m in Sources */ = {isa = PBXBuildFile; fileRef = 22E4B0D581DE4BFE44076279 /* QCVersionTables.m */; settings = {ATTRIBUTES = (); }; };
@@ -14,7 +16,6 @@
 		381772AC8D1AD1D2EC69D532 /* SceneDelegate.m in Sources */ = {isa = PBXBuildFile; fileRef = 3D7871CCA575264786DD5557 /* SceneDelegate.m */; settings = {ATTRIBUTES = (); }; };
 		524FFADBFDA4EE978E10A8EA /* main.m in Sources */ = {isa = PBXBuildFile; fileRef = 7261C682C9500E8661874908 /* main.m */; settings = {ATTRIBUTES = (); }; };
 		53B9740BA024C6BE77BBAA44 /* QCGeomCurve.m in Sources */ = {isa = PBXBuildFile; fileRef = 7618E9415D8C123D840DC5F9 /* QCGeomCurve.m */; settings = {ATTRIBUTES = (); }; };
-		543D5C7A336224568CA505F1 /* Pods_QcoreScanKitDemo.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 0315AE8AA619BF56BA77B2FB /* Pods_QcoreScanKitDemo.framework */; };
 		59F0C1771406DAADEFE76186 /* UIImage+QCQRCode.m in Sources */ = {isa = PBXBuildFile; fileRef = DB3BFDBF747E34D2506BB40E /* UIImage+QCQRCode.m */; settings = {ATTRIBUTES = (); }; };
 		5AB0304B8D705ED1AF9DD337 /* QCScannerResource.m in Sources */ = {isa = PBXBuildFile; fileRef = 09BEFD250842E293552F1D65 /* QCScannerResource.m */; settings = {ATTRIBUTES = (); }; };
 		78600D95CD8A21AE237A9B0B /* AppDelegate.m in Sources */ = {isa = PBXBuildFile; fileRef = 5A229124518E529149AA7934 /* AppDelegate.m */; settings = {ATTRIBUTES = (); }; };
@@ -37,7 +38,6 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
-		0315AE8AA619BF56BA77B2FB /* Pods_QcoreScanKitDemo.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = Pods_QcoreScanKitDemo.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		035CAA89A13492555892ED94 /* QC1DScannerViewController.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = QC1DScannerViewController.h; path = ../QcoreScanKit/Classes/Scanner/QC1DScannerViewController.h; sourceTree = SOURCE_ROOT; };
 		0510FD123DE750E1CE7769EE /* QCScannerResource.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = QCScannerResource.h; path = ../QcoreScanKit/Classes/Scanner/QCScannerResource.h; sourceTree = SOURCE_ROOT; };
 		053D12C845A5201FEDFBE8CD /* AppDelegate.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = AppDelegate.h; path = QcoreScanKitDemo/AppDelegate.h; sourceTree = SOURCE_ROOT; };
@@ -54,6 +54,7 @@
 		164C9CE05CBB58F4C3854612 /* SceneDelegate.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = SceneDelegate.h; path = QcoreScanKitDemo/SceneDelegate.h; sourceTree = SOURCE_ROOT; };
 		1A221A259E8C45D4CB9AD9E1 /* QC1D.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = QC1D.h; path = ../QcoreScanKit/Classes/Core/OneD/QC1D.h; sourceTree = SOURCE_ROOT; };
 		22E4B0D581DE4BFE44076279 /* QCVersionTables.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = QCVersionTables.m; path = ../QcoreScanKit/Classes/Core/Decoder/QCVersionTables.m; sourceTree = SOURCE_ROOT; };
+		275F5C35424B721734FD8643 /* Pods-QcoreScanKitDemo.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-QcoreScanKitDemo.release.xcconfig"; path = "Target Support Files/Pods-QcoreScanKitDemo/Pods-QcoreScanKitDemo.release.xcconfig"; sourceTree = "<group>"; };
 		2AB92C63378E97F8FB06BBE1 /* QCGroup.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = QCGroup.h; path = ../QcoreScanKit/Classes/Core/Detector/QCGroup.h; sourceTree = SOURCE_ROOT; };
 		37CD28DBF4E7C6069D6D7400 /* QCFilters.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = QCFilters.h; path = ../QcoreScanKit/Classes/Core/ImageProc/QCFilters.h; sourceTree = SOURCE_ROOT; };
 		38FCB6C16E643F504D7C2C73 /* QCImage.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = QCImage.m; path = ../QcoreScanKit/Classes/Core/ImageProc/QCImage.m; sourceTree = SOURCE_ROOT; };
@@ -82,20 +83,20 @@
 		7B8FDDBE36584E94A6872472 /* QCImage.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = QCImage.h; path = ../QcoreScanKit/Classes/Core/ImageProc/QCImage.h; sourceTree = SOURCE_ROOT; };
 		7CF12F8ED99C8DD4EFBB7248 /* QC1DITF.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = QC1DITF.h; path = ../QcoreScanKit/Classes/Core/OneD/QC1DITF.h; sourceTree = SOURCE_ROOT; };
 		7D01506C0DB500C397359954 /* QC1DScannerViewController.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = QC1DScannerViewController.m; path = ../QcoreScanKit/Classes/Scanner/QC1DScannerViewController.m; sourceTree = SOURCE_ROOT; };
-		80C73FF2473D628781496057 /* QcoreScanKitDemo.app */ = {isa = PBXFileReference; lastKnownFileType = wrapper.application; name = QcoreScanKitDemo.app; path = QcoreScanKitDemo.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		80C73FF2473D628781496057 /* QcoreScanKitDemo.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; path = QcoreScanKitDemo.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		885791EBA4E7E9C29B66FF4E /* QCDetector.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = QCDetector.m; path = ../QcoreScanKit/Classes/Core/Detector/QCDetector.m; sourceTree = SOURCE_ROOT; };
 		8D1515BD4028CF347D689E4A /* QCSamplerCommon.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = QCSamplerCommon.h; path = ../QcoreScanKit/Classes/Core/Detector/QCSamplerCommon.h; sourceTree = SOURCE_ROOT; };
-		9E38913008F3E0FED96C9D22 /* Pods-QcoreScanKitDemo.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-QcoreScanKitDemo.release.xcconfig"; path = "Target Support Files/Pods-QcoreScanKitDemo/Pods-QcoreScanKitDemo.release.xcconfig"; sourceTree = "<group>"; };
 		A0CC53561104C73E34A2220B /* QCSamplerInternal.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = QCSamplerInternal.h; path = ../QcoreScanKit/Classes/Core/Detector/QCSamplerInternal.h; sourceTree = SOURCE_ROOT; };
 		A107186C297D8B63944B077E /* CustomScannerViewController.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = CustomScannerViewController.m; path = QcoreScanKitDemo/CustomScannerViewController.m; sourceTree = SOURCE_ROOT; };
 		A9D1D4A51F3669E4504A9E09 /* QCDetector.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = QCDetector.h; path = ../QcoreScanKit/Classes/Core/Detector/QCDetector.h; sourceTree = SOURCE_ROOT; };
+		AF0DB028EE4CB4ED8617AA38 /* QC2DScannerViewController.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = QC2DScannerViewController.m; path = ../QcoreScanKit/Classes/Scanner/QC2DScannerViewController.m; sourceTree = SOURCE_ROOT; };
 		AFAEE1A33F7F311AA08A4865 /* QCShiftJISTable.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = QCShiftJISTable.h; path = ../QcoreScanKit/Classes/Core/Decoder/QCShiftJISTable.h; sourceTree = SOURCE_ROOT; };
+		B1453F7DAD663BFB64F8ED33 /* Pods_QcoreScanKitDemo.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = Pods_QcoreScanKitDemo.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		B34A0FE6CDD1B81B7CD6E120 /* QCReedSolomon.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = QCReedSolomon.h; path = ../QcoreScanKit/Classes/Core/Decoder/QCReedSolomon.h; sourceTree = SOURCE_ROOT; };
 		B46C4C962D021AE5AB7279E9 /* QCImageProc.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = QCImageProc.h; path = ../QcoreScanKit/Classes/Core/ImageProc/QCImageProc.h; sourceTree = SOURCE_ROOT; };
 		B6B57D7460D71E1947E609E4 /* UIImage+QCQRCode.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = "UIImage+QCQRCode.h"; path = "../QcoreScanKit/Classes/Scanner/UIImage+QCQRCode.h"; sourceTree = SOURCE_ROOT; };
 		B6EE919511080A68E4F15AEA /* QCGeomCurve.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = QCGeomCurve.h; path = ../QcoreScanKit/Classes/Core/Geom/QCGeomCurve.h; sourceTree = SOURCE_ROOT; };
 		BFE33523235A59074AAFDA80 /* QCBinarizer.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = QCBinarizer.h; path = ../QcoreScanKit/Classes/Core/ImageProc/QCBinarizer.h; sourceTree = SOURCE_ROOT; };
-		CBD8C5F35394C34FC406D472 /* Pods-QcoreScanKitDemo.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-QcoreScanKitDemo.debug.xcconfig"; path = "Target Support Files/Pods-QcoreScanKitDemo/Pods-QcoreScanKitDemo.debug.xcconfig"; sourceTree = "<group>"; };
 		CC509529C431823FFED4C2B1 /* QCore.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = QCore.h; path = ../QcoreScanKit/Classes/Core/Public/QCore.h; sourceTree = SOURCE_ROOT; };
 		D1041203319D75C77477164A /* QC1DScan.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = QC1DScan.h; path = ../QcoreScanKit/Classes/Core/OneD/QC1DScan.h; sourceTree = SOURCE_ROOT; };
 		D1CD3E2305996EA41DEC2463 /* QcoreScanKit.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = QcoreScanKit.h; path = ../QcoreScanKit/Classes/QcoreScanKit.h; sourceTree = SOURCE_ROOT; };
@@ -103,13 +104,15 @@
 		D82388824E6B8EE1CE79ECD9 /* QCQRCodecInternal.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = QCQRCodecInternal.h; path = ../QcoreScanKit/Classes/Core/Decoder/QCQRCodecInternal.h; sourceTree = SOURCE_ROOT; };
 		DB3BFDBF747E34D2506BB40E /* UIImage+QCQRCode.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = "UIImage+QCQRCode.m"; path = "../QcoreScanKit/Classes/Scanner/UIImage+QCQRCode.m"; sourceTree = SOURCE_ROOT; };
 		DFD1AE66C623A040122EDA6F /* QCGeom.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = QCGeom.h; path = ../QcoreScanKit/Classes/Core/Geom/QCGeom.h; sourceTree = SOURCE_ROOT; };
+		E080320D682B50354445966E /* QC2DScannerViewController.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = QC2DScannerViewController.h; path = ../QcoreScanKit/Classes/Scanner/QC2DScannerViewController.h; sourceTree = SOURCE_ROOT; };
 		E09E583BC6CB8AD4D28BE853 /* QC1D.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = QC1D.m; path = ../QcoreScanKit/Classes/Core/OneD/QC1D.m; sourceTree = SOURCE_ROOT; };
 		E1C690B3D32D1C12799D20A6 /* QCDetectorInternal.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = QCDetectorInternal.h; path = ../QcoreScanKit/Classes/Core/Detector/QCDetectorInternal.h; sourceTree = SOURCE_ROOT; };
 		E4D3C8F23BCFE8A49475B9E7 /* QCBitstream.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = QCBitstream.h; path = ../QcoreScanKit/Classes/Core/Decoder/QCBitstream.h; sourceTree = SOURCE_ROOT; };
 		E66E72DA66019BDF708DE118 /* QC2D.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = QC2D.h; path = ../QcoreScanKit/Classes/Core/TwoD/QC2D.h; sourceTree = SOURCE_ROOT; };
 		EA75F6E306B86D26666AA2CB /* QC1DCode128.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = QC1DCode128.h; path = ../QcoreScanKit/Classes/Core/OneD/QC1DCode128.h; sourceTree = SOURCE_ROOT; };
 		EB57AA4F204D6EB67705C189 /* QCDecoder.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = QCDecoder.m; path = ../QcoreScanKit/Classes/Core/Decoder/QCDecoder.m; sourceTree = SOURCE_ROOT; };
-		EFD802AF354276F67F2CF7B7 /* QcoreScanKitStandaloneDemo.app */ = {isa = PBXFileReference; lastKnownFileType = wrapper.application; name = QcoreScanKitStandaloneDemo.app; path = QcoreScanKitStandaloneDemo.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		EFD802AF354276F67F2CF7B7 /* QcoreScanKitStandaloneDemo.app */ = {isa = PBXFileReference; lastKnownFileType = wrapper.application; path = QcoreScanKitStandaloneDemo.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		F10427BA06A642BA28CBDEF8 /* Pods-QcoreScanKitDemo.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-QcoreScanKitDemo.debug.xcconfig"; path = "Target Support Files/Pods-QcoreScanKitDemo/Pods-QcoreScanKitDemo.debug.xcconfig"; sourceTree = "<group>"; };
 		F2A1366EEB500C1CAAF88010 /* QCScannerFrameUtils.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = QCScannerFrameUtils.h; path = ../QcoreScanKit/Classes/Scanner/QCScannerFrameUtils.h; sourceTree = SOURCE_ROOT; };
 		F9756073BB7CAE7245758DD1 /* ViewController.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = ViewController.m; path = QcoreScanKitDemo/ViewController.m; sourceTree = SOURCE_ROOT; };
 		FA3974658A344AF26A6FECCD /* QCoreScanner.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = QCoreScanner.h; path = ../QcoreScanKit/Classes/Core/Public/QCoreScanner.h; sourceTree = SOURCE_ROOT; };
@@ -129,7 +132,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				543D5C7A336224568CA505F1 /* Pods_QcoreScanKitDemo.framework in Frameworks */,
+				0A41753ED7E5D57D63AA6479 /* Pods_QcoreScanKitDemo.framework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -162,10 +165,10 @@
 			name = Products;
 			sourceTree = "<group>";
 		};
-		84C7C394F9B4F23AE2F49648 /* Frameworks */ = {
+		3339ED7B3E4E8B49E14FC161 /* Frameworks */ = {
 			isa = PBXGroup;
 			children = (
-				0315AE8AA619BF56BA77B2FB /* Pods_QcoreScanKitDemo.framework */,
+				B1453F7DAD663BFB64F8ED33 /* Pods_QcoreScanKitDemo.framework */,
 			);
 			name = Frameworks;
 			sourceTree = "<group>";
@@ -184,6 +187,7 @@
 				796D90FE48BA594A512F54E8 /* QCQR.m */,
 				6EDBAF06C65E2EAB2EA271A5 /* QC2D.m */,
 				7D01506C0DB500C397359954 /* QC1DScannerViewController.m */,
+				AF0DB028EE4CB4ED8617AA38 /* QC2DScannerViewController.m */,
 				4A3951E24ED0D12FF36C65F0 /* QCScannerOverlayView.m */,
 				076417D0CA373434DFD51DAA /* QCScannerROICache.m */,
 				09BEFD250842E293552F1D65 /* QCScannerResource.m */,
@@ -230,6 +234,7 @@
 				E66E72DA66019BDF708DE118 /* QC2D.h */,
 				D1CD3E2305996EA41DEC2463 /* QcoreScanKit.h */,
 				035CAA89A13492555892ED94 /* QC1DScannerViewController.h */,
+				E080320D682B50354445966E /* QC2DScannerViewController.h */,
 				F2A1366EEB500C1CAAF88010 /* QCScannerFrameUtils.h */,
 				41654DD430F38E5CAC58003E /* QCScannerOverlayView.h */,
 				49DA9F8FEE9585AC4F475E9B /* QCScannerROICache.h */,
@@ -246,18 +251,17 @@
 				044506515B6EAB8D46A14BFF /* QcoreScanKitDemo */,
 				872ED5D476A9003CC324A4B0 /* QcoreScanKit */,
 				2F3A6B1E78F896718625FF06 /* Products */,
-				F968AE22470AA8103A1D406F /* Pods */,
-				84C7C394F9B4F23AE2F49648 /* Frameworks */,
+				E6D4FF033467A3EDA63D0260 /* Pods */,
+				3339ED7B3E4E8B49E14FC161 /* Frameworks */,
 			);
 			sourceTree = "<group>";
 		};
-		F968AE22470AA8103A1D406F /* Pods */ = {
+		E6D4FF033467A3EDA63D0260 /* Pods */ = {
 			isa = PBXGroup;
 			children = (
-				CBD8C5F35394C34FC406D472 /* Pods-QcoreScanKitDemo.debug.xcconfig */,
-				9E38913008F3E0FED96C9D22 /* Pods-QcoreScanKitDemo.release.xcconfig */,
+				F10427BA06A642BA28CBDEF8 /* Pods-QcoreScanKitDemo.debug.xcconfig */,
+				275F5C35424B721734FD8643 /* Pods-QcoreScanKitDemo.release.xcconfig */,
 			);
-			name = Pods;
 			path = Pods;
 			sourceTree = "<group>";
 		};
@@ -286,11 +290,11 @@
 			isa = PBXNativeTarget;
 			buildConfigurationList = 8BBCD837BB831D15669DD5CA /* Build configuration list for PBXNativeTarget "QcoreScanKitDemo" */;
 			buildPhases = (
-				FB6CE7BF7E15A521EE056856 /* [CP] Check Pods Manifest.lock */,
+				1BEB479D4068ADA500595D27 /* [CP] Check Pods Manifest.lock */,
 				3C7756C97D7DA7DAB22A283E /* Sources */,
 				A405EF3B52369A4E9E3C2D30 /* Frameworks */,
 				2635F166C40A432455CEDA1C /* Resources */,
-				6F4748F5D72BD3F558187DA0 /* [CP] Embed Pods Frameworks */,
+				9DA388CEAC13DF2B83694A45 /* [CP] Embed Pods Frameworks */,
 			);
 			buildRules = (
 			);
@@ -346,9 +350,30 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXShellScriptBuildPhase section */
+		1BEB479D4068ADA500595D27 /* [CP] Check Pods Manifest.lock */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+				"${PODS_PODFILE_DIR_PATH}/Podfile.lock",
+				"${PODS_ROOT}/Manifest.lock",
+			);
+			name = "[CP] Check Pods Manifest.lock";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+				"$(DERIVED_FILE_DIR)/Pods-QcoreScanKitDemo-checkManifestLockResult.txt",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "diff \"${PODS_PODFILE_DIR_PATH}/Podfile.lock\" \"${PODS_ROOT}/Manifest.lock\" > /dev/null\nif [ $? != 0 ] ; then\n    # print error to STDERR\n    echo \"error: The sandbox is not in sync with the Podfile.lock. Run 'pod install' or update your CocoaPods installation.\" >&2\n    exit 1\nfi\n# This output is used by Xcode 'outputs' to avoid re-running this script phase.\necho \"SUCCESS\" > \"${SCRIPT_OUTPUT_FILE_0}\"\n";
+			showEnvVarsInLog = 0;
+		};
 		3B5A8762E1DDE372E007BC1A /* Copy QcoreScanKit Images */ = {
 			isa = PBXShellScriptBuildPhase;
-			alwaysOutOfDate = 0;
 			buildActionMask = 2147483647;
 			files = (
 			);
@@ -375,7 +400,7 @@
 			shellPath = /bin/sh;
 			shellScript = "set -euo pipefail\nBUNDLE_DIR=\"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/QcoreScanKit.bundle\"\nrm -rf \"${BUNDLE_DIR}\"\nmkdir -p \"${BUNDLE_DIR}\"\ncp \"${SRCROOT}/../QcoreScanKit/Assets/\"*.png \"${BUNDLE_DIR}/\"\ncp \"${SRCROOT}/../QcoreScanKit/PrivacyInfo.xcprivacy\" \"${BUNDLE_DIR}/PrivacyInfo.xcprivacy\"\n";
 		};
-		6F4748F5D72BD3F558187DA0 /* [CP] Embed Pods Frameworks */ = {
+		9DA388CEAC13DF2B83694A45 /* [CP] Embed Pods Frameworks */ = {
 			isa = PBXShellScriptBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -383,35 +408,17 @@
 			inputFileListPaths = (
 				"${PODS_ROOT}/Target Support Files/Pods-QcoreScanKitDemo/Pods-QcoreScanKitDemo-frameworks-${CONFIGURATION}-input-files.xcfilelist",
 			);
+			inputPaths = (
+			);
 			name = "[CP] Embed Pods Frameworks";
 			outputFileListPaths = (
 				"${PODS_ROOT}/Target Support Files/Pods-QcoreScanKitDemo/Pods-QcoreScanKitDemo-frameworks-${CONFIGURATION}-output-files.xcfilelist",
 			);
+			outputPaths = (
+			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
 			shellScript = "\"${PODS_ROOT}/Target Support Files/Pods-QcoreScanKitDemo/Pods-QcoreScanKitDemo-frameworks.sh\"\n";
-			showEnvVarsInLog = 0;
-		};
-		FB6CE7BF7E15A521EE056856 /* [CP] Check Pods Manifest.lock */ = {
-			isa = PBXShellScriptBuildPhase;
-			buildActionMask = 2147483647;
-			files = (
-			);
-			inputFileListPaths = (
-			);
-			inputPaths = (
-				"${PODS_PODFILE_DIR_PATH}/Podfile.lock",
-				"${PODS_ROOT}/Manifest.lock",
-			);
-			name = "[CP] Check Pods Manifest.lock";
-			outputFileListPaths = (
-			);
-			outputPaths = (
-				"$(DERIVED_FILE_DIR)/Pods-QcoreScanKitDemo-checkManifestLockResult.txt",
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-			shellPath = /bin/sh;
-			shellScript = "diff \"${PODS_PODFILE_DIR_PATH}/Podfile.lock\" \"${PODS_ROOT}/Manifest.lock\" > /dev/null\nif [ $? != 0 ] ; then\n    # print error to STDERR\n    echo \"error: The sandbox is not in sync with the Podfile.lock. Run 'pod install' or update your CocoaPods installation.\" >&2\n    exit 1\nfi\n# This output is used by Xcode 'outputs' to avoid re-running this script phase.\necho \"SUCCESS\" > \"${SCRIPT_OUTPUT_FILE_0}\"\n";
 			showEnvVarsInLog = 0;
 		};
 /* End PBXShellScriptBuildPhase section */
@@ -449,6 +456,7 @@
 				C20773D678B8C9602BDCD8ED /* QCQR.m in Sources */,
 				C98175F7CD000C32C3C4B05A /* QC2D.m in Sources */,
 				CF47E2D5FAFF956D36AFE94E /* QC1DScannerViewController.m in Sources */,
+				06B71BEE696401B3D9BCD7C1 /* QC2DScannerViewController.m in Sources */,
 				7E36CC84FC650B629975438F /* QCScannerOverlayView.m in Sources */,
 				ECF732C6116ECBD9E3C3FE65 /* QCScannerROICache.m in Sources */,
 				5AB0304B8D705ED1AF9DD337 /* QCScannerResource.m in Sources */,
@@ -618,7 +626,7 @@
 		};
 		CFF5A0562E77CD43A0DF1AC1 /* Release */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = 9E38913008F3E0FED96C9D22 /* Pods-QcoreScanKitDemo.release.xcconfig */;
+			baseConfigurationReference = 275F5C35424B721734FD8643 /* Pods-QcoreScanKitDemo.release.xcconfig */;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
@@ -669,7 +677,7 @@
 		};
 		EF29A2046138F4518A3B81D7 /* Debug */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = CBD8C5F35394C34FC406D472 /* Pods-QcoreScanKitDemo.debug.xcconfig */;
+			baseConfigurationReference = F10427BA06A642BA28CBDEF8 /* Pods-QcoreScanKitDemo.debug.xcconfig */;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;

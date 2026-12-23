@@ -97,6 +97,8 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
 @property (nonatomic, strong) UIButton *oneDScannerButton;
 /// 二维码测试入口：选择相册图片后调用 TwoD 解码 PDF417 / Data Matrix / Aztec。
 @property (nonatomic, strong) UIButton *twoDImageTestButton;
+/// 二维码相机扫描入口。
+@property (nonatomic, strong) UIButton *twoDScannerButton;
 /// 当前相册选图完成后要执行的测试类型。
 @property (nonatomic, assign) QCDemoImagePickerMode imagePickerMode;
 @property (nonatomic, strong) UILabel *continuousLabel;
@@ -169,6 +171,10 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
     [self.twoDImageTestButton addTarget:self action:@selector(openTwoDImagePicker) forControlEvents:UIControlEventTouchUpInside];
     [self.contentScrollView addSubview:self.twoDImageTestButton];
 
+    self.twoDScannerButton = QCDemoMakeButton(@"二维码相机扫描", [UIColor systemRedColor]);
+    [self.twoDScannerButton addTarget:self action:@selector(openTwoDScanner) forControlEvents:UIControlEventTouchUpInside];
+    [self.contentScrollView addSubview:self.twoDScannerButton];
+
     self.continuousLabel = [[UILabel alloc] init];
     self.continuousLabel.font = [UIFont systemFontOfSize:15.0];
     self.continuousLabel.textColor = [UIColor labelColor];
@@ -238,7 +244,9 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
     self.oneDScannerButton.frame = CGRectMake(left, y, contentWidth, 52.0);
     y = CGRectGetMaxY(self.oneDScannerButton.frame) + 12.0;
     self.twoDImageTestButton.frame = CGRectMake(left, y, contentWidth, 52.0);
-    y = CGRectGetMaxY(self.twoDImageTestButton.frame) + 16.0;
+    y = CGRectGetMaxY(self.twoDImageTestButton.frame) + 12.0;
+    self.twoDScannerButton.frame = CGRectMake(left, y, contentWidth, 52.0);
+    y = CGRectGetMaxY(self.twoDScannerButton.frame) + 16.0;
     self.continuousLabel.frame = CGRectMake(left, y, contentWidth - 70.0, 31.0);
     self.continuousSwitch.frame = CGRectMake(CGRectGetMaxX(self.continuousLabel.frame) + 8.0,
                                              y,
@@ -687,6 +695,69 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
                                        QCDemoOneDSymbologyName(result.symbology),
                                        result.orientation];
         strongSelf.decodedText = displayText;
+    };
+    [self presentViewController:scanner animated:YES completion:nil];
+}
+
+/// 打开独立二维码相机扫描页。
+- (void)openTwoDScanner {
+    QC2DScannerViewController *scanner = [[QC2DScannerViewController alloc] init];
+    scanner.scanOptions = QC2DOptionsDefault();
+    scanner.continuousScan = self.continuousSwitch.isOn;
+    scanner.titleText = @"扫描二维码";
+    scanner.hintText = @"将 PDF417 / Data Matrix / Aztec 码完整放入框内，即可自动扫描";
+    scanner.modalPresentationStyle = UIModalPresentationFullScreen;
+    if (scanner.continuousScan) {
+        [self.continuousResultTexts removeAllObjects];
+    }
+    __weak typeof(self) weakSelf = self;
+    __weak QC2DScannerViewController *weakScanner = scanner;
+    scanner.completion = ^(QC2DResult * _Nullable result) {
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (!strongSelf) {
+            return;
+        }
+        QC2DScannerViewController *strongScanner = weakScanner;
+        if (!result) {
+            if (strongScanner.continuousScan && strongSelf.continuousResultTexts.count > 0) {
+                return;
+            }
+            strongSelf.resultLabel.text = @"已取消扫描。";
+            strongSelf.decodedText = nil;
+            [strongSelf refreshCopyButtonState];
+            return;
+        }
+        NSString *displayText = result.text ?: @"";
+        if (strongScanner.continuousScan) {
+            if (displayText.length == 0) {
+                return;
+            }
+            if (![strongSelf.continuousResultTexts containsObject:displayText]) {
+                [strongSelf.continuousResultTexts addObject:displayText];
+                if (strongSelf.continuousResultTexts.count > kQCDemoMaxContinuousResults) {
+                    [strongSelf.continuousResultTexts removeObjectAtIndex:0];
+                }
+            }
+            NSMutableArray<NSString *> *lines = [NSMutableArray arrayWithCapacity:strongSelf.continuousResultTexts.count + 1];
+            [lines addObject:[NSString stringWithFormat:@"连续扫描结果（%lu）：",
+                              (unsigned long)strongSelf.continuousResultTexts.count]];
+            NSUInteger index = 1;
+            for (NSString *item in strongSelf.continuousResultTexts) {
+                [lines addObject:[NSString stringWithFormat:@"%lu. %@", (unsigned long)index++, item]];
+            }
+            strongSelf.resultLabel.text = [lines componentsJoinedByString:@"\n"];
+            strongSelf.decodedText = [[strongSelf.continuousResultTexts array] componentsJoinedByString:@"\n"];
+            [strongSelf refreshCopyButtonState];
+            return;
+        }
+        strongSelf.resultLabel.text = [NSString stringWithFormat:@"二维码识别成功：%@\n码制：%@\n方向：%.1f°\n角点：(%.0f, %.0f)~(%.0f, %.0f)",
+                                       displayText,
+                                       QCDemoTwoDSymbologyName(result.symbology),
+                                       result.orientation,
+                                       result.quad.topLeft.x, result.quad.topLeft.y,
+                                       result.quad.bottomRight.x, result.quad.bottomRight.y];
+        strongSelf.decodedText = displayText;
+        [strongSelf refreshCopyButtonState];
     };
     [self presentViewController:scanner animated:YES completion:nil];
 }

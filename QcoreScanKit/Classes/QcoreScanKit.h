@@ -11,6 +11,7 @@
 #import "QC1D.h"
 #import "QC2D.h"
 #import "QC1DScannerViewController.h"
+#import "QC2DScannerViewController.h"
 #import "QCScannerViewController.h"
 #import "QCScannerOverlayView.h"
 #import "UIImage+QCQRCode.h"
