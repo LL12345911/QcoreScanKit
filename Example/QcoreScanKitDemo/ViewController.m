@@ -8,6 +8,7 @@
 #import "ViewController.h"
 #import "CustomScannerViewController.h"
 #import "GenerateCodeViewController.h"
+#import "QCDemoResultCardView.h"
 #import <PhotosUI/PhotosUI.h>
 #import <QcoreScanKit/QcoreScanKit.h>
 
@@ -439,6 +440,79 @@ static NSString *QCDemoTwoDSymbologyName(QC2DBarcodeType symbology) {
     }
 }
 
+/// 由 QR 解码结果构造结果卡片条目，技术详情包含版本、纠错等级、方向与角点。
+/// @param result QR 解码结果。
+/// @param source 来源说明，如「QR 图片识别」。
+/// @return 结果卡片条目。
+static QCDemoResultItem *QCDemoResultItemFromQR(QCQRResult *result, NSString *source) {
+    NSArray<NSString *> *details = @[
+        [NSString stringWithFormat:@"版本 %d", result.version],
+        [NSString stringWithFormat:@"纠错 %@", result.ecLevel.length > 0 ? result.ecLevel : @"-"],
+        [NSString stringWithFormat:@"方向 %.1f°", result.orientation],
+        [NSString stringWithFormat:@"角点 (%.0f, %.0f)~(%.0f, %.0f)",
+         result.quad.p[0].x, result.quad.p[0].y, result.quad.p[2].x, result.quad.p[2].y],
+    ];
+    return [[QCDemoResultItem alloc] initWithValue:result.text ?: @""
+                                         symbology:@"QR Code"
+                                            source:source
+                                       detailLines:details];
+}
+
+/// 由一维码解码结果构造结果卡片条目，存在附加码时拼接到码值中展示。
+/// @param result 一维码解码结果。
+/// @param source 来源说明。
+/// @return 结果卡片条目。
+static QCDemoResultItem *QCDemoResultItemFromOneD(QC1DResult *result, NSString *source) {
+    NSString *value = result.addonText.length > 0
+        ? [NSString stringWithFormat:@"%@  附加码：%@", result.text ?: @"", result.addonText]
+        : (result.text ?: @"");
+    NSArray<NSString *> *details = @[
+        [NSString stringWithFormat:@"方向 %.1f°", result.orientation],
+        [NSString stringWithFormat:@"角点 (%.0f, %.0f)~(%.0f, %.0f)",
+         result.quad.topLeft.x, result.quad.topLeft.y, result.quad.bottomRight.x, result.quad.bottomRight.y],
+    ];
+    return [[QCDemoResultItem alloc] initWithValue:value
+                                         symbology:QCDemoOneDSymbologyName(result.symbology)
+                                            source:source
+                                       detailLines:details];
+}
+
+/// 由 PDF417 / Data Matrix / Aztec 解码结果构造结果卡片条目。
+/// @param result 二维码解码结果。
+/// @param source 来源说明。
+/// @return 结果卡片条目。
+static QCDemoResultItem *QCDemoResultItemFromTwoD(QC2DResult *result, NSString *source) {
+    NSArray<NSString *> *details = @[
+        [NSString stringWithFormat:@"方向 %.1f°", result.orientation],
+        [NSString stringWithFormat:@"角点 (%.0f, %.0f)~(%.0f, %.0f)",
+         result.quad.topLeft.x, result.quad.topLeft.y, result.quad.bottomRight.x, result.quad.bottomRight.y],
+    ];
+    return [[QCDemoResultItem alloc] initWithValue:result.text ?: @""
+                                         symbology:QCDemoTwoDSymbologyName(result.symbology)
+                                            source:source
+                                       detailLines:details];
+}
+
+/// 由 MaxiCode 解码结果构造结果卡片条目，技术详情包含模式、方向、纠错码字与邮政信息。
+/// @param result MaxiCode 解码结果。
+/// @param source 来源说明。
+/// @return 结果卡片条目。
+static QCDemoResultItem *QCDemoResultItemFromMaxiCode(QCMaxiCodeResult *result, NSString *source) {
+    NSMutableArray<NSString *> *details = [NSMutableArray arrayWithObjects:
+        [NSString stringWithFormat:@"模式 Mode %ld", (long)result.mode],
+        [NSString stringWithFormat:@"方向 %.1f°", result.orientation],
+        [NSString stringWithFormat:@"纠错码字 %lu", (unsigned long)result.corrections],
+        nil];
+    if (result.postalCode.length > 0) {
+        [details addObject:[NSString stringWithFormat:@"邮编 %@  国家 %ld  服务类 %ld",
+                            result.postalCode, (long)result.countryCode, (long)result.serviceClass]];
+    }
+    return [[QCDemoResultItem alloc] initWithValue:result.text ?: @""
+                                         symbology:@"MaxiCode"
+                                            source:source
+                                       detailLines:details];
+}
+
 /// 相册图片测试类型，用于区分共享 PHPicker 回调后执行 QR / OneD / TwoD 解码。
 typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
     QCDemoImagePickerModeNone = 0,
@@ -489,12 +563,17 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
 @property (nonatomic, assign) QCDemoImagePickerMode imagePickerMode;
 @property (nonatomic, strong) UILabel *continuousLabel;
 @property (nonatomic, strong) UISwitch *continuousSwitch;
-@property (nonatomic, strong) UITextView *resultLabel;
+/// 结果区消息视图：显示占位、加载与错误提示；有结果卡片时隐藏。
+@property (nonatomic, strong) UITextView *resultMessageView;
+/// 结果摘要行：如「QR 识别完成（耗时 12.3 ms）· 共 2 个结果」。
+@property (nonatomic, strong) UILabel *resultSummaryLabel;
+/// 当前展示的结果卡片视图，顺序与结果条目一致。
+@property (nonatomic, strong) NSMutableArray<QCDemoResultCardView *> *resultCardViews;
 /// 复制解码结果按钮。
 @property (nonatomic, strong) UIButton *resultCopyButton;
 /// 清空解码结果按钮，位于结果分组标题右侧。
 @property (nonatomic, strong) UIButton *resultClearButton;
-/// 相册图片识别中的加载指示器，覆盖在结果文本区域中央。
+/// 相册图片识别中的加载指示器，覆盖在结果消息区域中央。
 @property (nonatomic, strong) UIActivityIndicatorView *resultActivityIndicator;
 /// 首页右下角悬浮快捷扫码入口。
 @property (nonatomic, strong) QCDemoFloatingScanButton *quickScanButton;
@@ -506,6 +585,8 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
 @property (nonatomic, copy, nullable) NSString *decodedText;
 /// 连续扫描本次会话累计的不重复结果文本，保持首次识别顺序；关闭扫描页后保留用于展示与复制。
 @property (nonatomic, strong) NSMutableOrderedSet<NSString *> *continuousResultTexts;
+/// 连续扫描本次会话累计的结果条目，与 continuousResultTexts 顺序一致，用于渲染结果卡片。
+@property (nonatomic, strong) NSMutableArray<QCDemoResultItem *> *continuousResultItems;
 /// Toast 自动隐藏任务，新提示到来时取消旧任务，避免提前隐藏新提示。
 @property (nonatomic, nullable) dispatch_block_t toastHideTask;
 /// 页面重新可见后是否需要自动滚动到解码结果区。
@@ -523,6 +604,8 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
     self.title = @"QcoreScanKit Demo";
     self.view.backgroundColor = [UIColor systemGroupedBackgroundColor];
     self.continuousResultTexts = [NSMutableOrderedSet orderedSet];
+    self.continuousResultItems = [NSMutableArray array];
+    self.resultCardViews = [NSMutableArray array];
 
     // 所有内容控件加在滚动容器内；导航栏与 Home Indicator 的避让由系统自动调整内容边距。
     self.contentScrollView = [[UIScrollView alloc] init];
@@ -667,19 +750,26 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
     self.resultSectionLabel = QCDemoMakeSectionLabel(@"解码结果");
     [self.contentScrollView addSubview:self.resultSectionLabel];
 
-    self.resultLabel = [[UITextView alloc] init];
-    self.resultLabel.editable = NO;
-    self.resultLabel.selectable = YES;
-    self.resultLabel.scrollEnabled = YES;
-    self.resultLabel.font = [UIFont systemFontOfSize:14.0];
-    self.resultLabel.textColor = [UIColor secondaryLabelColor];
-    self.resultLabel.backgroundColor = [UIColor secondarySystemGroupedBackgroundColor];
-    self.resultLabel.textContainerInset = UIEdgeInsetsMake(14.0, 14.0, 14.0, 14.0);
-    self.resultLabel.textContainer.lineFragmentPadding = 0.0;
-    self.resultLabel.layer.cornerRadius = 16.0;
-    self.resultLabel.layer.masksToBounds = YES;
-    self.resultLabel.text = kQCDemoResultPlaceholder;
-    [self.contentScrollView addSubview:self.resultLabel];
+    self.resultMessageView = [[UITextView alloc] init];
+    self.resultMessageView.editable = NO;
+    self.resultMessageView.selectable = YES;
+    self.resultMessageView.scrollEnabled = YES;
+    self.resultMessageView.font = [UIFont systemFontOfSize:14.0];
+    self.resultMessageView.textColor = [UIColor secondaryLabelColor];
+    self.resultMessageView.backgroundColor = [UIColor secondarySystemGroupedBackgroundColor];
+    self.resultMessageView.textContainerInset = UIEdgeInsetsMake(14.0, 14.0, 14.0, 14.0);
+    self.resultMessageView.textContainer.lineFragmentPadding = 0.0;
+    self.resultMessageView.layer.cornerRadius = 16.0;
+    self.resultMessageView.layer.masksToBounds = YES;
+    self.resultMessageView.text = kQCDemoResultPlaceholder;
+    [self.contentScrollView addSubview:self.resultMessageView];
+
+    self.resultSummaryLabel = [[UILabel alloc] init];
+    self.resultSummaryLabel.font = [UIFont systemFontOfSize:13.0 weight:UIFontWeightMedium];
+    self.resultSummaryLabel.textColor = [UIColor secondaryLabelColor];
+    self.resultSummaryLabel.numberOfLines = 0;
+    self.resultSummaryLabel.hidden = YES;
+    [self.contentScrollView addSubview:self.resultSummaryLabel];
 
     self.resultActivityIndicator = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
     self.resultActivityIndicator.color = [UIColor secondaryLabelColor];
@@ -765,10 +855,33 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
     self.resultSectionLabel.frame = CGRectMake(left + 4.0, y, contentWidth - 72.0, 20.0);
     self.resultClearButton.frame = CGRectMake(left + contentWidth - 68.0, y - 2.0, 64.0, 24.0);
     y = CGRectGetMaxY(self.resultSectionLabel.frame) + 10.0;
-    self.resultLabel.frame = CGRectMake(left, y, contentWidth, 150.0);
-    self.resultActivityIndicator.center = CGPointMake(CGRectGetMidX(self.resultLabel.frame),
-                                                      CGRectGetMidY(self.resultLabel.frame));
-    y = CGRectGetMaxY(self.resultLabel.frame) + 12.0;
+    if (self.resultCardViews.count > 0) {
+        // 有结果时按卡片纵向排布：摘要行 + 每张码值卡片，技术详情展开后由卡片自身高度驱动重新布局。
+        self.resultMessageView.hidden = YES;
+        self.resultActivityIndicator.center = CGPointMake(left + contentWidth * 0.5, y + 48.0);
+        if (self.resultSummaryLabel.text.length > 0) {
+            self.resultSummaryLabel.hidden = NO;
+            CGSize fit = [self.resultSummaryLabel sizeThatFits:CGSizeMake(contentWidth - 8.0, CGFLOAT_MAX)];
+            self.resultSummaryLabel.frame = CGRectMake(left + 4.0, y, contentWidth - 8.0, ceil(fit.height));
+            y = CGRectGetMaxY(self.resultSummaryLabel.frame) + 10.0;
+        } else {
+            self.resultSummaryLabel.hidden = YES;
+        }
+        for (QCDemoResultCardView *card in self.resultCardViews) {
+            CGFloat cardHeight = [QCDemoResultCardView heightForItem:card.item width:contentWidth expanded:card.expanded];
+            card.frame = CGRectMake(left, y, contentWidth, cardHeight);
+            y = CGRectGetMaxY(card.frame) + kQCDemoCardSpacing;
+        }
+    } else {
+        self.resultSummaryLabel.hidden = YES;
+        self.resultMessageView.hidden = NO;
+        CGSize fit = [self.resultMessageView sizeThatFits:CGSizeMake(contentWidth, CGFLOAT_MAX)];
+        CGFloat messageHeight = MAX(ceil(fit.height), 96.0);
+        self.resultMessageView.frame = CGRectMake(left, y, contentWidth, messageHeight);
+        self.resultActivityIndicator.center = CGPointMake(CGRectGetMidX(self.resultMessageView.frame),
+                                                          CGRectGetMidY(self.resultMessageView.frame));
+        y = CGRectGetMaxY(self.resultMessageView.frame) + 12.0;
+    }
     self.resultCopyButton.frame = CGRectMake(left, y, contentWidth, 48.0);
     // 底部额外留出悬浮扫码按钮的高度，保证滚到底部时复制按钮不被遮挡。
     y = CGRectGetMaxY(self.resultCopyButton.frame) + 92.0;
@@ -822,7 +935,7 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
 /// 将内容滚动到解码结果区域，结果区较高时预留底部安全区。
 /// @param animated 是否执行滚动动画。
 - (void)scrollToResultAnimated:(BOOL)animated {
-    if (!self.isViewLoaded || !self.resultLabel) {
+    if (!self.isViewLoaded || !self.resultMessageView) {
         return;
     }
     [self.view layoutIfNeeded];
@@ -840,29 +953,31 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
 
 /// 短暂高亮结果卡片，提示用户最新结果已经显示在当前屏幕。
 - (void)highlightResultCard {
-    self.resultLabel.layer.borderWidth = 2.0;
-    self.resultLabel.layer.borderColor = [UIColor systemBlueColor].CGColor;
-    self.resultLabel.transform = CGAffineTransformMakeScale(0.985, 0.985);
+    UIView *target = self.resultCardViews.firstObject ?: self.resultMessageView;
+    if (!target) {
+        return;
+    }
+    target.layer.borderWidth = 2.0;
+    target.layer.borderColor = [UIColor systemBlueColor].CGColor;
+    target.transform = CGAffineTransformMakeScale(0.985, 0.985);
     [UIView animateWithDuration:0.22 delay:0.0 options:UIViewAnimationOptionAllowUserInteraction animations:^{
-        self.resultLabel.transform = CGAffineTransformIdentity;
+        target.transform = CGAffineTransformIdentity;
     } completion:nil];
     [UIView animateWithDuration:0.45 delay:0.9 options:UIViewAnimationOptionAllowUserInteraction animations:^{
-        self.resultLabel.layer.borderColor = [UIColor clearColor].CGColor;
+        target.layer.borderColor = [UIColor clearColor].CGColor;
     } completion:^(BOOL finished) {
-        self.resultLabel.layer.borderWidth = 0.0;
+        target.layer.borderWidth = 0.0;
     }];
 }
 
 /// 记录最近一次解码结果并刷新复制按钮状态；有结果时自动定位到结果区。
-/// @param text 解码得到的文本；传 nil 表示清空。
+/// @param text 复制用的完整文本；传 nil 表示清空。
 - (void)setDecodedText:(NSString *)text {
     _decodedText = [text copy];
     [self refreshCopyButtonState];
     if (_decodedText.length == 0) {
         return;
     }
-    self.resultLabel.textColor = [UIColor labelColor];
-    [self.resultLabel setContentOffset:CGPointZero animated:NO];
     BOOL isPageVisible = self.view.window != nil
         && self.presentedViewController == nil
         && (self.navigationController == nil || self.navigationController.topViewController == self);
@@ -882,6 +997,114 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
     });
 }
 
+/// 移除当前全部结果卡片并清空卡片列表。
+- (void)removeResultCards {
+    for (QCDemoResultCardView *card in self.resultCardViews) {
+        [card removeFromSuperview];
+    }
+    [self.resultCardViews removeAllObjects];
+}
+
+/// 结果区以纯消息形式展示（占位、加载中、未识别、已取消等），同时清空结果卡片与复制内容。
+/// @param message 提示文案。
+- (void)showResultMessage:(NSString *)message {
+    [self removeResultCards];
+    self.resultSummaryLabel.text = nil;
+    self.resultSummaryLabel.hidden = YES;
+    self.resultMessageView.hidden = NO;
+    self.resultMessageView.textColor = [UIColor labelColor];
+    self.resultMessageView.text = message;
+    [self.resultMessageView setContentOffset:CGPointZero animated:NO];
+    self.decodedText = nil;
+    [self.view setNeedsLayout];
+}
+
+/// 结果区以「摘要 + 码值卡片」形式展示识别结果；结果为空时退回占位提示。
+/// @param items 结果条目列表。
+/// @param summary 摘要行文案，可为 nil。
+- (void)showResultItems:(NSArray<QCDemoResultItem *> *)items summary:(nullable NSString *)summary {
+    if (items.count == 0) {
+        [self showResultMessage:kQCDemoResultPlaceholder];
+        return;
+    }
+    [self removeResultCards];
+    __weak typeof(self) weakSelf = self;
+    for (QCDemoResultItem *item in items) {
+        QCDemoResultCardView *card = [[QCDemoResultCardView alloc] initWithItem:item];
+        card.onCopy = ^(QCDemoResultItem *copiedItem) {
+            __strong typeof(weakSelf) strongSelf = weakSelf;
+            if (!strongSelf) {
+                return;
+            }
+            [strongSelf copySingleResultValue:copiedItem.value];
+        };
+        card.onOpenLink = ^(NSURL *url) {
+            [[UIApplication sharedApplication] openURL:url options:@{} completionHandler:nil];
+        };
+        card.onExpansionChange = ^(QCDemoResultCardView *changedCard) {
+            (void)changedCard;
+            __strong typeof(weakSelf) strongSelf = weakSelf;
+            if (!strongSelf) {
+                return;
+            }
+            [strongSelf.view setNeedsLayout];
+            [strongSelf.view layoutIfNeeded];
+        };
+        [self.contentScrollView addSubview:card];
+        [self.resultCardViews addObject:card];
+    }
+    self.resultMessageView.hidden = YES;
+    self.resultSummaryLabel.text = summary;
+    self.resultSummaryLabel.hidden = (summary.length == 0);
+    NSMutableArray<NSString *> *values = [NSMutableArray arrayWithCapacity:items.count];
+    for (QCDemoResultItem *item in items) {
+        [values addObject:item.value];
+    }
+    [self.view setNeedsLayout];
+    self.decodedText = [values componentsJoinedByString:@"\n"];
+}
+
+/// 复制单条结果卡片的码值，并提示被复制的码值摘要。
+/// @param value 码值文本。
+- (void)copySingleResultValue:(NSString *)value {
+    if (value.length == 0) {
+        [self showToast:@"暂无可复制的解码结果"];
+        return;
+    }
+    [UIPasteboard generalPasteboard].string = value;
+    NSString *preview = value.length > 14 ? [[value substringToIndex:14] stringByAppendingString:@"…"] : value;
+    [self showToast:[NSString stringWithFormat:@"已复制「%@」", preview]];
+}
+
+/// 把连续扫描累计的结果条目渲染为结果卡片。
+/// @param prefix 摘要前缀，如「连续扫描结果」。
+- (void)showContinuousResultItemsWithPrefix:(NSString *)prefix {
+    NSString *summary = [NSString stringWithFormat:@"%@（%lu）· 点击卡片右上角可单独复制",
+                         prefix, (unsigned long)self.continuousResultItems.count];
+    [self showResultItems:[self.continuousResultItems copy] summary:summary];
+}
+
+/// 向连续扫描累计列表追加一条结果：码值已存在时忽略。
+/// @param item 结果条目。
+/// @param prefix 摘要前缀。
+- (void)appendContinuousResultItem:(QCDemoResultItem *)item prefix:(NSString *)prefix {
+    NSString *text = item.value ?: @"";
+    if (text.length == 0) {
+        return;
+    }
+    if (![self.continuousResultTexts containsObject:text]) {
+        [self.continuousResultTexts addObject:text];
+        [self.continuousResultItems addObject:item];
+        if (self.continuousResultTexts.count > kQCDemoMaxContinuousResults) {
+            [self.continuousResultTexts removeObjectAtIndex:0];
+            if (self.continuousResultItems.count > 0) {
+                [self.continuousResultItems removeObjectAtIndex:0];
+            }
+        }
+        [self showContinuousResultItemsWithPrefix:prefix];
+    }
+}
+
 /// 点击“复制解码结果”按钮（仅当有解码结果时可用）：复制最近一次解码成功的文本。
 - (void)resultCopyButtonTapped {
     [self writeDecodedTextToPasteboard];
@@ -890,10 +1113,16 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
 /// 点击“清空”：清除最近结果与连续扫描累计内容，恢复结果区空状态提示。
 - (void)resultClearButtonTapped {
     [self.continuousResultTexts removeAllObjects];
-    self.resultLabel.text = kQCDemoResultPlaceholder;
-    self.resultLabel.textColor = [UIColor secondaryLabelColor];
-    [self.resultLabel setContentOffset:CGPointZero animated:NO];
+    [self.continuousResultItems removeAllObjects];
+    [self removeResultCards];
+    self.resultSummaryLabel.text = nil;
+    self.resultSummaryLabel.hidden = YES;
+    self.resultMessageView.hidden = NO;
+    self.resultMessageView.textColor = [UIColor secondaryLabelColor];
+    self.resultMessageView.text = kQCDemoResultPlaceholder;
+    [self.resultMessageView setContentOffset:CGPointZero animated:NO];
     self.decodedText = nil;
+    [self.view setNeedsLayout];
     [self showToast:@"已清空解码结果"];
 }
 
@@ -935,19 +1164,7 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
     }
     BOOL isNew = ![self.continuousResultTexts containsObject:text];
     if (isNew) {
-        [self.continuousResultTexts addObject:text];
-        if (self.continuousResultTexts.count > kQCDemoMaxContinuousResults) {
-            [self.continuousResultTexts removeObjectAtIndex:0];
-        }
-        NSMutableArray<NSString *> *lines = [NSMutableArray arrayWithCapacity:self.continuousResultTexts.count + 1];
-        [lines addObject:[NSString stringWithFormat:@"连续扫描结果（%lu）：",
-                          (unsigned long)self.continuousResultTexts.count]];
-        NSUInteger index = 1;
-        for (NSString *item in self.continuousResultTexts) {
-            [lines addObject:[NSString stringWithFormat:@"%lu. %@", (unsigned long)index++, item]];
-        }
-        self.resultLabel.text = [lines componentsJoinedByString:@"\n"];
-        self.decodedText = [[self.continuousResultTexts array] componentsJoinedByString:@"\n"];
+        [self appendContinuousResultItem:QCDemoResultItemFromQR(result, @"连续扫描") prefix:@"连续扫描结果"];
     }
     NSUInteger count = self.continuousResultTexts.count;
     NSString *hint = isNew
@@ -963,6 +1180,7 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
 - (void)attachCompletionToScanner:(QCScannerViewController *)scanner {
     if (scanner.continuousScan) {
         [self.continuousResultTexts removeAllObjects];
+        [self.continuousResultItems removeAllObjects];
     }
     __weak typeof(self) weakSelf = self;
     __weak QCScannerViewController *weakScanner = scanner;
@@ -977,18 +1195,15 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
             if (strongScanner.continuousScan && strongSelf.continuousResultTexts.count > 0) {
                 return;
             }
-            strongSelf.resultLabel.text = @"已取消扫描。";
-            strongSelf.decodedText = nil;
+            [strongSelf showResultMessage:@"已取消扫描。"];
             return;
         }
         if (strongScanner.continuousScan) {
             [strongSelf appendContinuousResult:result scanner:strongScanner];
             return;
         }
-        strongSelf.resultLabel.text = [NSString stringWithFormat:@"识别成功：%@\n版本：%d  纠错：%@",
-                                       result.text, result.version, result.ecLevel];
-        // 记录解码文本，供复制按钮使用。
-        strongSelf.decodedText = result.text;
+        [strongSelf showResultItems:@[QCDemoResultItemFromQR(result, @"二维码扫描")]
+                            summary:@"识别成功 · 来自二维码扫描"];
         if (strongScanner) {
             UIViewController *presentingViewController = strongScanner.presentingViewController;
             if (presentingViewController) {
@@ -1064,10 +1279,7 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
 - (void)beginImageDecodeWithMessage:(NSString *)message {
     self.imageDecoding = YES;
     [self setImageTestButtonsEnabled:NO];
-    self.resultLabel.textColor = [UIColor secondaryLabelColor];
-    self.resultLabel.text = message;
-    [self.resultLabel setContentOffset:CGPointZero animated:NO];
-    self.decodedText = nil;
+    [self showResultMessage:message];
     [self.resultActivityIndicator startAnimating];
     [self scrollToResultAnimated:YES];
 }
@@ -1133,9 +1345,7 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
     }
     PHPickerResult *result = results.firstObject;
     if (![result.itemProvider canLoadObjectOfClass:[UIImage class]]) {
-        self.resultLabel.textColor = [UIColor labelColor];
-        self.resultLabel.text = [NSString stringWithFormat:@"%@：所选文件不是可用图片。", testName];
-        self.decodedText = nil;
+        [self showResultMessage:[NSString stringWithFormat:@"%@：所选文件不是可用图片。", testName]];
         return;
     }
     [self beginImageDecodeWithMessage:[NSString stringWithFormat:@"正在识别%@，请稍候...", loadingName]];
@@ -1151,10 +1361,8 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
             }
             if (!image) {
                 [strongSelf finishImageDecoding];
-                strongSelf.resultLabel.textColor = [UIColor labelColor];
-                strongSelf.resultLabel.text = [NSString stringWithFormat:@"%@：读取图片失败（%@）。",
-                                               testName, error.localizedDescription ?: @"未知错误"];
-                strongSelf.decodedText = nil;
+                [strongSelf showResultMessage:[NSString stringWithFormat:@"%@：读取图片失败（%@）。",
+                                               testName, error.localizedDescription ?: @"未知错误"]];
                 return;
             }
             if (mode == QCDemoImagePickerModeSmart) {
@@ -1180,49 +1388,44 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
     CGImageRef cgImage = QCDemoCreateCGImageWithOrientation(image);
     if (!cgImage) {
         [self finishImageDecoding];
-        self.resultLabel.textColor = [UIColor labelColor];
-        self.resultLabel.text = @"智能识别：无法解析图片。";
-        self.decodedText = nil;
+        [self showResultMessage:@"智能识别：无法解析图片。"];
         return;
     }
     __weak typeof(self) weakSelf = self;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         CFTimeInterval begin = CFAbsoluteTimeGetCurrent();
-        NSMutableArray<NSString *> *stepLines[QCDemoSmartEngineStepCount];
-        NSMutableArray<NSString *> *stepTexts[QCDemoSmartEngineStepCount];
-        // 以枚举下标存放各引擎结果；stepLines[0] 仅在 QR 命中时有效。
+        NSMutableArray<QCDemoResultItem *> *stepItems[QCDemoSmartEngineStepCount];
+        for (NSInteger step = 0; step < QCDemoSmartEngineStepCount; step++) {
+            stepItems[step] = [NSMutableArray array];
+        }
         NSError *lastError = nil;
         for (NSInteger step = 0; step < QCDemoSmartEngineStepCount; step++) {
-            stepLines[step] = [NSMutableArray array];
-            stepTexts[step] = [NSMutableArray array];
             NSError *stepError = nil;
-            QCDemoSmartDecodeStep(cgImage, step, stepLines[step], stepTexts[step], &stepError);
+            QCDemoSmartDecodeStep(cgImage, (QCDemoSmartEngineStep)step, stepItems[step], &stepError);
             if (stepError) {
                 lastError = stepError;
             }
-            if (step == QCDemoSmartEngineStepQR && stepLines[QCDemoSmartEngineStepQR].count > 0) {
+            if (step == QCDemoSmartEngineStepQR && stepItems[QCDemoSmartEngineStepQR].count > 0) {
                 break;
             }
         }
         NSArray<NSNumber *> *adoptedSteps = nil;
-        if (stepLines[QCDemoSmartEngineStepQR].count > 0) {
+        if (stepItems[QCDemoSmartEngineStepQR].count > 0) {
             adoptedSteps = @[@(QCDemoSmartEngineStepQR)];
-        } else if (stepLines[QCDemoSmartEngineStepTwoD].count > 0 ||
-                   stepLines[QCDemoSmartEngineStepMaxiCode].count > 0) {
+        } else if (stepItems[QCDemoSmartEngineStepTwoD].count > 0 ||
+                   stepItems[QCDemoSmartEngineStepMaxiCode].count > 0) {
             adoptedSteps = @[@(QCDemoSmartEngineStepTwoD), @(QCDemoSmartEngineStepMaxiCode)];
         } else {
             adoptedSteps = @[@(QCDemoSmartEngineStepOneD)];
         }
-        NSMutableArray<NSString *> *lines = [NSMutableArray array];
-        NSMutableArray<NSString *> *texts = [NSMutableArray array];
+        NSMutableArray<QCDemoResultItem *> *items = [NSMutableArray array];
         NSMutableArray<NSString *> *engineNames = [NSMutableArray array];
         for (NSNumber *stepNumber in adoptedSteps) {
             NSInteger step = stepNumber.integerValue;
-            if (stepLines[step].count == 0) {
+            if (stepItems[step].count == 0) {
                 continue;
             }
-            [lines addObjectsFromArray:stepLines[step]];
-            [texts addObjectsFromArray:stepTexts[step]];
+            [items addObjectsFromArray:stepItems[step]];
             [engineNames addObject:QCDemoSmartEngineName((QCDemoSmartEngineStep)step)];
         }
         NSString *engineName = [engineNames componentsJoinedByString:@"、"];
@@ -1234,20 +1437,14 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
                 return;
             }
             [strongSelf finishImageDecoding];
-            strongSelf.resultLabel.textColor = [UIColor labelColor];
-            NSMutableArray<NSString *> *output = [NSMutableArray array];
-            if (lines.count == 0) {
-                [output addObject:[NSString stringWithFormat:@"智能识别完成（耗时 %.1f ms），未识别到任何支持的码类：%@",
-                                  elapsedMs, lastError.localizedDescription ?: @"未知原因"]];
-                strongSelf.resultLabel.text = [output componentsJoinedByString:@"\n"];
-                strongSelf.decodedText = nil;
+            if (items.count == 0) {
+                [strongSelf showResultMessage:[NSString stringWithFormat:@"智能识别完成（耗时 %.1f ms），未识别到任何支持的码类：%@",
+                                               elapsedMs, lastError.localizedDescription ?: @"未知原因"]];
                 return;
             }
-            [output addObject:[NSString stringWithFormat:@"智能识别完成（耗时 %.1f ms）\n命中引擎：%@\n共识别 %lu 个结果",
-                              elapsedMs, engineName, (unsigned long)lines.count]];
-            [output addObjectsFromArray:lines];
-            strongSelf.resultLabel.text = [output componentsJoinedByString:@"\n"];
-            strongSelf.decodedText = [texts componentsJoinedByString:@"\n"];
+            NSString *summary = [NSString stringWithFormat:@"智能识别完成（耗时 %.1f ms）· 命中引擎：%@ · 共 %lu 个结果",
+                                 elapsedMs, engineName, (unsigned long)items.count];
+            [strongSelf showResultItems:[items copy] summary:summary];
         });
     });
 }
@@ -1258,9 +1455,7 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
     CGImageRef cgImage = QCDemoCreateCGImageWithOrientation(image);
     if (!cgImage) {
         [self finishImageDecoding];
-        self.resultLabel.textColor = [UIColor labelColor];
-        self.resultLabel.text = @"QR 测试：无法解析图片。";
-        self.decodedText = nil;
+        [self showResultMessage:@"QR 测试：无法解析图片。"];
         return;
     }
     __weak typeof(self) weakSelf = self;
@@ -1280,35 +1475,19 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
             if (!strongSelf) {
                 return;
             }
-            NSMutableArray<NSString *> *lines = [NSMutableArray array];
-            [lines addObject:[NSString stringWithFormat:@"QR 识别完成（耗时 %.1f ms）", elapsedMs]];
-            NSString *copyText = nil;
-            if (decodedResults.count == 0) {
-                [lines addObject:[NSString stringWithFormat:@"未识别到 QR Code：%@",
-                                  decodeError.localizedDescription ?: @"未知原因"]];
-            } else {
-                [lines addObject:[NSString stringWithFormat:@"共识别 %lu 个结果",
-                                  (unsigned long)decodedResults.count]];
-                NSMutableArray<NSString *> *texts = [NSMutableArray arrayWithCapacity:decodedResults.count];
-                NSUInteger index = 1;
-                for (QCQRResult *item in decodedResults) {
-                    NSString *text = item.text ?: @"";
-                    [lines addObject:[NSString stringWithFormat:@"%lu. [QR Code] %@",
-                                      (unsigned long)index++, text]];
-                    [lines addObject:[NSString stringWithFormat:@"   版本 %d  纠错 %@  方向 %.1f°  角点 (%.0f, %.0f)~(%.0f, %.0f)",
-                                      item.version,
-                                      item.ecLevel.length > 0 ? item.ecLevel : @"-",
-                                      item.orientation,
-                                      item.quad.p[0].x, item.quad.p[0].y,
-                                      item.quad.p[2].x, item.quad.p[2].y]];
-                    [texts addObject:text];
-                }
-                copyText = [texts componentsJoinedByString:@"\n"];
-            }
             [strongSelf finishImageDecoding];
-            strongSelf.resultLabel.textColor = [UIColor labelColor];
-            strongSelf.resultLabel.text = [lines componentsJoinedByString:@"\n"];
-            strongSelf.decodedText = copyText;
+            if (decodedResults.count == 0) {
+                [strongSelf showResultMessage:[NSString stringWithFormat:@"QR 识别完成（耗时 %.1f ms），未识别到 QR Code：%@",
+                                               elapsedMs, decodeError.localizedDescription ?: @"未知原因"]];
+                return;
+            }
+            NSMutableArray<QCDemoResultItem *> *items = [NSMutableArray arrayWithCapacity:decodedResults.count];
+            for (QCQRResult *item in decodedResults) {
+                [items addObject:QCDemoResultItemFromQR(item, @"QR 图片识别")];
+            }
+            NSString *summary = [NSString stringWithFormat:@"QR 识别完成（耗时 %.1f ms）· 共 %lu 个结果",
+                                 elapsedMs, (unsigned long)items.count];
+            [strongSelf showResultItems:[items copy] summary:summary];
         });
     });
 }
@@ -1319,9 +1498,7 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
     CGImageRef cgImage = QCDemoCreateCGImageWithOrientation(image);
     if (!cgImage) {
         [self finishImageDecoding];
-        self.resultLabel.textColor = [UIColor labelColor];
-        self.resultLabel.text = @"一维码测试：无法解析图片。";
-        self.decodedText = nil;
+        [self showResultMessage:@"一维码测试：无法解析图片。"];
         return;
     }
     __weak typeof(self) weakSelf = self;
@@ -1339,37 +1516,19 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
             if (!strongSelf) {
                 return;
             }
-            NSMutableArray<NSString *> *lines = [NSMutableArray array];
-            [lines addObject:[NSString stringWithFormat:@"一维码识别完成（耗时 %.1f ms）", elapsedMs]];
-            NSString *copyText = nil;
-            if (decodedResults.count == 0) {
-                [lines addObject:[NSString stringWithFormat:@"未识别到一维码：%@",
-                                  decodeError.localizedDescription ?: @"未知原因"]];
-            } else {
-                [lines addObject:[NSString stringWithFormat:@"共识别 %lu 个结果",
-                                  (unsigned long)decodedResults.count]];
-                NSMutableArray<NSString *> *texts = [NSMutableArray arrayWithCapacity:decodedResults.count];
-                NSUInteger index = 1;
-                for (QC1DResult *item in decodedResults) {
-                    NSString *displayText = item.addonText.length > 0
-                        ? [NSString stringWithFormat:@"%@  附加码：%@", item.text, item.addonText]
-                        : item.text;
-                    [lines addObject:[NSString stringWithFormat:@"%lu. [%@] %@",
-                                      (unsigned long)index++,
-                                      QCDemoOneDSymbologyName(item.symbology),
-                                      displayText]];
-                    [lines addObject:[NSString stringWithFormat:@"   方向 %.1f°  角点 (%.0f, %.0f)~(%.0f, %.0f)",
-                                      item.orientation,
-                                      item.quad.topLeft.x, item.quad.topLeft.y,
-                                      item.quad.bottomRight.x, item.quad.bottomRight.y]];
-                    [texts addObject:displayText];
-                }
-                copyText = [texts componentsJoinedByString:@"\n"];
-            }
             [strongSelf finishImageDecoding];
-            strongSelf.resultLabel.textColor = [UIColor labelColor];
-            strongSelf.resultLabel.text = [lines componentsJoinedByString:@"\n"];
-            strongSelf.decodedText = copyText;
+            if (decodedResults.count == 0) {
+                [strongSelf showResultMessage:[NSString stringWithFormat:@"一维码识别完成（耗时 %.1f ms），未识别到一维码：%@",
+                                               elapsedMs, decodeError.localizedDescription ?: @"未知原因"]];
+                return;
+            }
+            NSMutableArray<QCDemoResultItem *> *items = [NSMutableArray arrayWithCapacity:decodedResults.count];
+            for (QC1DResult *item in decodedResults) {
+                [items addObject:QCDemoResultItemFromOneD(item, @"一维码图片识别")];
+            }
+            NSString *summary = [NSString stringWithFormat:@"一维码识别完成（耗时 %.1f ms）· 共 %lu 个结果",
+                                 elapsedMs, (unsigned long)items.count];
+            [strongSelf showResultItems:[items copy] summary:summary];
         });
     });
 }
@@ -1401,19 +1560,17 @@ static NSString *QCDemoSmartEngineName(QCDemoSmartEngineStep step) {
     }
 }
 
-/// 智能识别单步：只对指定引擎解码，结果写入 lines 与 texts。
+/// 智能识别单步：只对指定引擎解码，命中的结果以卡片条目写入 items。
 /// 不依赖页面状态，方便在后台线程直接调用。
 /// 解码文本为空的候选不计入：一维码引擎在 PDF417、MaxiCode 等二维图上会给出空文本候选，
 /// 若不过滤会在第一步误判码类并提前结束。
 /// @param image 已整理方向的图片。
 /// @param step 引擎序号。
-/// @param lines 输出：每条结果的“[码类] 文本”展示行。
-/// @param texts 输出：每条结果的纯文本，用于复制。
+/// @param items 输出：该引擎命中的结果条目，来源标注为「智能识别」。
 /// @param error 输出：该引擎未命中时的错误信息。
 static void QCDemoSmartDecodeStep(CGImageRef image,
                                   QCDemoSmartEngineStep step,
-                                  NSMutableArray<NSString *> *lines,
-                                  NSMutableArray<NSString *> *texts,
+                                  NSMutableArray<QCDemoResultItem *> *items,
                                   NSError **error) {
     switch (step) {
         case QCDemoSmartEngineStepQR: {
@@ -1425,8 +1582,7 @@ static void QCDemoSmartDecodeStep(CGImageRef image,
                 if (item.text.length == 0) {
                     continue;
                 }
-                [lines addObject:[NSString stringWithFormat:@"[QR Code] %@", item.text]];
-                [texts addObject:item.text];
+                [items addObject:QCDemoResultItemFromQR(item, @"智能识别")];
             }
             break;
         }
@@ -1439,11 +1595,7 @@ static void QCDemoSmartDecodeStep(CGImageRef image,
                 if (item.text.length == 0) {
                     continue;
                 }
-                NSString *displayText = item.addonText.length > 0
-                    ? [NSString stringWithFormat:@"%@  附加码：%@", item.text ?: @"", item.addonText]
-                    : (item.text ?: @"");
-                [lines addObject:[NSString stringWithFormat:@"[%@] %@", QCDemoOneDSymbologyName(item.symbology), displayText]];
-                [texts addObject:displayText];
+                [items addObject:QCDemoResultItemFromOneD(item, @"智能识别")];
             }
             break;
         }
@@ -1456,16 +1608,14 @@ static void QCDemoSmartDecodeStep(CGImageRef image,
                 if (item.text.length == 0) {
                     continue;
                 }
-                [lines addObject:[NSString stringWithFormat:@"[%@] %@", QCDemoTwoDSymbologyName(item.symbology), item.text]];
-                [texts addObject:item.text];
+                [items addObject:QCDemoResultItemFromTwoD(item, @"智能识别")];
             }
             break;
         }
         case QCDemoSmartEngineStepMaxiCode: {
             QCMaxiCodeResult *result = QCMaxiCodeDecode(image, error);
             if (result.text.length > 0) {
-                [lines addObject:[NSString stringWithFormat:@"[MaxiCode] %@", result.text]];
-                [texts addObject:result.text];
+                [items addObject:QCDemoResultItemFromMaxiCode(result, @"智能识别")];
             }
             break;
         }
@@ -1480,9 +1630,7 @@ static void QCDemoSmartDecodeStep(CGImageRef image,
     CGImageRef cgImage = QCDemoCreateCGImageWithOrientation(image);
     if (!cgImage) {
         [self finishImageDecoding];
-        self.resultLabel.textColor = [UIColor labelColor];
-        self.resultLabel.text = @"二维码测试：无法解析图片。";
-        self.decodedText = nil;
+        [self showResultMessage:@"二维码测试：无法解析图片。"];
         return;
     }
     __weak typeof(self) weakSelf = self;
@@ -1500,34 +1648,19 @@ static void QCDemoSmartDecodeStep(CGImageRef image,
             if (!strongSelf) {
                 return;
             }
-            NSMutableArray<NSString *> *lines = [NSMutableArray array];
-            [lines addObject:[NSString stringWithFormat:@"二维码识别完成（耗时 %.1f ms）", elapsedMs]];
-            NSString *copyText = nil;
-            if (decodedResults.count == 0) {
-                [lines addObject:[NSString stringWithFormat:@"未识别到 PDF417 / Data Matrix / Aztec：%@",
-                                  decodeError.localizedDescription ?: @"未知原因"]];
-            } else {
-                [lines addObject:[NSString stringWithFormat:@"共识别 %lu 个结果",
-                                  (unsigned long)decodedResults.count]];
-                NSMutableArray<NSString *> *texts = [NSMutableArray arrayWithCapacity:decodedResults.count];
-                NSUInteger index = 1;
-                for (QC2DResult *item in decodedResults) {
-                    [lines addObject:[NSString stringWithFormat:@"%lu. [%@] %@",
-                                      (unsigned long)index++,
-                                      QCDemoTwoDSymbologyName(item.symbology),
-                                      item.text]];
-                    [lines addObject:[NSString stringWithFormat:@"   方向 %.1f°  角点 (%.0f, %.0f)~(%.0f, %.0f)",
-                                      item.orientation,
-                                      item.quad.topLeft.x, item.quad.topLeft.y,
-                                      item.quad.bottomRight.x, item.quad.bottomRight.y]];
-                    [texts addObject:item.text];
-                }
-                copyText = [texts componentsJoinedByString:@"\n"];
-            }
             [strongSelf finishImageDecoding];
-            strongSelf.resultLabel.textColor = [UIColor labelColor];
-            strongSelf.resultLabel.text = [lines componentsJoinedByString:@"\n"];
-            strongSelf.decodedText = copyText;
+            if (decodedResults.count == 0) {
+                [strongSelf showResultMessage:[NSString stringWithFormat:@"二维码识别完成（耗时 %.1f ms），未识别到 PDF417 / Data Matrix / Aztec：%@",
+                                               elapsedMs, decodeError.localizedDescription ?: @"未知原因"]];
+                return;
+            }
+            NSMutableArray<QCDemoResultItem *> *items = [NSMutableArray arrayWithCapacity:decodedResults.count];
+            for (QC2DResult *item in decodedResults) {
+                [items addObject:QCDemoResultItemFromTwoD(item, @"PDF417 / Data Matrix / Aztec 图片识别")];
+            }
+            NSString *summary = [NSString stringWithFormat:@"PDF417 / Data Matrix / Aztec 识别完成（耗时 %.1f ms）· 共 %lu 个结果",
+                                 elapsedMs, (unsigned long)items.count];
+            [strongSelf showResultItems:[items copy] summary:summary];
         });
     });
 }
@@ -1542,6 +1675,7 @@ static void QCDemoSmartDecodeStep(CGImageRef image,
     scanner.modalPresentationStyle = UIModalPresentationFullScreen;
     if (scanner.continuousScan) {
         [self.continuousResultTexts removeAllObjects];
+        [self.continuousResultItems removeAllObjects];
     }
     __weak typeof(self) weakSelf = self;
     __weak QC1DScannerViewController *weakScanner = scanner;
@@ -1555,40 +1689,15 @@ static void QCDemoSmartDecodeStep(CGImageRef image,
             if (strongScanner.continuousScan && strongSelf.continuousResultTexts.count > 0) {
                 return;
             }
-            strongSelf.resultLabel.text = @"已取消扫描。";
-            strongSelf.decodedText = nil;
+            [strongSelf showResultMessage:@"已取消扫描。"];
             return;
         }
-        NSString *displayText = result.addonText.length > 0
-            ? [NSString stringWithFormat:@"%@ 附加码：%@", result.text ?: @"", result.addonText]
-            : (result.text ?: @"");
         if (strongScanner.continuousScan) {
-            NSString *text = displayText;
-            if (text.length == 0) {
-                return;
-            }
-            if (![strongSelf.continuousResultTexts containsObject:text]) {
-                [strongSelf.continuousResultTexts addObject:text];
-                if (strongSelf.continuousResultTexts.count > kQCDemoMaxContinuousResults) {
-                    [strongSelf.continuousResultTexts removeObjectAtIndex:0];
-                }
-            }
-            NSMutableArray<NSString *> *lines = [NSMutableArray arrayWithCapacity:strongSelf.continuousResultTexts.count + 1];
-            [lines addObject:[NSString stringWithFormat:@"连续扫描结果（%lu）：",
-                              (unsigned long)strongSelf.continuousResultTexts.count]];
-            NSUInteger index = 1;
-            for (NSString *item in strongSelf.continuousResultTexts) {
-                [lines addObject:[NSString stringWithFormat:@"%lu. %@", (unsigned long)index++, item]];
-            }
-            strongSelf.resultLabel.text = [lines componentsJoinedByString:@"\n"];
-            strongSelf.decodedText = [[strongSelf.continuousResultTexts array] componentsJoinedByString:@"\n"];
+            [strongSelf appendContinuousResultItem:QCDemoResultItemFromOneD(result, @"连续扫描") prefix:@"连续扫描结果"];
             return;
         }
-        strongSelf.resultLabel.text = [NSString stringWithFormat:@"一维码识别成功：%@\n码制：%@\n方向：%.1f°",
-                                       displayText,
-                                       QCDemoOneDSymbologyName(result.symbology),
-                                       result.orientation];
-        strongSelf.decodedText = displayText;
+        [strongSelf showResultItems:@[QCDemoResultItemFromOneD(result, @"一维码扫描")]
+                            summary:@"识别成功 · 来自一维码扫描"];
     };
     [self presentViewController:scanner animated:YES completion:nil];
 }
@@ -1603,6 +1712,7 @@ static void QCDemoSmartDecodeStep(CGImageRef image,
     scanner.modalPresentationStyle = UIModalPresentationFullScreen;
     if (scanner.continuousScan) {
         [self.continuousResultTexts removeAllObjects];
+        [self.continuousResultItems removeAllObjects];
     }
     __weak typeof(self) weakSelf = self;
     __weak QC2DScannerViewController *weakScanner = scanner;
@@ -1616,42 +1726,15 @@ static void QCDemoSmartDecodeStep(CGImageRef image,
             if (strongScanner.continuousScan && strongSelf.continuousResultTexts.count > 0) {
                 return;
             }
-            strongSelf.resultLabel.text = @"已取消扫描。";
-            strongSelf.decodedText = nil;
-            [strongSelf refreshCopyButtonState];
+            [strongSelf showResultMessage:@"已取消扫描。"];
             return;
         }
-        NSString *displayText = result.text ?: @"";
         if (strongScanner.continuousScan) {
-            if (displayText.length == 0) {
-                return;
-            }
-            if (![strongSelf.continuousResultTexts containsObject:displayText]) {
-                [strongSelf.continuousResultTexts addObject:displayText];
-                if (strongSelf.continuousResultTexts.count > kQCDemoMaxContinuousResults) {
-                    [strongSelf.continuousResultTexts removeObjectAtIndex:0];
-                }
-            }
-            NSMutableArray<NSString *> *lines = [NSMutableArray arrayWithCapacity:strongSelf.continuousResultTexts.count + 1];
-            [lines addObject:[NSString stringWithFormat:@"连续扫描结果（%lu）：",
-                              (unsigned long)strongSelf.continuousResultTexts.count]];
-            NSUInteger index = 1;
-            for (NSString *item in strongSelf.continuousResultTexts) {
-                [lines addObject:[NSString stringWithFormat:@"%lu. %@", (unsigned long)index++, item]];
-            }
-            strongSelf.resultLabel.text = [lines componentsJoinedByString:@"\n"];
-            strongSelf.decodedText = [[strongSelf.continuousResultTexts array] componentsJoinedByString:@"\n"];
-            [strongSelf refreshCopyButtonState];
+            [strongSelf appendContinuousResultItem:QCDemoResultItemFromTwoD(result, @"连续扫描") prefix:@"连续扫描结果"];
             return;
         }
-        strongSelf.resultLabel.text = [NSString stringWithFormat:@"二维码识别成功：%@\n码制：%@\n方向：%.1f°\n角点：(%.0f, %.0f)~(%.0f, %.0f)",
-                                       displayText,
-                                       QCDemoTwoDSymbologyName(result.symbology),
-                                       result.orientation,
-                                       result.quad.topLeft.x, result.quad.topLeft.y,
-                                       result.quad.bottomRight.x, result.quad.bottomRight.y];
-        strongSelf.decodedText = displayText;
-        [strongSelf refreshCopyButtonState];
+        [strongSelf showResultItems:@[QCDemoResultItemFromTwoD(result, @"PDF417 / Data Matrix / Aztec 扫描")]
+                            summary:@"识别成功 · 来自 PDF417 / Data Matrix / Aztec 扫描"];
     };
     [self presentViewController:scanner animated:YES completion:nil];
 }
@@ -1663,6 +1746,7 @@ static void QCDemoSmartDecodeStep(CGImageRef image,
     scanner.modalPresentationStyle = UIModalPresentationFullScreen;
     if (scanner.continuousScan) {
         [self.continuousResultTexts removeAllObjects];
+        [self.continuousResultItems removeAllObjects];
     }
     __weak typeof(self) weakSelf = self;
     __weak QCMaxiCodeScannerViewController *weakScanner = scanner;
@@ -1676,41 +1760,15 @@ static void QCDemoSmartDecodeStep(CGImageRef image,
             if (strongScanner.continuousScan && strongSelf.continuousResultTexts.count > 0) {
                 return;
             }
-            strongSelf.resultLabel.text = @"已取消 MaxiCode 扫描。";
-            strongSelf.decodedText = nil;
+            [strongSelf showResultMessage:@"已取消 MaxiCode 扫描。"];
             return;
         }
-        NSString *displayText = result.text ?: @"";
         if (strongScanner.continuousScan) {
-            if (displayText.length == 0) {
-                return;
-            }
-            if (![strongSelf.continuousResultTexts containsObject:displayText]) {
-                [strongSelf.continuousResultTexts addObject:displayText];
-                if (strongSelf.continuousResultTexts.count > kQCDemoMaxContinuousResults) {
-                    [strongSelf.continuousResultTexts removeObjectAtIndex:0];
-                }
-            }
-            NSMutableArray<NSString *> *lines = [NSMutableArray arrayWithCapacity:strongSelf.continuousResultTexts.count + 1];
-            [lines addObject:[NSString stringWithFormat:@"MaxiCode 连续扫描结果（%lu）：",
-                              (unsigned long)strongSelf.continuousResultTexts.count]];
-            NSUInteger index = 1;
-            for (NSString *item in strongSelf.continuousResultTexts) {
-                [lines addObject:[NSString stringWithFormat:@"%lu. %@", (unsigned long)index++, item]];
-            }
-            strongSelf.resultLabel.text = [lines componentsJoinedByString:@"\n"];
-            strongSelf.decodedText = [[strongSelf.continuousResultTexts array] componentsJoinedByString:@"\n"];
+            [strongSelf appendContinuousResultItem:QCDemoResultItemFromMaxiCode(result, @"连续扫描") prefix:@"MaxiCode 连续扫描结果"];
             return;
         }
-        NSMutableString *detail = [NSMutableString stringWithFormat:@"MaxiCode 识别成功：%@\n模式：Mode %ld\n方向：%.1f°\n纠错码字：%lu",
-                                   displayText, (long)result.mode, result.orientation,
-                                   (unsigned long)result.corrections];
-        if (result.postalCode.length > 0) {
-            [detail appendFormat:@"\n邮编：%@  国家：%ld  服务类：%ld",
-             result.postalCode, (long)result.countryCode, (long)result.serviceClass];
-        }
-        strongSelf.resultLabel.text = detail;
-        strongSelf.decodedText = displayText;
+        [strongSelf showResultItems:@[QCDemoResultItemFromMaxiCode(result, @"MaxiCode 扫描")]
+                            summary:@"识别成功 · 来自 MaxiCode 扫描"];
     };
     [self presentViewController:scanner animated:YES completion:nil];
 }
@@ -1726,13 +1784,18 @@ static void QCDemoSmartDecodeStep(CGImageRef image,
             return;
         }
         if (!result) {
-            strongSelf.resultLabel.text = @"水印提取失败：未检测到有效水印。";
-            strongSelf.decodedText = nil;
+            [strongSelf showResultMessage:@"水印提取失败：未检测到有效水印。"];
             return;
         }
-        strongSelf.resultLabel.text = [NSString stringWithFormat:@"水印提取成功：%@\n置信度：%.2f\n参与分块：%lu",
-                                       result.text, result.confidence, (unsigned long)result.blockCount];
-        strongSelf.decodedText = result.text;
+        NSArray<NSString *> *details = @[
+            [NSString stringWithFormat:@"置信度 %.2f", result.confidence],
+            [NSString stringWithFormat:@"参与分块 %lu", (unsigned long)result.blockCount],
+        ];
+        QCDemoResultItem *item = [[QCDemoResultItem alloc] initWithValue:result.text ?: @""
+                                                               symbology:@"水印码"
+                                                                  source:@"水印提取"
+                                                             detailLines:details];
+        [strongSelf showResultItems:@[item] summary:@"水印提取成功"];
     };
     [self presentViewController:page animated:YES completion:nil];
 }
