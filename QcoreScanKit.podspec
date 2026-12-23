@@ -5,7 +5,7 @@ Pod::Spec.new do |s|
   s.description      = <<-DESC
 QcoreScanKit 提供从 Go qcore 等价迁移的二维码检测/解码核心（geom / imageproc / decoder / detector），并内置 QR Code 生成 API（CGImage / PNG / UIImage），
 以及开箱即用的标准扫描页面 QCScannerViewController：相机实时预览、取景框动画、手电筒、
-相册选图与相机权限引导。扫描图标随 Pod 独立资源包 QcoreScanKit.bundle 分发并支持 SF Symbols 回退，
+相册选图与相机权限引导。扫描图标与隐私清单统一放入 Pod 资源包 QcoreScanKit.bundle，图标加载支持 SF Symbols 回退，
 遮罩、取景框与扫描线均由代码绘制。
                        DESC
   s.homepage         = 'https://github.com/LL12345911/QcoreScanKit'
@@ -37,8 +37,12 @@ QcoreScanKit 提供从 Go qcore 等价迁移的二维码检测/解码核心（ge
       'QcoreScanKit/Classes/Core/Detector/QCDetector.h'
     ]
     core.frameworks = 'Foundation', 'CoreGraphics', 'ImageIO', 'Accelerate'
+    # 统一资源包：隐私清单与扫描页图片一起打进 QcoreScanKit.bundle，避免额外生成独立隐私资源包。
     core.resource_bundles = {
-      'QcoreScanKit_Privacy' => ['QcoreScanKit/PrivacyInfo.xcprivacy']
+      'QcoreScanKit' => [
+        'QcoreScanKit/PrivacyInfo.xcprivacy',
+        'QcoreScanKit/Assets/**/*.png'
+      ]
     }
   end
 
@@ -55,12 +59,9 @@ QcoreScanKit 提供从 Go qcore 等价迁移的二维码检测/解码核心（ge
     ]
     scanner.frameworks = 'UIKit', 'AVFoundation', 'CoreMedia', 'CoreVideo', 'PhotosUI', 'QuartzCore'
     scanner.dependency 'QcoreScanKit/Core'
-    # 标准 Pod 资源：图片统一放入独立资源 bundle（QcoreScanKit.bundle），
+    # 标准 Pod 资源已由 Core subspec 统一打包至 QcoreScanKit.bundle（含图片与隐私清单），
     # 通过 +[NSBundle bundleForClass:] 定位并按 bundle 读取，避免与宿主同名图片冲突或找图失败。
     # 页面遮罩、四角取景框与扫描线由 CoreGraphics/CAShapeLayer 绘制，不依赖图片。
-    scanner.resource_bundles = {
-      'QcoreScanKit' => ['QcoreScanKit/Assets/**/*.png']
-    }
   end
 
   s.pod_target_xcconfig = {

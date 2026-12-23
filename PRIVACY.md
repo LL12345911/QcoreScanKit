@@ -40,7 +40,7 @@ QcoreScanKit 不会收集、传输或存储以下任何信息：
 
 ## 5. 隐私清单（PrivacyInfo.xcprivacy）
 
-SDK 随包提供 `QcoreScanKit/PrivacyInfo.xcprivacy`，通过 CocoaPods 资源包 `QcoreScanKit_Privacy` 分发，声明内容如下：
+SDK 随包提供 `QcoreScanKit/PrivacyInfo.xcprivacy`，通过 CocoaPods 资源包 `QcoreScanKit.bundle`（与扫描页图片资源统一打包）分发，声明内容如下：
 
 - `NSPrivacyTracking`: `NO`
 - `NSPrivacyTrackingDomains`: 空

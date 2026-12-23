@@ -316,7 +316,7 @@ def main():
     privacy_path = os.path.join(ROOT, "QcoreScanKit", "PrivacyInfo.xcprivacy")
     if os.path.isfile(privacy_path):
         input_paths.append("$(SRCROOT)/../QcoreScanKit/PrivacyInfo.xcprivacy")
-        output_paths.append("$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/QcoreScanKit_Privacy.bundle/PrivacyInfo.xcprivacy")
+        output_paths.append("$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/QcoreScanKit.bundle/PrivacyInfo.xcprivacy")
     script_body = (
         "set -euo pipefail\n"
         "BUNDLE_DIR=\"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/QcoreScanKit.bundle\"\n"
@@ -326,10 +326,7 @@ def main():
     )
     if os.path.isfile(privacy_path):
         script_body += (
-            "PRIVACY_BUNDLE_DIR=\"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/QcoreScanKit_Privacy.bundle\"\n"
-            "rm -rf \"${PRIVACY_BUNDLE_DIR}\"\n"
-            "mkdir -p \"${PRIVACY_BUNDLE_DIR}\"\n"
-            "cp \"${SRCROOT}/../QcoreScanKit/PrivacyInfo.xcprivacy\" \"${PRIVACY_BUNDLE_DIR}/PrivacyInfo.xcprivacy\"\n"
+            "cp \"${SRCROOT}/../QcoreScanKit/PrivacyInfo.xcprivacy\" \"${BUNDLE_DIR}/PrivacyInfo.xcprivacy\"\n"
         )
     for t in targets:
         if not t["script_phase"]:

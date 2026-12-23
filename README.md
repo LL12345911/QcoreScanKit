@@ -30,7 +30,7 @@ QcoreScanKit/
 │   │   ├── light_off.png
 │   │   ├── light_on.png
 │   │   └── scankit_album.png
-│   └── PrivacyInfo.xcprivacy           # Apple 隐私清单（打进 QcoreScanKit_Privacy.bundle）
+│   └── PrivacyInfo.xcprivacy           # Apple 隐私清单（与图片一起打进 QcoreScanKit.bundle）
 ├── Example/                            # 示例 Demo（不编入 Pod）
 │   ├── Podfile                         # pod 'QcoreScanKit', :path => '../'
 │   └── QcoreScanKitDemo/               # Demo 源码与 Info.plist
@@ -39,7 +39,7 @@ QcoreScanKit/
 └── QcoreScanKit.xcodeproj
 ```
 
-Pod 包含 `QcoreScanKit/Classes` 下的源码、`QcoreScanKit/Assets` 下的图片资源与 `QcoreScanKit/PrivacyInfo.xcprivacy` 隐私清单；资源通过 `resource_bundles` 分别打包为 `QcoreScanKit.bundle` 与 `QcoreScanKit_Privacy.bundle`，不依赖 xib / storyboard。
+Pod 包含 `QcoreScanKit/Classes` 下的源码、`QcoreScanKit/Assets` 下的图片资源与 `QcoreScanKit/PrivacyInfo.xcprivacy` 隐私清单；资源通过 `resource_bundles` 统一打包为 `QcoreScanKit.bundle`（图片与隐私清单在同一资源包内），不依赖 xib / storyboard。
 
 ## 接入方式
 
@@ -143,7 +143,7 @@ let png = try QcoreScanKit.makePNGData("hello", options: nil)
 - **相机**：仅在打开 `QCScannerViewController` 并开始扫描时使用相机，画面只在设备内存中实时检测与解码，不录制、不保存、不上传；宿主 `Info.plist` 必须配置 `NSCameraUsageDescription`。
 - **相册**：使用系统 `PHPickerViewController` 选图，无需相册访问权限；选中图片仅在本地内存中解码。若宿主自行保存图片到相册，需自行配置 `NSPhotoLibraryAddUsageDescription`。
 - **本地文件**：仅当宿主显式调用 `QCQRWritePNGDataToFile` / `-[UIImage qc_writePNGToFile:error:]` 时才写入宿主指定路径，SDK 不保存扫描历史。
-- **Apple 隐私清单**：`QcoreScanKit/PrivacyInfo.xcprivacy` 声明 `NSPrivacyTracking = false`、无收集数据类型、无 Accessed API 类型，通过 Pod 资源包 `QcoreScanKit_Privacy` 分发给宿主 App。
+- **Apple 隐私清单**：`QcoreScanKit/PrivacyInfo.xcprivacy` 声明 `NSPrivacyTracking = false`、无收集数据类型、无 Accessed API 类型，通过 Pod 资源包 `QcoreScanKit.bundle`（与扫描图片统一打包）分发给宿主 App。
 - 完整隐私政策（隐私协议）见 [PRIVACY.md](PRIVACY.md)。
 
 ## 示例 Demo
@@ -541,7 +541,7 @@ scanner.completion = ^(QCQRResult * _Nullable result) {
 
 ## 资源与图片说明
 
-- `QcoreScanKit/Assets` 下的 `scankit_back.png`、`light_off.png`、`light_on.png`、`scankit_album.png` 由 `QcoreScanKit.podspec` 的 `resource_bundles` 打包为独立资源包 `QcoreScanKit.bundle`，避免与宿主工程同名图片冲突。
+- `QcoreScanKit/Assets` 下的 `scankit_back.png`、`light_off.png`、`light_on.png`、`scankit_album.png` 由 `QcoreScanKit.podspec` 的 `resource_bundles` 与 `PrivacyInfo.xcprivacy` 一起打包为统一资源包 `QcoreScanKit.bundle`，避免与宿主工程同名图片冲突。
 - 图片加载已从 `QCScannerViewController` 抽离到 `QCScannerResource.h/.m`；通过 `NSBundle (QCScannerResource)` 分类定位资源包：`+[NSBundle bundleForClass:]` 查找 `QcoreScanKit.bundle`，找不到时兼容主 bundle。
 - 图标通过 `UIImage (QCScannerResource)` 分类读取：先按 `name@2x.png` / `name@3x.png` / `name.png` 在资源包内查找并用 `imageWithContentsOfFile:` 加载，找不到时再回退 `[UIImage imageNamed:name]` 兼容宿主同名图片覆盖；同时提供 `qc_scannerSymbolNamed:pointSize:` 与 `qc_scannerFittedImage:maxSize:`。
 - 资源包缺失或图片读取失败时自动回退系统 SF Symbols，不会出现空白按钮或崩溃。

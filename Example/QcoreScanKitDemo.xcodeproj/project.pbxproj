@@ -370,10 +370,10 @@
 				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/QcoreScanKit.bundle/light_on.png",
 				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/QcoreScanKit.bundle/scankit_album.png",
 				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/QcoreScanKit.bundle/scankit_back.png",
-				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/QcoreScanKit_Privacy.bundle/PrivacyInfo.xcprivacy",
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/QcoreScanKit.bundle/PrivacyInfo.xcprivacy",
 			);
 			shellPath = /bin/sh;
-			shellScript = "set -euo pipefail\nBUNDLE_DIR=\"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/QcoreScanKit.bundle\"\nrm -rf \"${BUNDLE_DIR}\"\nmkdir -p \"${BUNDLE_DIR}\"\ncp \"${SRCROOT}/../QcoreScanKit/Assets/\"*.png \"${BUNDLE_DIR}/\"\nPRIVACY_BUNDLE_DIR=\"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/QcoreScanKit_Privacy.bundle\"\nrm -rf \"${PRIVACY_BUNDLE_DIR}\"\nmkdir -p \"${PRIVACY_BUNDLE_DIR}\"\ncp \"${SRCROOT}/../QcoreScanKit/PrivacyInfo.xcprivacy\" \"${PRIVACY_BUNDLE_DIR}/PrivacyInfo.xcprivacy\"\n";
+			shellScript = "set -euo pipefail\nBUNDLE_DIR=\"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/QcoreScanKit.bundle\"\nrm -rf \"${BUNDLE_DIR}\"\nmkdir -p \"${BUNDLE_DIR}\"\ncp \"${SRCROOT}/../QcoreScanKit/Assets/\"*.png \"${BUNDLE_DIR}/\"\ncp \"${SRCROOT}/../QcoreScanKit/PrivacyInfo.xcprivacy\" \"${BUNDLE_DIR}/PrivacyInfo.xcprivacy\"\n";
 		};
 		F0055BFCF8E02E3733F77F91 /* [CP] Embed Pods Frameworks */ = {
 			isa = PBXShellScriptBuildPhase;
