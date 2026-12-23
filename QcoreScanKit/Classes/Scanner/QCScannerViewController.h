@@ -183,7 +183,7 @@ typedef void (^QCScannerMultiCodeCandidatesHandler)(QCScannerViewController *sca
 /// 是否在设备发热时自动降档/降预算，默认 YES；仅影响 Auto / Fast 实时策略，Fixed 模式保持原配置。
 @property (nonatomic, assign) BOOL thermalThrottlingEnabled;
 
-/// 相册选图识别的单次时间上限（秒），默认 8.0；小于等于 0 表示不限制。
+/// 相册选图识别的单次时间上限（秒），默认 15.0；小于等于 0 表示不限制。
 /// 相册路径固定使用 Deep 档：最长边超过 2048 像素的图片先识别缩小后的版本，未识别再用原图执行完整恢复链路，
 /// 两次尝试各自受该上限约束。极端污损图超过上限后停止识别并提示“识别超时”，保证任何图片都有确定的结束时间。
 /// qrOptions.timeBudgetMs 若大于该上限会被压缩到该值。

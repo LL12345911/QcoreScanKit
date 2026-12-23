@@ -286,7 +286,7 @@ static UIButton *QCScannerMakeCircleButton(NSString *accessibilityLabel, CGFloat
     _liveScanMode = QCScannerLiveScanModeAuto;
     _liveFrameTimeBudget = 0.15;
     _liveDeepFrameTimeBudget = 0.30;
-    _albumDecodeTimeBudget = 8.0;
+    _albumDecodeTimeBudget = 15.0;
     _multiCodeStrategy = QCScannerMultiCodeStrategyNearestCenter;
     _showsMultiCodeCandidateBoxes = YES;
     _multiCodeCandidates = [NSMutableArray array];
