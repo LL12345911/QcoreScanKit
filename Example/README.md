@@ -21,23 +21,22 @@ pod 'QcoreScanKit', :path => '../'
 直接打开 `QcoreScanKitDemo.xcodeproj`，选择 `QcoreScanKitStandaloneDemo` scheme 运行。
 该 target 直接编译 `QcoreScanKit/Classes` 下的全部 `.m` 实现，并在构建阶段从 `QcoreScanKit/Assets` 复制图片到 App 内的 `QcoreScanKit.bundle`，不会在 Example 目录保留图片副本。
 
-重新生成示例工程：
-
-```bash
-python3 Scripts/generate_demo_xcodeproj.py
-```
+示例工程使用 Xcode 同步文件夹（`PBXFileSystemSynchronizedRootGroup`），在 `Example/QcoreScanKitDemo` 下新增源码会自动加入 Demo target，无需手动修改 `project.pbxproj`。
 
 ## Demo 功能
 
+- 首页头部能力标签完整列出支持码类（12 类）：QR、EAN-13、UPC-A、Code 128、Code 39、ITF / ITF-14、Codabar、PDF417、Data Matrix、Aztec、MaxiCode、水印码。
 - 首页支持上下滚动，结果区使用可选中、可滚动的 `UITextView`；有解码结果时「复制解码结果」按钮高亮可用，点击可复制单次结果或连续扫描累计的全部去重结果。
 - 支持模态打开、Push 打开、自定义扫描页和多码手动选择示例。
 - 连续扫描开关作用于标准扫描页与自定义扫描页：结果按首次识别顺序去重累计（最多保留 200 条），扫描页提示实时显示已扫描数量与重复码状态；关闭扫描页后保留已收集的结果和复制内容。
 - 相册选图路径使用 `Fast` 预检 + `Deep` 完整恢复，`albumDecodeTimeBudget` 默认 15 秒（`<= 0` 表示不限制），超时提示「识别超时，请尝试更清晰的图片」。
 - 内置示例二维码生成、保存与解码验证闭环。
-- 首页提供「一维码测试（选择图片识别）」入口：从相册选择图片后在后台调用 `QC1DDecodeAll`，展示码制、文本、方向、角点与耗时；有结果时「复制解码结果」按钮同步高亮可用。
+- 首页提供「可选模块」分组：「MaxiCode 独立扫描」支持相机/相册识别、扫描框 ROI 优先解码、多帧最佳帧重试、连续失败自动变焦与对焦配置、成功触觉反馈；「水印码（生成 / 提取）」支持生成隐藏水印图并从相册提取（原尺寸、四分旋转及常用等比缩放回退）。
+- 首页提供「QR 测试（选择图片识别）」入口：从相册选择图片后在后台调用 `QCQRDecodeAll`（`Deep` 增强、最多 8 个结果、15 秒时间预算），展示文本、版本、纠错等级、方向、角点与耗时；有结果时「复制解码结果」按钮同步高亮可用。
+- 首页提供「一维码测试（选择图片识别）」入口：从相册选择图片后在后台调用 `QC1DDecodeAll`，覆盖 EAN-13 / UPC-A / Code 128 / Code 39 / ITF / Codabar，展示码制、文本、方向、角点与耗时；有结果时「复制解码结果」按钮同步高亮可用。
 - 首页提供「一维码相机扫描」入口：打开独立 `QC1DScannerViewController`，支持实时 Y 平面扫描、EAN-13/UPC-A/Code 128/Code 39/ITF/Codabar 全类型、EAN 2/5 位附加码、手电筒、相册选图与连续扫描。
-- 首页提供「二维码测试（选择图片识别）」入口：从相册选择图片后在后台调用 `QC2DDecodeAll`，识别 PDF417 / Data Matrix / Aztec，展示码制、文本、方向、角点与耗时；有结果时「复制解码结果」按钮同步高亮可用。
-- 首页提供「二维码相机扫描」入口：打开独立 `QC2DScannerViewController`，直接读取 AVCapture Y 平面调用 `QC2DDecodeGrayAll` 实时识别 PDF417 / Data Matrix / Aztec，支持手电筒、相册选图与连续扫描。
+- 首页提供「TwoD 测试（选择图片识别）」入口：从相册选择图片后在后台调用 `QC2DDecodeAll`，识别 PDF417 / Data Matrix / Aztec，展示码制、文本、方向、角点与耗时；有结果时「复制解码结果」按钮同步高亮可用。
+- 首页提供「TwoD 相机扫描」入口：打开独立 `QC2DScannerViewController`，直接读取 AVCapture Y 平面调用 `QC2DDecodeGrayAll` 实时识别 PDF417 / Data Matrix / Aztec，支持手电筒、相册选图与连续扫描。
 - 连续扫描实现见 `QcoreScanKitDemo/ViewController.m`，自定义扫描页实现见 `QcoreScanKitDemo/CustomScannerViewController.h/.m`。
 
 ## 一维码（OneD）模块

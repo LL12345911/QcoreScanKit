@@ -678,6 +678,215 @@ BOOL QCWatermarkWritePNGDataToFile(NSString *payload,
     return YES;
 }
 
+/// 从 RGBA 像素中提取水印帧并校验，返回解码文本。
+/// @param pixels RGBA8 像素缓冲区。
+/// @param width 宽度。
+/// @param height 高度。
+/// @param outConfidence 输出去重后平均置信度。
+/// @param outBlocks 输出参与投票的 8×8 分块总数。
+/// @return 有效水印文本；未检测到返回 nil。
+static NSString *QCWatermarkDecodePixels(const uint8_t *pixels,
+                                         size_t width,
+                                         size_t height,
+                                         double *outConfidence,
+                                         NSUInteger *outBlocks) {
+    if (!pixels || width < QCWatermarkBlockSize || height < QCWatermarkBlockSize) {
+        return nil;
+    }
+    int cols = (int)(width / QCWatermarkBlockSize);
+    int rows = (int)(height / QCWatermarkBlockSize);
+    long long totalBlocks = (long long)cols * rows;
+    if (cols <= 0 || rows <= 0 || totalBlocks < QCWatermarkFrameBits) {
+        return nil;
+    }
+    NSUInteger votesOne[QCWatermarkFrameBits];
+    NSUInteger votesTotal[QCWatermarkFrameBits];
+    memset(votesOne, 0, sizeof(votesOne));
+    memset(votesTotal, 0, sizeof(votesTotal));
+    QCWatermarkInitBasis();
+    for (long long blockIndex = 0; blockIndex < totalBlocks; blockIndex++) {
+        int col = (int)(blockIndex % cols);
+        int row = (int)(blockIndex / cols);
+        int bitIndex = (int)(blockIndex % QCWatermarkFrameBits);
+        double block[8][8];
+        for (int y = 0; y < 8; y++) {
+            const uint8_t *rowPtr = pixels + ((size_t)(row * 8 + y) * width + (size_t)(col * 8)) * 4;
+            for (int x = 0; x < 8; x++) {
+                block[y][x] = QCWatermarkLuminance(rowPtr[x * 4], rowPtr[x * 4 + 1], rowPtr[x * 4 + 2]);
+            }
+        }
+        double coef[8][8];
+        QCWatermarkDCT(block, coef);
+        double diff = coef[2][3] - coef[3][2];
+        if (diff > 0.0) {
+            votesOne[bitIndex]++;
+        }
+        votesTotal[bitIndex]++;
+    }
+    uint8_t rawBits[QCWatermarkFrameBits];
+    double confidenceSum = 0.0;
+    NSUInteger countedBits = 0;
+    for (int i = 0; i < QCWatermarkFrameBits; i++) {
+        NSUInteger total = votesTotal[i];
+        NSUInteger one = votesOne[i];
+        rawBits[i] = (total > 0 && one * 2 > total) ? 1 : 0;
+        if (total > 0) {
+            NSUInteger majority = one * 2 > total ? one : total - one;
+            confidenceSum += (double)majority / (double)total;
+            countedBits++;
+        }
+    }
+    if (outConfidence) {
+        *outConfidence = countedBits > 0 ? confidenceSum / (double)countedBits : 0.0;
+    }
+    if (outBlocks) {
+        *outBlocks = (NSUInteger)totalBlocks;
+    }
+    for (int invert = 0; invert < 2; invert++) {
+        uint8_t frame[QCWatermarkFrameBytes];
+        memset(frame, 0, sizeof(frame));
+        for (int i = 0; i < QCWatermarkFrameBits; i++) {
+            int bit = rawBits[i] ^ invert;
+            if (bit) {
+                frame[i / 8] |= (uint8_t)(1 << (7 - (i % 8)));
+            }
+        }
+        NSString *text = QCWatermarkParseFrame(frame);
+        if (text) {
+            return text;
+        }
+    }
+    return nil;
+}
+
+/// 按 90° 倍数旋转 RGBA8 像素缓冲区。
+/// @param src 源像素。
+/// @param width 源宽度。
+/// @param height 源高度。
+/// @param quarterTurns 顺时针 90° 旋转次数（0..3）。
+/// @param outWidth 输出宽度。
+/// @param outHeight 输出高度。
+/// @return 新分配的旋转缓冲区，调用方 free。
+static uint8_t *QCWatermarkRotateRGBA(const uint8_t *src,
+                                      size_t width,
+                                      size_t height,
+                                      int quarterTurns,
+                                      size_t *outWidth,
+                                      size_t *outHeight) {
+    int turns = ((quarterTurns % 4) + 4) % 4;
+    size_t destWidth = (turns % 2 == 0) ? width : height;
+    size_t destHeight = (turns % 2 == 0) ? height : width;
+    uint8_t *dest = (uint8_t *)calloc(destHeight, destWidth * 4);
+    if (!dest) {
+        return NULL;
+    }
+    for (size_t y = 0; y < height; y++) {
+        for (size_t x = 0; x < width; x++) {
+            size_t dx = x;
+            size_t dy = y;
+            switch (turns) {
+                case 1:
+                    dx = height - 1 - y;
+                    dy = x;
+                    break;
+                case 2:
+                    dx = width - 1 - x;
+                    dy = height - 1 - y;
+                    break;
+                case 3:
+                    dx = y;
+                    dy = width - 1 - x;
+                    break;
+                default:
+                    break;
+            }
+            const uint8_t *srcPixel = src + (y * width + x) * 4;
+            uint8_t *dstPixel = dest + (dy * destWidth + dx) * 4;
+            dstPixel[0] = srcPixel[0];
+            dstPixel[1] = srcPixel[1];
+            dstPixel[2] = srcPixel[2];
+            dstPixel[3] = srcPixel[3];
+        }
+    }
+    if (outWidth) {
+        *outWidth = destWidth;
+    }
+    if (outHeight) {
+        *outHeight = destHeight;
+    }
+    return dest;
+}
+
+/// 双线性缩放 RGBA8 像素缓冲区，用于恢复被等比缩放的载体图。
+/// @param src 源像素。
+/// @param width 源宽度。
+/// @param height 源高度。
+/// @param destWidth 目标宽度。
+/// @param destHeight 目标高度。
+/// @return 新分配的缩放缓冲区，调用方 free。
+static uint8_t *QCWatermarkResampleRGBA(const uint8_t *src,
+                                        size_t width,
+                                        size_t height,
+                                        size_t destWidth,
+                                        size_t destHeight) {
+    uint8_t *dest = (uint8_t *)calloc(destHeight, destWidth * 4);
+    if (!dest) {
+        return NULL;
+    }
+    double scaleX = width > 0 ? (double)width / (double)destWidth : 1.0;
+    double scaleY = height > 0 ? (double)height / (double)destHeight : 1.0;
+    for (size_t y = 0; y < destHeight; y++) {
+        double sy = ((double)y + 0.5) * scaleY - 0.5;
+        int y0 = (int)floor(sy);
+        int y1 = y0 + 1;
+        double fy = sy - (double)y0;
+        if (y0 < 0) {
+            y0 = 0;
+            fy = 0.0;
+        }
+        if (y1 < 0) {
+            y1 = 0;
+        }
+        if (y0 >= (int)height) {
+            y0 = (int)height - 1;
+        }
+        if (y1 >= (int)height) {
+            y1 = (int)height - 1;
+        }
+        for (size_t x = 0; x < destWidth; x++) {
+            double sx = ((double)x + 0.5) * scaleX - 0.5;
+            int x0 = (int)floor(sx);
+            int x1 = x0 + 1;
+            double fx = sx - (double)x0;
+            if (x0 < 0) {
+                x0 = 0;
+                fx = 0.0;
+            }
+            if (x1 < 0) {
+                x1 = 0;
+            }
+            if (x0 >= (int)width) {
+                x0 = (int)width - 1;
+            }
+            if (x1 >= (int)width) {
+                x1 = (int)width - 1;
+            }
+            const uint8_t *p00 = src + ((size_t)y0 * width + (size_t)x0) * 4;
+            const uint8_t *p10 = src + ((size_t)y0 * width + (size_t)x1) * 4;
+            const uint8_t *p01 = src + ((size_t)y1 * width + (size_t)x0) * 4;
+            const uint8_t *p11 = src + ((size_t)y1 * width + (size_t)x1) * 4;
+            uint8_t *dst = dest + (y * destWidth + x) * 4;
+            for (int c = 0; c < 4; c++) {
+                double top = (double)p00[c] * (1.0 - fx) + (double)p10[c] * fx;
+                double bottom = (double)p01[c] * (1.0 - fx) + (double)p11[c] * fx;
+                double value = top * (1.0 - fy) + bottom * fy;
+                dst[c] = QCWatermarkClampPixel(value);
+            }
+        }
+    }
+    return dest;
+}
+
 QCWatermarkResult *QCWatermarkExtract(CGImageRef image, NSError **error) {
     if (error) {
         *error = nil;
@@ -698,71 +907,83 @@ QCWatermarkResult *QCWatermarkExtract(CGImageRef image, NSError **error) {
         return nil;
     }
 
-    int cols = (int)(width / QCWatermarkBlockSize);
-    int rows = (int)(height / QCWatermarkBlockSize);
-    long long totalBlocks = (long long)cols * rows;
-    NSUInteger votesOne[QCWatermarkFrameBits];
-    NSUInteger votesTotal[QCWatermarkFrameBits];
-    memset(votesOne, 0, sizeof(votesOne));
-    memset(votesTotal, 0, sizeof(votesTotal));
-    QCWatermarkInitBasis();
-
-    for (long long blockIndex = 0; blockIndex < totalBlocks; blockIndex++) {
-        int col = (int)(blockIndex % cols);
-        int row = (int)(blockIndex / cols);
-        int bitIndex = (int)(blockIndex % QCWatermarkFrameBits);
-        double block[8][8];
-        for (int y = 0; y < 8; y++) {
-            const uint8_t *rowPtr = pixels + ((size_t)(row * 8 + y) * width + (size_t)(col * 8)) * 4;
-            for (int x = 0; x < 8; x++) {
-                block[y][x] = QCWatermarkLuminance(rowPtr[x * 4], rowPtr[x * 4 + 1], rowPtr[x * 4 + 2]);
+    // 1) 原尺寸对齐提取。
+    double confidence = 0.0;
+    NSUInteger totalBlocks = 0;
+    NSString *foundText = QCWatermarkDecodePixels(pixels, width, height, &confidence, &totalBlocks);
+    // 控制回退搜索的总分块处理预算，避免大尺寸非水印图片长时间占用后台线程。
+    long long processedBlocks = (long long)(width / QCWatermarkBlockSize) * (long long)(height / QCWatermarkBlockSize);
+    const long long blockBudget = 350000;
+    // 2) 0°/90°/180°/270° 四分旋转回退。
+    if (!foundText) {
+        for (int turns = 1; turns < 4 && !foundText; turns++) {
+            long long candidateBlocks = (long long)(width / QCWatermarkBlockSize) *
+                                        (long long)(height / QCWatermarkBlockSize);
+            if (processedBlocks + candidateBlocks > blockBudget) {
+                break;
             }
+            size_t rotatedWidth = 0;
+            size_t rotatedHeight = 0;
+            uint8_t *rotated = QCWatermarkRotateRGBA(pixels, width, height, turns,
+                                                      &rotatedWidth, &rotatedHeight);
+            if (!rotated) {
+                continue;
+            }
+            processedBlocks += candidateBlocks;
+            foundText = QCWatermarkDecodePixels(rotated, rotatedWidth, rotatedHeight, &confidence, &totalBlocks);
+            free(rotated);
         }
-        double coef[8][8];
-        QCWatermarkDCT(block, coef);
-        double diff = coef[2][3] - coef[3][2];
-        if (diff > 0.0) {
-            votesOne[bitIndex]++;
+    }
+    // 3) 等比缩放回退：按常用比例重采样后尝试四个方向，覆盖截图/转发造成的缩放。
+    if (!foundText) {
+        static const double scales[] = {
+            0.5, 0.625, 0.6666666666666666, 0.75, 0.8, 0.875,
+            1.25, 1.3333333333333333, 1.5, 1.6666666666666667, 2.0
+        };
+        for (size_t i = 0; i < sizeof(scales) / sizeof(scales[0]) && !foundText; i++) {
+            size_t targetWidth = (size_t)llround((double)width * scales[i]);
+            size_t targetHeight = (size_t)llround((double)height * scales[i]);
+            if (targetWidth < QCWatermarkBlockSize * 16 || targetHeight < QCWatermarkBlockSize * 16 ||
+                targetWidth > 8192 || targetHeight > 8192) {
+                continue;
+            }
+            long long candidateBlocks = (long long)(targetWidth / QCWatermarkBlockSize) *
+                                        (long long)(targetHeight / QCWatermarkBlockSize);
+            if (processedBlocks + candidateBlocks > blockBudget) {
+                break;
+            }
+            uint8_t *scaled = QCWatermarkResampleRGBA(pixels, width, height, targetWidth, targetHeight);
+            if (!scaled) {
+                continue;
+            }
+            for (int turns = 0; turns < 4 && !foundText; turns++) {
+                if (processedBlocks + candidateBlocks > blockBudget) {
+                    break;
+                }
+                size_t rotatedWidth = 0;
+                size_t rotatedHeight = 0;
+                uint8_t *rotated = QCWatermarkRotateRGBA(scaled, targetWidth, targetHeight, turns,
+                                                          &rotatedWidth, &rotatedHeight);
+                if (!rotated) {
+                    continue;
+                }
+                processedBlocks += candidateBlocks;
+                foundText = QCWatermarkDecodePixels(rotated, rotatedWidth, rotatedHeight,
+                                                    &confidence, &totalBlocks);
+                free(rotated);
+            }
+            free(scaled);
         }
-        votesTotal[bitIndex]++;
     }
     free(pixels);
-
-    uint8_t rawBits[QCWatermarkFrameBits];
-    double confidenceSum = 0.0;
-    NSUInteger countedBits = 0;
-    for (int i = 0; i < QCWatermarkFrameBits; i++) {
-        NSUInteger total = votesTotal[i];
-        NSUInteger one = votesOne[i];
-        rawBits[i] = (total > 0 && one * 2 > total) ? 1 : 0;
-        if (total > 0) {
-            NSUInteger majority = one * 2 > total ? one : total - one;
-            confidenceSum += (double)majority / (double)total;
-            countedBits++;
-        }
-    }
-    double confidence = countedBits > 0 ? confidenceSum / (double)countedBits : 0.0;
-
-    NSString *foundText = nil;
-    for (int invert = 0; invert < 2 && !foundText; invert++) {
-        uint8_t frame[QCWatermarkFrameBytes];
-        memset(frame, 0, sizeof(frame));
-        for (int i = 0; i < QCWatermarkFrameBits; i++) {
-            int bit = rawBits[i] ^ invert;
-            if (bit) {
-                frame[i / 8] |= (uint8_t)(1 << (7 - (i % 8)));
-            }
-        }
-        foundText = QCWatermarkParseFrame(frame);
-    }
     if (!foundText) {
         if (error) {
             *error = QCWatermarkMakeError(QCWatermarkErrorNotDetected,
-                                          @"水印提取失败：未检测到有效水印，或图片已被缩放、裁剪、旋转。");
+                                          @"水印提取失败：未检测到有效水印，或图片已被大幅裁剪、透视变形。");
         }
         return nil;
     }
     return [[QCWatermarkResult alloc] initWithText:foundText
                                         confidence:confidence
-                                        blockCount:(NSUInteger)totalBlocks];
+                                        blockCount:totalBlocks];
 }

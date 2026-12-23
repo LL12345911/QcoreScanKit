@@ -401,7 +401,7 @@ static BOOL QC2DDMEncodeDataCodewords(NSString *text, const QC2DDMSSymbol *symbo
 /// @param error 错误输出。
 /// @return 新创建的 CGImageRef；失败返回 NULL。
 static CGImageRef QC2DDMRenderMatrix(const uint8_t *modules, int moduleCount,
-                                     const QC2DGenerateOptions *opts, NSError **error) {
+                                     const QC2DGenerateOptions *opts, NSError **error) CF_RETURNS_RETAINED {
     long long totalModules = (long long)moduleCount + (long long)opts->quietZone * 2;
     long long pixelEdgeLL = totalModules * opts->scale;
     if (totalModules <= 0 || pixelEdgeLL <= 0 || pixelEdgeLL > QC2DGenerateMaxPixelEdge) {
@@ -744,7 +744,7 @@ static CGImageRef QC2DRenderCoreImageSource(CGImageRef source,
 /// @param error 错误输出。
 /// @return 新创建的 CGImageRef；失败返回 NULL。
 static CGImageRef QC2DCreateCoreImageBarcode(NSString *text, QC2DBarcodeType symbology,
-                                             const QC2DGenerateOptions *opts, NSError **error) {
+                                             const QC2DGenerateOptions *opts, NSError **error) CF_RETURNS_RETAINED {
     NSString *filterName = symbology == QC2DBarcodeTypePDF417
         ? @"CIPDF417BarcodeGenerator"
         : @"CIAztecCodeGenerator";

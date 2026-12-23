@@ -230,7 +230,7 @@ static BOOL QC1DEncodeEAN(NSString *text, BOOL isUPC, QC1DEncodeBuffer *buffer, 
             }
             return NO;
         }
-        char upc[13];
+        char upc[13] = {0};
         for (NSUInteger i = 0; i < length; i++) {
             upc[i] = (char)[text characterAtIndex:i];
         }
@@ -289,7 +289,15 @@ static BOOL QC1DEncodeEAN(NSString *text, BOOL isUPC, QC1DEncodeBuffer *buffer, 
     if (!QC1DEncodeAppendWidths(buffer, startGuard, 3, &black)) {
         return NO;
     }
-    const char *parity = QC1DEANParityPatterns[digits[0] - '0'];
+    int firstDigit = (int)digits[0] - (int)'0';
+    if (firstDigit < 0 || firstDigit > 9) {
+        if (error) {
+            *error = QC1DEncodeError(QC1DErrorEncodeInvalidText,
+                                     @"EAN-13 生成失败：首位数字非法。");
+        }
+        return NO;
+    }
+    const char *parity = QC1DEANParityPatterns[firstDigit];
     for (int i = 0; i < 6; i++) {
         int digit = digits[1 + i] - '0';
         const int *widths = parity[i] == 'G' ? QC1DEANGWidths[digit] : QC1DEANLWidths[digit];
@@ -613,7 +621,7 @@ static BOOL QC1DEncodeCodabar(NSString *text, QC1DEncodeBuffer *buffer, NSError 
 /// @return 新创建的 CGImageRef；失败返回 NULL。
 static CGImageRef QC1DEncodeRenderImage(const QC1DEncodeBuffer *buffer,
                                         const QC1DGenerateOptions *opts,
-                                        NSError **error) {
+                                        NSError **error) CF_RETURNS_RETAINED {
     if (!buffer || buffer->length == 0 || buffer->length > (size_t)INT_MAX) {
         if (error) {
             *error = QC1DEncodeError(QC1DErrorInvalidArgument, @"一维码生成失败：模块序列无效。");

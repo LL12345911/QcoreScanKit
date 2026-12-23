@@ -87,20 +87,33 @@ static const NSUInteger kQCDemoMaxContinuousResults = 200;
         [self addSubview:self.brandLabel];
 
         self.subtitleLabel = [[UILabel alloc] init];
-        self.subtitleLabel.text = @"二维码 · 一维码 · PDF417 识别引擎";
+        self.subtitleLabel.text = @"全码类识别引擎";
         self.subtitleLabel.font = [UIFont systemFontOfSize:14.0 weight:UIFontWeightMedium];
         self.subtitleLabel.textColor = [[UIColor whiteColor] colorWithAlphaComponent:0.95];
+        self.subtitleLabel.adjustsFontSizeToFitWidth = YES;
+        self.subtitleLabel.minimumScaleFactor = 0.85;
         [self addSubview:self.subtitleLabel];
 
         self.capabilityLabel = [[UILabel alloc] init];
-        self.capabilityLabel.text = @"QR · OneD · PDF417 / Data Matrix / Aztec";
-        self.capabilityLabel.font = [UIFont systemFontOfSize:12.0 weight:UIFontWeightRegular];
-        self.capabilityLabel.textColor = [[UIColor whiteColor] colorWithAlphaComponent:0.78];
-        self.capabilityLabel.adjustsFontSizeToFitWidth = YES;
-        self.capabilityLabel.minimumScaleFactor = 0.82;
+        self.capabilityLabel.numberOfLines = 0;
+        self.capabilityLabel.lineBreakMode = NSLineBreakByWordWrapping;
+        self.capabilityLabel.text = @"支持码类（12 类）：QR、EAN-13、UPC-A、Code 128、Code 39、ITF / ITF-14、Codabar、PDF417、Data Matrix、Aztec、MaxiCode、水印码";
+        self.capabilityLabel.font = [UIFont systemFontOfSize:10.5 weight:UIFontWeightRegular];
+        self.capabilityLabel.textColor = [[UIColor whiteColor] colorWithAlphaComponent:0.82];
         [self addSubview:self.capabilityLabel];
     }
     return self;
+}
+
+/// 计算指定宽度下 Hero 卡片所需高度，确保全部支持码类文案完整显示。
+/// @param width 卡片可用宽度。
+/// @return 卡片高度。
+- (CGFloat)preferredHeightForWidth:(CGFloat)width {
+    CGFloat textX = 20.0 + 54.0 + 16.0;
+    CGFloat textWidth = MAX(0.0, width - textX - 20.0);
+    CGSize capabilitySize = [self.capabilityLabel sizeThatFits:CGSizeMake(textWidth, CGFLOAT_MAX)];
+    CGFloat capabilityHeight = ceil(capabilitySize.height);
+    return MAX(132.0, 16.0 + 30.0 + 4.0 + 20.0 + 6.0 + capabilityHeight + 16.0);
 }
 
 /// 同步 Hero 卡片内部控件布局。
@@ -114,9 +127,14 @@ static const NSUInteger kQCDemoMaxContinuousResults = 200;
 
     CGFloat textX = CGRectGetMaxX(self.iconBackgroundView.frame) + 16.0;
     CGFloat textWidth = MAX(0.0, width - textX - 20.0);
-    self.brandLabel.frame = CGRectMake(textX, 23.0, textWidth, 30.0);
-    self.subtitleLabel.frame = CGRectMake(textX, 56.0, textWidth, 20.0);
-    self.capabilityLabel.frame = CGRectMake(textX, 82.0, textWidth, 17.0);
+    CGSize capabilitySize = [self.capabilityLabel sizeThatFits:CGSizeMake(textWidth, CGFLOAT_MAX)];
+    CGFloat capabilityHeight = ceil(capabilitySize.height);
+    CGFloat blockHeight = 30.0 + 4.0 + 20.0 + 6.0 + capabilityHeight;
+    CGFloat top = MAX(16.0, (height - blockHeight) * 0.5);
+    self.brandLabel.frame = CGRectMake(textX, top, textWidth, 30.0);
+    self.subtitleLabel.frame = CGRectMake(textX, CGRectGetMaxY(self.brandLabel.frame) + 4.0, textWidth, 20.0);
+    self.capabilityLabel.frame = CGRectMake(textX, CGRectGetMaxY(self.subtitleLabel.frame) + 6.0,
+                                            textWidth, capabilityHeight);
 }
 
 @end
@@ -192,6 +210,8 @@ static const NSUInteger kQCDemoMaxContinuousResults = 200;
         self.cardSubtitleLabel.font = [UIFont systemFontOfSize:12.5];
         self.cardSubtitleLabel.textColor = [UIColor secondaryLabelColor];
         self.cardSubtitleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+        self.cardSubtitleLabel.adjustsFontSizeToFitWidth = YES;
+        self.cardSubtitleLabel.minimumScaleFactor = 0.78;
         self.cardSubtitleLabel.userInteractionEnabled = NO;
         [self addSubview:self.cardSubtitleLabel];
 
@@ -317,11 +337,12 @@ static NSString *QCDemoTwoDSymbologyName(QC2DBarcodeType symbology) {
     }
 }
 
-/// 相册图片测试类型，用于区分共享 PHPicker 回调后执行 OneD 还是 TwoD 解码。
+/// 相册图片测试类型，用于区分共享 PHPicker 回调后执行 QR / OneD / TwoD 解码。
 typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
     QCDemoImagePickerModeNone = 0,
     QCDemoImagePickerModeOneD = 1,
     QCDemoImagePickerModeTwoD = 2,
+    QCDemoImagePickerModeQR = 3,
 };
 
 @interface ViewController () <PHPickerViewControllerDelegate>
@@ -341,6 +362,7 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
 /// 连续扫描说明文本。
 @property (nonatomic, strong) UILabel *continuousDetailLabel;
 @property (nonatomic, strong) UIButton *scanButton;
+@property (nonatomic, strong) UIButton *qrImageTestButton;
 @property (nonatomic, strong) UIButton *pushScanButton;
 @property (nonatomic, strong) UIButton *customScanButton;
 /// 多码手动选择示例入口。
@@ -349,7 +371,7 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
 @property (nonatomic, strong) UIButton *oneDImageTestButton;
 /// 一维码相机扫描入口。
 @property (nonatomic, strong) UIButton *oneDScannerButton;
-/// 二维码测试入口：选择相册图片后调用 TwoD 解码 PDF417 / Data Matrix / Aztec。
+/// TwoD 测试入口：选择相册图片后调用 TwoD 解码 PDF417 / Data Matrix / Aztec。
 @property (nonatomic, strong) UIButton *twoDImageTestButton;
 /// 二维码相机扫描入口。
 @property (nonatomic, strong) UIButton *twoDScannerButton;
@@ -435,6 +457,13 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
     [self.scanButton addTarget:self action:@selector(openScanner) forControlEvents:UIControlEventTouchUpInside];
     [self.contentScrollView addSubview:self.scanButton];
 
+    self.qrImageTestButton = [[QCDemoCardButton alloc] initWithTitle:@"QR 测试（选择图片识别）"
+                                                            subtitle:@"相册选图识别标准 QR Code，支持多码与深度增强"
+                                                         iconName:@"photo.on.rectangle"
+                                                      accentColor:[UIColor systemIndigoColor]];
+    [self.qrImageTestButton addTarget:self action:@selector(openQRImagePicker) forControlEvents:UIControlEventTouchUpInside];
+    [self.contentScrollView addSubview:self.qrImageTestButton];
+
     self.pushScanButton = [[QCDemoCardButton alloc] initWithTitle:@"Push 打开扫描页"
                                                          subtitle:@"导航栈 push 进入标准扫描页"
                                                          iconName:@"arrow.up.right.square"
@@ -460,7 +489,7 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
     [self.contentScrollView addSubview:self.oneDSectionLabel];
 
     self.oneDImageTestButton = [[QCDemoCardButton alloc] initWithTitle:@"一维码测试（选择图片识别）"
-                                                               subtitle:@"相册选图识别 EAN / Code128 / ITF 等"
+                                                               subtitle:@"EAN-13 / UPC-A / Code 128 / Code 39 / ITF / Codabar"
                                                                iconName:@"photo.on.rectangle"
                                                             accentColor:[UIColor systemPurpleColor]];
     [self.oneDImageTestButton addTarget:self action:@selector(openOneDImagePicker) forControlEvents:UIControlEventTouchUpInside];
@@ -476,14 +505,14 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
     self.twoDSectionLabel = QCDemoMakeSectionLabel(@"二维码 TwoD");
     [self.contentScrollView addSubview:self.twoDSectionLabel];
 
-    self.twoDImageTestButton = [[QCDemoCardButton alloc] initWithTitle:@"二维码测试（选择图片识别）"
-                                                               subtitle:@"含 PDF417 / Data Matrix / Aztec"
+    self.twoDImageTestButton = [[QCDemoCardButton alloc] initWithTitle:@"TwoD 测试（选择图片识别）"
+                                                               subtitle:@"PDF417 / Data Matrix / Aztec"
                                                                iconName:@"photo.on.rectangle.angled"
                                                             accentColor:[UIColor systemBrownColor]];
     [self.twoDImageTestButton addTarget:self action:@selector(openTwoDImagePicker) forControlEvents:UIControlEventTouchUpInside];
     [self.contentScrollView addSubview:self.twoDImageTestButton];
 
-    self.twoDScannerButton = [[QCDemoCardButton alloc] initWithTitle:@"二维码相机扫描"
+    self.twoDScannerButton = [[QCDemoCardButton alloc] initWithTitle:@"TwoD 相机扫描"
                                                              subtitle:@"实时识别 PDF417 / Data Matrix / Aztec"
                                                              iconName:@"qrcode.viewfinder"
                                                           accentColor:[UIColor systemRedColor]];
@@ -575,8 +604,9 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
     // 滚动容器铺满页面；顶部导航栏与底部安全区由 contentInset 自动避让，内容从顶部 16pt 开始。
     self.contentScrollView.frame = self.view.bounds;
     CGFloat y = 16.0;
-    self.headerView.frame = CGRectMake(left, y, contentWidth, 132.0);
-    y = CGRectGetMaxY(self.headerView.frame) + 14.0;
+    CGFloat headerHeight = [self.headerView preferredHeightForWidth:contentWidth];
+    self.headerView.frame = CGRectMake(left, y, contentWidth, headerHeight);
+    y = CGRectGetMaxY(self.headerView.frame) + 24.0;
     self.continuousCardView.frame = CGRectMake(left, y, contentWidth, 64.0);
     self.continuousLabel.frame = CGRectMake(16.0, 12.0, contentWidth - 92.0, 22.0);
     self.continuousDetailLabel.frame = CGRectMake(16.0, 35.0, contentWidth - 92.0, 17.0);
@@ -587,6 +617,8 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
     y = CGRectGetMaxY(self.standardSectionLabel.frame) + 10.0;
     self.scanButton.frame = CGRectMake(left, y, contentWidth, cardHeight);
     y = CGRectGetMaxY(self.scanButton.frame) + cardSpacing;
+    self.qrImageTestButton.frame = CGRectMake(left, y, contentWidth, cardHeight);
+    y = CGRectGetMaxY(self.qrImageTestButton.frame) + cardSpacing;
     self.pushScanButton.frame = CGRectMake(left, y, contentWidth, cardHeight);
     y = CGRectGetMaxY(self.pushScanButton.frame) + cardSpacing;
     self.customScanButton.frame = CGRectMake(left, y, contentWidth, cardHeight);
@@ -872,6 +904,11 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
     [self.navigationController pushViewController:[self makeScanner] animated:YES];
 }
 
+/// 打开相册图片选择器，选择图片后执行标准 QR Code 识别测试。
+- (void)openQRImagePicker {
+    [self presentImagePickerWithMode:QCDemoImagePickerModeQR];
+}
+
 /// 打开相册图片选择器，选择图片后执行一维码识别测试。
 - (void)openOneDImagePicker {
     [self presentImagePickerWithMode:QCDemoImagePickerModeOneD];
@@ -885,6 +922,10 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
 /// 按测试类型弹出单张相册图片选择器。
 /// @param mode 选图完成后要执行的测试类型。
 - (void)presentImagePickerWithMode:(QCDemoImagePickerMode)mode {
+    // 已有页面或图片选择器展示中时直接忽略，避免快速连点重复 present。
+    if (self.presentedViewController != nil) {
+        return;
+    }
     self.imagePickerMode = mode;
     PHPickerConfiguration *configuration = [[PHPickerConfiguration alloc] init];
     configuration.filter = [PHPickerFilter imagesFilter];
@@ -894,18 +935,28 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
     [self presentViewController:picker animated:YES completion:nil];
 }
 
-/// 相册选图完成回调：整理图片方向后按当前测试类型执行 QC1DDecodeAll 或 QC2DDecodeAll 并展示结果。
+/// 相册选图完成回调：整理图片方向后按当前测试类型执行 QCQRDecodeAll / QC1DDecodeAll / QC2DDecodeAll 并展示结果。
 /// @param picker 图片选择器。
 /// @param results 用户选择的图片结果。
 - (void)picker:(PHPickerViewController *)picker didFinishPicking:(NSArray<PHPickerResult *> *)results {
     QCDemoImagePickerMode mode = self.imagePickerMode;
     self.imagePickerMode = QCDemoImagePickerModeNone;
     [picker dismissViewControllerAnimated:YES completion:nil];
-    if (results.count == 0) {
+    if (results.count == 0 || mode == QCDemoImagePickerModeNone) {
         return;
     }
-    UIButton *testButton = mode == QCDemoImagePickerModeTwoD ? self.twoDImageTestButton : self.oneDImageTestButton;
-    NSString *testName = mode == QCDemoImagePickerModeTwoD ? @"二维码测试" : @"一维码测试";
+    NSString *testName = @"QR 测试";
+    NSString *loadingName = @"QR Code";
+    UIButton *testButton = self.qrImageTestButton;
+    if (mode == QCDemoImagePickerModeTwoD) {
+        testName = @"TwoD 测试";
+        loadingName = @"PDF417 / Data Matrix / Aztec";
+        testButton = self.twoDImageTestButton;
+    } else if (mode == QCDemoImagePickerModeOneD) {
+        testName = @"一维码测试";
+        loadingName = @"一维码";
+        testButton = self.oneDImageTestButton;
+    }
     PHPickerResult *result = results.firstObject;
     if (![result.itemProvider canLoadObjectOfClass:[UIImage class]]) {
         self.resultLabel.text = [NSString stringWithFormat:@"%@：所选文件不是可用图片。", testName];
@@ -913,8 +964,7 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
         return;
     }
     testButton.enabled = NO;
-    self.resultLabel.text = [NSString stringWithFormat:@"正在识别%@...",
-                             mode == QCDemoImagePickerModeTwoD ? @"二维码" : @"一维码"];
+    self.resultLabel.text = [NSString stringWithFormat:@"正在识别%@...", loadingName];
     self.decodedText = nil;
     __weak typeof(self) weakSelf = self;
     [result.itemProvider loadObjectOfClass:[UIImage class]
@@ -935,11 +985,73 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
             }
             if (mode == QCDemoImagePickerModeTwoD) {
                 [strongSelf decodeTwoDImage:image button:testButton];
-            } else {
+            } else if (mode == QCDemoImagePickerModeOneD) {
                 [strongSelf decodeOneDImage:image button:testButton];
+            } else {
+                [strongSelf decodeQRImage:image button:testButton];
             }
         });
     }];
+}
+
+/// 在后台解码选定图片中的标准 QR Code 并回到主线程展示结果。
+/// @param image 已整理方向的相册图片。
+/// @param button 当前测试入口按钮，解码结束后恢复可用。
+- (void)decodeQRImage:(UIImage *)image button:(UIButton *)button {
+    CGImageRef cgImage = QCDemoCreateCGImageWithOrientation(image);
+    if (!cgImage) {
+        self.resultLabel.text = @"QR 测试：无法解析图片。";
+        self.decodedText = nil;
+        button.enabled = YES;
+        return;
+    }
+    __weak typeof(self) weakSelf = self;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        CFTimeInterval begin = CFAbsoluteTimeGetCurrent();
+        QCQROptions options = QCQROptionsDefault();
+        options.multi = YES;
+        options.maxResults = 8;
+        options.effort = QCDetectorEffortDeep;
+        options.timeBudgetMs = 15000.0;
+        NSError *decodeError = nil;
+        NSArray<QCQRResult *> *decodedResults = QCQRDecodeAll(cgImage, &options, &decodeError);
+        double elapsedMs = (CFAbsoluteTimeGetCurrent() - begin) * 1000.0;
+        CGImageRelease(cgImage);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            __strong typeof(weakSelf) strongSelf = weakSelf;
+            if (!strongSelf) {
+                return;
+            }
+            NSMutableArray<NSString *> *lines = [NSMutableArray array];
+            [lines addObject:[NSString stringWithFormat:@"QR 识别完成（耗时 %.1f ms）", elapsedMs]];
+            NSString *copyText = nil;
+            if (decodedResults.count == 0) {
+                [lines addObject:[NSString stringWithFormat:@"未识别到 QR Code：%@",
+                                  decodeError.localizedDescription ?: @"未知原因"]];
+            } else {
+                [lines addObject:[NSString stringWithFormat:@"共识别 %lu 个结果",
+                                  (unsigned long)decodedResults.count]];
+                NSMutableArray<NSString *> *texts = [NSMutableArray arrayWithCapacity:decodedResults.count];
+                NSUInteger index = 1;
+                for (QCQRResult *item in decodedResults) {
+                    NSString *text = item.text ?: @"";
+                    [lines addObject:[NSString stringWithFormat:@"%lu. [QR Code] %@",
+                                      (unsigned long)index++, text]];
+                    [lines addObject:[NSString stringWithFormat:@"   版本 %d  纠错 %@  方向 %.1f°  角点 (%.0f, %.0f)~(%.0f, %.0f)",
+                                      item.version,
+                                      item.ecLevel.length > 0 ? item.ecLevel : @"-",
+                                      item.orientation,
+                                      item.quad.p[0].x, item.quad.p[0].y,
+                                      item.quad.p[2].x, item.quad.p[2].y]];
+                    [texts addObject:text];
+                }
+                copyText = [texts componentsJoinedByString:@"\n"];
+            }
+            strongSelf.resultLabel.text = [lines componentsJoinedByString:@"\n"];
+            strongSelf.decodedText = copyText;
+            button.enabled = YES;
+        });
+    });
 }
 
 /// 在后台解码选定图片中的一维码并回到主线程展示结果。

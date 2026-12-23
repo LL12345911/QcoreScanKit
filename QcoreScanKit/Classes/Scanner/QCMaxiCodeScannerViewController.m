@@ -41,6 +41,23 @@
 @property (atomic, assign, readwrite) CFTimeInterval lastFrameProcessingDuration;
 /// iOS 17+ 设备旋转协调器，用于同步预览与视频数据帧方向。
 @property (nonatomic, strong, nullable) id rotationCoordinator;
+/// 预览容器尺寸与扫描框（主线程布局时写入，视频帧线程只读，用于映射 Y 平面 ROI）。
+@property (atomic, assign) CGSize previewContainerSize;
+@property (atomic, assign) CGRect previewScanRect;
+/// 复用 ROI 裁剪缓冲区，避免每帧重复分配。
+@property (nonatomic, strong, nullable) NSMutableData *roiBufferData;
+/// 多帧缓存：保存清晰度最高的一帧 Y 平面，连续失败后重试。
+@property (nonatomic, strong, nullable) NSMutableData *bestFrameData;
+@property (nonatomic, assign) int bestFrameWidth;
+@property (nonatomic, assign) int bestFrameHeight;
+@property (nonatomic, assign) double bestFrameSharpness;
+/// 连续未识别帧数，用于触发最佳帧重试、变焦与弱提示。
+@property (nonatomic, assign) NSUInteger consecutiveMissFrames;
+@property (atomic, assign) BOOL zoomRetryApplied;
+@property (nonatomic, assign) BOOL weakHintShown;
+@property (nonatomic, assign) BOOL blurHintShown;
+/// 识别成功触觉反馈。
+@property (nonatomic, strong) UIImpactFeedbackGenerator *feedbackGenerator;
 
 /// 按 UIImage 当前方向生成可用于解码的 CGImage；调用方负责 CGImageRelease。
 - (CGImageRef)qc_createCGImageWithOrientation:(UIImage *)image CF_RETURNS_RETAINED;
@@ -94,6 +111,8 @@
     _sessionQueue = dispatch_queue_create("com.qcore.maxicode.scanner.session", DISPATCH_QUEUE_SERIAL);
     _videoQueue = dispatch_queue_create("com.qcore.maxicode.scanner.video", DISPATCH_QUEUE_SERIAL);
     _captureSession = [[AVCaptureSession alloc] init];
+    _bestFrameSharpness = -1.0;
+    _feedbackGenerator = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium];
 }
 
 /// 页面加载完成后搭建相机预览、遮罩与操作按钮。
@@ -217,6 +236,8 @@
                                  scanHeight);
     self.overlayView.scanRect = scanRect;
     [self.overlayView setNeedsLayout];
+    self.previewContainerSize = self.previewContainer.bounds.size;
+    self.previewScanRect = scanRect;
 
     self.titleLabel.frame = CGRectMake(72.0 + insets.left,
                                        insets.top + 10.0,
@@ -240,6 +261,13 @@
     if (self.scanning || self.finishing) {
         return;
     }
+    self.consecutiveMissFrames = 0;
+    self.bestFrameSharpness = -1.0;
+    self.bestFrameWidth = 0;
+    self.bestFrameHeight = 0;
+    self.weakHintShown = NO;
+    self.blurHintShown = NO;
+    [self.feedbackGenerator prepare];
     AVAuthorizationStatus status = [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeVideo];
     if (status == AVAuthorizationStatusAuthorized) {
         [self qc_beginSession];
@@ -275,6 +303,12 @@
         self.resumeTask = nil;
     }
     [self.overlayView stopScanLineAnimation];
+    [self qc_resetZoomIfNeeded];
+    self.consecutiveMissFrames = 0;
+    self.bestFrameSharpness = -1.0;
+    self.bestFrameWidth = 0;
+    self.bestFrameHeight = 0;
+    self.blurHintShown = NO;
     dispatch_async(self.sessionQueue, ^{
         if (self.captureSession.isRunning) {
             [self.captureSession stopRunning];
@@ -363,6 +397,7 @@
     if ([self.captureSession canAddInput:input]) {
         [self.captureSession addInput:input];
         self.videoDevice = device;
+        [self qc_configureCameraFocusLocked:device];
     }
     AVCaptureVideoDataOutput *output = [[AVCaptureVideoDataOutput alloc] init];
     output.alwaysDiscardsLateVideoFrames = YES;
@@ -396,6 +431,28 @@
         device.activeVideoMaxFrameDuration = duration;
         [device unlockForConfiguration];
     }
+}
+
+/// 配置中心对焦与连续曝光，提升近距离屏幕与弱光环境的识别稳定性。
+/// @param device 视频设备。
+- (void)qc_configureCameraFocusLocked:(AVCaptureDevice *)device {
+    if (!device) {
+        return;
+    }
+    NSError *lockError = nil;
+    if (![device lockForConfiguration:&lockError]) {
+        return;
+    }
+    CGPoint center = CGPointMake(0.5, 0.5);
+    if (device.isFocusPointOfInterestSupported && [device isFocusModeSupported:AVCaptureFocusModeContinuousAutoFocus]) {
+        device.focusPointOfInterest = center;
+        device.focusMode = AVCaptureFocusModeContinuousAutoFocus;
+    }
+    if (device.isExposurePointOfInterestSupported && [device isExposureModeSupported:AVCaptureExposureModeContinuousAutoExposure]) {
+        device.exposurePointOfInterest = center;
+        device.exposureMode = AVCaptureExposureModeContinuousAutoExposure;
+    }
+    [device unlockForConfiguration];
 }
 
 /// 同步预览连接与视频数据连接的旋转方向，确保 Y 平面方向与预览画面一致。
@@ -477,9 +534,176 @@
     [self presentViewController:alert animated:YES completion:nil];
 }
 
+#pragma mark - Frame Helpers
+
+/// 计算 Y 平面清晰度评分：抽样计算水平与垂直梯度绝对值和，用于挑选最佳帧。
+/// @param base Y 平面首地址。
+/// @param width 宽度。
+/// @param height 高度。
+/// @param bytesPerRow 行跨度。
+/// @return 平均梯度强度，越大越清晰。
+static double QCMaxiFrameSharpness(const uint8_t *base, int width, int height, int bytesPerRow) {
+    if (!base || width < 5 || height < 5 || bytesPerRow < width) {
+        return 0.0;
+    }
+    int step = MAX(2, MIN(8, MIN(width, height) / 120));
+    double sum = 0.0;
+    int count = 0;
+    for (int y = 1; y < height - 1; y += step) {
+        const uint8_t *row = base + (size_t)y * (size_t)bytesPerRow;
+        const uint8_t *prev = row - bytesPerRow;
+        const uint8_t *next = row + bytesPerRow;
+        for (int x = 1; x < width - 1; x += step) {
+            int gx = abs((int)row[x + 1] - (int)row[x - 1]);
+            int gy = abs((int)next[x] - (int)prev[x]);
+            sum += (double)(gx + gy);
+            count++;
+        }
+    }
+    return count > 0 ? sum / (double)count : 0.0;
+}
+
+/// 将扫描框映射到 Y 平面并裁剪 ROI（带 15% 外扩），方向不一致时返回 NO。
+/// @param base Y 平面首地址。
+/// @param width 帧宽度。
+/// @param height 帧高度。
+/// @param bytesPerRow 行跨度。
+/// @param outBuffer 输出 ROI 首地址。
+/// @param outWidth 输出 ROI 宽度。
+/// @param outHeight 输出 ROI 高度。
+/// @return 成功返回 YES，失败返回 NO（调用方回退整帧解码）。
+- (BOOL)qc_extractScanROIFromBase:(const uint8_t *)base
+                            width:(int)width
+                           height:(int)height
+                     bytesPerRow:(int)bytesPerRow
+                        outBuffer:(const uint8_t **)outBuffer
+                         outWidth:(int *)outWidth
+                        outHeight:(int *)outHeight {
+    CGSize previewSize = self.previewContainerSize;
+    CGRect scanRect = self.previewScanRect;
+    if (!base || width <= 0 || height <= 0 || previewSize.width <= 0.0 || previewSize.height <= 0.0 ||
+        CGRectIsEmpty(scanRect)) {
+        return NO;
+    }
+    // 竖屏/横屏方向不一致时说明视频方向尚未同步，放弃 ROI 以免裁剪错位。
+    if ((width > height) != (previewSize.width > previewSize.height)) {
+        return NO;
+    }
+    CGFloat videoWidth = (CGFloat)width;
+    CGFloat videoHeight = (CGFloat)height;
+    CGFloat scale = MAX(previewSize.width / videoWidth, previewSize.height / videoHeight);
+    CGFloat scaledWidth = videoWidth * scale;
+    CGFloat scaledHeight = videoHeight * scale;
+    CGFloat originX = (previewSize.width - scaledWidth) * 0.5;
+    CGFloat originY = (previewSize.height - scaledHeight) * 0.5;
+    CGRect expanded = CGRectInset(scanRect,
+                                  -CGRectGetWidth(scanRect) * 0.15,
+                                  -CGRectGetHeight(scanRect) * 0.15);
+    CGFloat minX = (CGRectGetMinX(expanded) - originX) / scale;
+    CGFloat minY = (CGRectGetMinY(expanded) - originY) / scale;
+    CGFloat maxX = (CGRectGetMaxX(expanded) - originX) / scale;
+    CGFloat maxY = (CGRectGetMaxY(expanded) - originY) / scale;
+    int x0 = MAX(0, MIN(width - 1, (int)floor(minX)));
+    int y0 = MAX(0, MIN(height - 1, (int)floor(minY)));
+    int x1 = MAX(x0, MIN(width - 1, (int)ceil(maxX)));
+    int y1 = MAX(y0, MIN(height - 1, (int)ceil(maxY)));
+    int cropWidth = x1 - x0 + 1;
+    int cropHeight = y1 - y0 + 1;
+    if (cropWidth < 32 || cropHeight < 32 || cropWidth > width || cropHeight > height) {
+        return NO;
+    }
+    size_t needed = (size_t)cropWidth * (size_t)cropHeight;
+    if (!self.roiBufferData || self.roiBufferData.length < needed) {
+        self.roiBufferData = [NSMutableData dataWithLength:needed];
+    }
+    uint8_t *dst = (uint8_t *)self.roiBufferData.mutableBytes;
+    for (int y = 0; y < cropHeight; y++) {
+        const uint8_t *srcRow = base + (size_t)(y0 + y) * (size_t)bytesPerRow + (size_t)x0;
+        memcpy(dst + (size_t)y * (size_t)cropWidth, srcRow, (size_t)cropWidth);
+    }
+    *outBuffer = dst;
+    *outWidth = cropWidth;
+    *outHeight = cropHeight;
+    return YES;
+}
+
+/// 按清晰度保留当前最佳帧，供连续失败后重试。
+/// @param base Y 平面首地址。
+/// @param width 宽度。
+/// @param height 高度。
+/// @param bytesPerRow 行跨度。
+- (void)qc_storeBestFrameFromBase:(const uint8_t *)base
+                            width:(int)width
+                           height:(int)height
+                     bytesPerRow:(int)bytesPerRow {
+    double score = QCMaxiFrameSharpness(base, width, height, bytesPerRow);
+    if (score <= self.bestFrameSharpness) {
+        return;
+    }
+    size_t needed = (size_t)width * (size_t)height;
+    if (!self.bestFrameData || self.bestFrameData.length < needed) {
+        self.bestFrameData = [NSMutableData dataWithLength:needed];
+    }
+    uint8_t *dst = (uint8_t *)self.bestFrameData.mutableBytes;
+    for (int y = 0; y < height; y++) {
+        memcpy(dst + (size_t)y * (size_t)width,
+               base + (size_t)y * (size_t)bytesPerRow,
+               (size_t)width);
+    }
+    self.bestFrameWidth = width;
+    self.bestFrameHeight = height;
+    self.bestFrameSharpness = score;
+}
+
+/// 连续失败后自动变焦重试（最高 2x，仅在支持变焦的设备上生效）。
+- (void)qc_applyZoomRetry {
+    if (self.zoomRetryApplied) {
+        return;
+    }
+    AVCaptureDevice *device = self.videoDevice;
+    if (!device) {
+        return;
+    }
+    self.zoomRetryApplied = YES;
+    dispatch_async(self.sessionQueue, ^{
+        NSError *lockError = nil;
+        if (![device lockForConfiguration:&lockError]) {
+            return;
+        }
+        CGFloat maxZoom = device.activeFormat.videoMaxZoomFactor;
+        CGFloat target = MIN(2.0, maxZoom);
+        if (target > 1.2) {
+            device.videoZoomFactor = target;
+        }
+        [device unlockForConfiguration];
+    });
+}
+
+/// 恢复默认 1x 变焦，避免离开扫描页后影响其他相机页面。
+- (void)qc_resetZoomIfNeeded {
+    if (!self.zoomRetryApplied) {
+        return;
+    }
+    self.zoomRetryApplied = NO;
+    AVCaptureDevice *device = self.videoDevice;
+    if (!device) {
+        return;
+    }
+    dispatch_async(self.sessionQueue, ^{
+        NSError *lockError = nil;
+        if (![device lockForConfiguration:&lockError]) {
+            return;
+        }
+        if (device.videoZoomFactor != 1.0) {
+            device.videoZoomFactor = 1.0;
+        }
+        [device unlockForConfiguration];
+    });
+}
+
 #pragma mark - Video Frames
 
-/// 相机输出帧回调：提取 Y 平面并调用 MaxiCode 灰度解码。
+/// 相机输出帧回调：优先解码扫描框 ROI，失败后整帧解码并缓存最佳帧，连续失败触发变焦与提示。
 /// @param output 视频输出。
 /// @param sampleBuffer 帧样本缓冲。
 /// @param connection 连接。
@@ -502,11 +726,73 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     size_t bytesPerRow = CVPixelBufferGetBytesPerRowOfPlane(pixelBuffer, 0);
     QCMaxiCodeResult *decodedResult = nil;
     if (baseAddress && width > 0 && height > 0 && width <= (size_t)INT_MAX && height <= (size_t)INT_MAX) {
-        decodedResult = QCMaxiCodeDecodeGray(baseAddress,
-                                             (int)width,
-                                             (int)height,
-                                             (int)bytesPerRow,
-                                             NULL);
+        const uint8_t *roiBuffer = NULL;
+        int roiWidth = 0;
+        int roiHeight = 0;
+        if ([self qc_extractScanROIFromBase:baseAddress
+                                      width:(int)width
+                                     height:(int)height
+                               bytesPerRow:(int)bytesPerRow
+                                  outBuffer:&roiBuffer
+                                   outWidth:&roiWidth
+                                  outHeight:&roiHeight]) {
+            decodedResult = QCMaxiCodeDecodeGray(roiBuffer, roiWidth, roiHeight, roiWidth, NULL);
+        }
+        if (!decodedResult) {
+            decodedResult = QCMaxiCodeDecodeGray(baseAddress,
+                                                 (int)width,
+                                                 (int)height,
+                                                 (int)bytesPerRow,
+                                                 NULL);
+        }
+        if (!decodedResult) {
+            self.consecutiveMissFrames += 1;
+            [self qc_storeBestFrameFromBase:baseAddress
+                                      width:(int)width
+                                     height:(int)height
+                               bytesPerRow:(int)bytesPerRow];
+            if (self.consecutiveMissFrames >= 8 && (self.consecutiveMissFrames % 8) == 0 &&
+                self.bestFrameData && self.bestFrameWidth > 0 && self.bestFrameHeight > 0) {
+                const uint8_t *bestBytes = (const uint8_t *)self.bestFrameData.bytes;
+                decodedResult = QCMaxiCodeDecodeGray(bestBytes,
+                                                     self.bestFrameWidth,
+                                                     self.bestFrameHeight,
+                                                     self.bestFrameWidth,
+                                                     NULL);
+                if (!decodedResult) {
+                    // 当前最佳帧尝试失败后释放缓存，后续帧继续刷新更高清晰度候选。
+                    self.bestFrameSharpness = -1.0;
+                    self.bestFrameWidth = 0;
+                    self.bestFrameHeight = 0;
+                }
+            }
+            if (!decodedResult && self.consecutiveMissFrames == 12) {
+                [self qc_applyZoomRetry];
+            }
+            if (!decodedResult && self.consecutiveMissFrames == 18 && !self.blurHintShown &&
+                self.bestFrameSharpness >= 0.0 && self.bestFrameSharpness < 10.0) {
+                self.blurHintShown = YES;
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    if (self.scanning && !self.pausedForContinuous) {
+                        self.hintLabel.text = @"画面较模糊，请保持稳定并等待相机对焦";
+                    }
+                });
+            }
+            if (!decodedResult && self.consecutiveMissFrames == 30 && !self.weakHintShown) {
+                self.weakHintShown = YES;
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    if (self.scanning && !self.pausedForContinuous) {
+                        self.hintLabel.text = @"未识别到 MaxiCode，请靠近、保持平稳或开启手电筒";
+                    }
+                });
+            }
+        }
+        if (decodedResult) {
+            self.consecutiveMissFrames = 0;
+            self.bestFrameSharpness = -1.0;
+            self.bestFrameWidth = 0;
+            self.bestFrameHeight = 0;
+        }
     }
     CVPixelBufferUnlockBaseAddress(pixelBuffer, kCVPixelBufferLock_ReadOnly);
     self.lastFrameProcessingDuration = CFAbsoluteTimeGetCurrent() - begin;
@@ -525,6 +811,10 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     if (self.finishing || !result) {
         return;
     }
+    self.weakHintShown = NO;
+    self.blurHintShown = NO;
+    [self.feedbackGenerator impactOccurred];
+    [self.feedbackGenerator prepare];
     [self qc_notifyResult:result];
     if (!self.continuousScan) {
         self.finishing = YES;

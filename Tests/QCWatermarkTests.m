@@ -90,6 +90,48 @@ static CGImageRef QCWatermarkTestCreateSolidImage(int width, int height, uint8_t
     return image;
 }
 
+/// 对图像执行 90° 倍数旋转与等比缩放，用于验证水印鲁棒回退。
+/// @param image 输入图像。
+/// @param quarterTurns 顺时针 90° 旋转次数（0..3）。
+/// @param scale 缩放比例。
+/// @return 返回新图像；调用方释放。
+static CGImageRef QCWatermarkTestTransform(CGImageRef image, int quarterTurns, double scale) {
+    if (!image) {
+        return NULL;
+    }
+    size_t sourceWidth = CGImageGetWidth(image);
+    size_t sourceHeight = CGImageGetHeight(image);
+    size_t scaledWidth = (size_t)llround((double)sourceWidth * scale);
+    size_t scaledHeight = (size_t)llround((double)sourceHeight * scale);
+    int turns = ((quarterTurns % 4) + 4) % 4;
+    size_t targetWidth = (turns % 2 == 0) ? scaledWidth : scaledHeight;
+    size_t targetHeight = (turns % 2 == 0) ? scaledHeight : scaledWidth;
+    CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
+    CGContextRef context = CGBitmapContextCreate(NULL,
+                                                 targetWidth,
+                                                 targetHeight,
+                                                 8,
+                                                 targetWidth * 4,
+                                                 colorSpace,
+                                                 ((CGBitmapInfo)kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big));
+    CGColorSpaceRelease(colorSpace);
+    if (!context) {
+        return NULL;
+    }
+    CGContextSetInterpolationQuality(context, kCGInterpolationHigh);
+    CGContextTranslateCTM(context, (CGFloat)targetWidth * 0.5, (CGFloat)targetHeight * 0.5);
+    CGContextRotateCTM(context, (CGFloat)((double)turns * M_PI / 2.0));
+    CGContextDrawImage(context,
+                       CGRectMake(-(CGFloat)scaledWidth * 0.5,
+                                  -(CGFloat)scaledHeight * 0.5,
+                                  (CGFloat)scaledWidth,
+                                  (CGFloat)scaledHeight),
+                       image);
+    CGImageRef output = CGBitmapContextCreateImage(context);
+    CGContextRelease(context);
+    return output;
+}
+
 @interface QCWatermarkTests : XCTestCase
 @end
 
@@ -211,6 +253,35 @@ static CGImageRef QCWatermarkTestCreateSolidImage(int width, int height, uint8_t
                                                  @"/tmp/nonexistent-dir-qcore-watermark/out.png",
                                                  0, 0, NULL, &error));
     XCTAssertEqual(error.code, QCWatermarkErrorImageWrite);
+}
+
+- (void)testExtractRotatedAndScaledCarrier {
+    NSString *payload = @"watermark-2026";
+    NSError *error = nil;
+    NSData *pngData = QCWatermarkGeneratePNGData(payload, 0, 0, NULL, &error);
+    XCTAssertNotNil(pngData, @"%@", error);
+    CGImageRef base = QCWatermarkTestImageFromData(pngData);
+    XCTAssertTrue(base != NULL);
+    for (int turns = 1; turns < 4; turns++) {
+        CGImageRef rotated = QCWatermarkTestTransform(base, turns, 1.0);
+        XCTAssertTrue(rotated != NULL);
+        error = nil;
+        QCWatermarkResult *result = QCWatermarkExtract(rotated, &error);
+        XCTAssertNotNil(result, @"turns=%d error=%@", turns * 90, error);
+        XCTAssertEqualObjects(result.text, payload);
+        CGImageRelease(rotated);
+    }
+    const double scales[] = {1.5, 0.75};
+    for (size_t i = 0; i < sizeof(scales) / sizeof(scales[0]); i++) {
+        CGImageRef scaled = QCWatermarkTestTransform(base, 0, scales[i]);
+        XCTAssertTrue(scaled != NULL);
+        error = nil;
+        QCWatermarkResult *result = QCWatermarkExtract(scaled, &error);
+        XCTAssertNotNil(result, @"scale=%.2f error=%@", scales[i], error);
+        XCTAssertEqualObjects(result.text, payload);
+        CGImageRelease(scaled);
+    }
+    CGImageRelease(base);
 }
 
 - (void)testExtractErrors {

@@ -183,11 +183,12 @@ QR 核心（`QCQRDecode*` / `QCQRGenerate*`）支持 QR Code（Model 2，ISO/IEC
 - `QcoreScanKitDemo`：标准 CocoaPods 示例 target。进入 `Example` 目录执行 `pod install`，打开生成的 `QcoreScanKitDemo.xcworkspace` 运行，Pod 来源为 `pod 'QcoreScanKit', :path => '../'`。
 - `QcoreScanKitStandaloneDemo`：不依赖 CocoaPods 的直接源码 target，可立即在模拟器运行。它只引用 `QcoreScanKit/Classes` 下的全部 `.m` 文件（包含仅内部使用的无 `.h` 实现文件）与 `QcoreScanKit/Assets` 下的图片，并在构建阶段复制到独立的 `QcoreScanKit.bundle`。
 
-> 示例中的图片资源统一存放在 `QcoreScanKit/Assets/`，Example 目录不重复保存图片副本。重新执行 `python3 Scripts/generate_demo_xcodeproj.py` 会重新生成示例工程；若已执行过 `pod install`，需重新执行 `pod install`。
+> 示例中的图片资源统一存放在 `QcoreScanKit/Assets/`，Example 目录不重复保存图片副本。示例工程使用 Xcode 同步文件夹（`PBXFileSystemSynchronizedRootGroup`），在 `Example/QcoreScanKitDemo` 下新增源码会自动加入 Demo target；若已执行过 `pod install`，修改工程设置后需重新执行 `pod install`。
 
 Demo 首页演示了：
 
-- 分别以模态方式与 `UINavigationController` push 方式打开 `QCScannerViewController` 标准扫描页，支持连续扫描开关。
+- 首页头部能力标签完整列出支持码类（12 类）：QR、EAN-13、UPC-A、Code 128、Code 39、ITF / ITF-14、Codabar、PDF417、Data Matrix、Aztec、MaxiCode、水印码。
+- 分别以模态方式与 `UINavigationController` push 方式打开 `QCScannerViewController` 标准扫描页，支持连续扫描开关；并提供「QR 测试（选择图片识别）」相册识别入口。
 - 连续扫描模式下去重累计结果并保持首次识别顺序（最多保留 200 条），扫描页提示实时更新为已扫描数量/重复码状态；关闭扫描页后保留结果列表与复制内容，不会被“已取消扫描”覆盖。
 - 首页内容支持上下滚动；结果区为可选中、可滚动的 `UITextView`；存在解码结果时「复制解码结果」按钮高亮可用，点击复制最近一次结果或连续扫描累计的全部去重结果。
 - 提供「自定义扫描页」入口，源码位于 `Example/QcoreScanKitDemo/CustomScannerViewController.h/.m`，演示主题色、取景框尺寸、按钮文案/颜色、自定义返回图片与二次确认关闭，以及安全区内叠加自定义控件。
@@ -612,12 +613,15 @@ QCMaxiCodeGenerateOptions options = QCMaxiCodeGenerateOptionsDefault();
 NSError *error = nil;
 NSData *png = QCMaxiCodeGeneratePNGData(@"HELLO-MAXICODE", &options, &error);
 
-// 识别（支持 0° / 180°，支持正色与反色）
+// 识别（支持 0° / 90° / 180° / 270°、小角度倾斜与轻微透视，支持正色与反色）
 QCMaxiCodeResult *result = QCMaxiCodeDecode(image, &error);
 ```
 
 - Mode 2 / 3 可通过 `postalCode`、`countryCode`、`serviceClass` 携带结构化邮政信息。
-- 独立扫描页：`QCMaxiCodeScannerViewController`，支持相册选图、手电筒与连续扫描，不影响 `QCScannerViewController` 默认链路。
+- 复杂场景解码：先做全局 Otsu 二值化；识别失败时自动切换局部自适应阈值（积分图均值），候选区域定位支持细/标准/粗三档网格多尺度扫描，并对候选区域依次尝试 0°/90°/270°、±3°~±15° 小角度旋转、轻微剪切与上下宽度差 ≤16% 的梯形透视矫正；同时保留反色识别与 180° 行错位采样兼容。
+- 独立扫描页：`QCMaxiCodeScannerViewController`，支持相册选图、手电筒与连续扫描，不影响 `QCScannerViewController` 默认链路；相机帧优先裁剪扫描框 ROI 解码，失败后回退整帧，并按清晰度缓存最佳帧，连续 8 帧失败重试最佳帧、12 帧失败自动 2x 变焦重试、18 帧且清晰度偏低时提示保持稳定等待对焦、30 帧失败给出靠近/稳定提示，识别成功触发触觉反馈；会话启动时配置中心连续自动对焦与连续自动曝光。
+- 性能参考（Apple Silicon macOS，Release 编译、720×1280 灰度帧）：正常场景约 3.0ms，±12° 倾斜场景约 3.2~5.5ms，空白帧约 6.5ms；倾斜/剪切/透视矫正只在精准解码失败后触发，不影响正常帧路径。
+- 当前限制：强透视、曲面弯折、严重遮挡或过小码仍可能无法识别；相机扫描页建议保持平稳、让码完整落入扫描框，弱光时开启手电筒。
 - 测试图位于 `TestImages/maxicode_*.png`。
 
 ### 可选模块：水印码
@@ -636,7 +640,9 @@ QCWatermarkResult *result = QCWatermarkExtract(image, &error);
 ```
 
 - 默认载荷上限 26 个 UTF-8 字节，载体最小 128×128；支持 PNG 及 JPEG（实测质量 0.7 以上）。
-- 水印提取要求与嵌入载体同尺寸，不支持缩放、旋转、裁剪或强透视变换后的图片。
+- 水印提取优先按原尺寸对齐提取；失败时自动尝试 90° / 180° / 270° 四分旋转回退，以及 0.5x ~ 2.0x 常用等比缩放（经 8×8 分块重采样后做四方向尝试）回退；独立页面提取在后台队列执行，不阻塞主线程。
+- 性能参考（Apple Silicon macOS，Release 编译）：600×600 载体原尺寸提取约 9ms；90°~270° 旋转回退约 12~25ms；缩放回退约 90~135ms。
+- 当前限制：大幅裁剪导致分块相位错位、强透视、弯曲或二次压缩严重失真的图片仍可能提取失败。
 - 独立页面：`QCWatermarkViewController`，支持相册选图提取、输入文本生成、预览与保存到相册。
 - 测试图位于 `TestImages/watermark_carrier.png` 与 `TestImages/watermark_carrier_jpeg80.jpg`。
 

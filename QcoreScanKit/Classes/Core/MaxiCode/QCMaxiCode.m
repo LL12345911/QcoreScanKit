@@ -1441,6 +1441,82 @@ static int QCMaxiOtsuThreshold(const uint8_t *gray, int width, int height, int b
     return threshold;
 }
 
+/// 按全局阈值生成二值图（1 表示暗色前景）。
+/// @param gray 灰度像素。
+/// @param width 宽度。
+/// @param height 高度。
+/// @param bytesPerRow 行跨度。
+/// @param threshold 阈值。
+/// @param binary 输出二值图（width * height）。
+static void QCMaxiFillBinary(const uint8_t *gray, int width, int height, int bytesPerRow,
+                             int threshold, uint8_t *binary) {
+    for (int y = 0; y < height; y++) {
+        const uint8_t *row = gray + (size_t)y * (size_t)bytesPerRow;
+        uint8_t *out = binary + (size_t)y * (size_t)width;
+        for (int x = 0; x < width; x++) {
+            out[x] = row[x] < threshold ? 1 : 0;
+        }
+    }
+}
+
+/// 按局部均值生成自适应二值图，用于反光、阴影和低对比度场景。
+/// @param gray 灰度像素。
+/// @param width 宽度。
+/// @param height 高度。
+/// @param bytesPerRow 行跨度。
+/// @param binary 输出二值图（width * height）。
+/// @return 成功返回 YES；内存不足或图像过大返回 NO。
+static BOOL QCMaxiFillAdaptiveBinary(const uint8_t *gray, int width, int height, int bytesPerRow,
+                                     uint8_t *binary) {
+    if (width <= 0 || height <= 0) {
+        return NO;
+    }
+    // 积分图使用 32 位前缀和；超大图跳过自适应兜底，避免内存暴涨与溢出。
+    if ((uint64_t)width * (uint64_t)height * 255ULL > (uint64_t)UINT32_MAX) {
+        return NO;
+    }
+    size_t stride = (size_t)width + 1;
+    uint32_t *integral = (uint32_t *)calloc(((size_t)height + 1) * stride, sizeof(uint32_t));
+    if (!integral) {
+        return NO;
+    }
+    for (int y = 0; y < height; y++) {
+        const uint8_t *row = gray + (size_t)y * (size_t)bytesPerRow;
+        uint32_t rowSum = 0;
+        uint32_t *prev = integral + (size_t)y * stride;
+        uint32_t *curr = integral + (size_t)(y + 1) * stride;
+        for (int x = 0; x < width; x++) {
+            rowSum += row[x];
+            curr[x + 1] = prev[x + 1] + rowSum;
+        }
+    }
+    int window = MAX(15, MIN(65, MIN(width, height) / 10));
+    if ((window & 1) == 0) {
+        window++;
+    }
+    int radius = window / 2;
+    for (int y = 0; y < height; y++) {
+        const uint8_t *row = gray + (size_t)y * (size_t)bytesPerRow;
+        uint8_t *out = binary + (size_t)y * (size_t)width;
+        int y0 = MAX(0, y - radius);
+        int y1 = MIN(height - 1, y + radius);
+        const uint32_t *top = integral + (size_t)y0 * stride;
+        const uint32_t *bottom = integral + (size_t)(y1 + 1) * stride;
+        for (int x = 0; x < width; x++) {
+            int x0 = MAX(0, x - radius);
+            int x1 = MIN(width - 1, x + radius);
+            uint32_t sum = bottom[x1 + 1] - bottom[x0] - top[x1 + 1] + top[x0];
+            int area = (x1 - x0 + 1) * (y1 - y0 + 1);
+            int mean = area > 0 ? (int)(sum / (uint32_t)area) : 128;
+            // 局部均值乘以 0.88 作为阈值，兼顾亮屏反光与暗部阴影。
+            int threshold = MAX(24, (int)floor(mean * 0.88));
+            out[x] = row[x] < threshold ? 1 : 0;
+        }
+    }
+    free(integral);
+    return YES;
+}
+
 /// 读取二值图采样点，越界返回 0。
 /// @param binary 二值图（1 表示前景/暗）。
 /// @param width 图像宽度。
@@ -1698,12 +1774,110 @@ static int QCMaxiCompareRegions(const void *lhs, const void *rhs) {
     return 0;
 }
 
+/// 将二值图按任意角度顺时针旋转并扩展到完整画布，用于修正手持倾斜。
+/// @param src 输入二值图。
+/// @param width 输入宽度。
+/// @param height 输入高度。
+/// @param degrees 顺时针旋转角度。
+/// @param outWidth 输出宽度。
+/// @param outHeight 输出高度。
+/// @return 返回待释放的二值图；失败返回 NULL。
+static uint8_t *QCMaxiRotateBinaryArbitrary(const uint8_t *src, int width, int height,
+                                            double degrees, int *outWidth, int *outHeight) {
+    double rad = fabs(degrees) * M_PI / 180.0;
+    double c = cos(rad);
+    double s = sin(rad);
+    int destWidth = (int)ceil((double)width * c + (double)height * s) + 2;
+    int destHeight = (int)ceil((double)width * s + (double)height * c) + 2;
+    if (destWidth < 1 || destHeight < 1 || destWidth > 4096 || destHeight > 4096) {
+        return NULL;
+    }
+    uint8_t *dest = (uint8_t *)calloc((size_t)destWidth * (size_t)destHeight, 1);
+    if (!dest) {
+        return NULL;
+    }
+    double angle = degrees * M_PI / 180.0;
+    double cosA = cos(angle);
+    double sinA = sin(angle);
+    double srcCx = ((double)width - 1.0) * 0.5;
+    double srcCy = ((double)height - 1.0) * 0.5;
+    double dstCx = ((double)destWidth - 1.0) * 0.5;
+    double dstCy = ((double)destHeight - 1.0) * 0.5;
+    for (int y = 0; y < destHeight; y++) {
+        for (int x = 0; x < destWidth; x++) {
+            double dx = (double)x - dstCx;
+            double dy = (double)y - dstCy;
+            // 逆变换：dst 旋转 +angle 对应 src 旋转 -angle。
+            double sx = cosA * dx + sinA * dy + srcCx;
+            double sy = -sinA * dx + cosA * dy + srcCy;
+            int ix = (int)floor(sx + 0.5);
+            int iy = (int)floor(sy + 0.5);
+            if (ix < 0 || iy < 0 || ix >= width || iy >= height) {
+                continue;
+            }
+            dest[(size_t)y * (size_t)destWidth + (size_t)x] =
+                src[(size_t)iy * (size_t)width + (size_t)ix];
+        }
+    }
+    *outWidth = destWidth;
+    *outHeight = destHeight;
+    return dest;
+}
+
+/// 对二值图执行小幅剪切与透视缩放逆变换，用于修正手持斜拍与轻微梯形畸变。
+/// @param src 输入二值图。
+/// @param width 输入宽度。
+/// @param height 输入高度。
+/// @param shearX 水平剪切系数。
+/// @param shearY 垂直剪切系数。
+/// @param perspective 透视缩放系数（顶部与底部宽度差比例）。
+/// @return 返回待释放的新二值图；失败返回 NULL。
+static uint8_t *QCMaxiWarpBinaryAffine(const uint8_t *src,
+                                       int width,
+                                       int height,
+                                       double shearX,
+                                       double shearY,
+                                       double perspective) {
+    if (!src || width <= 2 || height <= 2) {
+        return NULL;
+    }
+    uint8_t *dest = (uint8_t *)calloc((size_t)width * (size_t)height, 1);
+    if (!dest) {
+        return NULL;
+    }
+    double cx = ((double)width - 1.0) * 0.5;
+    double cy = ((double)height - 1.0) * 0.5;
+    for (int y = 0; y < height; y++) {
+        double ty = (double)y / (double)(height - 1);
+        // 顶部放大、底部缩小，用于抵消上窄下宽的透视梯形。
+        double scale = 1.0 + perspective * (0.5 - ty);
+        if (scale < 0.4 || scale > 2.5) {
+            continue;
+        }
+        double dy = (double)y - cy;
+        for (int x = 0; x < width; x++) {
+            double dx = ((double)x - cx) / scale;
+            double sx = dx - shearX * dy;
+            double sy = dy - shearY * dx;
+            int ix = (int)floor(sx + cx + 0.5);
+            int iy = (int)floor(sy + cy + 0.5);
+            if (ix < 0 || iy < 0 || ix >= width || iy >= height) {
+                continue;
+            }
+            dest[(size_t)y * (size_t)width + (size_t)x] =
+                src[(size_t)iy * (size_t)width + (size_t)ix];
+        }
+    }
+    return dest;
+}
+
 /// 尝试对裁剪图按 0° / 90° / 270° 旋转后解码（180° 由 Exact 内部覆盖）。
 /// @param crop 裁剪二值图。
 /// @param width 裁剪宽度。
 /// @param height 裁剪高度。
 /// @return 成功返回结果对象。
-static QCMaxiCodeResult *QCMaxiDecodeBinaryCropRotations(const uint8_t *crop, int width, int height) {
+static QCMaxiCodeResult *QCMaxiDecodeBinaryCropRotations(const uint8_t *crop, int width, int height,
+                                                          BOOL allowSmallAngles) {
     NSError *localError = nil;
     QCMaxiCodeResult *result = QCMaxiDecodeBinaryExact(crop, width, height, &localError);
     if (result) {
@@ -1742,7 +1916,58 @@ static QCMaxiCodeResult *QCMaxiDecodeBinaryCropRotations(const uint8_t *crop, in
     localError = nil;
     result = QCMaxiDecodeBinaryExact(rotated, rotatedWidth, rotatedHeight, &localError);
     free(rotated);
-    return result;
+    if (result || !allowSmallAngles) {
+        return result;
+    }
+    // 小角度倾斜兜底：仅对排序靠前的候选执行，避免空白帧重复开销。
+    static const double angles[] = {-15.0, -12.0, -9.0, -6.0, -3.0, 3.0, 6.0, 9.0, 12.0, 15.0};
+    for (size_t i = 0; i < sizeof(angles) / sizeof(angles[0]); i++) {
+        int rotatedW = 0;
+        int rotatedH = 0;
+        uint8_t *tilted = QCMaxiRotateBinaryArbitrary(crop, width, height, angles[i], &rotatedW, &rotatedH);
+        if (!tilted) {
+            continue;
+        }
+        localError = nil;
+        result = QCMaxiDecodeBinaryExact(tilted, rotatedW, rotatedH, &localError);
+        free(tilted);
+        if (result) {
+            return result;
+        }
+    }
+    // 轻微剪切兜底：修正手持斜拍造成的仿射畸变。
+    static const double shears[] = {-0.08, 0.08};
+    for (size_t i = 0; i < sizeof(shears) / sizeof(shears[0]); i++) {
+        for (int axis = 0; axis < 2; axis++) {
+            double shearX = axis == 0 ? shears[i] : 0.0;
+            double shearY = axis == 1 ? shears[i] : 0.0;
+            uint8_t *warped = QCMaxiWarpBinaryAffine(crop, width, height, shearX, shearY, 0.0);
+            if (!warped) {
+                continue;
+            }
+            localError = nil;
+            result = QCMaxiDecodeBinaryExact(warped, width, height, &localError);
+            free(warped);
+            if (result) {
+                return result;
+            }
+        }
+    }
+    // 轻微梯形透视兜底：上下宽度差约 16% / 10% 以内可尝试矫正。
+    static const double perspectives[] = {-0.16, -0.10, 0.10, 0.16};
+    for (size_t i = 0; i < sizeof(perspectives) / sizeof(perspectives[0]); i++) {
+        uint8_t *warped = QCMaxiWarpBinaryAffine(crop, width, height, 0.0, 0.0, perspectives[i]);
+        if (!warped) {
+            continue;
+        }
+        localError = nil;
+        result = QCMaxiDecodeBinaryExact(warped, width, height, &localError);
+        free(warped);
+        if (result) {
+            return result;
+        }
+    }
+    return nil;
 }
 
 /// 对二值图中的指定矩形候选区域解码，支持 90° / 270° 旋转。
@@ -1752,7 +1977,7 @@ static QCMaxiCodeResult *QCMaxiDecodeBinaryCropRotations(const uint8_t *crop, in
 /// @param region 候选区域。
 /// @return 成功返回结果对象。
 static QCMaxiCodeResult *QCMaxiDecodeBinaryRegion(const uint8_t *binary, int width, int height,
-                                                   QCMaxiRegion region) {
+                                                   QCMaxiRegion region, BOOL allowSmallAngles) {
     int minX = MAX(0, region.minX);
     int minY = MAX(0, region.minY);
     int maxX = MIN(width - 1, region.maxX);
@@ -1771,7 +1996,7 @@ static QCMaxiCodeResult *QCMaxiDecodeBinaryRegion(const uint8_t *binary, int wid
                binary + (size_t)(minY + y) * (size_t)width + (size_t)minX,
                (size_t)cropWidth);
     }
-    QCMaxiCodeResult *result = QCMaxiDecodeBinaryCropRotations(crop, cropWidth, cropHeight);
+    QCMaxiCodeResult *result = QCMaxiDecodeBinaryCropRotations(crop, cropWidth, cropHeight, allowSmallAngles);
     free(crop);
     return result;
 }
@@ -1780,12 +2005,15 @@ static QCMaxiCodeResult *QCMaxiDecodeBinaryRegion(const uint8_t *binary, int wid
 /// @param binary 二值图（1 表示暗）。
 /// @param width 图像宽度。
 /// @param height 图像高度。
+/// @param cellSize 网格单元尺寸（用于多尺度检测）。
 /// @param outCount 输出候选数量。
 /// @return 返回候选数组（调用方 free），无候选返回 NULL。
-static QCMaxiRegion *QCMaxiCollectRegions(const uint8_t *binary, int width, int height, int *outCount) {
+static QCMaxiRegion *QCMaxiCollectRegions(const uint8_t *binary, int width, int height,
+                                          int cellSize, int *outCount) {
     *outCount = 0;
-    int minDimension = MIN(width, height);
-    int cellSize = MAX(2, minDimension / 180);
+    if (cellSize < 2) {
+        cellSize = 2;
+    }
     int cols = (width + cellSize - 1) / cellSize;
     int rows = (height + cellSize - 1) / cellSize;
     if (cols <= 0 || rows <= 0) {
@@ -1957,15 +2185,36 @@ static QCMaxiCodeResult *QCMaxiDecodeBinary(const uint8_t *binary, int width, in
     if (result) {
         return result;
     }
-    int regionCount = 0;
-    QCMaxiRegion *regions = QCMaxiCollectRegions(binary, width, height, &regionCount);
-    if (regions) {
+    int minDimension = MIN(width, height);
+    int baseCellSize = MAX(2, minDimension / 180);
+    // 多尺度候选检测：先标准网格，再尝试更细/更粗网格，覆盖远近不同尺寸的码。
+    int cellSizes[3] = {
+        baseCellSize,
+        MAX(2, baseCellSize * 2),
+        MAX(2, baseCellSize / 2)
+    };
+    for (int scaleIndex = 0; scaleIndex < 3; scaleIndex++) {
+        int cellSize = cellSizes[scaleIndex];
+        BOOL duplicated = NO;
+        for (int previous = 0; previous < scaleIndex; previous++) {
+            if (cellSizes[previous] == cellSize) {
+                duplicated = YES;
+                break;
+            }
+        }
+        if (duplicated) {
+            continue;
+        }
+        int regionCount = 0;
+        QCMaxiRegion *regions = QCMaxiCollectRegions(binary, width, height, cellSize, &regionCount);
+        if (!regions) {
+            continue;
+        }
         int maxAttempts = MIN(regionCount, 8);
-        int minDimension = MIN(width, height);
-        int cellSize = MAX(2, minDimension / 180);
         for (int i = 0; i < maxAttempts; i++) {
             QCMaxiRegion region = regions[i];
-            result = QCMaxiDecodeBinaryRegion(binary, width, height, region);
+            BOOL allowSmallAngles = (i < 2);
+            result = QCMaxiDecodeBinaryRegion(binary, width, height, region, allowSmallAngles);
             if (result) {
                 free(regions);
                 return result;
@@ -1981,7 +2230,7 @@ static QCMaxiCodeResult *QCMaxiDecodeBinary(const uint8_t *binary, int width, in
             };
             if (expanded.minX != region.minX || expanded.minY != region.minY ||
                 expanded.maxX != region.maxX || expanded.maxY != region.maxY) {
-                result = QCMaxiDecodeBinaryRegion(binary, width, height, expanded);
+                result = QCMaxiDecodeBinaryRegion(binary, width, height, expanded, NO);
                 if (result) {
                     free(regions);
                     return result;
@@ -2005,7 +2254,7 @@ static QCMaxiCodeResult *QCMaxiDecodeBinary(const uint8_t *binary, int width, in
 /// @param error 错误输出。
 /// @return 返回新创建的 CGImage；失败返回 NULL。
 static CGImageRef QCMaxiRenderMatrix(const uint8_t matrix[QCMaxiCodeHeight][QCMaxiCodeWidth],
-                                     int scale, int quietZone, NSError **error) {
+                                     int scale, int quietZone, NSError **error) CF_RETURNS_RETAINED {
     double moduleWidth = (double)scale;
     double rowStep = moduleWidth * QCMaxiCodeRowStepRatio;
     double hexHeight = moduleWidth * QCMaxiCodeHexHeightRatio;
@@ -2343,15 +2592,17 @@ QCMaxiCodeResult *QCMaxiCodeDecodeGray(const uint8_t *gray,
         return nil;
     }
     int threshold = QCMaxiOtsuThreshold(gray, width, height, bytesPerRow);
-    for (int y = 0; y < height; y++) {
-        const uint8_t *row = gray + (size_t)y * (size_t)bytesPerRow;
-        uint8_t *out = binary + (size_t)y * (size_t)width;
-        for (int x = 0; x < width; x++) {
-            out[x] = row[x] < threshold ? 1 : 0;
-        }
+    QCMaxiFillBinary(gray, width, height, bytesPerRow, threshold, binary);
+    NSError *decodeError = nil;
+    QCMaxiCodeResult *result = QCMaxiDecodeBinary(binary, width, height, &decodeError);
+    if (!result && QCMaxiFillAdaptiveBinary(gray, width, height, bytesPerRow, binary)) {
+        decodeError = nil;
+        result = QCMaxiDecodeBinary(binary, width, height, &decodeError);
     }
-    QCMaxiCodeResult *result = QCMaxiDecodeBinary(binary, width, height, error);
     free(binary);
+    if (!result && error) {
+        *error = decodeError ?: QCMaxiMakeError(QCMaxiCodeErrorNotFound, @"MaxiCode 识别失败：未找到可解码的符号。");
+    }
     return result;
 }
 

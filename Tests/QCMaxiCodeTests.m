@@ -107,6 +107,27 @@ static uint8_t *QCMaxiTestCreateClutteredScene(CGImageRef symbol, int width, int
     return pixels;
 }
 
+/// 对场景施加水平方向不均匀光照与对比度压缩，模拟屏幕反光/阴影。
+/// @param pixels 灰度像素。
+/// @param width 宽度。
+/// @param height 高度。
+static void QCMaxiTestApplyUnevenLighting(uint8_t *pixels, int width, int height) {
+    if (!pixels || width <= 1 || height <= 0) {
+        return;
+    }
+    for (int y = 0; y < height; y++) {
+        uint8_t *row = pixels + (size_t)y * (size_t)width;
+        for (int x = 0; x < width; x++) {
+            double t = (double)x / (double)(width - 1);
+            double darkLevel = 30.0 + 150.0 * t;
+            double whiteLevel = 140.0 + 110.0 * t;
+            double v = (double)row[x] / 255.0;
+            double mapped = darkLevel + v * (whiteLevel - darkLevel);
+            row[x] = (uint8_t)MAX(0.0, MIN(255.0, round(mapped)));
+        }
+    }
+}
+
 @interface QCMaxiCodeTests : XCTestCase
 @end
 
@@ -205,6 +226,20 @@ static uint8_t *QCMaxiTestCreateClutteredScene(CGImageRef symbol, int width, int
     CGImageRelease(image);
 }
 
+- (void)testMixedCodeSetRoundTrip {
+    NSArray<NSString *> *payloads = @[@"Abc/123+Test~OK", @"code-128_test!", @"A1b2C3.D4_E5-F6"];
+    for (NSString *payload in payloads) {
+        NSError *error = nil;
+        CGImageRef image = QCMaxiCodeCreateImage(payload, NULL, &error);
+        XCTAssertTrue(image != NULL, @"%@", error);
+        error = nil;
+        QCMaxiCodeResult *result = QCMaxiCodeDecode(image, &error);
+        XCTAssertNotNil(result, @"%@", error);
+        XCTAssertEqualObjects(result.text, payload);
+        CGImageRelease(image);
+    }
+}
+
 - (void)testRotated180Decode {
     NSError *error = nil;
     QCMaxiCodeGenerateOptions options = QCMaxiCodeGenerateOptionsDefault();
@@ -264,6 +299,68 @@ static uint8_t *QCMaxiTestCreateClutteredScene(CGImageRef symbol, int width, int
     QCMaxiCodeResult *result = QCMaxiCodeDecodeGray(scene, 720, 1280, 720, &error);
     XCTAssertNotNil(result, @"%@", error);
     XCTAssertEqualObjects(result.text, @"ROTATED-SCENE-MAXICODE");
+    free(scene);
+    CGImageRelease(symbol);
+}
+
+- (void)testDecodeGrayHandlesTiltedScene {
+    NSError *error = nil;
+    CGImageRef symbol = QCMaxiCodeCreateImage(@"TILT-SCENE-MAXICODE", NULL, &error);
+    XCTAssertTrue(symbol != NULL, @"%@", error);
+    const double angles[] = {-12.0, 12.0};
+    for (size_t i = 0; i < sizeof(angles) / sizeof(angles[0]); i++) {
+        uint8_t *scene = QCMaxiTestCreateClutteredScene(symbol, 720, 1280, 0.34, angles[i]);
+        XCTAssertTrue(scene != NULL);
+        error = nil;
+        QCMaxiCodeResult *result = QCMaxiCodeDecodeGray(scene, 720, 1280, 720, &error);
+        XCTAssertNotNil(result, @"angle=%.0f error=%@", angles[i], error);
+        XCTAssertEqualObjects(result.text, @"TILT-SCENE-MAXICODE");
+        free(scene);
+    }
+    CGImageRelease(symbol);
+}
+
+- (void)testDecodeGrayHandlesSlightShearScene {
+    NSError *error = nil;
+    CGImageRef symbol = QCMaxiCodeCreateImage(@"SHEAR-SCENE-MAXICODE", NULL, &error);
+    XCTAssertTrue(symbol != NULL, @"%@", error);
+    const int width = 720;
+    const int height = 1280;
+    uint8_t *scene = QCMaxiTestCreateClutteredScene(symbol, width, height, 0.34, 0.0);
+    XCTAssertTrue(scene != NULL);
+    uint8_t *sheared = (uint8_t *)malloc((size_t)width * (size_t)height);
+    XCTAssertTrue(sheared != NULL);
+    memset(sheared, 235, (size_t)width * (size_t)height);
+    for (int y = 0; y < height; y++) {
+        int shift = (int)lrint(0.08 * ((double)y - (double)height * 0.5));
+        for (int x = 0; x < width; x++) {
+            int sourceX = x - shift;
+            if (sourceX >= 0 && sourceX < width) {
+                sheared[(size_t)y * (size_t)width + (size_t)x] =
+                    scene[(size_t)y * (size_t)width + (size_t)sourceX];
+            }
+        }
+    }
+    free(scene);
+    error = nil;
+    QCMaxiCodeResult *result = QCMaxiCodeDecodeGray(sheared, width, height, width, &error);
+    XCTAssertNotNil(result, @"%@", error);
+    XCTAssertEqualObjects(result.text, @"SHEAR-SCENE-MAXICODE");
+    free(sheared);
+    CGImageRelease(symbol);
+}
+
+- (void)testDecodeGrayHandlesUnevenLighting {
+    NSError *error = nil;
+    CGImageRef symbol = QCMaxiCodeCreateImage(@"LIGHTING-MAXICODE-2026", NULL, &error);
+    XCTAssertTrue(symbol != NULL, @"%@", error);
+    uint8_t *scene = QCMaxiTestCreateClutteredScene(symbol, 720, 1280, 0.34, 0.0);
+    XCTAssertTrue(scene != NULL);
+    QCMaxiTestApplyUnevenLighting(scene, 720, 1280);
+    error = nil;
+    QCMaxiCodeResult *result = QCMaxiCodeDecodeGray(scene, 720, 1280, 720, &error);
+    XCTAssertNotNil(result, @"%@", error);
+    XCTAssertEqualObjects(result.text, @"LIGHTING-MAXICODE-2026");
     free(scene);
     CGImageRelease(symbol);
 }
