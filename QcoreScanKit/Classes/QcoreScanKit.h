@@ -35,3 +35,6 @@
 #if __has_include("QCWatermarkViewController.h")
 #import "QCWatermarkViewController.h"
 #endif
+#if __has_include("QCMixedScannerViewController.h")
+#import "QCMixedScannerViewController.h"
+#endif

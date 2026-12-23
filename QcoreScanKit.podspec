@@ -113,7 +113,8 @@ QcoreScanKit 提供从 Go qcore 等价迁移的二维码检测/解码核心（ge
       'QcoreScanKit/Classes/Scanner/QC1DScannerViewController.{h,m}',
       'QcoreScanKit/Classes/Scanner/QC2DScannerViewController.{h,m}',
       'QcoreScanKit/Classes/Scanner/QCMaxiCodeScannerViewController.{h,m}',
-      'QcoreScanKit/Classes/Scanner/QCWatermarkViewController.{h,m}'
+      'QcoreScanKit/Classes/Scanner/QCWatermarkViewController.{h,m}',
+      'QcoreScanKit/Classes/Scanner/QCMixedScannerViewController.{h,m}'
     ]
     scanner.public_header_files = [
       'QcoreScanKit/Classes/QcoreScanKit.h',
@@ -152,6 +153,23 @@ QcoreScanKit 提供从 Go qcore 等价迁移的二维码检测/解码核心（ge
     two_scanner.frameworks = 'UIKit', 'AVFoundation', 'CoreMedia', 'CoreVideo', 'PhotosUI', 'QuartzCore'
     two_scanner.dependency 'QcoreScanKit/Scanner'
     two_scanner.dependency 'QcoreScanKit/TwoD'
+  end
+
+  # 混合扫码页：单页相机 / 相册识别全部支持码类，按需引入，不进入默认 subspec，
+  # 也不回写进 Scanner，避免仅装 Core + Scanner 的宿主被迫带入 OneD / TwoD / MaxiCode / Watermark。
+  s.subspec 'MixedScanner' do |mixed|
+    mixed.source_files = [
+      'QcoreScanKit/Classes/Scanner/QCMixedScannerViewController.{h,m}'
+    ]
+    mixed.public_header_files = [
+      'QcoreScanKit/Classes/Scanner/QCMixedScannerViewController.h'
+    ]
+    mixed.frameworks = 'UIKit', 'AVFoundation', 'CoreMedia', 'CoreVideo', 'PhotosUI', 'QuartzCore'
+    mixed.dependency 'QcoreScanKit/Scanner'
+    mixed.dependency 'QcoreScanKit/OneD'
+    mixed.dependency 'QcoreScanKit/TwoD'
+    mixed.dependency 'QcoreScanKit/MaxiCode'
+    mixed.dependency 'QcoreScanKit/Watermark'
   end
 
   s.pod_target_xcconfig = {

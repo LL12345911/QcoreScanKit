@@ -32,6 +32,7 @@ static NSString * const kQCDemoEntryScan = @"home.scan";
 static NSString * const kQCDemoEntryOneDScanner = @"home.scan.oned";
 static NSString * const kQCDemoEntryTwoDScanner = @"home.scan.twod";
 static NSString * const kQCDemoEntryMaxiCodeScanner = @"home.scan.maxicode";
+static NSString * const kQCDemoEntryMixedScanner = @"home.scan.mixed";
 static NSString * const kQCDemoEntrySmartImage = @"home.image.smart";
 static NSString * const kQCDemoEntryQRImage = @"home.image.qr";
 static NSString * const kQCDemoEntryOneDImage = @"home.image.oned";
@@ -574,6 +575,51 @@ static QCDemoResultItem *QCDemoResultItemFromMaxiCode(QCMaxiCodeResult *result, 
                                        detailLines:details];
 }
 
+/// 由混合扫码统一结果构造结果卡片条目，按码类生成对应技术详情。
+/// @param result 混合扫码统一结果。
+/// @param source 来源说明。
+/// @return 结果卡片条目。
+static QCDemoResultItem *QCDemoResultItemFromMixed(QCMixedScanResult *result, NSString *source) {
+    NSString *value = result.addonText.length > 0
+        ? [NSString stringWithFormat:@"%@  附加码：%@", result.text ?: @"", result.addonText]
+        : (result.text ?: @"");
+    NSMutableArray<NSString *> *details = [NSMutableArray array];
+    id raw = result.rawResult;
+    if (result.kind == QCMixedScanCodeKindQRCode && [raw isKindOfClass:[QCQRResult class]]) {
+        QCQRResult *qr = (QCQRResult *)raw;
+        [details addObject:[NSString stringWithFormat:@"版本 %d", qr.version]];
+        [details addObject:[NSString stringWithFormat:@"纠错 %@", qr.ecLevel.length > 0 ? qr.ecLevel : @"-"]];
+        [details addObject:[NSString stringWithFormat:@"方向 %.1f°", qr.orientation]];
+        [details addObject:[NSString stringWithFormat:@"角点 (%.0f, %.0f)~(%.0f, %.0f)",
+                            qr.quad.p[0].x, qr.quad.p[0].y, qr.quad.p[2].x, qr.quad.p[2].y]];
+    } else if (result.kind == QCMixedScanCodeKindOneD && [raw isKindOfClass:[QC1DResult class]]) {
+        QC1DResult *oneD = (QC1DResult *)raw;
+        [details addObject:[NSString stringWithFormat:@"方向 %.1f°", oneD.orientation]];
+        [details addObject:[NSString stringWithFormat:@"角点 (%.0f, %.0f)~(%.0f, %.0f)",
+                            oneD.quad.topLeft.x, oneD.quad.topLeft.y,
+                            oneD.quad.bottomRight.x, oneD.quad.bottomRight.y]];
+    } else if (result.kind == QCMixedScanCodeKindTwoD && [raw isKindOfClass:[QC2DResult class]]) {
+        QC2DResult *twoD = (QC2DResult *)raw;
+        [details addObject:[NSString stringWithFormat:@"方向 %.1f°", twoD.orientation]];
+        [details addObject:[NSString stringWithFormat:@"角点 (%.0f, %.0f)~(%.0f, %.0f)",
+                            twoD.quad.topLeft.x, twoD.quad.topLeft.y,
+                            twoD.quad.bottomRight.x, twoD.quad.bottomRight.y]];
+    } else if (result.kind == QCMixedScanCodeKindMaxiCode && [raw isKindOfClass:[QCMaxiCodeResult class]]) {
+        QCMaxiCodeResult *maxi = (QCMaxiCodeResult *)raw;
+        [details addObject:[NSString stringWithFormat:@"模式 Mode %ld", (long)maxi.mode]];
+        [details addObject:[NSString stringWithFormat:@"方向 %.1f°", maxi.orientation]];
+        [details addObject:[NSString stringWithFormat:@"纠错码字 %lu", (unsigned long)maxi.corrections]];
+    } else if (result.kind == QCMixedScanCodeKindWatermark && [raw isKindOfClass:[QCWatermarkResult class]]) {
+        QCWatermarkResult *watermark = (QCWatermarkResult *)raw;
+        [details addObject:[NSString stringWithFormat:@"置信度 %.2f", watermark.confidence]];
+        [details addObject:[NSString stringWithFormat:@"分块数 %lu", (unsigned long)watermark.blockCount]];
+    }
+    return [[QCDemoResultItem alloc] initWithValue:value
+                                         symbology:result.symbologyName
+                                            source:source
+                                       detailLines:details];
+}
+
 /// 相册图片测试类型，用于区分共享 PHPicker 回调后执行 QR / OneD / TwoD 解码。
 typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
     QCDemoImagePickerModeNone = 0,
@@ -618,6 +664,8 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
 @property (nonatomic, strong) UIButton *twoDScannerButton;
 /// MaxiCode 独立扫描页入口。
 @property (nonatomic, strong) UIButton *maxiCodeScannerButton;
+/// 混合扫码入口：单页相机 / 相册识别全部支持码类。
+@property (nonatomic, strong) UIButton *mixedScannerButton;
 /// 水印码独立页面入口。
 @property (nonatomic, strong) UIButton *watermarkPageButton;
 /// 内置样本测试页入口。
@@ -793,6 +841,13 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
     [self.maxiCodeScannerButton addTarget:self action:@selector(openMaxiCodeScanner) forControlEvents:UIControlEventTouchUpInside];
     [self.contentScrollView addSubview:self.maxiCodeScannerButton];
 
+    self.mixedScannerButton = [[QCDemoCardButton alloc] initWithTitle:@"混合扫码（全部码类）"
+                                                             subtitle:@"单页相机识别 QR / 一维码 / PDF417 / Data Matrix / Aztec / MaxiCode，相册含隐藏水印"
+                                                          iconName:@"viewfinder.circle"
+                                                       accentColor:[UIColor systemGreenColor]];
+    [self.mixedScannerButton addTarget:self action:@selector(openMixedScanner) forControlEvents:UIControlEventTouchUpInside];
+    [self.contentScrollView addSubview:self.mixedScannerButton];
+
     self.watermarkPageButton = [[QCDemoCardButton alloc] initWithTitle:@"水印码（生成 / 提取）"
                                                               subtitle:@"隐藏式数字水印独立页面，支持相册提取"
                                                            iconName:@"lock.doc"
@@ -929,7 +984,7 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
 
     // 按用户任务分组：相机扫码、图片识别、生成与工具在前，接入方式示例下沉到结果区之前。
     y = [self layoutSection:self.scanSectionLabel
-                    buttons:@[self.scanButton, self.oneDScannerButton, self.twoDScannerButton, self.maxiCodeScannerButton]
+                    buttons:@[self.scanButton, self.mixedScannerButton, self.oneDScannerButton, self.twoDScannerButton, self.maxiCodeScannerButton]
                        left:left width:contentWidth top:y];
     y = [self layoutSection:self.imageSectionLabel
                     buttons:@[self.smartImageTestButton, self.qrImageTestButton, self.oneDImageTestButton, self.twoDImageTestButton]
@@ -1959,6 +2014,41 @@ static void QCDemoSmartDecodeStep(CGImageRef image,
     [self presentViewController:scanner animated:YES completion:nil];
 }
 
+/// 打开混合扫码页：单页相机按帧调度全部码类，相册静态图额外尝试隐藏水印。
+- (void)openMixedScanner {
+    QCMixedScannerViewController *scanner = [[QCMixedScannerViewController alloc] init];
+    scanner.continuousScan = self.continuousSwitch.isOn;
+    scanner.modalPresentationStyle = UIModalPresentationFullScreen;
+    if (scanner.continuousScan) {
+        [self.continuousResultTexts removeAllObjects];
+        [self.continuousResultItems removeAllObjects];
+    }
+    __weak typeof(self) weakSelf = self;
+    __weak QCMixedScannerViewController *weakScanner = scanner;
+    scanner.completion = ^(QCMixedScanResult * _Nullable result) {
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (!strongSelf) {
+            return;
+        }
+        QCMixedScannerViewController *strongScanner = weakScanner;
+        if (!result) {
+            if (strongScanner.continuousScan && strongSelf.continuousResultTexts.count > 0) {
+                return;
+            }
+            [strongSelf showResultMessage:@"已取消混合扫码。"];
+            return;
+        }
+        if (strongScanner.continuousScan) {
+            [strongSelf appendContinuousResultItem:QCDemoResultItemFromMixed(result, @"连续扫描")
+                                           prefix:[NSString stringWithFormat:@"%@ 连续扫描结果", result.symbologyName]];
+            return;
+        }
+        [strongSelf showResultItems:@[QCDemoResultItemFromMixed(result, @"混合扫码")]
+                            summary:[NSString stringWithFormat:@"识别成功 · %@ · 来自混合扫码", result.symbologyName]];
+    };
+    [self presentViewController:scanner animated:YES completion:nil];
+}
+
 /// 打开内置样本测试页：批量识别内置样本并展示通过率与耗时。
 #pragma mark - Settings
 
@@ -1981,6 +2071,7 @@ static void QCDemoSmartDecodeStep(CGImageRef image,
         kQCDemoEntryOneDScanner: self.oneDScannerButton,
         kQCDemoEntryTwoDScanner: self.twoDScannerButton,
         kQCDemoEntryMaxiCodeScanner: self.maxiCodeScannerButton,
+        kQCDemoEntryMixedScanner: self.mixedScannerButton,
         kQCDemoEntrySmartImage: self.smartImageTestButton,
         kQCDemoEntryQRImage: self.qrImageTestButton,
         kQCDemoEntryOneDImage: self.oneDImageTestButton,
@@ -2003,6 +2094,7 @@ static void QCDemoSmartDecodeStep(CGImageRef image,
             [[QCDemoSettingItem alloc] initWithIdentifier:kQCDemoEntryOneDScanner title:@"一维码扫描"],
             [[QCDemoSettingItem alloc] initWithIdentifier:kQCDemoEntryTwoDScanner title:@"PDF417 / Data Matrix / Aztec 扫描"],
             [[QCDemoSettingItem alloc] initWithIdentifier:kQCDemoEntryMaxiCodeScanner title:@"MaxiCode 扫描"],
+            [[QCDemoSettingItem alloc] initWithIdentifier:kQCDemoEntryMixedScanner title:@"混合扫码（全部码类）"],
         ]],
         [[QCDemoSettingSection alloc] initWithTitle:@"图片识别" items:@[
             [[QCDemoSettingItem alloc] initWithIdentifier:kQCDemoEntrySmartImage title:@"智能识别"],
