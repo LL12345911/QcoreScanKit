@@ -84,7 +84,24 @@ typedef NS_ENUM(NSInteger, QC1DErrorCode) {
     QC1DErrorNilImage = 2,      ///< 输入图像或灰度数据为空。
     QC1DErrorInvalidArgument = 3, ///< 图像尺寸、行跨度或缓冲区参数非法。
     QC1DErrorImageRead = 4,     ///< 图像像素读取失败。
+    QC1DErrorEncodeInvalidText = 5, ///< 待编码文本不符合所选码制规则。
+    QC1DErrorEncodeTooLong = 6,     ///< 待编码文本超过所选码制最大长度。
+    QC1DErrorImageWrite = 7,        ///< PNG 编码或文件写出失败。
 };
+
+/// 一维码图片生成选项。
+typedef struct {
+    /// 四周白色静区宽度（模块数），默认 10；允许范围 0..64。
+    int quietZone;
+    /// 单个模块像素宽度，默认 2；允许范围 1..16。
+    int moduleWidth;
+    /// 条码条空区域像素高度，默认 80；允许范围 1..1024。
+    int height;
+} QC1DGenerateOptions;
+
+/// 默认一维码生成选项：静区 10 模块、模块宽度 2 像素、高度 80 像素。
+/// @return 返回初始化后的选项结构体。
+FOUNDATION_EXPORT QC1DGenerateOptions QC1DGenerateOptionsDefault(void);
 
 #pragma mark - 结果
 
@@ -244,5 +261,57 @@ FOUNDATION_EXPORT NSArray<QC1DResult *> *_Nullable QC1DDecodeGrayAll(const uint8
                                                                      const QC1DOptions *_Nullable opts,
                                                                      NSError *_Nullable *_Nullable error)
     NS_SWIFT_NAME(decodeGrayAll(_:width:height:bytesPerRow:options:error:));
+
+#pragma mark - 码图生成 API
+
+/// 按指定码制生成一维码位图（灰度图）。
+/// 支持 EAN-13 / UPC-A / Code 128 / Code 39 / ITF / Codabar；生成的图片带白色静区，
+/// 可直接用对应解码 API 回读校验。
+/// - EAN-13：接受 12 位数字（自动补校验位）或 13 位数字（校验位必须正确）。
+/// - UPC-A：接受 11 位数字（自动补校验位）或 12 位数字（校验位必须正确）。
+/// - Code 128：支持 ASCII 0x20..0x7E 可打印字符，长度 1..160。
+/// - Code 39：支持标准 43 字符（小写自动转大写），长度 1..100。
+/// - ITF：支持偶数位数字 4..120；13 位数字自动补 ITF-14 校验位；14 位数字必须校验通过。
+/// - Codabar：支持数据字符 0-9-$:/.+，长度 1..120；可自带 A-D 起止符，未指定时自动补 A...A。
+/// @param text 待编码文本，不能为 nil 或空字符串。
+/// @param symbology 目标码制，不支持 Unknown 等未知值。
+/// @param opts 生成选项；可为 NULL 使用默认选项。
+/// @param error 失败时写入错误对象：文本非法/参数非法为 QC1DErrorEncodeInvalidText 或 QC1DErrorInvalidArgument，
+///              超出最大长度为 QC1DErrorEncodeTooLong。
+/// @return 新创建的 CGImageRef（所有权已转移给调用方，需 CGImageRelease）；失败返回 NULL。
+FOUNDATION_EXPORT CGImageRef _Nullable QC1DCreateImage(NSString *text,
+                                                       QC1DBarcodeType symbology,
+                                                       const QC1DGenerateOptions *_Nullable opts,
+                                                       NSError *_Nullable *_Nullable error) CF_RETURNS_RETAINED
+    NS_SWIFT_NAME(makeImage(_:symbology:options:error:));
+
+/// 按指定码制生成一维码 PNG 图片数据，便于保存或网络传输。
+/// 编码规则与 QC1DCreateImage 一致。
+/// @param text 待编码文本，不能为 nil 或空字符串。
+/// @param symbology 目标码制。
+/// @param opts 生成选项；可为 NULL 使用默认选项。
+/// @param error 失败时写入错误对象：文本/参数非法为 QC1DErrorEncodeInvalidText 或 QC1DErrorInvalidArgument，
+///              超出最大长度为 QC1DErrorEncodeTooLong，PNG 写出失败为 QC1DErrorImageWrite。
+/// @return PNG 图片数据；失败返回 nil。
+FOUNDATION_EXPORT NSData *_Nullable QC1DGeneratePNGData(NSString *text,
+                                                        QC1DBarcodeType symbology,
+                                                        const QC1DGenerateOptions *_Nullable opts,
+                                                        NSError *_Nullable *_Nullable error)
+    NS_SWIFT_NAME(makePNGData(_:symbology:options:error:));
+
+/// 按指定码制生成一维码图片并保存为 PNG 文件。
+/// 采用原子写入；目标目录必须已存在，已存在的同名文件会被覆盖。
+/// @param text 待编码文本，不能为 nil 或空字符串。
+/// @param symbology 目标码制。
+/// @param filePath 输出 PNG 文件路径，不能为空。
+/// @param opts 生成选项；可为 NULL 使用默认选项。
+/// @param error 失败时写入错误对象：文本/参数非法、超长或写文件失败。
+/// @return 保存成功返回 YES；失败返回 NO。
+FOUNDATION_EXPORT BOOL QC1DWritePNGDataToFile(NSString *text,
+                                              QC1DBarcodeType symbology,
+                                              NSString *filePath,
+                                              const QC1DGenerateOptions *_Nullable opts,
+                                              NSError *_Nullable *_Nullable error)
+    NS_SWIFT_NAME(writePNGData(_:symbology:to:options:error:));
 
 NS_ASSUME_NONNULL_END

@@ -1,6 +1,6 @@
 # QcoreScanKit
 
-纯 Objective-C 的二维码/一维码图片编解码引擎与标准 iOS 扫描页面：支持从图片解码二维码、按文本生成二维码图片，并提供与 QR 核心解耦的一维码模块（EAN-13 / UPC-A / Code 128 / Code 39 / ITF / Codabar）与二维码模块（PDF417 / Data Matrix / Aztec，基于系统 Vision 框架）。QR 核心由 Go 版 qcore 等价迁移而来，依赖 Foundation、CoreGraphics、ImageIO 与 AVFoundation，无第三方依赖。
+纯 Objective-C 的二维码/一维码图片编解码引擎与标准 iOS 扫描页面：支持从图片解码二维码、按文本生成 QR Code / 一维码 / PDF417 / Data Matrix / Aztec 图片，并提供与 QR 核心解耦的一维码模块（EAN-13 / UPC-A / Code 128 / Code 39 / ITF / Codabar）与二维码模块（PDF417 / Data Matrix / Aztec，基于系统 Vision 解码、CoreImage 与内置 ECC 200 生成）。QR 核心由 Go 版 qcore 等价迁移而来，依赖 Foundation、CoreGraphics、ImageIO 与 AVFoundation，无第三方依赖。
 
 ## Pod 库结构
 
@@ -127,7 +127,7 @@ let png = try QcoreScanKit.makePNGData("hello", options: nil)
 
 ## 支持的码制与能力
 
-QR 核心（`QCQRDecode*` / `QCQRGenerate*`）支持 QR Code（Model 2，ISO/IEC 18004）；独立的 OneD 模块（`QC1DDecode*`）支持 EAN-13、UPC-A、Code 128、Code 39、ITF / ITF-14、Codabar，并支持 EAN-13/UPC-A 2 位与 5 位附加码、ISBN/ISSN 业务校验；独立的 TwoD 模块（`QC2DDecode*`）支持 PDF417、Data Matrix、Aztec。标准扫描页默认仍只走 QR 识别链路，OneD 与 TwoD 均按需独立调用，不改变 QR / OneD 识别能力与实时效率。
+QR 核心（`QCQRDecode*` / `QCQRGenerate*`）支持 QR Code（Model 2，ISO/IEC 18004）；独立的 OneD 模块（`QC1DDecode*` / `QC1DCreateImage` / `QC1DGeneratePNGData`）支持 EAN-13、UPC-A、Code 128、Code 39、ITF / ITF-14、Codabar 的识别与生成，并支持 EAN-13/UPC-A 2 位与 5 位附加码、ISBN/ISSN 业务校验；独立的 TwoD 模块（`QC2DDecode*` / `QC2DCreateImage` / `QC2DGeneratePNGData`）支持 PDF417、Data Matrix、Aztec 的识别与生成。标准扫描页默认仍只走 QR 识别链路，OneD 与 TwoD 均按需独立调用，不改变 QR / OneD 识别能力与实时效率。
 
 | 能力 | 支持范围 |
 | --- | --- |
@@ -144,7 +144,8 @@ QR 核心（`QCQRDecode*` / `QCQRGenerate*`）支持 QR Code（Model 2，ISO/IEC
 | 生成内容模式 | Numeric、Alphanumeric、Byte（UTF-8；非 ASCII 文本自动写入 ECI 26）；Kanji 等其它文本按 UTF-8 Byte 段输出 |
 | 生成输出 | `CGImageRef`、PNG `NSData`、`UIImage`；支持指定纠错等级、版本、静区宽度与输出像素边长 |
 | 生成优化 | 自动选择最小版本；枚举 8 种掩码并按 ISO/IEC 18004 罚分规则选优；整数倍率最近邻放大，避免模块发虚 |
-| 容量上限 | 版本 40、L 级下最多约 7089 位数字 / 4296 位字母数字 / 2953 字节；具体容量随纠错等级降低 |
+| 生成输出（OneD / TwoD） | OneD 支持 EAN-13 / UPC-A / Code 128 / Code 39 / ITF / Codabar，输出灰度 `CGImageRef` / PNG `NSData` / PNG 文件；TwoD 支持 PDF417 / Aztec（CoreImage）与 Data Matrix（内置 ECC 200，10×10–52×52），输出同类格式 |
+| 容量上限 | QR：版本 40、L 级下最多约 7089 位数字 / 4296 位字母数字 / 2953 字节；OneD：EAN-13/UPC-A 固定长度、Code 128 ≤160 字符、Code 39 ≤100 字符、ITF ≤120 位、Codabar ≤120 字符；TwoD：Data Matrix 52×52 最多 204 数据码字 |
 | 不支持 | Micro QR、MaxiCode、汉信码 / 龙贝码、ColorCode、水印码等其他二维条码 |
 
 > `QCQRDecode*` 只返回 QR Code 结果，`QC1DDecode*` 只返回一维码结果，`QC2DDecode*` 只返回 PDF417 / Data Matrix / Aztec 结果，三者互不干扰；需要同时支持时在业务层分别调用即可。生成 API 始终输出黑白 QR Code、默认四周 4 模块白色静区；静区设为 0 时由调用方自行保证周围留白。
@@ -661,6 +662,32 @@ NSArray<QC1DResult *> *all = QC1DDecodeAll(cgImage, &options, &error);
 - `QC1DDecode` / `QC1DDecodeAll` 同步执行多角度扫描，视频流或大图建议放在后台队列，并结合 `timeBudgetMs` 控制单帧耗时。
 - OneD 模块不依赖 QR 核心与 UIKit，可单独 `pod 'QcoreScanKit/OneD'` 或直接复制 `Core/OneD/` 到其他工程；未接入时 `QCScannerViewController` 默认链路仍只识别 QR Code，性能与识别能力不受影响。
 
+### 生成一维码图片（OneD）
+
+```objc
+#import <QcoreScanKit/QC1D.h>
+
+NSError *error = nil;
+QC1DGenerateOptions options = QC1DGenerateOptionsDefault(); // 静区 10 模块、模块宽 2px、高 80px
+options.moduleWidth = 3;
+options.height = 100;
+
+// 支持 EAN13 / UPCA / Code128 / Code39 / ITF / Codabar；调用方负责 CGImageRelease
+CGImageRef image = QC1DCreateImage(@"690123456789", QC1DBarcodeTypeEAN13, &options, &error);
+if (image != NULL) {
+    CGImageRelease(image);
+}
+
+// 直接生成 PNG 数据或写入文件（原子写入）
+NSData *png = QC1DGeneratePNGData(@"Hello-128!", QC1DBarcodeTypeCode128, &options, &error);
+NSString *path = [NSTemporaryDirectory() stringByAppendingPathComponent:@"code128.png"];
+BOOL saved = QC1DWritePNGDataToFile(@"Hello-128!", QC1DBarcodeTypeCode128, path, &options, &error);
+```
+
+- 输入规则：EAN-13 支持 12 位自动补校验位或 13 位校验通过；UPC-A 支持 11 位自动补校验位或 12 位校验通过；Code 128 仅 ASCII `0x20..0x7E`，长度 1..160；Code 39 自动转大写，长度 1..100；ITF 支持偶数位数字 4..120，13 位自动补 ITF-14 校验位；Codabar 支持 `0-9-$:/.+`，可自带成对 A–D 起止符，未指定时自动补 `A...A`。
+- 选项范围：`quietZone` 0..64、`moduleWidth` 1..16、`height` 1..1024；输出边长最大 16384 像素。
+- 错误码：文本规则不符为 `QC1DErrorEncodeInvalidText`，超长为 `QC1DErrorEncodeTooLong`，选项/码制非法为 `QC1DErrorInvalidArgument`，PNG 写入失败为 `QC1DErrorImageWrite`。
+
 ### 二维码识别（TwoD）
 
 ```objc
@@ -693,7 +720,33 @@ QC2DResult *grayResult = QC2DDecodeGray(gray, width, height, bytesPerRow, &optio
 - 测试图片与校验脚本见 `TestImages/TwoD/`（PDF417 / Data Matrix / Aztec、90° 旋转与空白负样本）。
 - 实时相机扫描可使用 `QC2DScannerViewController`：直接读取 AVCapture Y 平面并调用 `QC2DDecodeGrayAll`，支持连续扫描、码制筛选、手电筒与相册选图，与 `QCScannerViewController` / `QC1DScannerViewController` 链路相互独立。
 
-### 生成二维码图片
+### 生成二维码图片（TwoD）
+
+```objc
+#import <QcoreScanKit/QC2D.h>
+
+NSError *error = nil;
+QC2DGenerateOptions options = QC2DGenerateOptionsDefault(); // 模块放大 4px、静区 4 模块
+options.scale = 5;
+
+// PDF417 / Aztec 使用系统 CoreImage 生成；Data Matrix 使用内置 ECC 200 编码器
+CGImageRef dmImage = QC2DCreateImage(@"HELLO-DATA-MATRIX", QC2DBarcodeTypeDataMatrix, &options, &error);
+if (dmImage != NULL) {
+    CGImageRelease(dmImage);
+}
+
+NSData *pdfPng = QC2DGeneratePNGData(@"HELLO PDF417", QC2DBarcodeTypePDF417, &options, &error);
+NSString *path = [NSTemporaryDirectory() stringByAppendingPathComponent:@"aztec.png"];
+BOOL saved = QC2DWritePNGDataToFile(@"HELLO AZTEC", QC2DBarcodeTypeAztec, path, &options, &error);
+```
+
+- Data Matrix 内置 ECC 200 编码器支持 10×10 到 52×52 全部标准正方形符号（数据容量 3..204 码字，52×52 使用双 Reed-Solomon 块交错）；非 ASCII 文本自动写入 ECI 26，生成图片可被现有 TwoD 解码链路回读。
+- PDF417 / Aztec 使用 `CIPDF417BarcodeGenerator` / `CIAztecCodeGenerator`，输出按整数倍最近邻放大并补白色静区。
+- 选项范围：`scale` 1..32、`quietZone` 0..64；输出边长最大 16384 像素。
+- 错误码：文本为空/非法为 `QC2DErrorEncodeInvalidText`，超出容量为 `QC2DErrorEncodeTooLong`，选项/码制非法为 `QC2DErrorInvalidArgument`，系统生成器不可用为 `QC2DErrorUnavailable`，PNG/文件写入失败为 `QC2DErrorImageWrite`。
+- 解码结果文本对未声明 ECI 的 UTF-8 载荷（常见于 PDF417 / Aztec）会做一次安全归一化：若 Vision 按 Latin-1 返回的字节可还原为合法 UTF-8，则恢复为原始中文文本。
+
+### 生成 QR Code 图片
 
 ```objc
 NSError *error = nil;

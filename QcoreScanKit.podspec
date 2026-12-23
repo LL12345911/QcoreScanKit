@@ -1,9 +1,9 @@
 Pod::Spec.new do |s|
   s.name             = 'QcoreScanKit'
   s.version          = '1.0.0'
-  s.summary          = '纯 Objective-C 二维码/一维码/PDF417 等编解码引擎与标准 iOS 扫描页面。'
+  s.summary          = '纯 Objective-C 二维码/一维码/PDF417 等编解码与图片生成引擎及标准 iOS 扫描页面。'
   s.description      = <<-DESC
-QcoreScanKit 提供从 Go qcore 等价迁移的二维码检测/解码核心（geom / imageproc / decoder / detector），并内置 QR Code 生成 API（CGImage / PNG / UIImage），同时提供与 QR 核心解耦的一维码模块（EAN-13 / UPC-A / Code 128 / Code 39，可单独作为 QcoreScanKit/OneD 子模块导入），
+QcoreScanKit 提供从 Go qcore 等价迁移的二维码检测/解码核心（geom / imageproc / decoder / detector），并内置 QR Code、一维码与 PDF417 / Data Matrix / Aztec 图片生成 API（CGImage / PNG），同时提供与 QR 核心解耦的一维码模块（EAN-13 / UPC-A / Code 128 / Code 39 / ITF / Codabar，可单独作为 QcoreScanKit/OneD 子模块导入），
 以及开箱即用的标准扫描页面 QCScannerViewController：相机实时预览、取景框动画、手电筒、
 相册选图与相机权限引导。扫描图标与隐私清单统一放入 Pod 资源包 QcoreScanKit.bundle，图标加载支持 SF Symbols 回退，
 遮罩、取景框与扫描线均由代码绘制。
@@ -59,7 +59,7 @@ QcoreScanKit 提供从 Go qcore 等价迁移的二维码检测/解码核心（ge
     one.public_header_files = [
       'QcoreScanKit/Classes/Core/OneD/QC1D.h'
     ]
-    one.frameworks = 'Foundation', 'CoreGraphics'
+    one.frameworks = 'Foundation', 'CoreGraphics', 'ImageIO'
   end
 
   # 二维码模块（PDF417 / Data Matrix / Aztec）：独立于 QR 与 OneD，可单独 pod 'QcoreScanKit/TwoD' 导入。
@@ -70,7 +70,7 @@ QcoreScanKit 提供从 Go qcore 等价迁移的二维码检测/解码核心（ge
     two.public_header_files = [
       'QcoreScanKit/Classes/Core/TwoD/QC2D.h'
     ]
-    two.frameworks = 'Foundation', 'CoreGraphics', 'Vision'
+    two.frameworks = 'Foundation', 'CoreGraphics', 'Vision', 'CoreImage', 'ImageIO'
   end
 
   s.subspec 'Scanner' do |scanner|

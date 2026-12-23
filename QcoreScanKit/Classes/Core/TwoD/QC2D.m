@@ -77,6 +77,35 @@ static double QC2DNormalizeDegrees(double degrees) {
     return value;
 }
 
+/// Vision 对未声明 ECI 的 UTF-8 载荷通常按 Latin-1 返回字符串；
+/// 若其 Latin-1 字节可还原为合法 UTF-8 文本，则恢复为原始 UTF-8 字符串。
+/// @param value Vision 返回的载荷字符串。
+/// @return 归一化后的文本；无需转换时返回原字符串。
+static NSString *QC2DNormalizePayloadString(NSString *value) {
+    if (value.length == 0) {
+        return value ?: @"";
+    }
+    BOOL hasNonASCII = NO;
+    for (NSUInteger i = 0; i < value.length; i++) {
+        if ([value characterAtIndex:i] > 0x7F) {
+            hasNonASCII = YES;
+            break;
+        }
+    }
+    if (!hasNonASCII) {
+        return value;
+    }
+    NSData *latin1 = [value dataUsingEncoding:NSISOLatin1StringEncoding allowLossyConversion:NO];
+    if (!latin1 || latin1.length == 0) {
+        return value;
+    }
+    NSString *utf8 = [[NSString alloc] initWithData:latin1 encoding:NSUTF8StringEncoding];
+    if (!utf8 || [utf8 isEqualToString:value]) {
+        return value;
+    }
+    return utf8;
+}
+
 @implementation QC2DResult
 
 - (instancetype)initWithText:(NSString *)text
@@ -262,7 +291,7 @@ static NSArray<QC2DResult *> *QC2DDecodeImageAll(CGImageRef image,
             continue;
         }
         // payloadStringValue 在 iOS 11+ 可用；旧系统没有 payloadData，按公开 API 约定转 UTF-8 字节。
-        NSString *text = observation.payloadStringValue ?: @"";
+        NSString *text = QC2DNormalizePayloadString(observation.payloadStringValue ?: @"");
         NSData *rawBytes = [text dataUsingEncoding:NSUTF8StringEncoding];
         QC2DQuad quad = {
             .topLeft = QC2DConvertVisionPoint(observation.topLeft, width, height),

@@ -70,7 +70,22 @@ typedef NS_ENUM(NSInteger, QC2DErrorCode) {
     QC2DErrorImageRead = 4,       ///< 图像像素读取或灰度图构造失败。
     QC2DErrorUnavailable = 5,     ///< 系统 Vision 解码后端不可用或执行失败。
     QC2DErrorTimeout = 6,         ///< 超过 timeBudgetMs 时间预算。
+    QC2DErrorEncodeInvalidText = 7, ///< 待编码文本不符合所选码制规则。
+    QC2DErrorEncodeTooLong = 8,     ///< 待编码文本超过所选码制最大容量。
+    QC2DErrorImageWrite = 9,        ///< PNG 编码或文件写出失败。
 };
+
+/// 二维码图片生成选项。
+typedef struct {
+    /// 每个模块放大倍数（像素），默认 4；允许范围 1..32。
+    int scale;
+    /// 四周白色静区宽度（模块数），默认 4；允许范围 0..64。
+    int quietZone;
+} QC2DGenerateOptions;
+
+/// 默认二维码生成选项：模块放大 4 像素、静区 4 模块。
+/// @return 返回初始化后的选项结构体。
+FOUNDATION_EXPORT QC2DGenerateOptions QC2DGenerateOptionsDefault(void);
 
 #pragma mark - 结果
 
@@ -175,5 +190,51 @@ FOUNDATION_EXPORT NSArray<QC2DResult *> *_Nullable QC2DDecodeGrayAll(const uint8
                                                                      const QC2DOptions *_Nullable opts,
                                                                      NSError *_Nullable *_Nullable error)
     NS_SWIFT_NAME(decodeGrayAll(_:width:height:bytesPerRow:options:error:));
+
+#pragma mark - 码图生成 API
+
+/// 按指定码制生成二维码位图（灰度图）。
+/// PDF417 / Aztec 使用系统 CoreImage 生成器并重采样为整数倍模块图；
+/// Data Matrix 使用内置 ECC 200 编码器，支持 10×10 到 52×52 的标准正方形符号。
+/// 生成的图片带白色静区，可直接用对应解码 API 回读校验。
+/// @param text 待编码文本，不能为 nil 或空字符串。
+/// @param symbology 目标码制，不支持 Unknown 等未知值。
+/// @param opts 生成选项；可为 NULL 使用默认选项。
+/// @param error 失败时写入错误对象：文本非法为 QC2DErrorEncodeInvalidText，超出容量为 QC2DErrorEncodeTooLong，
+///              参数非法为 QC2DErrorInvalidArgument，系统生成器不可用为 QC2DErrorUnavailable。
+/// @return 新创建的 CGImageRef（所有权已转移给调用方，需 CGImageRelease）；失败返回 NULL。
+FOUNDATION_EXPORT CGImageRef _Nullable QC2DCreateImage(NSString *text,
+                                                       QC2DBarcodeType symbology,
+                                                       const QC2DGenerateOptions *_Nullable opts,
+                                                       NSError *_Nullable *_Nullable error) CF_RETURNS_RETAINED
+    NS_SWIFT_NAME(makeImage(_:symbology:options:error:));
+
+/// 按指定码制生成二维码 PNG 图片数据，便于保存或网络传输。
+/// 编码规则与 QC2DCreateImage 一致。
+/// @param text 待编码文本，不能为 nil 或空字符串。
+/// @param symbology 目标码制。
+/// @param opts 生成选项；可为 NULL 使用默认选项。
+/// @param error 失败时写入错误对象：文本/参数/容量错误或 PNG 写出失败。
+/// @return PNG 图片数据；失败返回 nil。
+FOUNDATION_EXPORT NSData *_Nullable QC2DGeneratePNGData(NSString *text,
+                                                        QC2DBarcodeType symbology,
+                                                        const QC2DGenerateOptions *_Nullable opts,
+                                                        NSError *_Nullable *_Nullable error)
+    NS_SWIFT_NAME(makePNGData(_:symbology:options:error:));
+
+/// 按指定码制生成二维码图片并保存为 PNG 文件。
+/// 采用原子写入；目标目录必须已存在，已存在的同名文件会被覆盖。
+/// @param text 待编码文本，不能为 nil 或空字符串。
+/// @param symbology 目标码制。
+/// @param filePath 输出 PNG 文件路径，不能为空。
+/// @param opts 生成选项；可为 NULL 使用默认选项。
+/// @param error 失败时写入错误对象：文本/参数/容量错误或写文件失败。
+/// @return 保存成功返回 YES；失败返回 NO。
+FOUNDATION_EXPORT BOOL QC2DWritePNGDataToFile(NSString *text,
+                                              QC2DBarcodeType symbology,
+                                              NSString *filePath,
+                                              const QC2DGenerateOptions *_Nullable opts,
+                                              NSError *_Nullable *_Nullable error)
+    NS_SWIFT_NAME(writePNGData(_:symbology:to:options:error:));
 
 NS_ASSUME_NONNULL_END

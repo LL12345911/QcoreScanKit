@@ -10,6 +10,7 @@
 		06B71BEE696401B3D9BCD7C1 /* QC2DScannerViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = AF0DB028EE4CB4ED8617AA38 /* QC2DScannerViewController.m */; settings = {ATTRIBUTES = (); }; };
 		0A41753ED7E5D57D63AA6479 /* Pods_QcoreScanKitDemo.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = B1453F7DAD663BFB64F8ED33 /* Pods_QcoreScanKitDemo.framework */; };
 		0B423582BCAED6691DCF4667 /* main.m in Sources */ = {isa = PBXBuildFile; fileRef = 7261C682C9500E8661874908 /* main.m */; settings = {ATTRIBUTES = (); }; };
+		1D393678774795641932D25E /* QC1DEncode.m in Sources */ = {isa = PBXBuildFile; fileRef = CE356B2C4FB8ACA13BF4DE02 /* QC1DEncode.m */; settings = {ATTRIBUTES = (); }; };
 		241EA0C7E5FD13AB42490AFA /* ViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = F9756073BB7CAE7245758DD1 /* ViewController.m */; settings = {ATTRIBUTES = (); }; };
 		2D35FB53A052F2E57D180E68 /* QCVersionTables.m in Sources */ = {isa = PBXBuildFile; fileRef = 22E4B0D581DE4BFE44076279 /* QCVersionTables.m */; settings = {ATTRIBUTES = (); }; };
 		34C67C33A78C818010189725 /* AppDelegate.m in Sources */ = {isa = PBXBuildFile; fileRef = 5A229124518E529149AA7934 /* AppDelegate.m */; settings = {ATTRIBUTES = (); }; };
@@ -25,6 +26,7 @@
 		8C72CA07A57454D9CE45915E /* QCDecoder.m in Sources */ = {isa = PBXBuildFile; fileRef = EB57AA4F204D6EB67705C189 /* QCDecoder.m */; settings = {ATTRIBUTES = (); }; };
 		995CF1062431540A770029CD /* QCScannerViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = 77621A48C2F656FADFA757B1 /* QCScannerViewController.m */; settings = {ATTRIBUTES = (); }; };
 		997108EFBEFDB0D9B6562296 /* CustomScannerViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = A107186C297D8B63944B077E /* CustomScannerViewController.m */; settings = {ATTRIBUTES = (); }; };
+		9A85D311C44A7CC320F47DA2 /* QC2DEncode.m in Sources */ = {isa = PBXBuildFile; fileRef = 403B9547D1370A4D1CD7A05C /* QC2DEncode.m */; settings = {ATTRIBUTES = (); }; };
 		AE0471AB9B3EB5DC30617121 /* CustomScannerViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = A107186C297D8B63944B077E /* CustomScannerViewController.m */; settings = {ATTRIBUTES = (); }; };
 		BDFEEA47623E677F37EAB448 /* QCDetector.m in Sources */ = {isa = PBXBuildFile; fileRef = 885791EBA4E7E9C29B66FF4E /* QCDetector.m */; settings = {ATTRIBUTES = (); }; };
 		C20773D678B8C9602BDCD8ED /* QCQR.m in Sources */ = {isa = PBXBuildFile; fileRef = 796D90FE48BA594A512F54E8 /* QCQR.m */; settings = {ATTRIBUTES = (); }; };
@@ -61,6 +63,7 @@
 		3D487F7082FE5756DBD84AFA /* QC1DCode39.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = QC1DCode39.h; path = ../QcoreScanKit/Classes/Core/OneD/QC1DCode39.h; sourceTree = SOURCE_ROOT; };
 		3D7871CCA575264786DD5557 /* SceneDelegate.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = SceneDelegate.m; path = QcoreScanKitDemo/SceneDelegate.m; sourceTree = SOURCE_ROOT; };
 		3F887FBCEDBE8BAB0DD72A9C /* ViewController.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = ViewController.h; path = QcoreScanKitDemo/ViewController.h; sourceTree = SOURCE_ROOT; };
+		403B9547D1370A4D1CD7A05C /* QC2DEncode.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = QC2DEncode.m; path = ../QcoreScanKit/Classes/Core/TwoD/QC2DEncode.m; sourceTree = SOURCE_ROOT; };
 		41654DD430F38E5CAC58003E /* QCScannerOverlayView.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = QCScannerOverlayView.h; path = ../QcoreScanKit/Classes/Scanner/QCScannerOverlayView.h; sourceTree = SOURCE_ROOT; };
 		456358F80EE20668F06F1ADC /* QCVersion.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = QCVersion.h; path = ../QcoreScanKit/Classes/Core/Decoder/QCVersion.h; sourceTree = SOURCE_ROOT; };
 		456E12CD3DE4D205B8FB2258 /* QCQR.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = QCQR.h; path = ../QcoreScanKit/Classes/Core/Public/QCQR.h; sourceTree = SOURCE_ROOT; };
@@ -98,6 +101,7 @@
 		B6EE919511080A68E4F15AEA /* QCGeomCurve.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = QCGeomCurve.h; path = ../QcoreScanKit/Classes/Core/Geom/QCGeomCurve.h; sourceTree = SOURCE_ROOT; };
 		BFE33523235A59074AAFDA80 /* QCBinarizer.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = QCBinarizer.h; path = ../QcoreScanKit/Classes/Core/ImageProc/QCBinarizer.h; sourceTree = SOURCE_ROOT; };
 		CC509529C431823FFED4C2B1 /* QCore.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = QCore.h; path = ../QcoreScanKit/Classes/Core/Public/QCore.h; sourceTree = SOURCE_ROOT; };
+		CE356B2C4FB8ACA13BF4DE02 /* QC1DEncode.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = QC1DEncode.m; path = ../QcoreScanKit/Classes/Core/OneD/QC1DEncode.m; sourceTree = SOURCE_ROOT; };
 		D1041203319D75C77477164A /* QC1DScan.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = QC1DScan.h; path = ../QcoreScanKit/Classes/Core/OneD/QC1DScan.h; sourceTree = SOURCE_ROOT; };
 		D1CD3E2305996EA41DEC2463 /* QcoreScanKit.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = QcoreScanKit.h; path = ../QcoreScanKit/Classes/QcoreScanKit.h; sourceTree = SOURCE_ROOT; };
 		D35E0F368658339893060484 /* QCImageProc.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = QCImageProc.m; path = ../QcoreScanKit/Classes/Core/ImageProc/QCImageProc.m; sourceTree = SOURCE_ROOT; };
@@ -184,8 +188,10 @@
 				38FCB6C16E643F504D7C2C73 /* QCImage.m */,
 				D35E0F368658339893060484 /* QCImageProc.m */,
 				E09E583BC6CB8AD4D28BE853 /* QC1D.m */,
+				CE356B2C4FB8ACA13BF4DE02 /* QC1DEncode.m */,
 				796D90FE48BA594A512F54E8 /* QCQR.m */,
 				6EDBAF06C65E2EAB2EA271A5 /* QC2D.m */,
+				403B9547D1370A4D1CD7A05C /* QC2DEncode.m */,
 				7D01506C0DB500C397359954 /* QC1DScannerViewController.m */,
 				AF0DB028EE4CB4ED8617AA38 /* QC2DScannerViewController.m */,
 				4A3951E24ED0D12FF36C65F0 /* QCScannerOverlayView.m */,
@@ -453,8 +459,10 @@
 				7999616120A37A9322C92226 /* QCImage.m in Sources */,
 				C27D8E17038EE615787DEFD7 /* QCImageProc.m in Sources */,
 				C7DDF9C64D13404217EC0B81 /* QC1D.m in Sources */,
+				1D393678774795641932D25E /* QC1DEncode.m in Sources */,
 				C20773D678B8C9602BDCD8ED /* QCQR.m in Sources */,
 				C98175F7CD000C32C3C4B05A /* QC2D.m in Sources */,
+				9A85D311C44A7CC320F47DA2 /* QC2DEncode.m in Sources */,
 				CF47E2D5FAFF956D36AFE94E /* QC1DScannerViewController.m in Sources */,
 				06B71BEE696401B3D9BCD7C1 /* QC2DScannerViewController.m in Sources */,
 				7E36CC84FC650B629975438F /* QCScannerOverlayView.m in Sources */,

@@ -37,6 +37,7 @@ let package = Package(
                 .linkedFramework("CoreVideo"),
                 .linkedFramework("CoreGraphics"),
                 .linkedFramework("ImageIO"),
+                .linkedFramework("CoreImage"),
                 .linkedFramework("PhotosUI"),
                 .linkedFramework("QuartzCore"),
                 .linkedFramework("Accelerate"),

@@ -264,7 +264,7 @@ def main():
             "WARNING_CFLAGS": '"-Wall -Wextra -Wno-unused-parameter"',
             "CODE_SIGNING_ALLOWED": "NO",
             "GENERATE_INFOPLIST_FILE": "YES",
-            "OTHER_LDFLAGS": '"-framework Vision"',
+            "OTHER_LDFLAGS": '"-framework Vision -framework CoreImage"',
         },
     )
 
@@ -274,7 +274,7 @@ def main():
         {
             "PRODUCT_NAME": "qore",
             "HEADER_SEARCH_PATHS": HEADER_SEARCH_PATHS,
-            "OTHER_LDFLAGS": '"-framework Foundation -framework CoreGraphics -framework ImageIO -framework Vision"',
+            "OTHER_LDFLAGS": '"-framework Foundation -framework CoreGraphics -framework ImageIO -framework Vision -framework CoreImage"',
             "WARNING_CFLAGS": '"-Wall -Wextra -Wno-unused-parameter"',
             "CODE_SIGNING_ALLOWED": "NO",
         },
@@ -287,7 +287,7 @@ def main():
         {
             "PRODUCT_NAME": "qore-bench",
             "HEADER_SEARCH_PATHS": HEADER_SEARCH_PATHS,
-            "OTHER_LDFLAGS": '"-framework Foundation -framework CoreGraphics -framework ImageIO -framework Vision"',
+            "OTHER_LDFLAGS": '"-framework Foundation -framework CoreGraphics -framework ImageIO -framework Vision -framework CoreImage"',
             "WARNING_CFLAGS": '"-Wall -Wextra -Wno-unused-parameter"',
             "CODE_SIGNING_ALLOWED": "NO",
         },
@@ -347,7 +347,7 @@ def main():
                 "$(SRCROOT)/QcoreScanKit/Classes/Scanner",
                 "$(SRCROOT)/QcoreScanKit/Classes",
             ]),
-            "OTHER_LDFLAGS": '"-framework Foundation -framework UIKit -framework AVFoundation -framework CoreMedia -framework CoreVideo -framework CoreGraphics -framework ImageIO -framework PhotosUI -framework QuartzCore -framework Vision"',
+            "OTHER_LDFLAGS": '"-framework Foundation -framework UIKit -framework AVFoundation -framework CoreMedia -framework CoreVideo -framework CoreGraphics -framework ImageIO -framework PhotosUI -framework QuartzCore -framework Vision -framework CoreImage"',
             "WARNING_CFLAGS": '"-Wall -Wextra -Wno-unused-parameter"',
             "CODE_SIGNING_ALLOWED": "NO",
             "GENERATE_INFOPLIST_FILE": "YES",
