@@ -34,11 +34,12 @@ python3 Scripts/generate_demo_xcodeproj.py
 - 连续扫描开关作用于标准扫描页与自定义扫描页：结果按首次识别顺序去重累计（最多保留 200 条），扫描页提示实时显示已扫描数量与重复码状态；关闭扫描页后保留已收集的结果和复制内容。
 - 相册选图路径使用 `Fast` 预检 + `Deep` 完整恢复，`albumDecodeTimeBudget` 默认 15 秒（`<= 0` 表示不限制），超时提示「识别超时，请尝试更清晰的图片」。
 - 内置示例二维码生成、保存与解码验证闭环。
+- 首页提供「一维码测试（选择图片识别）」入口：从相册选择图片后在后台调用 `QC1DDecodeAll`，展示码制、文本、方向、角点与耗时；有结果时「复制解码结果」按钮同步高亮可用。
 - 连续扫描实现见 `QcoreScanKitDemo/ViewController.m`，自定义扫描页实现见 `QcoreScanKitDemo/CustomScannerViewController.h/.m`。
 
 ## 一维码（OneD）模块
 
-示例 Demo 默认只演示 QR Code 扫描流程，一维码模块独立于 QR 核心，可按需单独接入：
+示例 Demo 首页已内置「一维码测试（选择图片识别）」入口；一维码模块独立于 QR 核心，也可按需单独接入其他工程：
 
 ```ruby
 pod 'QcoreScanKit/OneD', :path => '../'
