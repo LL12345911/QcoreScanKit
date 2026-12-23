@@ -28,7 +28,7 @@ typedef NS_ENUM(NSInteger, QCDemoGenerateSymbology) {
 };
 
 /// QR 图片尺寸候选（像素），顺序与尺寸分段控件一致。
-static const NSInteger kQCDemoQRPixelSizes[3] = {300, 600, 1000};
+static const NSInteger kQCDemoQRPixelSizes[5] = {300, 600, 1000, 1500, 2000};
 
 /// QR 纠错等级分段控件顺序：L / M / Q / H。
 static const NSInteger kQCDemoQRErrorCorrectionLevels[4] = {
@@ -296,7 +296,7 @@ static BOOL QCDemoDecodedMatchesPayload(NSString *decoded, NSString *payload) {
     // QR 选项卡片仅在选中 QR Code 时显示；其他码类不占用纵向空间。
     if (!self.qrOptionsCardView.hidden) {
         self.qrOptionsCardView.frame = CGRectMake(left, y, contentWidth, 96.0);
-        CGFloat labelWidth = 72.0;
+        CGFloat labelWidth = 76.0;
         CGFloat controlLeft = 14.0 + labelWidth;
         CGFloat controlWidth = MAX(contentWidth - controlLeft - 14.0, 40.0);
         self.ecLevelLabel.frame = CGRectMake(14.0, 12.0, labelWidth, 32.0);
@@ -311,9 +311,10 @@ static BOOL QCDemoDecodedMatchesPayload(NSString *decoded, NSString *payload) {
 
     self.previewSectionLabel.frame = CGRectMake(left + 4.0, y, contentWidth - 8.0, 20.0);
     y = CGRectGetMaxY(self.previewSectionLabel.frame) + 10.0;
-    self.previewCardView.frame = CGRectMake(left, y, contentWidth, 238.0);
-    self.previewImageView.frame = CGRectMake(14.0, 14.0, contentWidth - 28.0, 210.0);
-    self.previewPlaceholderLabel.frame = CGRectMake(14.0, (238.0 - 22.0) * 0.5, contentWidth - 28.0, 22.0);
+    CGFloat previewCardHeight = 324.0;
+    self.previewCardView.frame = CGRectMake(left, y, contentWidth, previewCardHeight);
+    self.previewImageView.frame = CGRectMake(14.0, 14.0, contentWidth - 28.0, previewCardHeight - 28.0);
+    self.previewPlaceholderLabel.frame = CGRectMake(14.0, (previewCardHeight - 22.0) * 0.5, contentWidth - 28.0, 22.0);
     y = CGRectGetMaxY(self.previewCardView.frame) + 10.0;
 
     self.statusLabel.frame = CGRectMake(left + 4.0, y, contentWidth - 8.0, 44.0);
@@ -441,10 +442,10 @@ static BOOL QCDemoDecodedMatchesPayload(NSString *decoded, NSString *payload) {
     self.pixelSizeLabel = [[UILabel alloc] init];
     self.pixelSizeLabel.font = [UIFont systemFontOfSize:13.0];
     self.pixelSizeLabel.textColor = [UIColor secondaryLabelColor];
-    self.pixelSizeLabel.text = @"图片尺寸";
+    self.pixelSizeLabel.text = @"尺寸(px)";
     [self.qrOptionsCardView addSubview:self.pixelSizeLabel];
 
-    self.pixelSizeControl = [[UISegmentedControl alloc] initWithItems:@[@"300px", @"600px", @"1000px"]];
+    self.pixelSizeControl = [[UISegmentedControl alloc] initWithItems:@[@"300", @"600", @"1000", @"1500", @"2000"]];
     self.pixelSizeControl.selectedSegmentIndex = 1;
     self.pixelSizeControl.accessibilityLabel = @"QR 图片尺寸";
     [self.pixelSizeControl addTarget:self action:@selector(qrOptionChanged:) forControlEvents:UIControlEventValueChanged];
