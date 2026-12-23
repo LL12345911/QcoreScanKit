@@ -436,6 +436,581 @@ static inline bool QC1DScanLooksLikeCodabarStart(const int *widths, int runCount
     return ratio >= 1.4 && ratio <= 4.8;
 }
 
+/// 判断解码文本是否合理：拒绝空串与控制字符，降低斜线穿过其他图形产生的误检。
+/// @param text 解码文本。
+/// @param type 码制编号。
+/// @return 合理返回 true。
+static inline bool QC1DScanTextIsPlausible(const char *text, int type) {
+    if (!text || text[0] == '\0') {
+        return false;
+    }
+    int printableCount = 0;
+    for (int i = 0; text[i] != '\0'; i++) {
+        unsigned char ch = (unsigned char)text[i];
+        // Code 128 FNC1 数据中间输出为 GS（0x1D），属于合法 GS1 分隔符。
+        if (ch == 0x1D && type == QC1D_SCAN_TYPE_CODE128) {
+            continue;
+        }
+        if (ch < 0x20 || ch == 0x7F) {
+            return false;
+        }
+        printableCount++;
+    }
+    if (printableCount == 0) {
+        return false;
+    }
+    // 最短长度闸门：无校验码的码制（Code 39 / Codabar）单字符结果几乎都是噪声误检。
+    int minLength = 1;
+    switch (type) {
+        case QC1D_SCAN_TYPE_EAN13: minLength = 13; break;
+        case QC1D_SCAN_TYPE_UPCA: minLength = 12; break;
+        case QC1D_SCAN_TYPE_ITF: minLength = 4; break;
+        case QC1D_SCAN_TYPE_CODE39: minLength = 2; break;
+        case QC1D_SCAN_TYPE_CODABAR: minLength = 2; break;
+        default: minLength = 1; break;
+    }
+    int length = 0;
+    for (int i = 0; text[i] != '\0'; i++) {
+        length++;
+    }
+    return length >= minLength;
+}
+
+/// 判断从 index 起连续 count 段宽度是否近似相等（允许 ±40% 波动）。
+/// @param widths 条空宽度。
+/// @param index 起始段索引。
+/// @param count 比较段数。
+/// @return 近似相等返回 true。
+static inline bool QC1DScanStartRunsEqual(const int *widths, int index, int count) {
+    int base = widths[index];
+    if (base <= 0) {
+        return false;
+    }
+    double low = (double)base * 0.6;
+    double high = (double)base * 1.4;
+    for (int i = 1; i < count; i++) {
+        double w = (double)widths[index + i];
+        if (w < low || w > high) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/// 判断起点是否符合 Code39 起始符 '*' 的宽窄结构（宽元素位于第 1、4、6 段）。
+/// @param widths 条空宽度。
+/// @param runCount 总段数。
+/// @param index 起始段索引。
+/// @return 符合返回 true。
+static inline bool QC1DScanLooksLikeCode39Start(const int *widths, int runCount, int index) {
+    if (index + 9 > runCount) {
+        return false;
+    }
+    static const int narrowPos[6] = {0, 2, 3, 5, 7, 8};
+    static const int widePos[3] = {1, 4, 6};
+    int narrowMin = 0x7fffffff;
+    int narrowMax = 0;
+    for (int i = 0; i < 6; i++) {
+        int w = widths[index + narrowPos[i]];
+        if (w <= 0) {
+            return false;
+        }
+        if (w < narrowMin) narrowMin = w;
+        if (w > narrowMax) narrowMax = w;
+    }
+    int wideMin = 0x7fffffff;
+    int wideMax = 0;
+    for (int i = 0; i < 3; i++) {
+        int w = widths[index + widePos[i]];
+        if (w <= 0) {
+            return false;
+        }
+        if (w < wideMin) wideMin = w;
+        if (w > wideMax) wideMax = w;
+    }
+    if (narrowMax > narrowMin * 2) {
+        return false;
+    }
+    return (double)wideMin >= (double)narrowMax * 1.2 &&
+           (double)wideMax <= (double)wideMin * 2.5;
+}
+
+/// 判断起点是否符合 Code128 起始符 2:1:1 的前三段宽度结构。
+/// @param widths 条空宽度。
+/// @param runCount 总段数。
+/// @param index 起始段索引。
+/// @return 符合返回 true。
+static inline bool QC1DScanLooksLikeCode128Start(const int *widths, int runCount, int index) {
+    if (index + 5 >= runCount) {
+        return false;
+    }
+    int w0 = widths[index];
+    int w1 = widths[index + 1];
+    int w2 = widths[index + 2];
+    if (w1 <= 0 || w2 <= 0) {
+        return false;
+    }
+    if (!QC1DScanStartRunsEqual(widths, index + 1, 2)) {
+        return false;
+    }
+    double ratio = (double)w0 / (double)w1;
+    return ratio >= 1.3 && ratio <= 2.7;
+}
+
+/// 在条空序列的指定起始黑条处尝试解码一个候选（按掩码顺序尝试各码制）。
+/// @param widths 条空宽度。
+/// @param runCount 段数。
+/// @param index 起始黑条索引。
+/// @param mask 码制掩码。
+/// @param outType 输出码制编号。
+/// @param outText 输出文本缓冲。
+/// @param outCapacity 文本缓冲容量。
+/// @param outAddon 输出附加码缓冲，可为 NULL。
+/// @param addonCapacity 附加码缓冲容量。
+/// @return 解码成功返回 true。
+static inline bool QC1DScanDecodeAtIndex(const int *widths, int runCount, int index,
+                                         unsigned int mask, int *outType,
+                                         char *outText, int outCapacity,
+                                         char *outAddon, int addonCapacity) {
+    int remaining = runCount - index;
+    int type = 0;
+    bool found = false;
+    bool isUPC = false;
+    char addonText[16] = {0};
+
+    // 廉价起点结构闸门：EAN 起始保护符为 1:1:1 三根等宽条空、Code128 起符前 3 段为 2:1:1，
+    // 不满足时必然不是对应码制，避免对每个起点做完整解码尝试。
+    if (remaining >= 59 && (mask & 3u) != 0 &&
+        QC1DScanStartRunsEqual(widths, index, 3)) {
+        if (QC1DDecodeEANRuns(widths + index, remaining, outText, outCapacity, &isUPC)) {
+            if (isUPC) {
+                if (mask & 2u) {
+                    type = QC1D_SCAN_TYPE_UPCA;
+                    // UPC-A 对外输出 12 位数字，去掉 EAN-13 前导 0。
+                    memmove(outText, outText + 1, strlen(outText));
+                } else if (mask & 1u) {
+                    type = QC1D_SCAN_TYPE_EAN13;
+                }
+            } else if (mask & 1u) {
+                type = QC1D_SCAN_TYPE_EAN13;
+            }
+            found = (type != 0);
+        }
+    }
+    if (!found && remaining >= 19 && (mask & 4u) != 0 &&
+        QC1DScanLooksLikeCode128Start(widths, runCount, index)) {
+        if (QC1DDecodeCode128Runs(widths + index, remaining, outText, outCapacity)) {
+            type = QC1D_SCAN_TYPE_CODE128;
+            found = true;
+        }
+    }
+    if (!found && remaining >= 19 && (mask & 8u) != 0 &&
+        QC1DScanLooksLikeCode39Start(widths, runCount, index)) {
+        if (QC1DDecodeCode39Runs(widths + index, remaining, outText, outCapacity)) {
+            type = QC1D_SCAN_TYPE_CODE39;
+            found = true;
+        }
+    }
+    if (!found && remaining >= 27 && (mask & 16u) != 0 &&
+        QC1DScanLooksLikeITFStart(widths, runCount, index)) {
+        if (QC1DDecodeITFRuns(widths + index, remaining, outText, outCapacity, NULL)) {
+            type = QC1D_SCAN_TYPE_ITF;
+            found = true;
+        }
+    }
+    if (!found && remaining >= 23 && (mask & 32u) != 0 &&
+        QC1DScanLooksLikeCodabarStart(widths, runCount, index)) {
+        if (QC1DDecodeCodabarRuns(widths + index, remaining, outText, outCapacity, NULL)) {
+            type = QC1D_SCAN_TYPE_CODABAR;
+            found = true;
+        }
+    }
+    if (!found) {
+        return false;
+    }
+    // EAN-13 / UPC-A 主码右侧若存在足够间隔，尝试解析图书/价格附加码；不改变主码文本。
+    if ((type == QC1D_SCAN_TYPE_EAN13 || type == QC1D_SCAN_TYPE_UPCA) &&
+        remaining >= 74 && widths[index + 59] > 0) {
+        double module = ((double)widths[index] + widths[index + 1] + widths[index + 2]) / 3.0;
+        if (module > 0.0 && (double)widths[index + 59] >= module * 4.0) {
+            QC1DDecodeEANAddonRuns(widths + index + 60, remaining - 60, module,
+                                   addonText, (int)sizeof(addonText), NULL);
+        }
+    }
+    if (outType) {
+        *outType = type;
+    }
+    if (outAddon && addonCapacity > 0 && addonText[0] != '\0') {
+        strncpy(outAddon, addonText, (size_t)addonCapacity - 1);
+        outAddon[addonCapacity - 1] = '\0';
+    }
+    return true;
+}
+
+/// 沿候选自身的朝向做平行线复核：真条码在垂直方向多条平行扫描线上会稳定解出同一文本，
+/// 斜线穿过其他图形产生的偶然误检在偏移后文本会变化，从而被过滤。
+/// @param candidate 候选结果（已计算四角几何）。
+/// @param gray 灰度缓冲。
+/// @param width 图像宽度。
+/// @param height 图像高度。
+/// @param bytesPerRow 行跨度。
+/// @param originX 原始扫描线起点画面 x。
+/// @param originY 原始扫描线起点画面 y。
+/// @param dx 原始扫描线方向 x 分量。
+/// @param dy 原始扫描线方向 y 分量。
+/// @param spanStart 候选条码区起始样本索引。
+/// @param spanEnd 候选条码区结束样本索引。
+/// @return 复核通过或无法复核（内存不足）返回 true；确认是误检返回 false。
+/// 复核被拒候选缓存容量；同一物理区域在相邻扫描线/角度会被反复解出，缓存可避免重复复核。
+#define QC1D_SCAN_MAX_REJECTS 32
+
+/// 已复核但未通过的候选记录。
+typedef struct {
+    int type;                 ///< 码制编号。
+    unsigned long long hash;  ///< 文本哈希（FNV-1a）。
+    size_t length;            ///< 文本长度。
+    double cx;                ///< 中心 x。
+    double cy;                ///< 中心 y。
+} QC1DScanRejectEntry;
+
+/// 复核被拒候选缓存。
+typedef struct {
+    int count;                                  ///< 记录数量。
+    QC1DScanRejectEntry items[QC1D_SCAN_MAX_REJECTS]; ///< 记录数组。
+} QC1DScanRejectCache;
+
+/// 计算文本 FNV-1a 哈希。
+/// @param text 文本。
+/// @return 64 位哈希值。
+static inline unsigned long long QC1DScanTextHash(const char *text) {
+    unsigned long long hash = 1469598103934665603ULL;
+    for (const unsigned char *p = (const unsigned char *)text; p && *p; p++) {
+        hash ^= (unsigned long long)(*p);
+        hash *= 1099511628211ULL;
+    }
+    return hash;
+}
+
+/// 候选中心坐标。
+/// @param candidate 候选结果。
+/// @param cx 输出中心 x。
+/// @param cy 输出中心 y。
+static inline void QC1DScanCenterOf(const QC1DScanResult *candidate, double *cx, double *cy) {
+    double sx = 0.0;
+    double sy = 0.0;
+    for (int i = 0; i < 4; i++) {
+        sx += candidate->x[i];
+        sy += candidate->y[i];
+    }
+    *cx = sx * 0.25;
+    *cy = sy * 0.25;
+}
+
+/// 判断候选是否已被复核拒绝。
+/// @param cache 拒绝缓存，可为空。
+/// @param candidate 候选结果。
+/// @return 命中缓存返回 true。
+static inline bool QC1DScanRejectCacheContains(const QC1DScanRejectCache *cache,
+                                               const QC1DScanResult *candidate) {
+    if (!cache || cache->count <= 0 || !candidate) {
+        return false;
+    }
+    unsigned long long hash = QC1DScanTextHash(candidate->text);
+    size_t length = strlen(candidate->text);
+    double cx = 0.0;
+    double cy = 0.0;
+    QC1DScanCenterOf(candidate, &cx, &cy);
+    for (int i = 0; i < cache->count; i++) {
+        const QC1DScanRejectEntry *entry = &cache->items[i];
+        if (entry->type != candidate->type || entry->hash != hash || entry->length != length) {
+            continue;
+        }
+        if (fabs(entry->cx - cx) < 48.0 && fabs(entry->cy - cy) < 48.0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/// 记录复核被拒的候选。
+/// @param cache 拒绝缓存，可为空。
+/// @param candidate 候选结果。
+static inline void QC1DScanRejectCacheAdd(QC1DScanRejectCache *cache,
+                                          const QC1DScanResult *candidate) {
+    if (!cache || !candidate || cache->count >= QC1D_SCAN_MAX_REJECTS) {
+        return;
+    }
+    QC1DScanRejectEntry *entry = &cache->items[cache->count++];
+    entry->type = candidate->type;
+    entry->hash = QC1DScanTextHash(candidate->text);
+    entry->length = strlen(candidate->text);
+    QC1DScanCenterOf(candidate, &entry->cx, &entry->cy);
+}
+
+/// 待确认候选表容量；同一码值需在相邻扫描线重复出现才进入复核，避免噪声候选逐线复核。
+#define QC1D_SCAN_MAX_PENDING 64
+
+/// 待确认候选记录。
+typedef struct {
+    int type;                 ///< 码制编号。
+    unsigned long long hash;  ///< 文本哈希。
+    size_t length;            ///< 文本长度。
+    double cx;                ///< 中心 x。
+    double cy;                ///< 中心 y。
+    int verified;             ///< 是否已完成复核（通过或被拒）。
+} QC1DScanPendingEntry;
+
+/// 扫描过程中的候选确认状态。
+typedef struct {
+    int count;                                        ///< 待确认记录数。
+    QC1DScanRejectCache rejects;                      ///< 复核被拒缓存。
+    QC1DScanPendingEntry pending[QC1D_SCAN_MAX_PENDING]; ///< 待确认候选。
+    int pendingNext;                                  ///< 环形覆盖游标。
+} QC1DScanCandidateState;
+/// 在待确认表中查找同一码值且位置相近的候选。
+/// @param state 候选确认状态。
+/// @param candidate 候选结果。
+/// @return 命中的记录；未命中返回 NULL。
+static inline QC1DScanPendingEntry *QC1DScanPendingFind(QC1DScanCandidateState *state,
+                                                         const QC1DScanResult *candidate) {
+    if (!state || !candidate) {
+        return NULL;
+    }
+    unsigned long long hash = QC1DScanTextHash(candidate->text);
+    size_t length = strlen(candidate->text);
+    double cx = 0.0;
+    double cy = 0.0;
+    QC1DScanCenterOf(candidate, &cx, &cy);
+    for (int i = 0; i < state->count; i++) {
+        QC1DScanPendingEntry *entry = &state->pending[i];
+        if (entry->type != candidate->type || entry->hash != hash || entry->length != length) {
+            continue;
+        }
+        if (fabs(entry->cx - cx) < 128.0 && fabs(entry->cy - cy) < 128.0) {
+            return entry;
+        }
+    }
+    return NULL;
+}
+
+/// 登记一条首次出现的待确认候选。
+/// @param state 候选确认状态。
+/// @param candidate 候选结果。
+/// @return 新登记记录；状态为空返回 NULL。
+static inline QC1DScanPendingEntry *QC1DScanPendingAdd(QC1DScanCandidateState *state,
+                                                        const QC1DScanResult *candidate) {
+    if (!state || !candidate) {
+        return NULL;
+    }
+    int slot = -1;
+    if (state->count < QC1D_SCAN_MAX_PENDING) {
+        slot = state->count++;
+    } else {
+        slot = state->pendingNext % QC1D_SCAN_MAX_PENDING;
+        state->pendingNext = (state->pendingNext + 1) % QC1D_SCAN_MAX_PENDING;
+    }
+    QC1DScanPendingEntry *entry = &state->pending[slot];
+    memset(entry, 0, sizeof(*entry));
+    entry->type = candidate->type;
+    entry->hash = QC1DScanTextHash(candidate->text);
+    entry->length = strlen(candidate->text);
+    QC1DScanCenterOf(candidate, &entry->cx, &entry->cy);
+    entry->verified = 0;
+    return entry;
+}
+
+static inline bool QC1DScanVerifyCandidate(const QC1DScanResult *candidate,
+                                           const uint8_t *gray, int width, int height, int bytesPerRow,
+                                           double originX, double originY, double dx, double dy,
+                                           int spanStart, int spanEnd) {
+    if (!candidate || !gray) {
+        return true;
+    }
+    double nx = -dy;
+    double ny = dx;
+    double cx = 0.0;
+    double cy = 0.0;
+    for (int i = 0; i < 4; i++) {
+        cx += candidate->x[i];
+        cy += candidate->y[i];
+    }
+    cx *= 0.25;
+    cy *= 0.25;
+    double halfHeight = 0.0;
+    for (int i = 0; i < 4; i++) {
+        double proj = fabs((candidate->x[i] - cx) * nx + (candidate->y[i] - cy) * ny);
+        if (proj > halfHeight) {
+            halfHeight = proj;
+        }
+    }
+    if (halfHeight < 2.0) {
+        return false;
+    }
+    int span = spanEnd - spanStart + 1;
+    if (span < 8) {
+        return false;
+    }
+    // 余量需覆盖两侧静区（EAN 要求静区 ≥ 2 倍最窄条空），否则复核线自身无法通过静区闸门。
+    int margin = 40;
+    int lineLength = span + margin * 2;
+    uint8_t *line = (uint8_t *)malloc((size_t)lineLength);
+    if (!line) {
+        return true;
+    }
+    int widths[QC1D_SCAN_MAX_RUNS];
+    int starts[QC1D_SCAN_MAX_RUNS];
+    uint8_t isBlack[QC1D_SCAN_MAX_RUNS];
+    unsigned int singleMask = 1u << (unsigned int)(candidate->type - 1);
+    double offsets[4] = {
+        halfHeight * 0.35, -halfHeight * 0.35,
+        halfHeight * 0.7, -halfHeight * 0.7,
+    };
+    bool confirmed = false;
+    for (int offsetIndex = 0; offsetIndex < 4 && !confirmed; offsetIndex++) {
+        double offset = offsets[offsetIndex];
+        double startX = originX + dx * (double)(spanStart - margin) + nx * offset;
+        double startY = originY + dy * (double)(spanStart - margin) + ny * offset;
+        for (int i = 0; i < lineLength; i++) {
+            line[i] = (uint8_t)QC1DScanGrayAt(gray, width, height, bytesPerRow,
+                                              startX + dx * (double)i, startY + dy * (double)i);
+        }
+        int runCount = QC1DScanExtractRuns(line, lineLength, widths, starts, isBlack,
+                                           QC1D_SCAN_MAX_RUNS);
+        if (runCount < 19) {
+            continue;
+        }
+        // 只复核候选起点附近的起始黑条：平移线与原扫描线方向一致，真条码的起始位置基本不变，
+        // 避免像整线扫描那样遍历全部起始点，把复核耗时控制在极低水平。
+        int bestIndex = -1;
+        int bestDistance = 0x7fffffff;
+        for (int index = 0; index < runCount; index++) {
+            if (!isBlack[index] || !QC1DScanHasQuietZone(widths, isBlack, runCount, index)) {
+                continue;
+            }
+            int dist = starts[index] - margin;
+            if (dist < 0) {
+                dist = -dist;
+            }
+            if (dist < bestDistance) {
+                bestDistance = dist;
+                bestIndex = index;
+            }
+        }
+        int tolerance = span / 8;
+        if (tolerance < 8) {
+            tolerance = 8;
+        }
+        if (bestIndex < 0 || bestDistance > tolerance) {
+            continue;
+        }
+        char text[QC1D_SCAN_MAX_TEXT];
+        int type = 0;
+        if (!QC1DScanDecodeAtIndex(widths, runCount, bestIndex, singleMask, &type,
+                                   text, (int)sizeof(text), NULL, 0)) {
+            continue;
+        }
+        if (type == candidate->type && strcmp(text, candidate->text) == 0) {
+            confirmed = true;
+        }
+    }
+    free(line);
+    return confirmed;
+}
+
+/// 计算候选四角的外接矩形面积。
+/// @param result 结果。
+/// @return 返回面积。
+static inline double QC1DScanBBoxArea(const QC1DScanResult *result) {
+    double minX = result->x[0];
+    double maxX = result->x[0];
+    double minY = result->y[0];
+    double maxY = result->y[0];
+    for (int i = 1; i < 4; i++) {
+        if (result->x[i] < minX) minX = result->x[i];
+        if (result->x[i] > maxX) maxX = result->x[i];
+        if (result->y[i] < minY) minY = result->y[i];
+        if (result->y[i] > maxY) maxY = result->y[i];
+    }
+    return (maxX - minX) * (maxY - minY);
+}
+
+/// 计算两个结果外接矩形的重叠比例（交集面积 / 较小矩形面积）。
+/// @param a 结果 A。
+/// @param b 结果 B。
+/// @return 返回 0..1 的重叠比例。
+static inline double QC1DScanBBoxOverlap(const QC1DScanResult *a, const QC1DScanResult *b) {
+    double aMinX = a->x[0], aMaxX = a->x[0], aMinY = a->y[0], aMaxY = a->y[0];
+    double bMinX = b->x[0], bMaxX = b->x[0], bMinY = b->y[0], bMaxY = b->y[0];
+    for (int i = 1; i < 4; i++) {
+        if (a->x[i] < aMinX) aMinX = a->x[i];
+        if (a->x[i] > aMaxX) aMaxX = a->x[i];
+        if (a->y[i] < aMinY) aMinY = a->y[i];
+        if (a->y[i] > aMaxY) aMaxY = a->y[i];
+        if (b->x[i] < bMinX) bMinX = b->x[i];
+        if (b->x[i] > bMaxX) bMaxX = b->x[i];
+        if (b->y[i] < bMinY) bMinY = b->y[i];
+        if (b->y[i] > bMaxY) bMaxY = b->y[i];
+    }
+    double interW = fmin(aMaxX, bMaxX) - fmax(aMinX, bMinX);
+    double interH = fmin(aMaxY, bMaxY) - fmax(aMinY, bMinY);
+    if (interW <= 0.0 || interH <= 0.0) {
+        return 0.0;
+    }
+    double inter = interW * interH;
+    double areaA = QC1DScanBBoxArea(a);
+    double areaB = QC1DScanBBoxArea(b);
+    double minArea = fmin(areaA, areaB);
+    if (minArea <= 0.0) {
+        return 0.0;
+    }
+    return inter / minArea;
+}
+
+/// 将候选合并进结果集合：同一物理区域只保留一条结果。
+/// 完全重复（同码制同文本且中心接近）直接丢弃；同一区域同码制出现更长文本（如 ITF 从内部条开始截出的后缀）替换为更长的一条；
+/// 同一区域不同码制的候选（多为斜线误检）直接丢弃，保留先命中的结果。
+/// @param results 结果集合。
+/// @param candidate 候选结果。
+/// @param maxResults 最大结果数。
+static inline void QC1DScanAppendCandidate(QC1DScanResults *results,
+                                           const QC1DScanResult *candidate,
+                                           int maxResults) {
+    for (int i = 0; i < results->count; i++) {
+        QC1DScanResult *existing = &results->items[i];
+        double overlap = QC1DScanBBoxOverlap(existing, candidate);
+        if (existing->type == candidate->type && strcmp(existing->text, candidate->text) == 0) {
+            double ex = 0.0, ey = 0.0, cx = 0.0, cy = 0.0;
+            for (int j = 0; j < 4; j++) {
+                ex += existing->x[j];
+                ey += existing->y[j];
+                cx += candidate->x[j];
+                cy += candidate->y[j];
+            }
+            if (fabs(ex * 0.25 - cx * 0.25) < 32.0 && fabs(ey * 0.25 - cy * 0.25) < 32.0) {
+                return;
+            }
+        }
+        if (overlap < 0.6) {
+            continue;
+        }
+        if (existing->type == candidate->type) {
+            size_t existingLength = strlen(existing->text);
+            size_t candidateLength = strlen(candidate->text);
+            if (candidateLength > existingLength) {
+                results->items[i] = *candidate;
+            }
+            return;
+        }
+        // 不同码制落在同一区域：保留先命中的结果。
+        if (existing->type != candidate->type) {
+            return;
+        }
+    }
+    if (results->count < QC1D_SCAN_MAX_RESULTS && results->count < maxResults) {
+        results->items[results->count++] = *candidate;
+    }
+}
+
 /// 尝试从提取的条空序列中解码并追加结果。
 /// @param widths 条空宽度。
 /// @param starts 各段起始样本索引。
@@ -458,71 +1033,21 @@ static inline bool QC1DScanDecodeRuns(const int *widths, const int *starts,
                                       unsigned int mask, int maxResults, QC1DScanResults *out,
                                       double originX, double originY, double dx, double dy,
                                       int width, int height, const uint8_t *gray,
-                                      int bytesPerRow) {
+                                      int bytesPerRow, QC1DScanCandidateState *state) {
     for (int index = 0; index < runCount; index++) {
         if (!isBlack[index] || !QC1DScanHasQuietZone(widths, isBlack, runCount, index)) {
             continue;
         }
-        int remaining = runCount - index;
         char text[QC1D_SCAN_MAX_TEXT];
+        text[0] = '\0';
         int type = 0;
-        bool found = false;
-        bool isUPC = false;
         char addonText[16] = {0};
-
-        if (remaining >= 59 && (mask & 3u) != 0) {
-            if (QC1DDecodeEANRuns(widths + index, remaining, text, (int)sizeof(text), &isUPC)) {
-                if (isUPC) {
-                    if (mask & 2u) {
-                        type = QC1D_SCAN_TYPE_UPCA;
-                        // UPC-A 对外输出 12 位数字，去掉 EAN-13 前导 0。
-                        memmove(text, text + 1, strlen(text));
-                    } else if (mask & 1u) {
-                        type = QC1D_SCAN_TYPE_EAN13;
-                    }
-                } else if (mask & 1u) {
-                    type = QC1D_SCAN_TYPE_EAN13;
-                }
-                found = (type != 0);
-            }
-        }
-        if (!found && remaining >= 19 && (mask & 4u) != 0) {
-            if (QC1DDecodeCode128Runs(widths + index, remaining, text, (int)sizeof(text))) {
-                type = QC1D_SCAN_TYPE_CODE128;
-                found = true;
-            }
-        }
-        if (!found && remaining >= 19 && (mask & 8u) != 0) {
-            if (QC1DDecodeCode39Runs(widths + index, remaining, text, (int)sizeof(text))) {
-                type = QC1D_SCAN_TYPE_CODE39;
-                found = true;
-            }
-        }
-        if (!found && remaining >= 27 && (mask & 16u) != 0 &&
-            QC1DScanLooksLikeITFStart(widths, runCount, index)) {
-            if (QC1DDecodeITFRuns(widths + index, remaining, text, (int)sizeof(text), NULL)) {
-                type = QC1D_SCAN_TYPE_ITF;
-                found = true;
-            }
-        }
-        if (!found && remaining >= 23 && (mask & 32u) != 0 &&
-            QC1DScanLooksLikeCodabarStart(widths, runCount, index)) {
-            if (QC1DDecodeCodabarRuns(widths + index, remaining, text, (int)sizeof(text), NULL)) {
-                type = QC1D_SCAN_TYPE_CODABAR;
-                found = true;
-            }
-        }
-        if (!found) {
+        if (!QC1DScanDecodeAtIndex(widths, runCount, index, mask, &type,
+                                   text, (int)sizeof(text), addonText, (int)sizeof(addonText))) {
             continue;
         }
-        // EAN-13 / UPC-A 主码右侧若存在足够间隔，尝试解析图书/价格附加码；不改变主码文本。
-        if ((type == QC1D_SCAN_TYPE_EAN13 || type == QC1D_SCAN_TYPE_UPCA) &&
-            remaining >= 74 && widths[index + 59] > 0) {
-            double module = ((double)widths[index] + widths[index + 1] + widths[index + 2]) / 3.0;
-            if (module > 0.0 && (double)widths[index + 59] >= module * 4.0) {
-                QC1DDecodeEANAddonRuns(widths + index + 60, remaining - 60, module,
-                                       addonText, (int)sizeof(addonText), NULL);
-            }
+        if (!QC1DScanTextIsPlausible(text, type)) {
+            continue;
         }
         QC1DScanResult candidate;
         memset(&candidate, 0, sizeof(candidate));
@@ -533,14 +1058,41 @@ static inline bool QC1DScanDecodeRuns(const int *widths, const int *starts,
             strncpy(candidate.addonText, addonText, sizeof(candidate.addonText) - 1);
             candidate.addonText[sizeof(candidate.addonText) - 1] = '\0';
         }
+        int spanStart = 0;
+        int spanEnd = 0;
+        QC1DScanBarcodeSpan(widths, starts, isBlack, runCount, index, &spanStart, &spanEnd);
         QC1DScanComputeGeometry(widths, starts, isBlack, runCount, index,
                                 originX, originY, dx, dy, width, height, gray, bytesPerRow,
                                 &candidate);
-        if (!QC1DScanResultsContains(out, &candidate)) {
-            if (out->count < QC1D_SCAN_MAX_RESULTS && out->count < maxResults) {
-                out->items[out->count++] = candidate;
+        if (state && QC1DScanRejectCacheContains(&state->rejects, &candidate)) {
+            continue;
+        }
+        // 同一码值需在相邻扫描线再次出现才复核：斜线穿过其他图形产生的随机候选通常只出现一次，
+        // 这样可以省去大量逐线复核开销，同时不影响真实一维码的召回与结果。
+        QC1DScanPendingEntry *pending = NULL;
+        if (state) {
+            pending = QC1DScanPendingFind(state, &candidate);
+            if (pending) {
+                if (pending->verified) {
+                    continue;
+                }
+            } else {
+                QC1DScanPendingAdd(state, &candidate);
+                continue;
             }
         }
+        if (!QC1DScanVerifyCandidate(&candidate, gray, width, height, bytesPerRow,
+                                     originX, originY, dx, dy, spanStart, spanEnd)) {
+            if (state && pending) {
+                QC1DScanRejectCacheAdd(&state->rejects, &candidate);
+                pending->verified = 1;
+            }
+            continue;
+        }
+        if (state && pending) {
+            pending->verified = 1;
+        }
+        QC1DScanAppendCandidate(out, &candidate, maxResults);
         if (out->count >= maxResults) {
             return true;
         }
@@ -567,7 +1119,7 @@ static inline bool QC1DScanDecodeLine(const uint8_t *line, int lineLength,
                                       double originX, double originY, double dx, double dy,
                                       unsigned int mask, int maxResults, QC1DScanResults *out,
                                       int width, int height, const uint8_t *gray,
-                                      int bytesPerRow) {
+                                      int bytesPerRow, QC1DScanCandidateState *state) {
     int widths[QC1D_SCAN_MAX_RUNS];
     int starts[QC1D_SCAN_MAX_RUNS];
     uint8_t isBlack[QC1D_SCAN_MAX_RUNS];
@@ -577,7 +1129,8 @@ static inline bool QC1DScanDecodeLine(const uint8_t *line, int lineLength,
         return false;
     }
     if (QC1DScanDecodeRuns(widths, starts, isBlack, runCount, mask, maxResults, out,
-                           originX, originY, dx, dy, width, height, gray, bytesPerRow)) {
+                           originX, originY, dx, dy, width, height, gray, bytesPerRow,
+                           state)) {
         return true;
     }
 
@@ -594,7 +1147,8 @@ static inline bool QC1DScanDecodeLine(const uint8_t *line, int lineLength,
     double revOriginX = originX + dx * (double)(lineLength - 1);
     double revOriginY = originY + dy * (double)(lineLength - 1);
     return QC1DScanDecodeRuns(revWidths, revStarts, revIsBlack, runCount, mask, maxResults, out,
-                              revOriginX, revOriginY, -dx, -dy, width, height, gray, bytesPerRow);
+                              revOriginX, revOriginY, -dx, -dy, width, height, gray, bytesPerRow,
+                              state);
 }
 
 /// 扫描灰度图中的一维码。
@@ -640,6 +1194,8 @@ static inline int QC1DScanGray(const uint8_t *gray, int width, int height, int b
     double cx = (double)width * 0.5;
     double cy = (double)height * 0.5;
     bool finished = false;
+    QC1DScanCandidateState state;
+    memset(&state, 0, sizeof(state));
     // 优先水平（0°）与垂直（90°），其余方向保持 10° 递增，兼顾横竖码速度与斜向码耗时。
     static const int angleOrder[18] = {
         0, 90, 10, 20, 30, 40, 50, 60, 70, 80, 100, 110, 120, 130, 140, 150, 160, 170,
@@ -674,7 +1230,8 @@ static inline int QC1DScanGray(const uint8_t *gray, int width, int height, int b
                 }
             }
             if (QC1DScanDecodeLine(line, lineLength, originX, originY, dx, dy,
-                                   mask, maxResults, out, width, height, gray, bytesPerRow)) {
+                                   mask, maxResults, out, width, height, gray, bytesPerRow,
+                                   &state)) {
                 finished = true;
                 break;
             }
