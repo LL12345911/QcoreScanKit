@@ -445,6 +445,8 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
     QCDemoImagePickerModeOneD = 1,
     QCDemoImagePickerModeTwoD = 2,
     QCDemoImagePickerModeQR = 3,
+    /// 智能识别：依次尝试全部码类，命中后停止。
+    QCDemoImagePickerModeSmart = 4,
 };
 
 @interface ViewController () <PHPickerViewControllerDelegate>
@@ -464,6 +466,8 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
 /// 连续扫描说明文本。
 @property (nonatomic, strong) UILabel *continuousDetailLabel;
 @property (nonatomic, strong) UIButton *scanButton;
+/// 智能识别入口：选图后自动依次尝试 QR、一维码、PDF417 / Data Matrix / Aztec、MaxiCode。
+@property (nonatomic, strong) UIButton *smartImageTestButton;
 @property (nonatomic, strong) UIButton *qrImageTestButton;
 @property (nonatomic, strong) UIButton *pushScanButton;
 @property (nonatomic, strong) UIButton *customScanButton;
@@ -564,6 +568,13 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
                                                   accentColor:[UIColor systemBlueColor]];
     [self.scanButton addTarget:self action:@selector(openScanner) forControlEvents:UIControlEventTouchUpInside];
     [self.contentScrollView addSubview:self.scanButton];
+
+    self.smartImageTestButton = [[QCDemoCardButton alloc] initWithTitle:@"智能识别（自动判断码类）"
+                                                                subtitle:@"无需选择码类，自动依次尝试 QR、一维码、PDF417 等 11 种码类"
+                                                               iconName:@"sparkles"
+                                                            accentColor:[UIColor systemBlueColor]];
+    [self.smartImageTestButton addTarget:self action:@selector(openSmartImagePicker) forControlEvents:UIControlEventTouchUpInside];
+    [self.contentScrollView addSubview:self.smartImageTestButton];
 
     self.qrImageTestButton = [[QCDemoCardButton alloc] initWithTitle:@"QR 图片识别"
                                                             subtitle:@"相册选图识别标准 QR Code，支持多码与深度增强"
@@ -742,7 +753,7 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
                             @[self.scanButton, self.oneDScannerButton, self.twoDScannerButton, self.maxiCodeScannerButton],
                             left, contentWidth, y);
     y = QCDemoLayoutSection(self.imageSectionLabel,
-                            @[self.qrImageTestButton, self.oneDImageTestButton, self.twoDImageTestButton],
+                            @[self.smartImageTestButton, self.qrImageTestButton, self.oneDImageTestButton, self.twoDImageTestButton],
                             left, contentWidth, y);
     y = QCDemoLayoutSection(self.toolSectionLabel,
                             @[self.generateCardButton, self.watermarkPageButton],
@@ -1028,6 +1039,11 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
     [self.navigationController pushViewController:[self makeScanner] animated:YES];
 }
 
+/// 打开相册图片选择器，选择图片后自动判断码类并识别。
+- (void)openSmartImagePicker {
+    [self presentImagePickerWithMode:QCDemoImagePickerModeSmart];
+}
+
 /// 打开相册图片选择器，选择图片后执行标准 QR Code 识别测试。
 - (void)openQRImagePicker {
     [self presentImagePickerWithMode:QCDemoImagePickerModeQR];
@@ -1066,6 +1082,7 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
 /// 统一启用或禁用三个相册图片测试入口，避免识别期间并发触发覆盖结果。
 /// @param enabled 是否允许点击。
 - (void)setImageTestButtonsEnabled:(BOOL)enabled {
+    self.smartImageTestButton.enabled = enabled;
     self.qrImageTestButton.enabled = enabled;
     self.oneDImageTestButton.enabled = enabled;
     self.twoDImageTestButton.enabled = enabled;
@@ -1104,7 +1121,10 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
     }
     NSString *testName = @"QR 测试";
     NSString *loadingName = @"QR Code";
-    if (mode == QCDemoImagePickerModeTwoD) {
+    if (mode == QCDemoImagePickerModeSmart) {
+        testName = @"智能识别";
+        loadingName = @"全部码类";
+    } else if (mode == QCDemoImagePickerModeTwoD) {
         testName = @"TwoD 测试";
         loadingName = @"PDF417 / Data Matrix / Aztec";
     } else if (mode == QCDemoImagePickerModeOneD) {
@@ -1137,7 +1157,9 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
                 strongSelf.decodedText = nil;
                 return;
             }
-            if (mode == QCDemoImagePickerModeTwoD) {
+            if (mode == QCDemoImagePickerModeSmart) {
+                [strongSelf decodeSmartImage:image];
+            } else if (mode == QCDemoImagePickerModeTwoD) {
                 [strongSelf decodeTwoDImage:image];
             } else if (mode == QCDemoImagePickerModeOneD) {
                 [strongSelf decodeOneDImage:image];
@@ -1146,6 +1168,88 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
             }
         });
     }];
+}
+
+/// 智能识别的判定规则：
+/// 1. 先尝试 QR，命中即返回。QR 引擎在全部样本图上没有误检，对非 QR 图的耗时也可控；
+/// 2. 未命中时依次运行一维码、PDF417 / Data Matrix / Aztec、MaxiCode；
+/// 3. 二维引擎（PDF417 / Data Matrix / Aztec、MaxiCode）任意一个命中就采用二维结果，全部未命中才采用一维码结果。
+/// 一维码引擎在 PDF417、MaxiCode 等二维图上会给出非空误检文本，因此不能按“先命中先得”判定码类。
+/// @param image 已整理方向的相册图片。
+- (void)decodeSmartImage:(UIImage *)image {
+    CGImageRef cgImage = QCDemoCreateCGImageWithOrientation(image);
+    if (!cgImage) {
+        [self finishImageDecoding];
+        self.resultLabel.textColor = [UIColor labelColor];
+        self.resultLabel.text = @"智能识别：无法解析图片。";
+        self.decodedText = nil;
+        return;
+    }
+    __weak typeof(self) weakSelf = self;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        CFTimeInterval begin = CFAbsoluteTimeGetCurrent();
+        NSMutableArray<NSString *> *stepLines[QCDemoSmartEngineStepCount];
+        NSMutableArray<NSString *> *stepTexts[QCDemoSmartEngineStepCount];
+        // 以枚举下标存放各引擎结果；stepLines[0] 仅在 QR 命中时有效。
+        NSError *lastError = nil;
+        for (NSInteger step = 0; step < QCDemoSmartEngineStepCount; step++) {
+            stepLines[step] = [NSMutableArray array];
+            stepTexts[step] = [NSMutableArray array];
+            NSError *stepError = nil;
+            QCDemoSmartDecodeStep(cgImage, step, stepLines[step], stepTexts[step], &stepError);
+            if (stepError) {
+                lastError = stepError;
+            }
+            if (step == QCDemoSmartEngineStepQR && stepLines[QCDemoSmartEngineStepQR].count > 0) {
+                break;
+            }
+        }
+        NSArray<NSNumber *> *adoptedSteps = nil;
+        if (stepLines[QCDemoSmartEngineStepQR].count > 0) {
+            adoptedSteps = @[@(QCDemoSmartEngineStepQR)];
+        } else if (stepLines[QCDemoSmartEngineStepTwoD].count > 0 ||
+                   stepLines[QCDemoSmartEngineStepMaxiCode].count > 0) {
+            adoptedSteps = @[@(QCDemoSmartEngineStepTwoD), @(QCDemoSmartEngineStepMaxiCode)];
+        } else {
+            adoptedSteps = @[@(QCDemoSmartEngineStepOneD)];
+        }
+        NSMutableArray<NSString *> *lines = [NSMutableArray array];
+        NSMutableArray<NSString *> *texts = [NSMutableArray array];
+        NSMutableArray<NSString *> *engineNames = [NSMutableArray array];
+        for (NSNumber *stepNumber in adoptedSteps) {
+            NSInteger step = stepNumber.integerValue;
+            if (stepLines[step].count == 0) {
+                continue;
+            }
+            [lines addObjectsFromArray:stepLines[step]];
+            [texts addObjectsFromArray:stepTexts[step]];
+            [engineNames addObject:QCDemoSmartEngineName((QCDemoSmartEngineStep)step)];
+        }
+        NSString *engineName = [engineNames componentsJoinedByString:@"、"];
+        double elapsedMs = (CFAbsoluteTimeGetCurrent() - begin) * 1000.0;
+        CGImageRelease(cgImage);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            __strong typeof(weakSelf) strongSelf = weakSelf;
+            if (!strongSelf) {
+                return;
+            }
+            [strongSelf finishImageDecoding];
+            strongSelf.resultLabel.textColor = [UIColor labelColor];
+            NSMutableArray<NSString *> *output = [NSMutableArray array];
+            if (lines.count == 0) {
+                [output addObject:[NSString stringWithFormat:@"智能识别完成（耗时 %.1f ms），未识别到任何支持的码类：%@",
+                                  elapsedMs, lastError.localizedDescription ?: @"未知原因"]];
+                strongSelf.resultLabel.text = [output componentsJoinedByString:@"\n"];
+                strongSelf.decodedText = nil;
+                return;
+            }
+            [output addObject:[NSString stringWithFormat:@"智能识别完成（耗时 %.1f ms）\n命中引擎：%@\n共识别 %lu 个结果",
+                              elapsedMs, engineName, (unsigned long)lines.count]];
+            [output addObjectsFromArray:lines];
+            strongSelf.resultLabel.text = [output componentsJoinedByString:@"\n"];
+            strongSelf.decodedText = [texts componentsJoinedByString:@"\n"];
+        });
+    });
 }
 
 /// 在后台解码选定图片中的标准 QR Code 并回到主线程展示结果。
@@ -1268,6 +1372,106 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
             strongSelf.decodedText = copyText;
         });
     });
+}
+
+/// 智能识别的候选引擎顺序。
+typedef NS_ENUM(NSInteger, QCDemoSmartEngineStep) {
+    /// 标准 QR Code。
+    QCDemoSmartEngineStepQR = 0,
+    /// 一维码：EAN-13 / UPC-A / Code 128 / Code 39 / ITF / Codabar。
+    QCDemoSmartEngineStepOneD = 1,
+    /// PDF417 / Data Matrix / Aztec。
+    QCDemoSmartEngineStepTwoD = 2,
+    /// MaxiCode。
+    QCDemoSmartEngineStepMaxiCode = 3,
+    /// 候选引擎数量。
+    QCDemoSmartEngineStepCount = 4,
+};
+
+/// 返回智能识别第 step 步对应的引擎名称，用于结果展示。
+/// @param step 引擎序号。
+/// @return 引擎名称；序号越界返回“未知”。
+static NSString *QCDemoSmartEngineName(QCDemoSmartEngineStep step) {
+    switch (step) {
+        case QCDemoSmartEngineStepQR: return @"QR Code";
+        case QCDemoSmartEngineStepOneD: return @"一维码";
+        case QCDemoSmartEngineStepTwoD: return @"PDF417 / Data Matrix / Aztec";
+        case QCDemoSmartEngineStepMaxiCode: return @"MaxiCode";
+        default: return @"未知";
+    }
+}
+
+/// 智能识别单步：只对指定引擎解码，结果写入 lines 与 texts。
+/// 不依赖页面状态，方便在后台线程直接调用。
+/// 解码文本为空的候选不计入：一维码引擎在 PDF417、MaxiCode 等二维图上会给出空文本候选，
+/// 若不过滤会在第一步误判码类并提前结束。
+/// @param image 已整理方向的图片。
+/// @param step 引擎序号。
+/// @param lines 输出：每条结果的“[码类] 文本”展示行。
+/// @param texts 输出：每条结果的纯文本，用于复制。
+/// @param error 输出：该引擎未命中时的错误信息。
+static void QCDemoSmartDecodeStep(CGImageRef image,
+                                  QCDemoSmartEngineStep step,
+                                  NSMutableArray<NSString *> *lines,
+                                  NSMutableArray<NSString *> *texts,
+                                  NSError **error) {
+    switch (step) {
+        case QCDemoSmartEngineStepQR: {
+            QCQROptions options = QCQROptionsDefault();
+            options.multi = YES;
+            options.maxResults = 8;
+            NSArray<QCQRResult *> *results = QCQRDecodeAll(image, &options, error);
+            for (QCQRResult *item in results) {
+                if (item.text.length == 0) {
+                    continue;
+                }
+                [lines addObject:[NSString stringWithFormat:@"[QR Code] %@", item.text]];
+                [texts addObject:item.text];
+            }
+            break;
+        }
+        case QCDemoSmartEngineStepOneD: {
+            QC1DOptions options = QC1DOptionsDefault();
+            options.multi = YES;
+            options.maxResults = 8;
+            NSArray<QC1DResult *> *results = QC1DDecodeAll(image, &options, error);
+            for (QC1DResult *item in results) {
+                if (item.text.length == 0) {
+                    continue;
+                }
+                NSString *displayText = item.addonText.length > 0
+                    ? [NSString stringWithFormat:@"%@  附加码：%@", item.text ?: @"", item.addonText]
+                    : (item.text ?: @"");
+                [lines addObject:[NSString stringWithFormat:@"[%@] %@", QCDemoOneDSymbologyName(item.symbology), displayText]];
+                [texts addObject:displayText];
+            }
+            break;
+        }
+        case QCDemoSmartEngineStepTwoD: {
+            QC2DOptions options = QC2DOptionsDefault();
+            options.multi = YES;
+            options.maxResults = 8;
+            NSArray<QC2DResult *> *results = QC2DDecodeAll(image, &options, error);
+            for (QC2DResult *item in results) {
+                if (item.text.length == 0) {
+                    continue;
+                }
+                [lines addObject:[NSString stringWithFormat:@"[%@] %@", QCDemoTwoDSymbologyName(item.symbology), item.text]];
+                [texts addObject:item.text];
+            }
+            break;
+        }
+        case QCDemoSmartEngineStepMaxiCode: {
+            QCMaxiCodeResult *result = QCMaxiCodeDecode(image, error);
+            if (result.text.length > 0) {
+                [lines addObject:[NSString stringWithFormat:@"[MaxiCode] %@", result.text]];
+                [texts addObject:result.text];
+            }
+            break;
+        }
+        default:
+            break;
+    }
 }
 
 /// 在后台解码选定图片中的 PDF417 / Data Matrix / Aztec 并回到主线程展示结果。

@@ -26,6 +26,7 @@ pod 'QcoreScanKit', :path => '../'
 ## Demo 功能
 
 - 首页入口按用户任务分组：「扫码」（二维码、一维码、PDF417 / Data Matrix / Aztec、MaxiCode 相机扫描）、「图片识别」、「生成与工具」，接入方式示例排在最后。
+- 「图片识别」分组首项为「智能识别（自动判断码类）」：选图后无需选择码类，依次调用 QR、一维码、PDF417 / Data Matrix / Aztec、MaxiCode 四个引擎并自动采用命中的结果。判定规则：先跑 QR，命中即返回；否则二维引擎（PDF417 / Data Matrix / Aztec、MaxiCode）任一命中就采用二维结果，全部未命中才采用一维码结果，避免一维码引擎在二维码图上的误检；空文本候选不计入。水印码不在智能识别范围内。
 - 首页头部能力标签完整列出支持码类（12 类）：QR、EAN-13、UPC-A、Code 128、Code 39、ITF / ITF-14、Codabar、PDF417、Data Matrix、Aztec、MaxiCode、水印码。
 - 启动页采用深蓝渐变背景、居中圆角 Logo、应用名称与「全码类识别引擎」副标题，底部为「扫码 · 识别 · 生成」品牌标语，并配置浅色状态栏适配深色背景。
 - `Info.plist` 采用新版 Xcode 生成式管理：开启 `GENERATE_INFOPLIST_FILE`，显示名、权限文案、启动页、状态栏与方向等通过 `INFOPLIST_KEY_*` 构建项配置，`Info.plist` 仅保留 `UIApplicationSceneManifest`。
