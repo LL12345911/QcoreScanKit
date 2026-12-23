@@ -8,7 +8,6 @@
 #import "QCQRCodec.h"
 #import "QCImage.h"
 #import "QCDecoderInternal.h"
-#import "QCVersion.h"
 #import <ImageIO/ImageIO.h>
 #import <time.h>
 #import <limits.h>

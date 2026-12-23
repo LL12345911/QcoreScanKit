@@ -7,29 +7,150 @@
 
 #import "QCDecoderInternal.h"
 
-NS_ASSUME_NONNULL_BEGIN
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wnullability-completeness"
 
-/// 纠错等级名（"L"/"M"/"Q"/"H"），非法值返回 ""。
-/// @param ec 纠错等级或纠错编码数据。
-/// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
-FOUNDATION_EXPORT const char *QCECLevelName(int ec);
+static const uint16_t QCFormatMask = 0x5412;
+static const uint16_t QCFormatBCHPoly = 0x537;
 
-/// 解码两份 15 位格式信息副本（同时检查加掩码与未加掩码形式），汉明距离 <= 3 时有效。
+QCFormatEntry QCFormatTable[32];
+
+/// QCEncodeFormatBCH：二维码解码相关计算。
+/// @param data 输入数据。
+/// @return 返回计算结果。
+static inline uint16_t QCEncodeFormatBCH(uint16_t data) {
+    uint16_t v = (uint16_t)(data << 10);
+    for (int i = 4; i >= 0; i--) {
+        if ((v & (1u << (i + 10))) != 0) {
+            v ^= (uint16_t)(QCFormatBCHPoly << i);
+        }
+    }
+    return (uint16_t)((data << 10) | v);
+}
+
+__attribute__((constructor)) static void QCFormatInitTable(void) {
+    int idx = 0;
+    for (int ec = 0; ec < 4; ec++) {
+        const char *name = QCECLevelName(ec);
+        for (int mask = 0; mask < 8; mask++) {
+            uint16_t data = (uint16_t)((ec << 3) | mask);
+            uint16_t unmasked = QCEncodeFormatBCH(data);
+            QCFormatEntry e;
+            e.ecLevel = ec;
+            e.ecName = name;
+            e.mask = mask;
+            e.unmasked = unmasked;
+            e.masked = (uint16_t)(unmasked ^ QCFormatMask);
+            QCFormatTable[idx++] = e;
+        }
+    }
+}
+
+const char *QCECLevelName(int ec) {
+    switch (ec) {
+        case QCECLevelL: return "L";
+        case QCECLevelM: return "M";
+        case QCECLevelQ: return "Q";
+        case QCECLevelH: return "H";
+        default: return "";
+    }
+}
+
+/// QCDecodeFormatInformation：二维码解码相关计算。
 /// @param bits1 参数 bits1，用于控制当前方法的处理逻辑。
 /// @param bits2 参数 bits2，用于控制当前方法的处理逻辑。
 /// @param outInfo 输出参数 outInfo，用于接收处理结果。
 /// @return YES 表示成功或条件成立，NO 表示失败或条件不成立。
-FOUNDATION_EXPORT BOOL QCDecodeFormatInformation(uint16_t bits1, uint16_t bits2, QCFormatInfo *_Nullable outInfo);
+BOOL QCDecodeFormatInformation(uint16_t bits1, uint16_t bits2, QCFormatInfo *outInfo) {
+    uint16_t b1 = (uint16_t)(bits1 & 0x7FFF);
+    uint16_t b2 = (uint16_t)(bits2 & 0x7FFF);
 
-/// 返回按最小汉明距离排序的格式候选（最多 32 个，limit > 0 时截断）。
+    int bestDist = 16;
+    QCFormatInfo best = {0, 0, 0};
+    BOOL found = NO;
+
+    for (int i = 0; i < 32; i++) {
+        const QCFormatEntry *entry = &QCFormatTable[i];
+        if (b1 == entry->masked || b2 == entry->masked || b1 == entry->unmasked || b2 == entry->unmasked) {
+            if (outInfo) {
+                outInfo->ecLevel = entry->ecLevel;
+                outInfo->mask = entry->mask;
+                outInfo->hammingDist = 0;
+            }
+            return YES;
+        }
+
+        int d = QCOnesCount16((uint16_t)(b1 ^ entry->masked));
+        int d2 = QCOnesCount16((uint16_t)(b2 ^ entry->masked));
+        if (d2 < d) { d = d2; }
+        int d1u = QCOnesCount16((uint16_t)(b1 ^ entry->unmasked));
+        if (d1u < d) { d = d1u; }
+        int d2u = QCOnesCount16((uint16_t)(b2 ^ entry->unmasked));
+        if (d2u < d) { d = d2u; }
+
+        if (d < bestDist) {
+            bestDist = d;
+            best.ecLevel = entry->ecLevel;
+            best.mask = entry->mask;
+            best.hammingDist = d;
+            found = YES;
+        }
+    }
+
+    if (found && bestDist <= 3) {
+        if (outInfo) { *outInfo = best; }
+        return YES;
+    }
+    return NO;
+}
+
+/// QCCandidateFormats：二维码解码相关计算。
 /// @param bits1 参数 bits1，用于控制当前方法的处理逻辑。
 /// @param bits2 参数 bits2，用于控制当前方法的处理逻辑。
 /// @param limit 参数 limit，用于控制当前方法的处理逻辑。
 /// @param outCandidates 输出参数 outCandidates，用于接收处理结果。
 /// @return 返回计算结果。
-FOUNDATION_EXPORT int QCCandidateFormats(uint16_t bits1, uint16_t bits2, int limit, QCFormatInfo *_Nonnull outCandidates);
+int QCCandidateFormats(uint16_t bits1, uint16_t bits2, int limit, QCFormatInfo *outCandidates) {
+    uint16_t b1 = (uint16_t)(bits1 & 0x7FFF);
+    uint16_t b2 = (uint16_t)(bits2 & 0x7FFF);
 
-/// 格式信息查表（由构造器初始化）。
-extern QCFormatEntry QCFormatTable[32];
+    QCFormatInfo cands[32];
+    for (int i = 0; i < 32; i++) {
+        const QCFormatEntry *entry = &QCFormatTable[i];
+        int d = QCOnesCount16((uint16_t)(b1 ^ entry->masked));
+        int d2 = QCOnesCount16((uint16_t)(b2 ^ entry->masked));
+        if (d2 < d) { d = d2; }
+        int du = QCOnesCount16((uint16_t)(b1 ^ entry->unmasked));
+        int d2u = QCOnesCount16((uint16_t)(b2 ^ entry->unmasked));
+        if (d2u < du) { du = d2u; }
+        if (du <= 3 && du < d) { d = du; }
+        cands[i].ecLevel = entry->ecLevel;
+        cands[i].mask = entry->mask;
+        cands[i].hammingDist = d;
+    }
 
-NS_ASSUME_NONNULL_END
+    // 稳定排序：距离、ecLevel、mask（原始顺序已按 ecLevel/mask 升序，插入排序保持稳定）。
+    for (int i = 1; i < 32; i++) {
+        QCFormatInfo key = cands[i];
+        int j = i - 1;
+        while (j >= 0) {
+            QCFormatInfo *a = &cands[j];
+            BOOL greater = (a->hammingDist > key.hammingDist) ||
+                           (a->hammingDist == key.hammingDist && a->ecLevel > key.ecLevel) ||
+                           (a->hammingDist == key.hammingDist && a->ecLevel == key.ecLevel && a->mask > key.mask);
+            if (!greater) { break; }
+            cands[j + 1] = *a;
+            j--;
+        }
+        cands[j + 1] = key;
+    }
+
+    int n = 32;
+    if (limit > 0 && limit < n) { n = limit; }
+    for (int i = 0; i < n; i++) {
+        outCandidates[i] = cands[i];
+    }
+    return n;
+}
+
+#pragma clang diagnostic pop
