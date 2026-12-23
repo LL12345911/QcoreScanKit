@@ -13,7 +13,236 @@
 /// 连续扫描示例最多保留的不重复结果数量，避免长时间扫描导致结果列表无限增长。
 static const NSUInteger kQCDemoMaxContinuousResults = 200;
 
-/// QCDemoMakeButton：示例工程页面逻辑处理。
+/// QCDemoGradientView：带渐变背景的首页 Hero 容器。
+@interface QCDemoGradientView : UIView
+@end
+
+@implementation QCDemoGradientView
+
+/// 使用渐变图层作为根图层。
++ (Class)layerClass {
+    return [CAGradientLayer class];
+}
+
+/// 初始化渐变色与圆角。
+/// @param frame 视图 Frame。
+/// @return 返回初始化后的视图。
+- (instancetype)initWithFrame:(CGRect)frame {
+    self = [super initWithFrame:frame];
+    if (self) {
+        CAGradientLayer *gradientLayer = (CAGradientLayer *)self.layer;
+        gradientLayer.colors = @[
+            (id)[UIColor systemIndigoColor].CGColor,
+            (id)[UIColor systemBlueColor].CGColor
+        ];
+        gradientLayer.startPoint = CGPointMake(0.0, 0.0);
+        gradientLayer.endPoint = CGPointMake(1.0, 1.0);
+        self.layer.cornerRadius = 22.0;
+        self.layer.masksToBounds = YES;
+    }
+    return self;
+}
+
+@end
+
+/// QCDemoHeaderView：Demo 首页顶部品牌与能力概览卡片。
+@interface QCDemoHeaderView : QCDemoGradientView
+@end
+
+@interface QCDemoHeaderView ()
+
+@property (nonatomic, strong) UIView *iconBackgroundView;
+@property (nonatomic, strong) UIImageView *iconView;
+@property (nonatomic, strong) UILabel *brandLabel;
+@property (nonatomic, strong) UILabel *subtitleLabel;
+@property (nonatomic, strong) UILabel *capabilityLabel;
+
+@end
+
+@implementation QCDemoHeaderView
+
+/// 初始化标题、说明与能力标签。
+/// @param frame 视图 Frame。
+/// @return 返回初始化后的视图。
+- (instancetype)initWithFrame:(CGRect)frame {
+    self = [super initWithFrame:frame];
+    if (self) {
+        self.iconBackgroundView = [[UIView alloc] init];
+        self.iconBackgroundView.backgroundColor = [[UIColor whiteColor] colorWithAlphaComponent:0.18];
+        self.iconBackgroundView.layer.cornerRadius = 15.0;
+        self.iconBackgroundView.layer.borderWidth = 1.0;
+        self.iconBackgroundView.layer.borderColor = [[UIColor whiteColor] colorWithAlphaComponent:0.25].CGColor;
+        [self addSubview:self.iconBackgroundView];
+
+        self.iconView = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"qrcode.viewfinder"]];
+        self.iconView.tintColor = [UIColor whiteColor];
+        self.iconView.contentMode = UIViewContentModeScaleAspectFit;
+        [self.iconBackgroundView addSubview:self.iconView];
+
+        self.brandLabel = [[UILabel alloc] init];
+        self.brandLabel.text = @"QcoreScanKit";
+        self.brandLabel.font = [UIFont systemFontOfSize:24.0 weight:UIFontWeightBold];
+        self.brandLabel.textColor = [UIColor whiteColor];
+        [self addSubview:self.brandLabel];
+
+        self.subtitleLabel = [[UILabel alloc] init];
+        self.subtitleLabel.text = @"二维码 · 一维码 · PDF417 识别引擎";
+        self.subtitleLabel.font = [UIFont systemFontOfSize:14.0 weight:UIFontWeightMedium];
+        self.subtitleLabel.textColor = [[UIColor whiteColor] colorWithAlphaComponent:0.95];
+        [self addSubview:self.subtitleLabel];
+
+        self.capabilityLabel = [[UILabel alloc] init];
+        self.capabilityLabel.text = @"QR · OneD · PDF417 / Data Matrix / Aztec";
+        self.capabilityLabel.font = [UIFont systemFontOfSize:12.0 weight:UIFontWeightRegular];
+        self.capabilityLabel.textColor = [[UIColor whiteColor] colorWithAlphaComponent:0.78];
+        self.capabilityLabel.adjustsFontSizeToFitWidth = YES;
+        self.capabilityLabel.minimumScaleFactor = 0.82;
+        [self addSubview:self.capabilityLabel];
+    }
+    return self;
+}
+
+/// 同步 Hero 卡片内部控件布局。
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    CGFloat width = CGRectGetWidth(self.bounds);
+    CGFloat height = CGRectGetHeight(self.bounds);
+    CGFloat iconSide = 54.0;
+    self.iconBackgroundView.frame = CGRectMake(20.0, (height - iconSide) * 0.5, iconSide, iconSide);
+    self.iconView.frame = CGRectMake((iconSide - 30.0) * 0.5, (iconSide - 30.0) * 0.5, 30.0, 30.0);
+
+    CGFloat textX = CGRectGetMaxX(self.iconBackgroundView.frame) + 16.0;
+    CGFloat textWidth = MAX(0.0, width - textX - 20.0);
+    self.brandLabel.frame = CGRectMake(textX, 23.0, textWidth, 30.0);
+    self.subtitleLabel.frame = CGRectMake(textX, 56.0, textWidth, 20.0);
+    self.capabilityLabel.frame = CGRectMake(textX, 82.0, textWidth, 17.0);
+}
+
+@end
+
+/// QCDemoCardButton：带图标、主标题、副标题与箭头的首页入口卡片按钮。
+@interface QCDemoCardButton : UIButton
+
+@property (nonatomic, strong) UIView *iconBackgroundView;
+@property (nonatomic, strong) UIImageView *iconView;
+@property (nonatomic, strong) UILabel *cardTitleLabel;
+@property (nonatomic, strong) UILabel *cardSubtitleLabel;
+@property (nonatomic, strong) UIImageView *chevronView;
+
+/// 创建入口卡片按钮。
+/// @param title 主标题。
+/// @param subtitle 副标题说明。
+/// @param iconName SF Symbols 图标名。
+/// @param accentColor 图标强调色。
+/// @return 返回初始化后的按钮。
+- (instancetype)initWithTitle:(NSString *)title
+                     subtitle:(NSString *)subtitle
+                     iconName:(NSString *)iconName
+                  accentColor:(UIColor *)accentColor;
+
+@end
+
+@implementation QCDemoCardButton
+
+/// 初始化入口卡片按钮并配置子视图。
+/// @param title 主标题。
+/// @param subtitle 副标题说明。
+/// @param iconName SF Symbols 图标名。
+/// @param accentColor 图标强调色。
+/// @return 返回初始化后的按钮。
+- (instancetype)initWithTitle:(NSString *)title
+                     subtitle:(NSString *)subtitle
+                     iconName:(NSString *)iconName
+                  accentColor:(UIColor *)accentColor {
+    self = [super initWithFrame:CGRectZero];
+    if (self) {
+        self.translatesAutoresizingMaskIntoConstraints = YES;
+        self.backgroundColor = [UIColor secondarySystemGroupedBackgroundColor];
+        self.layer.cornerRadius = 16.0;
+        self.layer.shadowColor = [UIColor blackColor].CGColor;
+        self.layer.shadowOpacity = 0.06;
+        self.layer.shadowRadius = 10.0;
+        self.layer.shadowOffset = CGSizeMake(0.0, 3.0);
+        self.accessibilityLabel = [NSString stringWithFormat:@"%@，%@", title, subtitle];
+
+        self.iconBackgroundView = [[UIView alloc] init];
+        self.iconBackgroundView.backgroundColor = [accentColor colorWithAlphaComponent:0.13];
+        self.iconBackgroundView.layer.cornerRadius = 12.0;
+        self.iconBackgroundView.userInteractionEnabled = NO;
+        [self addSubview:self.iconBackgroundView];
+
+        self.iconView = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:iconName]];
+        self.iconView.tintColor = accentColor;
+        self.iconView.contentMode = UIViewContentModeScaleAspectFit;
+        self.iconView.userInteractionEnabled = NO;
+        [self.iconBackgroundView addSubview:self.iconView];
+
+        self.cardTitleLabel = [[UILabel alloc] init];
+        self.cardTitleLabel.text = title;
+        self.cardTitleLabel.font = [UIFont systemFontOfSize:16.0 weight:UIFontWeightSemibold];
+        self.cardTitleLabel.textColor = [UIColor labelColor];
+        self.cardTitleLabel.adjustsFontSizeToFitWidth = YES;
+        self.cardTitleLabel.minimumScaleFactor = 0.85;
+        self.cardTitleLabel.userInteractionEnabled = NO;
+        [self addSubview:self.cardTitleLabel];
+
+        self.cardSubtitleLabel = [[UILabel alloc] init];
+        self.cardSubtitleLabel.text = subtitle;
+        self.cardSubtitleLabel.font = [UIFont systemFontOfSize:12.5];
+        self.cardSubtitleLabel.textColor = [UIColor secondaryLabelColor];
+        self.cardSubtitleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+        self.cardSubtitleLabel.userInteractionEnabled = NO;
+        [self addSubview:self.cardSubtitleLabel];
+
+        self.chevronView = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"chevron.right"]];
+        self.chevronView.tintColor = [UIColor tertiaryLabelColor];
+        self.chevronView.contentMode = UIViewContentModeScaleAspectFit;
+        self.chevronView.userInteractionEnabled = NO;
+        [self addSubview:self.chevronView];
+    }
+    return self;
+}
+
+/// 同步卡片内部图标、文案与箭头布局。
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    CGFloat width = CGRectGetWidth(self.bounds);
+    CGFloat height = CGRectGetHeight(self.bounds);
+    CGFloat iconSide = 40.0;
+    self.iconBackgroundView.frame = CGRectMake(14.0, (height - iconSide) * 0.5, iconSide, iconSide);
+    self.iconView.frame = CGRectMake((iconSide - 22.0) * 0.5, (iconSide - 22.0) * 0.5, 22.0, 22.0);
+
+    CGFloat chevronWidth = 9.0;
+    CGFloat chevronX = width - 16.0 - chevronWidth;
+    self.chevronView.frame = CGRectMake(chevronX, (height - 15.0) * 0.5, chevronWidth, 15.0);
+
+    CGFloat textX = CGRectGetMaxX(self.iconBackgroundView.frame) + 13.0;
+    CGFloat textWidth = MAX(0.0, chevronX - 8.0 - textX);
+    self.cardTitleLabel.frame = CGRectMake(textX, 13.0, textWidth, 22.0);
+    self.cardSubtitleLabel.frame = CGRectMake(textX, 36.0, textWidth, 17.0);
+}
+
+/// 按压时轻微缩放并降低透明度，提供触控反馈。
+/// @param highlighted 是否高亮。
+- (void)setHighlighted:(BOOL)highlighted {
+    [super setHighlighted:highlighted];
+    [UIView animateWithDuration:0.12
+                     animations:^{
+        self.transform = highlighted ? CGAffineTransformMakeScale(0.985, 0.985) : CGAffineTransformIdentity;
+        self.alpha = highlighted ? 0.82 : (self.enabled ? 1.0 : 0.45);
+    }];
+}
+
+/// 禁用时整体置灰，识别处理中避免重复点击。
+/// @param enabled 是否可用。
+- (void)setEnabled:(BOOL)enabled {
+    [super setEnabled:enabled];
+    self.alpha = enabled ? 1.0 : 0.45;
+}
+
+@end
+
+/// QCDemoMakeButton：创建首页主操作按钮。
 /// @param title 标题文本。
 /// @param backgroundColor 背景颜色。
 /// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
@@ -24,9 +253,20 @@ static UIButton *QCDemoMakeButton(NSString *title, UIColor *backgroundColor) {
     [button setTitle:title forState:UIControlStateNormal];
     [button setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
     button.backgroundColor = backgroundColor;
-    button.layer.cornerRadius = 12.0;
+    button.layer.cornerRadius = 14.0;
     button.layer.masksToBounds = YES;
     return button;
+}
+
+/// 创建首页分组标题标签。
+/// @param text 分组标题。
+/// @return 返回配置完成的标签。
+static UILabel *QCDemoMakeSectionLabel(NSString *text) {
+    UILabel *label = [[UILabel alloc] init];
+    label.text = text;
+    label.font = [UIFont systemFontOfSize:13.0 weight:UIFontWeightSemibold];
+    label.textColor = [UIColor secondaryLabelColor];
+    return label;
 }
 
 /// 将 UIImage 按当前方向整理为 CGImage；返回对象由调用方 CGImageRelease。
@@ -85,7 +325,18 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
 
 @interface ViewController () <PHPickerViewControllerDelegate>
 
-@property (nonatomic, strong) UILabel *introLabel;
+/// 顶部品牌与能力概览卡片。
+@property (nonatomic, strong) QCDemoHeaderView *headerView;
+/// 各功能分组标题。
+@property (nonatomic, strong) UILabel *standardSectionLabel;
+@property (nonatomic, strong) UILabel *oneDSectionLabel;
+@property (nonatomic, strong) UILabel *twoDSectionLabel;
+@property (nonatomic, strong) UILabel *toolSectionLabel;
+@property (nonatomic, strong) UILabel *resultSectionLabel;
+/// 连续扫描设置卡片容器。
+@property (nonatomic, strong) UIView *continuousCardView;
+/// 连续扫描说明文本。
+@property (nonatomic, strong) UILabel *continuousDetailLabel;
 @property (nonatomic, strong) UIButton *scanButton;
 @property (nonatomic, strong) UIButton *pushScanButton;
 @property (nonatomic, strong) UIButton *customScanButton;
@@ -134,59 +385,113 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
     self.contentScrollView.translatesAutoresizingMaskIntoConstraints = YES;
     self.contentScrollView.backgroundColor = [UIColor clearColor];
     self.contentScrollView.keyboardDismissMode = UIScrollViewKeyboardDismissModeOnDrag;
+    self.contentScrollView.alwaysBounceVertical = YES;
     [self.view addSubview:self.contentScrollView];
 
-    self.introLabel = [[UILabel alloc] init];
-    self.introLabel.numberOfLines = 0;
-    self.introLabel.font = [UIFont systemFontOfSize:15.0];
-    self.introLabel.textColor = [UIColor secondaryLabelColor];
-    self.introLabel.text = @"标准扫描页面：支持模态与 Push 两种跳转方式，实时相机预览、取景框动画、手电筒、相册选图与权限引导。";
-    [self.contentScrollView addSubview:self.introLabel];
+    self.headerView = [[QCDemoHeaderView alloc] initWithFrame:CGRectZero];
+    [self.contentScrollView addSubview:self.headerView];
 
-    self.scanButton = QCDemoMakeButton(@"模态打开扫描页", [UIColor systemBlueColor]);
+    self.continuousCardView = [[UIView alloc] init];
+    self.continuousCardView.backgroundColor = [UIColor secondarySystemGroupedBackgroundColor];
+    self.continuousCardView.layer.cornerRadius = 16.0;
+    self.continuousCardView.layer.shadowColor = [UIColor blackColor].CGColor;
+    self.continuousCardView.layer.shadowOpacity = 0.05;
+    self.continuousCardView.layer.shadowRadius = 8.0;
+    self.continuousCardView.layer.shadowOffset = CGSizeMake(0.0, 2.0);
+    [self.contentScrollView addSubview:self.continuousCardView];
+
+    self.continuousLabel = [[UILabel alloc] init];
+    self.continuousLabel.font = [UIFont systemFontOfSize:16.0 weight:UIFontWeightSemibold];
+    self.continuousLabel.textColor = [UIColor labelColor];
+    self.continuousLabel.text = @"连续扫描";
+    [self.continuousCardView addSubview:self.continuousLabel];
+
+    self.continuousDetailLabel = [[UILabel alloc] init];
+    self.continuousDetailLabel.font = [UIFont systemFontOfSize:12.5];
+    self.continuousDetailLabel.textColor = [UIColor secondaryLabelColor];
+    self.continuousDetailLabel.text = @"持续识别并自动去重，最多累计 200 条";
+    [self.continuousCardView addSubview:self.continuousDetailLabel];
+
+    self.continuousSwitch = [[UISwitch alloc] init];
+    [self.continuousCardView addSubview:self.continuousSwitch];
+
+    self.standardSectionLabel = QCDemoMakeSectionLabel(@"标准扫描");
+    [self.contentScrollView addSubview:self.standardSectionLabel];
+
+    self.scanButton = [[QCDemoCardButton alloc] initWithTitle:@"模态打开扫描页"
+                                                     subtitle:@"present 方式进入标准二维码扫描页"
+                                                     iconName:@"viewfinder"
+                                                  accentColor:[UIColor systemBlueColor]];
     [self.scanButton addTarget:self action:@selector(openScanner) forControlEvents:UIControlEventTouchUpInside];
     [self.contentScrollView addSubview:self.scanButton];
 
-    self.pushScanButton = QCDemoMakeButton(@"Push 打开扫描页", [UIColor systemIndigoColor]);
+    self.pushScanButton = [[QCDemoCardButton alloc] initWithTitle:@"Push 打开扫描页"
+                                                         subtitle:@"导航栈 push 进入标准扫描页"
+                                                         iconName:@"arrow.up.right.square"
+                                                      accentColor:[UIColor systemIndigoColor]];
     [self.pushScanButton addTarget:self action:@selector(pushScanner) forControlEvents:UIControlEventTouchUpInside];
     [self.contentScrollView addSubview:self.pushScanButton];
 
-    self.customScanButton = QCDemoMakeButton(@"自定义扫描页", [UIColor systemTealColor]);
+    self.customScanButton = [[QCDemoCardButton alloc] initWithTitle:@"自定义扫描页"
+                                                           subtitle:@"继承 QCScannerViewController 自定义样式"
+                                                           iconName:@"slider.horizontal.3"
+                                                        accentColor:[UIColor systemTealColor]];
     [self.customScanButton addTarget:self action:@selector(openCustomScanner) forControlEvents:UIControlEventTouchUpInside];
     [self.contentScrollView addSubview:self.customScanButton];
 
-    self.manualMultiButton = QCDemoMakeButton(@"多码手动选择（点击候选）", [UIColor systemOrangeColor]);
+    self.manualMultiButton = [[QCDemoCardButton alloc] initWithTitle:@"多码手动选择（点击候选）"
+                                                             subtitle:@"同屏多码时不自动回调，由用户点选"
+                                                             iconName:@"square.grid.2x2"
+                                                          accentColor:[UIColor systemOrangeColor]];
     [self.manualMultiButton addTarget:self action:@selector(openManualMultiScanner) forControlEvents:UIControlEventTouchUpInside];
     [self.contentScrollView addSubview:self.manualMultiButton];
 
-    self.oneDImageTestButton = QCDemoMakeButton(@"一维码测试（选择图片识别）", [UIColor systemPurpleColor]);
+    self.oneDSectionLabel = QCDemoMakeSectionLabel(@"一维码 OneD");
+    [self.contentScrollView addSubview:self.oneDSectionLabel];
+
+    self.oneDImageTestButton = [[QCDemoCardButton alloc] initWithTitle:@"一维码测试（选择图片识别）"
+                                                               subtitle:@"相册选图识别 EAN / Code128 / ITF 等"
+                                                               iconName:@"photo.on.rectangle"
+                                                            accentColor:[UIColor systemPurpleColor]];
     [self.oneDImageTestButton addTarget:self action:@selector(openOneDImagePicker) forControlEvents:UIControlEventTouchUpInside];
     [self.contentScrollView addSubview:self.oneDImageTestButton];
 
-    self.oneDScannerButton = QCDemoMakeButton(@"一维码相机扫描", [UIColor systemPinkColor]);
+    self.oneDScannerButton = [[QCDemoCardButton alloc] initWithTitle:@"一维码相机扫描"
+                                                             subtitle:@"实时 Y 平面扫描，支持手电筒与相册选图"
+                                                             iconName:@"barcode.viewfinder"
+                                                          accentColor:[UIColor systemPinkColor]];
     [self.oneDScannerButton addTarget:self action:@selector(openOneDScanner) forControlEvents:UIControlEventTouchUpInside];
     [self.contentScrollView addSubview:self.oneDScannerButton];
 
-    self.twoDImageTestButton = QCDemoMakeButton(@"二维码测试（选择图片识别）", [UIColor systemBrownColor]);
+    self.twoDSectionLabel = QCDemoMakeSectionLabel(@"二维码 TwoD");
+    [self.contentScrollView addSubview:self.twoDSectionLabel];
+
+    self.twoDImageTestButton = [[QCDemoCardButton alloc] initWithTitle:@"二维码测试（选择图片识别）"
+                                                               subtitle:@"含 PDF417 / Data Matrix / Aztec"
+                                                               iconName:@"photo.on.rectangle.angled"
+                                                            accentColor:[UIColor systemBrownColor]];
     [self.twoDImageTestButton addTarget:self action:@selector(openTwoDImagePicker) forControlEvents:UIControlEventTouchUpInside];
     [self.contentScrollView addSubview:self.twoDImageTestButton];
 
-    self.twoDScannerButton = QCDemoMakeButton(@"二维码相机扫描", [UIColor systemRedColor]);
+    self.twoDScannerButton = [[QCDemoCardButton alloc] initWithTitle:@"二维码相机扫描"
+                                                             subtitle:@"实时识别 PDF417 / Data Matrix / Aztec"
+                                                             iconName:@"qrcode.viewfinder"
+                                                          accentColor:[UIColor systemRedColor]];
     [self.twoDScannerButton addTarget:self action:@selector(openTwoDScanner) forControlEvents:UIControlEventTouchUpInside];
     [self.contentScrollView addSubview:self.twoDScannerButton];
 
-    self.continuousLabel = [[UILabel alloc] init];
-    self.continuousLabel.font = [UIFont systemFontOfSize:15.0];
-    self.continuousLabel.textColor = [UIColor labelColor];
-    self.continuousLabel.text = @"连续扫描";
-    [self.contentScrollView addSubview:self.continuousLabel];
+    self.toolSectionLabel = QCDemoMakeSectionLabel(@"工具");
+    [self.contentScrollView addSubview:self.toolSectionLabel];
 
-    self.continuousSwitch = [[UISwitch alloc] init];
-    [self.contentScrollView addSubview:self.continuousSwitch];
-
-    self.decodeButton = QCDemoMakeButton(@"生成二维码图片（600px）并保存", [UIColor systemGreenColor]);
+    self.decodeButton = [[QCDemoCardButton alloc] initWithTitle:@"生成二维码图片（600px）并保存"
+                                                        subtitle:@"生成示例码并保存 PNG，再回读验证闭环"
+                                                        iconName:@"qrcode"
+                                                     accentColor:[UIColor systemGreenColor]];
     [self.decodeButton addTarget:self action:@selector(decodeSampleQRCode) forControlEvents:UIControlEventTouchUpInside];
     [self.contentScrollView addSubview:self.decodeButton];
+
+    self.resultSectionLabel = QCDemoMakeSectionLabel(@"解码结果");
+    [self.contentScrollView addSubview:self.resultSectionLabel];
 
     self.resultLabel = [[UITextView alloc] init];
     self.resultLabel.editable = NO;
@@ -195,9 +500,9 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
     self.resultLabel.font = [UIFont systemFontOfSize:14.0];
     self.resultLabel.textColor = [UIColor labelColor];
     self.resultLabel.backgroundColor = [UIColor secondarySystemGroupedBackgroundColor];
-    self.resultLabel.textContainerInset = UIEdgeInsetsMake(12.0, 12.0, 12.0, 12.0);
+    self.resultLabel.textContainerInset = UIEdgeInsetsMake(14.0, 14.0, 14.0, 14.0);
     self.resultLabel.textContainer.lineFragmentPadding = 0.0;
-    self.resultLabel.layer.cornerRadius = 12.0;
+    self.resultLabel.layer.cornerRadius = 16.0;
     self.resultLabel.layer.masksToBounds = YES;
     self.resultLabel.text = @"解码结果会显示在这里。";
     [self.contentScrollView addSubview:self.resultLabel];
@@ -223,42 +528,59 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
     [super viewDidLayoutSubviews];
     UIEdgeInsets insets = self.view.safeAreaInsets;
     CGFloat width = CGRectGetWidth(self.view.bounds);
-    CGFloat left = 24.0 + insets.left;
-    CGFloat contentWidth = width - left - 24.0 - insets.right;
+    CGFloat horizontalInset = 20.0;
+    CGFloat left = horizontalInset + insets.left;
+    CGFloat contentWidth = width - left - horizontalInset - insets.right;
+    CGFloat cardHeight = 66.0;
+    CGFloat cardSpacing = 10.0;
 
-    // 滚动容器铺满页面；顶部导航栏与底部安全区由 contentInset 自动避让，内容从顶部 20pt 开始。
+    // 滚动容器铺满页面；顶部导航栏与底部安全区由 contentInset 自动避让，内容从顶部 16pt 开始。
     self.contentScrollView.frame = self.view.bounds;
-    CGFloat y = 20.0;
-    self.introLabel.frame = CGRectMake(left, y, contentWidth, 88.0);
-    y = CGRectGetMaxY(self.introLabel.frame) + 20.0;
-    self.scanButton.frame = CGRectMake(left, y, contentWidth, 52.0);
-    y = CGRectGetMaxY(self.scanButton.frame) + 12.0;
-    self.pushScanButton.frame = CGRectMake(left, y, contentWidth, 52.0);
-    y = CGRectGetMaxY(self.pushScanButton.frame) + 12.0;
-    self.customScanButton.frame = CGRectMake(left, y, contentWidth, 52.0);
-    y = CGRectGetMaxY(self.customScanButton.frame) + 12.0;
-    self.manualMultiButton.frame = CGRectMake(left, y, contentWidth, 52.0);
-    y = CGRectGetMaxY(self.manualMultiButton.frame) + 12.0;
-    self.oneDImageTestButton.frame = CGRectMake(left, y, contentWidth, 52.0);
-    y = CGRectGetMaxY(self.oneDImageTestButton.frame) + 12.0;
-    self.oneDScannerButton.frame = CGRectMake(left, y, contentWidth, 52.0);
-    y = CGRectGetMaxY(self.oneDScannerButton.frame) + 12.0;
-    self.twoDImageTestButton.frame = CGRectMake(left, y, contentWidth, 52.0);
-    y = CGRectGetMaxY(self.twoDImageTestButton.frame) + 12.0;
-    self.twoDScannerButton.frame = CGRectMake(left, y, contentWidth, 52.0);
-    y = CGRectGetMaxY(self.twoDScannerButton.frame) + 16.0;
-    self.continuousLabel.frame = CGRectMake(left, y, contentWidth - 70.0, 31.0);
-    self.continuousSwitch.frame = CGRectMake(CGRectGetMaxX(self.continuousLabel.frame) + 8.0,
-                                             y,
-                                             51.0,
-                                             31.0);
-    y = CGRectGetMaxY(self.continuousLabel.frame) + 16.0;
-    self.decodeButton.frame = CGRectMake(left, y, contentWidth, 48.0);
-    y = CGRectGetMaxY(self.decodeButton.frame) + 20.0;
-    self.resultLabel.frame = CGRectMake(left, y, contentWidth, 132.0);
+    CGFloat y = 16.0;
+    self.headerView.frame = CGRectMake(left, y, contentWidth, 132.0);
+    y = CGRectGetMaxY(self.headerView.frame) + 14.0;
+    self.continuousCardView.frame = CGRectMake(left, y, contentWidth, 64.0);
+    self.continuousLabel.frame = CGRectMake(16.0, 12.0, contentWidth - 92.0, 22.0);
+    self.continuousDetailLabel.frame = CGRectMake(16.0, 35.0, contentWidth - 92.0, 17.0);
+    self.continuousSwitch.frame = CGRectMake(contentWidth - 16.0 - 51.0, 16.5, 51.0, 31.0);
+    y = CGRectGetMaxY(self.continuousCardView.frame) + 24.0;
+
+    self.standardSectionLabel.frame = CGRectMake(left + 4.0, y, contentWidth - 8.0, 20.0);
+    y = CGRectGetMaxY(self.standardSectionLabel.frame) + 10.0;
+    self.scanButton.frame = CGRectMake(left, y, contentWidth, cardHeight);
+    y = CGRectGetMaxY(self.scanButton.frame) + cardSpacing;
+    self.pushScanButton.frame = CGRectMake(left, y, contentWidth, cardHeight);
+    y = CGRectGetMaxY(self.pushScanButton.frame) + cardSpacing;
+    self.customScanButton.frame = CGRectMake(left, y, contentWidth, cardHeight);
+    y = CGRectGetMaxY(self.customScanButton.frame) + cardSpacing;
+    self.manualMultiButton.frame = CGRectMake(left, y, contentWidth, cardHeight);
+    y = CGRectGetMaxY(self.manualMultiButton.frame) + 24.0;
+
+    self.oneDSectionLabel.frame = CGRectMake(left + 4.0, y, contentWidth - 8.0, 20.0);
+    y = CGRectGetMaxY(self.oneDSectionLabel.frame) + 10.0;
+    self.oneDImageTestButton.frame = CGRectMake(left, y, contentWidth, cardHeight);
+    y = CGRectGetMaxY(self.oneDImageTestButton.frame) + cardSpacing;
+    self.oneDScannerButton.frame = CGRectMake(left, y, contentWidth, cardHeight);
+    y = CGRectGetMaxY(self.oneDScannerButton.frame) + 24.0;
+
+    self.twoDSectionLabel.frame = CGRectMake(left + 4.0, y, contentWidth - 8.0, 20.0);
+    y = CGRectGetMaxY(self.twoDSectionLabel.frame) + 10.0;
+    self.twoDImageTestButton.frame = CGRectMake(left, y, contentWidth, cardHeight);
+    y = CGRectGetMaxY(self.twoDImageTestButton.frame) + cardSpacing;
+    self.twoDScannerButton.frame = CGRectMake(left, y, contentWidth, cardHeight);
+    y = CGRectGetMaxY(self.twoDScannerButton.frame) + 24.0;
+
+    self.toolSectionLabel.frame = CGRectMake(left + 4.0, y, contentWidth - 8.0, 20.0);
+    y = CGRectGetMaxY(self.toolSectionLabel.frame) + 10.0;
+    self.decodeButton.frame = CGRectMake(left, y, contentWidth, cardHeight);
+    y = CGRectGetMaxY(self.decodeButton.frame) + 24.0;
+
+    self.resultSectionLabel.frame = CGRectMake(left + 4.0, y, contentWidth - 8.0, 20.0);
+    y = CGRectGetMaxY(self.resultSectionLabel.frame) + 10.0;
+    self.resultLabel.frame = CGRectMake(left, y, contentWidth, 150.0);
     y = CGRectGetMaxY(self.resultLabel.frame) + 12.0;
-    self.resultCopyButton.frame = CGRectMake(left, y, contentWidth, 44.0);
-    y = CGRectGetMaxY(self.resultCopyButton.frame) + 24.0;
+    self.resultCopyButton.frame = CGRectMake(left, y, contentWidth, 48.0);
+    y = CGRectGetMaxY(self.resultCopyButton.frame) + 28.0;
     // 内容高度不足一屏时也按一屏计算，避免底部出现可回弹的空白。
     self.contentScrollView.contentSize = CGSizeMake(width, MAX(y, CGRectGetHeight(self.view.bounds)));
     // Toast 水平居中，底部对齐在 Home Indicator 安全区上方。
