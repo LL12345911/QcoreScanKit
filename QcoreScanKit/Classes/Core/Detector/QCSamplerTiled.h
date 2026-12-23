@@ -7,9 +7,6 @@
 
 #import "QCSamplerInternal.h"
 
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wnullability-completeness"
-
 static inline QCDecodeResult *QCSampleTiledInternal(QCGrayImage *gray, QCBitMatrix *bm, QCIntegralImage *integ,
                                              QCFinderPatternSet set, int dim, QCTransform baseH,
                                              QCPoint brAlign, BOOL brAlignFound, QCQuad *outQuad) {
@@ -227,5 +224,3 @@ QCDecodeResult *QCSampleTiledWithAlign(QCGrayImage *gray, QCBitMatrix *bm, QCInt
                                        BOOL brAlignFound, QCQuad *outQuad) {
     return QCSampleTiledInternal(gray, bm, integ, set, dim, baseH, brAlign, brAlignFound, outQuad);
 }
-
-#pragma clang diagnostic pop

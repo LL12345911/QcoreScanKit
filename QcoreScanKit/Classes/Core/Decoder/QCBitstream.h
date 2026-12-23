@@ -8,9 +8,6 @@
 #import "QCDecoder.h"
 #import "QCShiftJISTable.h"
 
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wnullability-completeness"
-
 static const int QCModeTerminator = 0x0;
 static const int QCModeNumeric = 0x1;
 static const int QCModeAlphanumeric = 0x2;
@@ -616,5 +613,3 @@ BOOL QCDecodeBitstream(const uint8_t *data, int length, int version,
     }
     return YES;
 }
-
-#pragma clang diagnostic pop

@@ -7,9 +7,6 @@
 
 #import "QCSamplerInternal.h"
 
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wnullability-completeness"
-
 static inline int QCSamplerPlanarShiftBudget(int dim) {
     return dim > 57 ? 2 : 4;
 }
@@ -478,5 +475,3 @@ QCDecodeResult *QCSamplePlanar(QCGrayImage *gray, QCBitMatrix *bm, QCIntegralIma
     if (outCtx) { *outCtx = S.bestCtx; }
     return nil;
 }
-
-#pragma clang diagnostic pop

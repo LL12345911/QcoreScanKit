@@ -7,9 +7,6 @@
 
 #import "QCDetectorInternal.h"
 
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wnullability-completeness"
-
 #pragma mark - 图案数组
 
 /// QCPatternBufferInit：二维码检测相关计算。
@@ -821,5 +818,3 @@ NSArray<NSValue *> *QCFindFinderPatterns(QCBitMatrix *bm, BOOL tryHarder) {
     free(pats);
     return arr;
 }
-
-#pragma clang diagnostic pop

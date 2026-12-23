@@ -11,9 +11,6 @@
 #import <string.h>
 #import <Accelerate/Accelerate.h>
 
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wnullability-completeness"
-
 static inline uint8_t QCClampByteInt(int32_t v) {
     if (v <= 0) { return 0; }
     if (v >= 255) { return 255; }
@@ -1015,5 +1012,3 @@ QCGrayImage *QCDownscaleArea(QCGrayImage *g, double scale) {
     free(tmp);
     return out;
 }
-
-#pragma clang diagnostic pop

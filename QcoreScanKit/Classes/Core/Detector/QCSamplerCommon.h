@@ -9,10 +9,6 @@
 #import "QCDecoderInternal.h"
 #import <math.h>
 
-// 实现区指针空值语义以函数注释中的可为 NULL / 返回 nil 说明为准，避免 header-only 实现区重复标注。
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wnullability-completeness"
-
 #pragma mark - 模块采样
 
 /// QCSampleModule：二维码检测相关计算。
@@ -824,7 +820,7 @@ static inline int QCSnapDim(double raw) {
 /// @param set 参数 set，用于控制当前方法的处理逻辑。
 /// @param outCount 输出结果数量指针。
 /// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
-static inline int *_Nullable QCGuessCandidateDims(QCBitMatrix *bm, QCFinderPatternSet set, int *outCount) {
+static inline int *QCGuessCandidateDims(QCBitMatrix *bm, QCFinderPatternSet set, int *outCount) {
     *outCount = 0;
     double dTop = QCDist(set.tl.center, set.tr.center);
     double dLeft = QCDist(set.tl.center, set.bl.center);
@@ -1179,5 +1175,3 @@ static inline BOOL QCFindOuterEdgeOffset(QCBitMatrix *bm, QCPoint pNom, QCPoint 
     }
     return NO;
 }
-
-#pragma clang diagnostic pop

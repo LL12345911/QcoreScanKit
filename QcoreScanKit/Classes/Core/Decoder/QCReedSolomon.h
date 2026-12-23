@@ -7,9 +7,6 @@
 
 #import "QCDecoderInternal.h"
 
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wnullability-completeness"
-
 typedef NS_ENUM(int, QCRSError) {
     QCRSErrorNone = 0,
     QCRSErrorInvalidParams,
@@ -496,5 +493,3 @@ BOOL QCDecodeRSWithSoftConfidence(const uint8_t *codewords, const uint8_t *confi
     if (outErrors) { *outErrors = nErr; }
     return YES;
 }
-
-#pragma clang diagnostic pop

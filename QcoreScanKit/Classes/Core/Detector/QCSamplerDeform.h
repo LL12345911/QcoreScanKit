@@ -7,9 +7,6 @@
 
 #import "QCSamplerInternal.h"
 
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wnullability-completeness"
-
 typedef QCPoint (^QCUnwarpFn)(QCPoint p);
 
 #pragma mark - 反形变维度估计
@@ -225,7 +222,7 @@ static inline void QCFitSinusoid(const double *coords, const double *devs, int c
 /// @param ms 参数 ms，用于控制当前方法的处理逻辑。
 /// @param outOK 输出参数，用于标记计算是否有效。
 /// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
-static inline QCWaveTransform *_Nullable QCEstimateWaveTransform(QCBitMatrix *bm, int dim, QCTransform baseH, double ms, BOOL *outOK) {
+static inline QCWaveTransform *QCEstimateWaveTransform(QCBitMatrix *bm, int dim, QCTransform baseH, double ms, BOOL *outOK) {
     *outOK = NO;
     double d = (double)dim;
 
@@ -875,5 +872,3 @@ QCDecodeResult *QCSampleFoldedPiecewise(QCGrayImage *gray, QCBitMatrix *bm, QCIn
     }
     return nil;
 }
-
-#pragma clang diagnostic pop

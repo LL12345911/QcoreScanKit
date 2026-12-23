@@ -12,17 +12,13 @@
 #import "QCQR.h"
 #import <math.h>
 
-// 实现区指针空值语义以函数注释中的可为 NULL / 返回 nil 说明为准，避免 header-only 实现区重复标注。
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wnullability-completeness"
-
 /// 将相机输出的 CVPixelBuffer 转为灰度图：优先直接拷贝 NV12 Y 平面，BGRA 回退为亮度投影。
 /// 会复用调用方传入的灰度缓冲以消除每帧 malloc/free；尺寸变化时自动重建。
 /// @param pixelBuffer 相机输出的像素缓冲区。
 /// @param reusable 上一帧复用的灰度图；可为 nil。
 /// @return 成功返回可复用灰度图（可能为新对象）；失败返回 nil。
-static inline QCGrayImage * _Nullable QCScannerGrayImageFromPixelBuffer(CVPixelBufferRef pixelBuffer,
-                                                                 QCGrayImage * _Nullable reusable) {
+static inline QCGrayImage *QCScannerGrayImageFromPixelBuffer(CVPixelBufferRef pixelBuffer,
+                                                                 QCGrayImage *reusable) {
     if (!pixelBuffer) {
         return nil;
     }
@@ -204,9 +200,9 @@ static inline BOOL QCScannerPixelBufferHasChromaContrast(CVPixelBufferRef pixelB
 /// @param mode 需要提取的通道（仅支持红/绿/蓝）。
 /// @param reusable 上一帧复用的通道灰度图；可为 nil。
 /// @return 成功返回通道灰度图（可能为新对象）；失败返回 nil。
-static inline QCGrayImage * _Nullable QCScannerColorChannelFromPixelBuffer(CVPixelBufferRef pixelBuffer,
+static inline QCGrayImage *QCScannerColorChannelFromPixelBuffer(CVPixelBufferRef pixelBuffer,
                                                                    QCChannelMode mode,
-                                                                   QCGrayImage * _Nullable reusable) {
+                                                                   QCGrayImage *reusable) {
     if (!pixelBuffer || (mode != QCChannelRed && mode != QCChannelGreen && mode != QCChannelBlue)) {
         return nil;
     }
@@ -314,7 +310,7 @@ static inline QCGrayImage * _Nullable QCScannerColorChannelFromPixelBuffer(CVPix
 /// 将 UIImage 按 imageOrientation 归一化为正方向 CGImage（返回对象由调用方 CGImageRelease）。
 /// @param image 输入图像。
 /// @return 返回 CGImageRef 图像对象；失败时返回 NULL，调用方负责释放。
-static inline CGImageRef _Nullable QCScannerCreateNormalizedCGImage(UIImage *image) {
+static inline CGImageRef QCScannerCreateNormalizedCGImage(UIImage *image) {
     if (!image.CGImage) {
         return NULL;
     }
@@ -329,7 +325,7 @@ static inline CGImageRef _Nullable QCScannerCreateNormalizedCGImage(UIImage *ima
     format.scale = image.scale;
     format.opaque = NO;
     UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:size format:format];
-    UIImage *normalized = [renderer imageWithActions:^(UIGraphicsImageRendererContext * _Nonnull context) {
+    UIImage *normalized = [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
         (void)context;
         [image drawInRect:CGRectMake(0.0, 0.0, size.width, size.height)];
     }];
@@ -343,7 +339,7 @@ static inline CGImageRef _Nullable QCScannerCreateNormalizedCGImage(UIImage *ima
 /// @param image 原始图像（自动按 imageOrientation 摆正）。
 /// @param maxSide 缩小后最长边的像素上限。
 /// @return 缩小后的图像，调用方负责释放；无需缩小或创建失败时返回 NULL。
-static inline CGImageRef _Nullable QCScannerCreateDownscaledCGImage(UIImage *image, CGFloat maxSide) {
+static inline CGImageRef QCScannerCreateDownscaledCGImage(UIImage *image, CGFloat maxSide) {
     CGSize pixelSize = CGSizeMake(image.size.width * image.scale, image.size.height * image.scale);
     CGFloat longest = MAX(pixelSize.width, pixelSize.height);
     if (longest <= maxSide || longest <= 0.0) {
@@ -355,7 +351,7 @@ static inline CGImageRef _Nullable QCScannerCreateDownscaledCGImage(UIImage *ima
     format.scale = 1.0;
     format.opaque = NO;
     UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:targetSize format:format];
-    UIImage *scaled = [renderer imageWithActions:^(UIGraphicsImageRendererContext * _Nonnull context) {
+    UIImage *scaled = [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
         (void)context;
         [image drawInRect:CGRectMake(0.0, 0.0, targetSize.width, targetSize.height)];
     }];
@@ -367,7 +363,7 @@ static inline CGImageRef _Nullable QCScannerCreateDownscaledCGImage(UIImage *ima
 /// @param offsetX 裁剪区域在原图中的左上角 X 像素坐标。
 /// @param offsetY 裁剪区域在原图中的左上角 Y 像素坐标。
 /// @return 平移四角坐标后的新结果对象；失败或结果为空时返回 nil。
-static inline QCQRResult * _Nullable QCScannerResultByOffset(QCQRResult * _Nullable result, int offsetX, int offsetY) {
+static inline QCQRResult *QCScannerResultByOffset(QCQRResult *result, int offsetX, int offsetY) {
     if (result == nil) {
         return nil;
     }
@@ -515,7 +511,7 @@ static inline double QCScannerPatchSharpness(QCGrayImage *image) {
 /// @param targetNormRect 补丁对应的当前帧归一化矩形。
 /// @param targetGray 当前帧灰度图，用于换算像素坐标。
 /// @return 映射到当前帧坐标系的新结果对象；失败返回 nil。
-static inline QCQRResult * _Nullable QCScannerResultMappedFromPatch(QCQRResult * _Nullable result,
+static inline QCQRResult *QCScannerResultMappedFromPatch(QCQRResult *result,
                                                               int patchWidth, int patchHeight,
                                                               CGRect targetNormRect, QCGrayImage *targetGray) {
     if (!result || patchWidth <= 0 || patchHeight <= 0 || !targetGray || targetGray.width <= 0 || targetGray.height <= 0) {
@@ -668,7 +664,7 @@ static inline NSArray<QCQRResult *> *QCScannerDecodedResults(NSArray<QCQRResult 
 
 /// 按多码策略从检测结果中选择唯一可解码结果；多码模式才可能返回多个候选。
 /// 默认优先离画面中心最近的二维码，距离相同取包围盒面积更大的结果；preferLargest 为 YES 时优先面积最大。
-static inline QCQRResult * _Nullable QCScannerPreferredDecodedResult(NSArray<QCQRResult *> * _Nullable results,
+static inline QCQRResult *QCScannerPreferredDecodedResult(NSArray<QCQRResult *> *results,
                                                        int width, int height,
                                                        BOOL preferLargest) {
     if (results.count == 0) {
@@ -718,5 +714,3 @@ static inline QCQRResult * _Nullable QCScannerPreferredDecodedResult(NSArray<QCQ
     }
     return best;
 }
-
-#pragma clang diagnostic pop

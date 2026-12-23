@@ -7,9 +7,6 @@
 
 #import "QCDecoderInternal.h"
 
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wnullability-completeness"
-
 static const uint16_t QCFormatMask = 0x5412;
 static const uint16_t QCFormatBCHPoly = 0x537;
 
@@ -152,5 +149,3 @@ int QCCandidateFormats(uint16_t bits1, uint16_t bits2, int limit, QCFormatInfo *
     }
     return n;
 }
-
-#pragma clang diagnostic pop

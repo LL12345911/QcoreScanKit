@@ -7,9 +7,6 @@
 
 #import "QCDetectorInternal.h"
 
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wnullability-completeness"
-
 #pragma mark - 动态数组辅助
 
 typedef struct {
@@ -329,7 +326,7 @@ static inline BOOL QCEvaluateTriple(QCConcentricPattern p0, QCConcentricPattern 
 /// @param relaxed 参数 relaxed，用于控制当前方法的处理逻辑。
 /// @param outCount 输出结果数量指针。
 /// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
-QCFinderPatternSet *_Nullable QCGroupGenerateSets(const QCConcentricPattern *patterns, int n, int maxSets, BOOL relaxed, int *outCount) {
+QCFinderPatternSet *QCGroupGenerateSets(const QCConcentricPattern *patterns, int n, int maxSets, BOOL relaxed, int *outCount) {
     *outCount = 0;
     if (n < 3) { return NULL; }
 
@@ -662,7 +659,7 @@ static inline double QCScoreCandidateRegion(QCBitMatrix *bm, QCPoint c, double m
 /// @param n 元素数量或迭代次数。
 /// @param outCount 输出结果数量指针。
 /// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
-QCFinderPatternSet *_Nullable QCGroupSynthesizeSets(QCBitMatrix *bm, const QCConcentricPattern *patterns, int n, int *outCount) {
+QCFinderPatternSet *QCGroupSynthesizeSets(QCBitMatrix *bm, const QCConcentricPattern *patterns, int n, int *outCount) {
     *outCount = 0;
     if (bm == nil || n < 2) { return NULL; }
 
@@ -803,5 +800,3 @@ NSArray<NSValue *> *QCSynthesizeMissingFinderSets(QCBitMatrix *bm, const QCConce
     free(sets);
     return arr;
 }
-
-#pragma clang diagnostic pop

@@ -16,9 +16,6 @@
 #import <stdlib.h>
 #import <string.h>
 
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wnullability-completeness"
-
 #pragma mark - 内部类型与常量
 
 /// 编码段模式指示符（ISO/IEC 18004）。
@@ -610,7 +607,7 @@ static inline void QCQRReleasePixelData(void *info, const void *data, size_t siz
 /// @param pixelSize 目标边长（像素）。
 /// @param error 失败时写入错误对象。
 /// @return 新创建的 CGImageRef（需 CGImageRelease）；失败返回 NULL。
-static inline CGImageRef _Nullable QCQRRasterizeMatrix(const bool *mat, int dim, int quietZone,
+static inline CGImageRef QCQRRasterizeMatrix(const bool *mat, int dim, int quietZone,
                                                  int pixelSize, NSError **error) CF_RETURNS_RETAINED {
     int totalModules = dim + quietZone * 2;
     int scale = pixelSize / totalModules;
@@ -1057,5 +1054,3 @@ BOOL QCQRWritePNGDataToFile(NSString *text, NSString *filePath, const QCQRGenera
     }
     return YES;
 }
-
-#pragma clang diagnostic pop

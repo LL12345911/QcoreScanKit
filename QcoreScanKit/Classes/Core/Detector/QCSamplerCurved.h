@@ -7,9 +7,6 @@
 
 #import "QCSamplerInternal.h"
 
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wnullability-completeness"
-
 static inline void QCTraceOuterBoundary(QCTransform refH, QCBitMatrix *bm, double d, double avgMS, double maxSag,
                                  double u0, double v0, double u1, double v1, double nu, double nv,
                                  int stations, QCPoint *poly, BOOL *found) {
@@ -370,7 +367,6 @@ static inline QCDecodeResult *QCSampleCurvedDenseCoonsWithRef(QCGrayImage *gray,
     QCSmoothPoly(right, stations, sRight);
     return QCTryCurvedCoonsGrid(gray, bm, integ, dim, sTop, sBottom, sLeft, sRight, stations, outQuad);
 }
-
 
 /// 轴向扫描 + 鲁棒 Chebyshev 拟合提取强曲面下的四条外边界（33 站点平滑折线）。
 /// 不依赖基准单应法线方向，适配波浪/纸张弯曲等平滑曲面；供 Coons 兜底与 TPS 局部网格共用。
@@ -1029,5 +1025,3 @@ QCDecodeResult *QCSampleCurvedCoons(QCGrayImage *gray, QCBitMatrix *bm, QCIntegr
     }
     return nil;
 }
-
-#pragma clang diagnostic pop

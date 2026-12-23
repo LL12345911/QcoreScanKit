@@ -8,9 +8,6 @@
 #import "QCDecoderInternal.h"
 #import <dispatch/dispatch.h>
 
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wnullability-completeness"
-
 static const uint32_t QCVERSION_GOLAY_POLY = 0x1F25;
 
 typedef struct {
@@ -359,5 +356,3 @@ int QCExtractRawCodewords(const bool *bits, const uint8_t *conf, int version,
     if (outBitCount) { *outBitCount = totalCodewords; }
     return totalCodewords;
 }
-
-#pragma clang diagnostic pop

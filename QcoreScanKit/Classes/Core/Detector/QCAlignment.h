@@ -7,9 +7,6 @@
 
 #import "QCDetectorInternal.h"
 
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wnullability-completeness"
-
 #pragma mark - 最近基本方向
 
 /// QCNearestCardinalDir：二维码检测相关计算。
@@ -440,5 +437,3 @@ QCRegressionLine *QCTraceFinderEdge(QCBitMatrix *bm, QCPoint center, QCPoint tan
     }
     return line;
 }
-
-#pragma clang diagnostic pop

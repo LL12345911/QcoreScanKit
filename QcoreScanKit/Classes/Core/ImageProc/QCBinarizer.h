@@ -12,9 +12,6 @@
 #import <dispatch/dispatch.h>
 #import <Accelerate/Accelerate.h>
 
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wnullability-completeness"
-
 static inline int QCBinMin(int a, int b) { return a < b ? a : b; }
 /// QCBinMax：图像处理与特征提取计算。
 /// @param a 参数 a（几何点、图形或标量输入）。
@@ -754,5 +751,3 @@ double QCLocalThresholdAt(QCGrayImage *g, QCIntegralImage *integ, double x, doub
     }
     return (double)sum / (double)((x1 - x0) * (y1 - y0));
 }
-
-#pragma clang diagnostic pop
