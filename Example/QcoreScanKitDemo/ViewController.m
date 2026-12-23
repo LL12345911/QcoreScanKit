@@ -9,6 +9,7 @@
 #import "CustomScannerViewController.h"
 #import "GenerateCodeViewController.h"
 #import "QCDemoResultCardView.h"
+#import "QCDemoSampleTestViewController.h"
 #import <PhotosUI/PhotosUI.h>
 #import <QcoreScanKit/QcoreScanKit.h>
 
@@ -562,6 +563,8 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
 @property (nonatomic, strong) UIButton *maxiCodeScannerButton;
 /// 水印码独立页面入口。
 @property (nonatomic, strong) UIButton *watermarkPageButton;
+/// 内置样本测试页入口。
+@property (nonatomic, strong) UIButton *sampleTestButton;
 /// 当前相册选图完成后要执行的测试类型。
 @property (nonatomic, assign) QCDemoImagePickerMode imagePickerMode;
 @property (nonatomic, strong) UILabel *continuousLabel;
@@ -739,6 +742,13 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
     [self.watermarkPageButton addTarget:self action:@selector(openWatermarkPage) forControlEvents:UIControlEventTouchUpInside];
     [self.contentScrollView addSubview:self.watermarkPageButton];
 
+    self.sampleTestButton = [[QCDemoCardButton alloc] initWithTitle:@"样本测试（内置 18 张样本）"
+                                                            subtitle:@"批量识别反光、褶皱、多码、一维码、PDF417 等样本，显示通过率与耗时"
+                                                         iconName:@"checklist"
+                                                      accentColor:[UIColor systemGreenColor]];
+    [self.sampleTestButton addTarget:self action:@selector(openSampleTestPage) forControlEvents:UIControlEventTouchUpInside];
+    [self.contentScrollView addSubview:self.sampleTestButton];
+
     self.toolSectionLabel = QCDemoMakeSectionLabel(@"生成与工具");
     [self.contentScrollView addSubview:self.toolSectionLabel];
 
@@ -859,7 +869,7 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
                             @[self.smartImageTestButton, self.qrImageTestButton, self.oneDImageTestButton, self.twoDImageTestButton],
                             left, contentWidth, y);
     y = QCDemoLayoutSection(self.toolSectionLabel,
-                            @[self.generateCardButton, self.watermarkPageButton],
+                            @[self.generateCardButton, self.sampleTestButton, self.watermarkPageButton],
                             left, contentWidth, y);
     y = QCDemoLayoutSection(self.integrationSectionLabel,
                             @[self.pushScanButton, self.customScanButton, self.manualMultiButton],
@@ -1881,6 +1891,18 @@ static void QCDemoSmartDecodeStep(CGImageRef image,
                             summary:@"识别成功 · 来自 MaxiCode 扫描"];
     };
     [self presentViewController:scanner animated:YES completion:nil];
+}
+
+/// 打开内置样本测试页：批量识别内置样本并展示通过率与耗时。
+- (void)openSampleTestPage {
+    QCDemoSampleTestViewController *page = [[QCDemoSampleTestViewController alloc] init];
+    if (self.navigationController != nil) {
+        [self.navigationController pushViewController:page animated:YES];
+        return;
+    }
+    UINavigationController *navigationController = [[UINavigationController alloc] initWithRootViewController:page];
+    navigationController.modalPresentationStyle = UIModalPresentationFullScreen;
+    [self presentViewController:navigationController animated:YES completion:nil];
 }
 
 /// 打开隐藏水印独立页面（相册提取 / 生成水印图）。
