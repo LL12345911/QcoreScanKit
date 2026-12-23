@@ -165,6 +165,7 @@ def main():
         "$(SRCROOT)/../QcoreScanKit/Classes/Core/ImageProc",
         "$(SRCROOT)/../QcoreScanKit/Classes/Core/Decoder",
         "$(SRCROOT)/../QcoreScanKit/Classes/Core/Detector",
+        "$(SRCROOT)/../QcoreScanKit/Classes/Core/OneD",
         "$(SRCROOT)/../QcoreScanKit/Classes/Core/Public",
         "$(SRCROOT)/../QcoreScanKit/Classes/Scanner",
     ]

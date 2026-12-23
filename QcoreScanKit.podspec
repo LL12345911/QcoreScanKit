@@ -19,12 +19,16 @@ QcoreScanKit 提供从 Go qcore 等价迁移的二维码检测/解码核心（ge
 
   # 标准 Pod 库结构：按 Core（纯检测/解码/生成引擎）与 Scanner（标准扫描页）拆分 subspec；
   # 默认同时安装两个 subspec，保持 pod 'QcoreScanKit' 的既有接入方式不变。
-  s.default_subspecs = 'Core', 'Scanner'
+  s.default_subspecs = 'Core', 'OneD', 'Scanner'
 
   s.subspec 'Core' do |core|
     core.source_files = 'QcoreScanKit/Classes/Core/**/*.{h,m}'
     # QCoreScanner.h 仅用于 Swift Package 聚合扫描页公开头；Pod 集成由伞形头 QcoreScanKit.h 负责。
-    core.exclude_files = 'QcoreScanKit/Classes/Core/Public/QCoreScanner.h'
+    core.exclude_files = [
+      'QcoreScanKit/Classes/Core/Public/QCoreScanner.h',
+      'QcoreScanKit/Classes/Core/Public/QC1D.h',
+      'QcoreScanKit/Classes/Core/OneD/**/*'
+    ]
     core.public_header_files = [
       'QcoreScanKit/Classes/Core/Public/QCore.h',
       'QcoreScanKit/Classes/Core/Public/QCQR.h',
@@ -46,6 +50,18 @@ QcoreScanKit 提供从 Go qcore 等价迁移的二维码检测/解码核心（ge
     }
   end
 
+  # 一维码模块：与 QR 核心解耦，可单独 pod 'QcoreScanKit/OneD' 导入其他项目。
+  s.subspec 'OneD' do |one|
+    one.source_files = [
+      'QcoreScanKit/Classes/Core/Public/QC1D.h',
+      'QcoreScanKit/Classes/Core/OneD/**/*.{h,m}'
+    ]
+    one.public_header_files = [
+      'QcoreScanKit/Classes/Core/Public/QC1D.h'
+    ]
+    one.frameworks = 'Foundation', 'CoreGraphics', 'ImageIO', 'Accelerate'
+  end
+
   s.subspec 'Scanner' do |scanner|
     scanner.source_files = [
       'QcoreScanKit/Classes/QcoreScanKit.h',
@@ -59,6 +75,7 @@ QcoreScanKit 提供从 Go qcore 等价迁移的二维码检测/解码核心（ge
     ]
     scanner.frameworks = 'UIKit', 'AVFoundation', 'CoreMedia', 'CoreVideo', 'PhotosUI', 'QuartzCore'
     scanner.dependency 'QcoreScanKit/Core'
+    scanner.dependency 'QcoreScanKit/OneD'
     # 标准 Pod 资源已由 Core subspec 统一打包至 QcoreScanKit.bundle（含图片与隐私清单），
     # 通过 +[NSBundle bundleForClass:] 定位并按 bundle 读取，避免与宿主同名图片冲突或找图失败。
     # 页面遮罩、四角取景框与扫描线由 CoreGraphics/CAShapeLayer 绘制，不依赖图片。

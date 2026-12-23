@@ -20,6 +20,7 @@
 		C20773D678B8C9602BDCD8ED /* QCQR.m in Sources */ = {isa = PBXBuildFile; fileRef = 796D90FE48BA594A512F54E8 /* QCQR.m */; settings = {ATTRIBUTES = (); }; };
 		C27D8E17038EE615787DEFD7 /* QCImageProc.m in Sources */ = {isa = PBXBuildFile; fileRef = D35E0F368658339893060484 /* QCImageProc.m */; settings = {ATTRIBUTES = (); }; };
 		C805A70EB5B6962CAF69E239 /* QCGeom.m in Sources */ = {isa = PBXBuildFile; fileRef = 62BDD844911F25D05118C1B5 /* QCGeom.m */; settings = {ATTRIBUTES = (); }; };
+		DD2000000000000000000001 /* QC1D.m in Sources */ = {isa = PBXBuildFile; fileRef = DD1000000000000000000001 /* QC1D.m */; settings = {ATTRIBUTES = (); }; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -75,6 +76,8 @@
 		EB57AA4F204D6EB67705C189 /* QCDecoder.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = QCDecoder.m; path = ../QcoreScanKit/Classes/Core/Decoder/QCDecoder.m; sourceTree = SOURCE_ROOT; };
 		EFD802AF354276F67F2CF7B7 /* QcoreScanKitStandaloneDemo.app */ = {isa = PBXFileReference; lastKnownFileType = wrapper.application; path = QcoreScanKitStandaloneDemo.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		FDDFBD011913A927E7E34CCE /* QCDecoderInternal.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = QCDecoderInternal.h; path = ../QcoreScanKit/Classes/Core/Decoder/QCDecoderInternal.h; sourceTree = SOURCE_ROOT; };
+		DD1000000000000000000001 /* QC1D.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = QC1D.m; path = ../QcoreScanKit/Classes/Core/OneD/QC1D.m; sourceTree = SOURCE_ROOT; };
+		DD1000000000000000000002 /* QC1D.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = QC1D.h; path = ../QcoreScanKit/Classes/Core/Public/QC1D.h; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -182,6 +185,8 @@
 				456E12CD3DE4D205B8FB2258 /* QCQR.h */,
 				6CF8E77E1E5C2D3B049AD207 /* QCQRCodec.h */,
 				CC1000000000000000000001 /* QCQRCodecInternal.h */,
+				DD1000000000000000000001 /* QC1D.m */,
+				DD1000000000000000000002 /* QC1D.h */,
 				CC509529C431823FFED4C2B1 /* QCore.h */,
 				D1CD3E2305996EA41DEC2463 /* QcoreScanKit.h */,
 				41654DD430F38E5CAC58003E /* QCScannerOverlayView.h */,
@@ -365,6 +370,7 @@
 				5AB0304B8D705ED1AF9DD337 /* QCScannerResource.m in Sources */,
 				995CF1062431540A770029CD /* QCScannerViewController.m in Sources */,
 				59F0C1771406DAADEFE76186 /* UIImage+QCQRCode.m in Sources */,
+				DD2000000000000000000001 /* QC1D.m in Sources */,
 			);
 		};
 /* End PBXSourcesBuildPhase section */
@@ -399,6 +405,7 @@
 					"$(SRCROOT)/../QcoreScanKit/Classes/Core/ImageProc",
 					"$(SRCROOT)/../QcoreScanKit/Classes/Core/Decoder",
 					"$(SRCROOT)/../QcoreScanKit/Classes/Core/Detector",
+					"$(SRCROOT)/../QcoreScanKit/Classes/Core/OneD",
 					"$(SRCROOT)/../QcoreScanKit/Classes/Core/Public",
 					"$(SRCROOT)/../QcoreScanKit/Classes/Scanner",
 				);
@@ -459,6 +466,7 @@
 					"$(SRCROOT)/../QcoreScanKit/Classes/Core/ImageProc",
 					"$(SRCROOT)/../QcoreScanKit/Classes/Core/Decoder",
 					"$(SRCROOT)/../QcoreScanKit/Classes/Core/Detector",
+					"$(SRCROOT)/../QcoreScanKit/Classes/Core/OneD",
 					"$(SRCROOT)/../QcoreScanKit/Classes/Core/Public",
 					"$(SRCROOT)/../QcoreScanKit/Classes/Scanner",
 				);

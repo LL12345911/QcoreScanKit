@@ -33,7 +33,7 @@ ASSETS_ROOT = os.path.join("QcoreScanKit", "Assets")
 def compute_sources():
     qcore_sources = []
     qcore_headers = []
-    for sub in ("Geom", "ImageProc", "Decoder", "Detector", "Public"):
+    for sub in ("Geom", "ImageProc", "Decoder", "Detector", "OneD", "Public"):
         d = os.path.join(ROOT, CORE_ROOT, sub)
         if not os.path.isdir(d):
             continue
@@ -70,7 +70,7 @@ def compute_sources():
 def _array(items):
     return "(\n" + "".join(f'\t\t\t\t\t"{x}",\n' for x in items) + "\t\t\t\t)"
 
-CORE_INCLUDE_DIRS = ["Geom", "ImageProc", "Decoder", "Detector", "Public"]
+CORE_INCLUDE_DIRS = ["Geom", "ImageProc", "Decoder", "Detector", "OneD", "Public"]
 
 HEADER_SEARCH_PATHS = _array([
     "$(SRCROOT)/QcoreScanKit/Classes/Core/" + d for d in CORE_INCLUDE_DIRS
@@ -218,6 +218,7 @@ def main():
         os.path.join(CORE_ROOT, "ImageProc", "QCImageProc.h"),
         os.path.join(CORE_ROOT, "Decoder", "QCDecoder.h"),
         os.path.join(CORE_ROOT, "Public", "QCQR.h"),
+        os.path.join(CORE_ROOT, "Public", "QC1D.h"),
         os.path.join(CORE_ROOT, "Public", "QCQRCodec.h"),
         os.path.join(CORE_ROOT, "Detector", "QCDetector.h"),
         os.path.join(CORE_ROOT, "Public", "QCore.h"),

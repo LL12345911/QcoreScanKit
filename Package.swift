@@ -25,6 +25,7 @@ let package = Package(
                 .headerSearchPath("Classes/Core/ImageProc"),
                 .headerSearchPath("Classes/Core/Decoder"),
                 .headerSearchPath("Classes/Core/Detector"),
+                .headerSearchPath("Classes/Core/OneD"),
                 .headerSearchPath("Classes/Scanner")
             ],
             linkerSettings: [
