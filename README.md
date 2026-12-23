@@ -21,8 +21,10 @@ QcoreScanKit/
 │   │   │   ├── Detector/
 │   │   │   ├── OneD/                   # 一维码独立模块（header-only C + QC1D.m）
 │   │   │   ├── TwoD/                   # 二维码独立模块（PDF417 / Data Matrix / Aztec，基于 Vision）
+│   │   │   ├── MaxiCode/               # 可选模块：MaxiCode 编解码（默认不参与热路径）
+│   │   │   ├── Watermark/              # 可选模块：隐藏式 DCT 数字水印生成/提取
 │   │   │   └── Public/                 # QCore.h / QCQR.h / QCQRCodec.h
-│   │   └── Scanner/                    # 标准扫描页面
+│   │   └── Scanner/                    # 标准扫描页面（含 MaxiCode / 水印可选独立页面）
 │   │       ├── QCScannerViewController.h/.m
 │   │       ├── QCScannerOverlayView.h/.m
 │   │       ├── QCScannerResource.h/.m
@@ -81,7 +83,7 @@ end
 
 ### Subspec 按需接入
 
-Pod 已拆分为 `Core`、`OneD`、`TwoD` 与 `Scanner` 四个 subspec，默认同时安装，既有 `pod 'QcoreScanKit'` 接入方式保持不变：
+Pod 已拆分为 `Core`、`OneD`、`TwoD` 与 `Scanner` 四个默认 subspec，默认同时安装，既有 `pod 'QcoreScanKit'` 接入方式保持不变；另有 `MaxiCode` 与 `Watermark` 两个可选 subspec，按需显式声明才会编译，不进入现有 QR / OneD / TwoD 识别热路径：
 
 ```ruby
 # 仅使用 QR 图片编解码/生成引擎，不引入相机扫描页（不依赖 UIKit / AVFoundation）
@@ -95,6 +97,12 @@ pod 'QcoreScanKit/TwoD', :path => '../QcoreScanKit'
 
 # 同时使用核心引擎与标准扫描页面（自动包含 Core、OneD 与 TwoD）
 pod 'QcoreScanKit/Scanner', :path => '../QcoreScanKit'
+
+# 可选：MaxiCode 编解码与独立扫描页（依赖 Scanner，不影响默认扫码链路）
+pod 'QcoreScanKit/MaxiCode', :path => '../QcoreScanKit'
+
+# 可选：隐藏式数字水印生成/提取与独立页面（依赖 Scanner，不影响默认扫码链路）
+pod 'QcoreScanKit/Watermark', :path => '../QcoreScanKit'
 ```
 
 ### Swift Package Manager
@@ -146,7 +154,7 @@ QR 核心（`QCQRDecode*` / `QCQRGenerate*`）支持 QR Code（Model 2，ISO/IEC
 | 生成优化 | 自动选择最小版本；枚举 8 种掩码并按 ISO/IEC 18004 罚分规则选优；整数倍率最近邻放大，避免模块发虚 |
 | 生成输出（OneD / TwoD） | OneD 支持 EAN-13 / UPC-A / Code 128 / Code 39 / ITF / Codabar，输出灰度 `CGImageRef` / PNG `NSData` / PNG 文件；TwoD 支持 PDF417 / Aztec（CoreImage）与 Data Matrix（内置 ECC 200，10×10–52×52），输出同类格式 |
 | 容量上限 | QR：版本 40、L 级下最多约 7089 位数字 / 4296 位字母数字 / 2953 字节；OneD：EAN-13/UPC-A 固定长度、Code 128 ≤160 字符、Code 39 ≤100 字符、ITF ≤120 位、Codabar ≤120 字符；TwoD：Data Matrix 52×52 最多 204 数据码字 |
-| 不支持 | Micro QR、MaxiCode、汉信码 / 龙贝码、ColorCode、水印码等其他二维条码 |
+| 不支持（默认模块） | Micro QR、汉信码 / 龙贝码、ColorCode 等其他二维条码；MaxiCode 与水印码为独立可选 subspec（`QcoreScanKit/MaxiCode`、`QcoreScanKit/Watermark`），默认不编译、不进入扫码热路径 |
 
 > `QCQRDecode*` 只返回 QR Code 结果，`QC1DDecode*` 只返回一维码结果，`QC2DDecode*` 只返回 PDF417 / Data Matrix / Aztec 结果，三者互不干扰；需要同时支持时在业务层分别调用即可。生成 API 始终输出黑白 QR Code、默认四周 4 模块白色静区；静区设为 0 时由调用方自行保证周围留白。
 
@@ -175,7 +183,8 @@ Demo 首页演示了：
 - 首页内容支持上下滚动；结果区为可选中、可滚动的 `UITextView`；存在解码结果时「复制解码结果」按钮高亮可用，点击复制最近一次结果或连续扫描累计的全部去重结果。
 - 提供「自定义扫描页」入口，源码位于 `Example/QcoreScanKitDemo/CustomScannerViewController.h/.m`，演示主题色、取景框尺寸、按钮文案/颜色、自定义返回图片与二次确认关闭，以及安全区内叠加自定义控件。
 - 通过 `UIImage (QCQRCode)` 生成内置示例二维码图片，再调用图片解码 API 识别，验证生成与解码闭环。
-- 提供「自定义生成码图」入口，源码位于 `Example/QcoreScanKitDemo/GenerateCodeViewController.h/.m`：可选择 QR Code、EAN-13、UPC-A、Code 128、Code 39、ITF、Codabar、PDF417、Data Matrix、Aztec 共 10 种码类，输入自定义值后预览生成结果，并通过 Photos 框架保存到系统相册（已配置 `NSPhotoLibraryAddUsageDescription`）。
+- 提供「自定义生成码图」入口，源码位于 `Example/QcoreScanKitDemo/GenerateCodeViewController.h/.m`：可选择 QR Code、EAN-13、UPC-A、Code 128、Code 39、ITF、Codabar、PDF417、Data Matrix、Aztec、MaxiCode、水印码共 12 种码类，输入自定义值后预览生成结果，并通过 Photos 框架保存到系统相册（已配置 `NSPhotoLibraryAddUsageDescription`）。
+- 新增「可选模块」分组：「MaxiCode 独立扫描」打开独立相机 / 相册扫描页；「水印码（生成 / 提取）」打开独立页面，支持生成 600×600 隐藏水印图、保存到相册及从相册图片提取水印文本。
 - 通过 `completion` 回调接收扫描结果，单次扫描结束后按进入方式自动 dismiss 或 pop。
 
 ## 扫描页面使用
@@ -582,6 +591,46 @@ scanner.completion = ^(QCQRResult * _Nullable result) {
 
 `QCScannerOverlayView` 负责遮罩、四角取景框与循环扫描线；相机采集、权限处理、结果提示与页面关闭由宿主自行控制。标准页已内置相机权限引导、手电筒、相册选图与 Toast，除非有特殊 UI 需求，优先使用 `QCScannerViewController`。
 
+### 可选模块：MaxiCode
+
+`MaxiCode` subspec 默认不编译，仅显式添加 `pod 'QcoreScanKit/MaxiCode'` 时可用；核心 API 不依赖 UIKit，独立页面提供相机与相册识别。
+
+```objc
+#import <QcoreScanKit/QCMaxiCode.h>
+
+// 生成（默认 Mode 4）
+QCMaxiCodeGenerateOptions options = QCMaxiCodeGenerateOptionsDefault();
+NSError *error = nil;
+NSData *png = QCMaxiCodeGeneratePNGData(@"HELLO-MAXICODE", &options, &error);
+
+// 识别（支持 0° / 180°，支持正色与反色）
+QCMaxiCodeResult *result = QCMaxiCodeDecode(image, &error);
+```
+
+- Mode 2 / 3 可通过 `postalCode`、`countryCode`、`serviceClass` 携带结构化邮政信息。
+- 独立扫描页：`QCMaxiCodeScannerViewController`，支持相册选图、手电筒与连续扫描，不影响 `QCScannerViewController` 默认链路。
+- 测试图位于 `TestImages/maxicode_*.png`。
+
+### 可选模块：水印码
+
+`Watermark` subspec 采用隐藏式 8×8 DCT 中频系数差分嵌入 256-bit 帧（magic、version、长度、payload、CRC16-CCITT），通过多分块投票与 CRC 校验提取；默认不编译，不影响默认扫码链路。
+
+```objc
+#import <QcoreScanKit/QCWatermark.h>
+
+// 生成 600×600 载体图并嵌入水印
+NSError *error = nil;
+NSData *png = QCWatermarkGeneratePNGData(@"bridge-inspect-2026", 0, 0, NULL, &error);
+
+// 从同尺寸图片提取
+QCWatermarkResult *result = QCWatermarkExtract(image, &error);
+```
+
+- 默认载荷上限 26 个 UTF-8 字节，载体最小 128×128；支持 PNG 及 JPEG（实测质量 0.7 以上）。
+- 水印提取要求与嵌入载体同尺寸，不支持缩放、旋转、裁剪或强透视变换后的图片。
+- 独立页面：`QCWatermarkViewController`，支持相册选图提取、输入文本生成、预览与保存到相册。
+- 测试图位于 `TestImages/watermark_carrier.png` 与 `TestImages/watermark_carrier_jpeg80.jpg`。
+
 ## 资源与图片说明
 
 - `QcoreScanKit/Assets` 下的 `scankit_back.png`、`light_off.png`、`light_on.png`、`scankit_album.png` 由 `QcoreScanKit.podspec` 的 `resource_bundles` 与 `PrivacyInfo.xcprivacy` 一起打包为统一资源包 `QcoreScanKit.bundle`，避免与宿主工程同名图片冲突。
@@ -594,7 +643,7 @@ scanner.completion = ^(QCQRResult * _Nullable result) {
 
 ## 核心 API
 
-公开头文件为 `QCore.h` / `QCQR.h` / `QCQRCodec.h` / `QC1D.h` / `QC2D.h`（`#import <QcoreScanKit/QcoreScanKit.h>` 会自动导入；仅接入 OneD / TwoD 时可单独 `#import <QcoreScanKit/QC1D.h>` / `#import <QcoreScanKit/QC2D.h>`）。
+公开头文件为 `QCore.h` / `QCQR.h` / `QCQRCodec.h` / `QC1D.h` / `QC2D.h` / `QCMaxiCode.h` / `QCWatermark.h`（`#import <QcoreScanKit/QcoreScanKit.h>` 会自动导入已安装模块的头文件；仅接入 OneD / TwoD / MaxiCode / Watermark 时可分别单独 `#import <QcoreScanKit/QC1D.h>` / `QC2D.h` / `QCMaxiCode.h` / `QCWatermark.h`）。
 
 ### 图片解码
 
