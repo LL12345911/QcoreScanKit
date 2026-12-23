@@ -26,6 +26,8 @@ pod 'QcoreScanKit', :path => '../'
 ## Demo 功能
 
 - 首页头部能力标签完整列出支持码类（12 类）：QR、EAN-13、UPC-A、Code 128、Code 39、ITF / ITF-14、Codabar、PDF417、Data Matrix、Aztec、MaxiCode、水印码。
+- 启动页采用深蓝渐变背景、居中圆角 Logo、应用名称与「全码类识别引擎」副标题，底部为「扫码 · 识别 · 生成」品牌标语，并配置浅色状态栏适配深色背景。
+- `Info.plist` 采用新版 Xcode 生成式管理：开启 `GENERATE_INFOPLIST_FILE`，显示名、权限文案、启动页、状态栏与方向等通过 `INFOPLIST_KEY_*` 构建项配置，`Info.plist` 仅保留 `UIApplicationSceneManifest`。
 - 首页支持上下滚动，结果区使用可选中、可滚动的 `UITextView`；有解码结果时「复制解码结果」按钮高亮可用，点击可复制单次结果或连续扫描累计的全部去重结果。
 - 支持模态打开、Push 打开、自定义扫描页和多码手动选择示例。
 - 连续扫描开关作用于标准扫描页与自定义扫描页：结果按首次识别顺序去重累计（最多保留 200 条），扫描页提示实时显示已扫描数量与重复码状态；关闭扫描页后保留已收集的结果和复制内容。
