@@ -10,6 +10,7 @@
 #import "QC1D.h"
 #import "QC1DEAN.h"
 #import "QC1DCode128.h"
+#import "QC1DCode39.h"
 
 /// 将 0/1 位串追加为交替条空宽度；1 表示 bar，0 表示 space。
 /// @param bits 位串。
@@ -96,6 +97,43 @@ static void QCTestEncodeCode128(const int *data, int count, int startValue, int 
         const char *pattern = QC1DCode128Patterns[symbols[i]];
         for (int j = 0; pattern[j] != '\0'; j++) {
             runs[outCount++] = pattern[j] - '0';
+        }
+    }
+    *runCount = outCount;
+}
+
+/// 将 Code 39 字符转换为宽窄掩码。
+/// @param ch 标准字符或 '*'。
+/// @return 9 元素掩码，未知字符返回 -1。
+static int QCTestCode39Encoding(char ch) {
+    if (ch == '*') {
+        return QC1D_CODE39_ASTERISK;
+    }
+    for (int i = 0; i < 43; i++) {
+        if (QC1DCode39Alphabet[i] == ch) {
+            return QC1DCode39Encodings[i];
+        }
+    }
+    return -1;
+}
+
+/// 将 Code 39 文本编码为条空宽度数组（含起止符）。
+/// @param text 数据文本。
+/// @param wide 宽元素宽度（窄固定为 1）。
+/// @param runs 输出条空宽度。
+/// @param runCount 输出段数。
+static void QCTestEncodeCode39(const char *text, int wide, int *runs, int *runCount) {
+    size_t length = strlen(text);
+    int outCount = 0;
+    for (size_t i = 0; i < length + 2; i++) {
+        char ch = (i == 0 || i == length + 1) ? '*' : text[i - 1];
+        int encoding = QCTestCode39Encoding(ch);
+        for (int bit = 0; bit < 9; bit++) {
+            bool isWide = ((encoding >> (8 - bit)) & 1) != 0;
+            runs[outCount++] = isWide ? wide : 1;
+        }
+        if (i < length + 1) {
+            runs[outCount++] = 1;
         }
     }
     *runCount = outCount;
@@ -244,6 +282,41 @@ static void QCTestEncodeCode128(const int *data, int count, int startValue, int 
     QCTestEncodeCode128(dataBad, 2, 104, 1, runs, &runCount);
     XCTAssertFalse(QC1DDecodeCode128Runs(runs, runCount, text, sizeof(text)));
     XCTAssertFalse(QC1DDecodeCode128Runs(runs, 10, text, sizeof(text)));
+}
+
+- (void)testDecodeCode39StandardAndWideRatio {
+    int runs[512];
+    int runCount = 0;
+    char text[256];
+    QCTestEncodeCode39("CODE39 A-1", 2, runs, &runCount);
+    XCTAssertTrue(QC1DDecodeCode39Runs(runs, runCount, text, sizeof(text)));
+    XCTAssertEqualObjects([NSString stringWithUTF8String:text], @"CODE39 A-1");
+
+    QCTestEncodeCode39("WIDE3", 3, runs, &runCount);
+    XCTAssertTrue(QC1DDecodeCode39Runs(runs, runCount, text, sizeof(text)));
+    XCTAssertEqualObjects([NSString stringWithUTF8String:text], @"WIDE3");
+
+    QCTestEncodeCode39("A + $ / - . %", 2, runs, &runCount);
+    XCTAssertTrue(QC1DDecodeCode39Runs(runs, runCount, text, sizeof(text)));
+    XCTAssertEqualObjects([NSString stringWithUTF8String:text], @"A + $ / - . %");
+}
+
+- (void)testDecodeCode39RejectInvalid {
+    int runs[512];
+    int runCount = 0;
+    char text[256];
+    QCTestEncodeCode39("CODE39", 2, runs, &runCount);
+    XCTAssertFalse(QC1DDecodeCode39Runs(runs, runCount, text, 3));
+    XCTAssertFalse(QC1DDecodeCode39Runs(runs, 10, text, sizeof(text)));
+    XCTAssertFalse(QC1DDecodeCode39Runs(NULL, runCount, text, sizeof(text)));
+
+    // 裁掉起始符，缺少起点 '*' 应拒绝。
+    QCTestEncodeCode39("A", 2, runs, &runCount);
+    XCTAssertFalse(QC1DDecodeCode39Runs(runs + 10, runCount - 10, text, sizeof(text)));
+
+    // 裁掉结束符应拒绝。
+    QCTestEncodeCode39("A", 2, runs, &runCount);
+    XCTAssertFalse(QC1DDecodeCode39Runs(runs, runCount - 10, text, sizeof(text)));
 }
 
 @end

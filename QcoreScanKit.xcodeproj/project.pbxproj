@@ -44,6 +44,7 @@
 		060FE77700BB342D74880167 /* QCSamplerPlanar.h in Sources */ = {isa = PBXBuildFile; fileRef = 853CD534EF7147085D36EE72 /* QCSamplerPlanar.h */; settings = {ATTRIBUTES = (Project,); }; };
 		65B3D994CA549F871CC9F44F /* QCSamplerTiled.h in Sources */ = {isa = PBXBuildFile; fileRef = D967C2B1D3DF156F83CD2DE7 /* QCSamplerTiled.h */; settings = {ATTRIBUTES = (Project,); }; };
 		B84EE23D1D8AEBD93DE9FE7E /* QC1DCode128.h in Sources */ = {isa = PBXBuildFile; fileRef = CEC1349ACAF579D6ADE792D0 /* QC1DCode128.h */; settings = {ATTRIBUTES = (Project,); }; };
+		6F0650DD67C299686926FA2E /* QC1DCode39.h in Sources */ = {isa = PBXBuildFile; fileRef = 97F593FB9A0EC3B4AD28F747 /* QC1DCode39.h */; settings = {ATTRIBUTES = (Project,); }; };
 		2C9E15E5AB185009B72F1C3E /* QC1DEAN.h in Sources */ = {isa = PBXBuildFile; fileRef = 33C4EC4A18DF715DFC4003A6 /* QC1DEAN.h */; settings = {ATTRIBUTES = (Project,); }; };
 		E6193789A5F78774725ABADE /* QC1D.h in Sources */ = {isa = PBXBuildFile; fileRef = 778B7BE51584A7CB292500B1 /* QC1D.h */; settings = {ATTRIBUTES = (Public,); }; };
 		C77D04E559B01A88E2C8FA97 /* QCQR.h in Sources */ = {isa = PBXBuildFile; fileRef = FFA28AD536C3F3FF1A7700AE /* QCQR.h */; settings = {ATTRIBUTES = (Public,); }; };
@@ -87,6 +88,7 @@
 		0292874A4FD7CA7471C2C99C /* QCSamplerPlanar.h in Sources */ = {isa = PBXBuildFile; fileRef = 853CD534EF7147085D36EE72 /* QCSamplerPlanar.h */; settings = {ATTRIBUTES = (Project,); }; };
 		844D27FCCD021084777F22D9 /* QCSamplerTiled.h in Sources */ = {isa = PBXBuildFile; fileRef = D967C2B1D3DF156F83CD2DE7 /* QCSamplerTiled.h */; settings = {ATTRIBUTES = (Project,); }; };
 		AE26AF4FB2F2C1B83A466123 /* QC1DCode128.h in Sources */ = {isa = PBXBuildFile; fileRef = CEC1349ACAF579D6ADE792D0 /* QC1DCode128.h */; settings = {ATTRIBUTES = (Project,); }; };
+		449CBA2D01D2846181A0F2AD /* QC1DCode39.h in Sources */ = {isa = PBXBuildFile; fileRef = 97F593FB9A0EC3B4AD28F747 /* QC1DCode39.h */; settings = {ATTRIBUTES = (Project,); }; };
 		D6DE4D61118CA3127941C8BD /* QC1DEAN.h in Sources */ = {isa = PBXBuildFile; fileRef = 33C4EC4A18DF715DFC4003A6 /* QC1DEAN.h */; settings = {ATTRIBUTES = (Project,); }; };
 		5850B196E3FE96298C6A67A1 /* QC1D.h in Sources */ = {isa = PBXBuildFile; fileRef = 778B7BE51584A7CB292500B1 /* QC1D.h */; settings = {ATTRIBUTES = (Public,); }; };
 		4EC5DB32BC21729FE1E30EEB /* QCQR.h in Sources */ = {isa = PBXBuildFile; fileRef = FFA28AD536C3F3FF1A7700AE /* QCQR.h */; settings = {ATTRIBUTES = (Public,); }; };
@@ -147,6 +149,7 @@
 		76A57B1C40C273B9347D9040 /* QCSamplerPlanar.h in Sources */ = {isa = PBXBuildFile; fileRef = 853CD534EF7147085D36EE72 /* QCSamplerPlanar.h */; settings = {ATTRIBUTES = (Project,); }; };
 		592D9EEC4C5E05315F0C6656 /* QCSamplerTiled.h in Sources */ = {isa = PBXBuildFile; fileRef = D967C2B1D3DF156F83CD2DE7 /* QCSamplerTiled.h */; settings = {ATTRIBUTES = (Project,); }; };
 		D28E486CB693615D86D11F71 /* QC1DCode128.h in Sources */ = {isa = PBXBuildFile; fileRef = CEC1349ACAF579D6ADE792D0 /* QC1DCode128.h */; settings = {ATTRIBUTES = (Project,); }; };
+		45D84F2AF5833CF05E89B45C /* QC1DCode39.h in Sources */ = {isa = PBXBuildFile; fileRef = 97F593FB9A0EC3B4AD28F747 /* QC1DCode39.h */; settings = {ATTRIBUTES = (Project,); }; };
 		1FE57FE03B6C8FE1DFFF9977 /* QC1DEAN.h in Sources */ = {isa = PBXBuildFile; fileRef = 33C4EC4A18DF715DFC4003A6 /* QC1DEAN.h */; settings = {ATTRIBUTES = (Project,); }; };
 		E1D6981826611953CD99BDC7 /* QC1D.h in Sources */ = {isa = PBXBuildFile; fileRef = 778B7BE51584A7CB292500B1 /* QC1D.h */; settings = {ATTRIBUTES = (Public,); }; };
 		ABF8D55668763E538ABDAA38 /* QCQR.h in Sources */ = {isa = PBXBuildFile; fileRef = FFA28AD536C3F3FF1A7700AE /* QCQR.h */; settings = {ATTRIBUTES = (Public,); }; };
@@ -225,6 +228,7 @@
 		CF2DF79E6FA780627CAD5EE5 /* QCImageProc.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = "QCImageProc.m"; path = "QcoreScanKit/Classes/Core/ImageProc/QCImageProc.m"; sourceTree = SOURCE_ROOT; };
 		F5B46C1A56FDB1907A92F48C /* QC1D.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = "QC1D.m"; path = "QcoreScanKit/Classes/Core/OneD/QC1D.m"; sourceTree = SOURCE_ROOT; };
 		CEC1349ACAF579D6ADE792D0 /* QC1DCode128.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = "QC1DCode128.h"; path = "QcoreScanKit/Classes/Core/OneD/QC1DCode128.h"; sourceTree = SOURCE_ROOT; };
+		97F593FB9A0EC3B4AD28F747 /* QC1DCode39.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = "QC1DCode39.h"; path = "QcoreScanKit/Classes/Core/OneD/QC1DCode39.h"; sourceTree = SOURCE_ROOT; };
 		33C4EC4A18DF715DFC4003A6 /* QC1DEAN.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = "QC1DEAN.h"; path = "QcoreScanKit/Classes/Core/OneD/QC1DEAN.h"; sourceTree = SOURCE_ROOT; };
 		778B7BE51584A7CB292500B1 /* QC1D.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = "QC1D.h"; path = "QcoreScanKit/Classes/Core/Public/QC1D.h"; sourceTree = SOURCE_ROOT; };
 		FFA28AD536C3F3FF1A7700AE /* QCQR.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = "QCQR.h"; path = "QcoreScanKit/Classes/Core/Public/QCQR.h"; sourceTree = SOURCE_ROOT; };
@@ -424,6 +428,7 @@
 			children = (
 				F5B46C1A56FDB1907A92F48C,
 				CEC1349ACAF579D6ADE792D0,
+				97F593FB9A0EC3B4AD28F747,
 				33C4EC4A18DF715DFC4003A6,
 			);
 			path = "QcoreScanKit/Classes/Core/OneD";
@@ -508,6 +513,7 @@
 				060FE77700BB342D74880167,
 				65B3D994CA549F871CC9F44F,
 				B84EE23D1D8AEBD93DE9FE7E,
+				6F0650DD67C299686926FA2E,
 				2C9E15E5AB185009B72F1C3E,
 				E6193789A5F78774725ABADE,
 				C77D04E559B01A88E2C8FA97,
@@ -549,6 +555,7 @@
 				0292874A4FD7CA7471C2C99C,
 				844D27FCCD021084777F22D9,
 				AE26AF4FB2F2C1B83A466123,
+				449CBA2D01D2846181A0F2AD,
 				D6DE4D61118CA3127941C8BD,
 				5850B196E3FE96298C6A67A1,
 				4EC5DB32BC21729FE1E30EEB,
@@ -598,6 +605,7 @@
 				76A57B1C40C273B9347D9040,
 				592D9EEC4C5E05315F0C6656,
 				D28E486CB693615D86D11F71,
+				45D84F2AF5833CF05E89B45C,
 				1FE57FE03B6C8FE1DFFF9977,
 				E1D6981826611953CD99BDC7,
 				ABF8D55668763E538ABDAA38,
