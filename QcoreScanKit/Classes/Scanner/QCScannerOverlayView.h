@@ -16,6 +16,12 @@ typedef NS_ENUM(NSInteger, QCScanResultSource) {
     QCScanResultSourceAlbum = 1,  ///< 相册选图识别。
 };
 
+/// 统一扫码回调事件。
+typedef NS_ENUM(NSInteger, QCScanCallbackEvent) {
+    QCScanCallbackEventResults = 0,   ///< 识别成功，results 非空，source 区分来源。
+    QCScanCallbackEventCancelled = 1, ///< 用户取消或关闭扫码页，results 为 nil，source 固定 Camera。
+};
+
 /// 纯代码绘制的扫描取景覆盖层。
 @interface QCScannerOverlayView : UIView
 

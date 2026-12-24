@@ -15,8 +15,17 @@
 #import <PhotosUI/PhotosUI.h>
 #import <QcoreScanKit/QcoreScanKit.h>
 
-/// 连续扫描示例最多保留的不重复结果数量，避免长时间扫描导致结果列表无限增长。
+/// 连续扫描示例最多保留的结果数量，避免长时间扫描导致结果列表无限增长。
 static const NSUInteger kQCDemoMaxContinuousResults = 200;
+
+/// 连续扫描间隔缺省值（秒），与扫描页默认值保持一致，用于推导短时间去重窗口。
+static const NSTimeInterval kQCDemoContinuousScanIntervalFallback = 1.5;
+/// 连续扫描短时间去重窗口系数：窗口 = max(1.0s, 扫描间隔 × 1.5)。
+static const NSTimeInterval kQCDemoContinuousDuplicateWindowFactor = 1.5;
+/// 空间连续性校验：中心点偏移不超过两码平均长边的 35%。
+static const CGFloat kQCDemoContinuousCenterTolerance = 0.35;
+/// 空间连续性校验：同一码再次出现时尺寸长边比例不超过 1.4。
+static const CGFloat kQCDemoContinuousScaleTolerance = 1.4;
 
 /// 首页入口卡片的固定高度。
 static const CGFloat kQCDemoCardHeight = 66.0;
@@ -502,6 +511,98 @@ static NSString *QCDemoTwoDSymbologyName(QC2DBarcodeType symbology) {
     }
 }
 
+/// 由四个角点计算包围盒；无效或退化包围盒返回 CGRectNull。
+static CGRect QCDemoBoundingRectFromPoints(CGPoint p0, CGPoint p1, CGPoint p2, CGPoint p3) {
+    CGFloat minX = MIN(MIN(p0.x, p1.x), MIN(p2.x, p3.x));
+    CGFloat maxX = MAX(MAX(p0.x, p1.x), MAX(p2.x, p3.x));
+    CGFloat minY = MIN(MIN(p0.y, p1.y), MIN(p2.y, p3.y));
+    CGFloat maxY = MAX(MAX(p0.y, p1.y), MAX(p2.y, p3.y));
+    if (maxX <= minX || maxY <= minY) {
+        return CGRectNull;
+    }
+    return CGRectMake(minX, minY, maxX - minX, maxY - minY);
+}
+
+/// 计算 QR 角点包围盒。
+static CGRect QCDemoBoundingRectFromQRQuad(QCQuad quad) {
+    return QCDemoBoundingRectFromPoints(CGPointMake(quad.p[0].x, quad.p[0].y),
+                                        CGPointMake(quad.p[1].x, quad.p[1].y),
+                                        CGPointMake(quad.p[2].x, quad.p[2].y),
+                                        CGPointMake(quad.p[3].x, quad.p[3].y));
+}
+
+/// 计算一维码角点包围盒。
+static CGRect QCDemoBoundingRectFromOneDQuad(QC1DQuad quad) {
+    return QCDemoBoundingRectFromPoints(CGPointMake(quad.topLeft.x, quad.topLeft.y),
+                                        CGPointMake(quad.topRight.x, quad.topRight.y),
+                                        CGPointMake(quad.bottomRight.x, quad.bottomRight.y),
+                                        CGPointMake(quad.bottomLeft.x, quad.bottomLeft.y));
+}
+
+/// 计算二维矩阵码角点包围盒。
+static CGRect QCDemoBoundingRectFromTwoDQuad(QC2DQuad quad) {
+    return QCDemoBoundingRectFromPoints(CGPointMake(quad.topLeft.x, quad.topLeft.y),
+                                        CGPointMake(quad.topRight.x, quad.topRight.y),
+                                        CGPointMake(quad.bottomRight.x, quad.bottomRight.y),
+                                        CGPointMake(quad.bottomLeft.x, quad.bottomLeft.y));
+}
+
+/// 计算 MaxiCode 角点包围盒。
+static CGRect QCDemoBoundingRectFromMaxiQuad(QCMaxiCodeQuad quad) {
+    return QCDemoBoundingRectFromPoints(CGPointMake(quad.topLeft.x, quad.topLeft.y),
+                                        CGPointMake(quad.topRight.x, quad.topRight.y),
+                                        CGPointMake(quad.bottomRight.x, quad.bottomRight.y),
+                                        CGPointMake(quad.bottomLeft.x, quad.bottomLeft.y));
+}
+
+/// 计算混合扫码结果的角点包围盒；水印或未知原始结果返回 CGRectNull。
+static CGRect QCDemoBoundingRectFromMixedResult(QCMixedScanResult *result) {
+    id raw = result.rawResult;
+    if (result.kind == QCMixedScanCodeKindQRCode && [raw isKindOfClass:[QCQRResult class]]) {
+        return QCDemoBoundingRectFromQRQuad(((QCQRResult *)raw).quad);
+    }
+    if (result.kind == QCMixedScanCodeKindOneD && [raw isKindOfClass:[QC1DResult class]]) {
+        return QCDemoBoundingRectFromOneDQuad(((QC1DResult *)raw).quad);
+    }
+    if (result.kind == QCMixedScanCodeKindTwoD && [raw isKindOfClass:[QC2DResult class]]) {
+        return QCDemoBoundingRectFromTwoDQuad(((QC2DResult *)raw).quad);
+    }
+    if (result.kind == QCMixedScanCodeKindMaxiCode && [raw isKindOfClass:[QCMaxiCodeResult class]]) {
+        return QCDemoBoundingRectFromMaxiQuad(((QCMaxiCodeResult *)raw).quad);
+    }
+    return CGRectNull;
+}
+
+/// 判断两个角点包围盒是否属于画面中同一位置、相近尺寸的码，用于空间连续性校验。
+static BOOL QCDemoBoundsAreSpatiallyContinuous(CGRect previous, CGRect current) {
+    if (CGRectIsNull(previous) || CGRectIsNull(current)) {
+        return YES; // 无几何信息时回退为仅按码身份与时间窗口去重。
+    }
+    CGFloat previousWidth = CGRectGetWidth(previous);
+    CGFloat previousHeight = CGRectGetHeight(previous);
+    CGFloat currentWidth = CGRectGetWidth(current);
+    CGFloat currentHeight = CGRectGetHeight(current);
+    if (previousWidth <= 0.0 || previousHeight <= 0.0 || currentWidth <= 0.0 || currentHeight <= 0.0) {
+        return YES;
+    }
+    CGFloat previousLongSide = MAX(previousWidth, previousHeight);
+    CGFloat currentLongSide = MAX(currentWidth, currentHeight);
+    CGFloat averageLongSide = (previousLongSide + currentLongSide) * 0.5;
+    CGPoint previousCenter = CGPointMake(CGRectGetMidX(previous), CGRectGetMidY(previous));
+    CGPoint currentCenter = CGPointMake(CGRectGetMidX(current), CGRectGetMidY(current));
+    if (hypot(currentCenter.x - previousCenter.x, currentCenter.y - previousCenter.y) >
+        averageLongSide * kQCDemoContinuousCenterTolerance) {
+        return NO;
+    }
+    CGFloat scaleRatio = MAX(previousLongSide, currentLongSide) / MIN(previousLongSide, currentLongSide);
+    return scaleRatio <= kQCDemoContinuousScaleTolerance;
+}
+
+/// 生成连续扫描去重身份：码类 + 码值（含附加码）。
+static NSString *QCDemoContinuousIdentity(QCDemoResultItem *item) {
+    return [NSString stringWithFormat:@"%@\x1F%@", item.symbology ?: @"", item.value ?: @""];
+}
+
 /// 由 QR 解码结果构造结果卡片条目，技术详情包含版本、纠错等级、方向与角点。
 /// @param result QR 解码结果。
 /// @param source 来源说明，如「QR 图片识别」。
@@ -696,10 +797,16 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
 @property (nonatomic, strong) UILabel *toastLabel;
 /// 最近一次解码成功的结果文本；为空表示暂无可复制内容。
 @property (nonatomic, copy, nullable) NSString *decodedText;
-/// 连续扫描本次会话累计的不重复结果文本，保持首次识别顺序；关闭扫描页后保留用于展示与复制。
-@property (nonatomic, strong) NSMutableOrderedSet<NSString *> *continuousResultTexts;
+/// 连续扫描本次会话累计的结果文本，按识别顺序保留（允许相同码值重复记录）；关闭扫描页后保留用于展示与复制。
+@property (nonatomic, strong) NSMutableArray<NSString *> *continuousResultTexts;
 /// 连续扫描本次会话累计的结果条目，与 continuousResultTexts 顺序一致，用于渲染结果卡片。
 @property (nonatomic, strong) NSMutableArray<QCDemoResultItem *> *continuousResultItems;
+/// 最近一次连续扫描收到的码身份（码类 + 码值 + 附加码，含被去重项），用于相邻状态与滑动窗口去重。
+@property (nonatomic, copy, nullable) NSString *continuousLastIdentity;
+/// 最近一次连续扫描结果的角点包围盒（图像像素坐标）；无几何信息时为 CGRectNull。
+@property (nonatomic, assign) CGRect continuousLastBounds;
+/// 最近一次收到连续扫描结果的时间戳，与被去重项同步更新以延长同一码身份的抑制窗口。
+@property (nonatomic, assign) CFTimeInterval continuousLastSeenTime;
 /// Toast 自动隐藏任务，新提示到来时取消旧任务，避免提前隐藏新提示。
 @property (nonatomic, nullable) dispatch_block_t toastHideTask;
 /// 页面重新可见后是否需要自动滚动到解码结果区。
@@ -717,7 +824,7 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
     self.title = @"QcoreScanKit Demo";
     self.view.backgroundColor = [UIColor systemGroupedBackgroundColor];
     [self setupSettingsBarButton];
-    self.continuousResultTexts = [NSMutableOrderedSet orderedSet];
+    self.continuousResultTexts = [NSMutableArray array];
     self.continuousResultItems = [NSMutableArray array];
     self.resultCardViews = [NSMutableArray array];
 
@@ -750,7 +857,7 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
     self.continuousDetailLabel = [[UILabel alloc] init];
     self.continuousDetailLabel.font = [UIFont systemFontOfSize:12.5];
     self.continuousDetailLabel.textColor = [UIColor secondaryLabelColor];
-    self.continuousDetailLabel.text = @"持续识别并自动去重，最多累计 200 条";
+    self.continuousDetailLabel.text = @"连续相同码短时间去重，最多保留 200 条";
     [self.continuousCardView addSubview:self.continuousDetailLabel];
 
     self.continuousSwitch = [[UISwitch alloc] init];
@@ -1189,8 +1296,11 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
     }
     [self removeResultCards];
     __weak typeof(self) weakSelf = self;
-    for (QCDemoResultItem *item in items) {
+    BOOL showsSequenceNumber = (items.count > 1);
+    [items enumerateObjectsUsingBlock:^(QCDemoResultItem *item, NSUInteger idx, BOOL *stop) {
+        (void)stop;
         QCDemoResultCardView *card = [[QCDemoResultCardView alloc] initWithItem:item];
+        card.sequenceNumber = showsSequenceNumber ? (idx + 1) : 0;
         card.onCopy = ^(QCDemoResultItem *copiedItem) {
             __strong typeof(weakSelf) strongSelf = weakSelf;
             if (!strongSelf) {
@@ -1212,7 +1322,7 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
         };
         [self.contentScrollView addSubview:card];
         [self.resultCardViews addObject:card];
-    }
+    }];
     self.resultMessageView.hidden = YES;
     self.resultSummaryLabel.text = summary;
     self.resultSummaryLabel.hidden = (summary.length == 0);
@@ -1270,10 +1380,12 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
     BOOL continuous = [session[@"continuous"] boolValue];
     if (continuous) {
         for (QCDemoResultItem *item in items) {
-            if (![self.continuousResultTexts containsObject:item.value]) {
-                [self.continuousResultTexts addObject:item.value];
-                [self.continuousResultItems addObject:item];
-            }
+            [self.continuousResultTexts addObject:item.value ?: @""];
+            [self.continuousResultItems addObject:item];
+        }
+        while (self.continuousResultItems.count > kQCDemoMaxContinuousResults) {
+            [self.continuousResultTexts removeObjectAtIndex:0];
+            [self.continuousResultItems removeObjectAtIndex:0];
         }
     }
     id rawSummary = session[@"summary"];
@@ -1308,25 +1420,46 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
     [self showResultItems:[self.continuousResultItems copy] summary:summary continuous:YES];
 }
 
-/// 向连续扫描累计列表追加一条结果：码值已存在时忽略。
+/// 向连续扫描累计列表追加一条结果：短时间窗口内相邻的同一码身份去重，其余按识别顺序保留，超过上限时移除最早一条。
+/// 去重规则：码类 + 码值 + 附加码作为身份；仅相邻同身份、处于自适应滑动窗口且角点位置/尺寸连续时视为重复；
+/// 切换不同码身份、位置/尺寸明显变化或超过窗口后再次识别均作为新结果保留。
 /// @param item 结果条目。
 /// @param prefix 摘要前缀。
-- (void)appendContinuousResultItem:(QCDemoResultItem *)item prefix:(NSString *)prefix {
+/// @param dedupBounds 当前结果的角点包围盒；无几何信息时传 CGRectNull。
+/// @param scanInterval 当前扫描页的连续扫描间隔（秒）。
+/// @return YES 表示新增了结果卡片；NO 表示空码值或在短时间去重窗口内被忽略。
+- (BOOL)appendContinuousResultItem:(QCDemoResultItem *)item
+                            prefix:(NSString *)prefix
+                       dedupBounds:(CGRect)dedupBounds
+                      scanInterval:(NSTimeInterval)scanInterval {
     NSString *text = item.value ?: @"";
     if (text.length == 0) {
-        return;
+        return NO;
     }
-    if (![self.continuousResultTexts containsObject:text]) {
-        [self.continuousResultTexts addObject:text];
-        [self.continuousResultItems addObject:item];
-        if (self.continuousResultTexts.count > kQCDemoMaxContinuousResults) {
-            [self.continuousResultTexts removeObjectAtIndex:0];
-            if (self.continuousResultItems.count > 0) {
-                [self.continuousResultItems removeObjectAtIndex:0];
-            }
-        }
-        [self showContinuousResultItemsWithPrefix:prefix];
+    CFTimeInterval now = CFAbsoluteTimeGetCurrent();
+    NSTimeInterval baseInterval = scanInterval > 0.0 ? scanInterval : kQCDemoContinuousScanIntervalFallback;
+    NSTimeInterval dedupWindow = MAX(1.0, baseInterval * kQCDemoContinuousDuplicateWindowFactor);
+    NSString *identity = QCDemoContinuousIdentity(item);
+    BOOL sameIdentityInWindow = (self.continuousLastIdentity != nil &&
+                                 [self.continuousLastIdentity isEqualToString:identity] &&
+                                 now - self.continuousLastSeenTime <= dedupWindow);
+    BOOL samePlacement = QCDemoBoundsAreSpatiallyContinuous(self.continuousLastBounds, dedupBounds);
+    BOOL rapidDuplicate = sameIdentityInWindow && samePlacement;
+    // 被去重的重复识别也刷新状态，持续对着同一码时形成滑动抑制窗口；切换不同码身份后可立即重新累计。
+    self.continuousLastIdentity = identity;
+    self.continuousLastSeenTime = now;
+    self.continuousLastBounds = dedupBounds;
+    if (rapidDuplicate) {
+        return NO;
     }
+    [self.continuousResultTexts addObject:text];
+    [self.continuousResultItems addObject:item];
+    if (self.continuousResultItems.count > kQCDemoMaxContinuousResults) {
+        [self.continuousResultTexts removeObjectAtIndex:0];
+        [self.continuousResultItems removeObjectAtIndex:0];
+    }
+    [self showContinuousResultItemsWithPrefix:prefix];
+    return YES;
 }
 
 /// 点击“复制解码结果”按钮（仅当有解码结果时可用）：复制最近一次解码成功的文本。
@@ -1354,6 +1487,9 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
 - (void)resultClearButtonTapped {
     [self.continuousResultTexts removeAllObjects];
     [self.continuousResultItems removeAllObjects];
+    self.continuousLastIdentity = nil;
+    self.continuousLastBounds = CGRectNull;
+    self.continuousLastSeenTime = 0;
     [self removeResultCards];
     self.resultSummaryLabel.text = nil;
     self.resultSummaryLabel.hidden = YES;
@@ -1395,7 +1531,7 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
     return scanner;
 }
 
-/// 将连续扫描结果去重累计到结果区，并在扫描页更新已扫描数量提示。
+/// 将每次连续扫描识别结果按顺序累计到结果区，并在扫描页更新已扫描数量提示。
 /// @param result 本次识别结果。
 /// @param scanner 当前扫描页。
 - (void)appendContinuousResult:(QCQRResult *)result scanner:(QCScannerViewController *)scanner {
@@ -1403,12 +1539,12 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
     if (text.length == 0 || scanner == nil) {
         return;
     }
-    BOOL isNew = ![self.continuousResultTexts containsObject:text];
-    if (isNew) {
-        [self appendContinuousResultItem:QCDemoResultItemFromQR(result, @"连续扫描") prefix:@"连续扫描结果"];
-    }
-    NSUInteger count = self.continuousResultTexts.count;
-    NSString *hint = isNew
+    BOOL added = [self appendContinuousResultItem:QCDemoResultItemFromQR(result, @"连续扫描")
+                                           prefix:@"连续扫描结果"
+                                      dedupBounds:QCDemoBoundingRectFromQRQuad(result.quad)
+                                     scanInterval:scanner.continuousScanInterval];
+    NSUInteger count = self.continuousResultItems.count;
+    NSString *hint = added
         ? [NSString stringWithFormat:@"已扫描 %lu 个，继续扫描下一个二维码", (unsigned long)count]
         : [NSString stringWithFormat:@"已扫描 %lu 个（重复码），继续扫描下一个二维码", (unsigned long)count];
     if (![scanner.hintText isEqualToString:hint]) {
@@ -1425,28 +1561,26 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
     }
     __weak typeof(self) weakSelf = self;
     __weak QCScannerViewController *weakScanner = scanner;
-    // 识别成功统一由 resultsHandler 投递；completion 仅处理关闭/取消。
-    scanner.completion = ^(QCQRResult * _Nullable result) {
-        if (result) {
-            return;
-        }
+    // 识别成功与取消统一由 resultsHandler 投递。
+    scanner.resultsHandler = ^(NSArray<QCQRResult *> * _Nullable results, QCScanResultSource source, QCScanCallbackEvent event) {
         __strong typeof(weakSelf) strongSelf = weakSelf;
         if (!strongSelf) {
             return;
         }
         QCScannerViewController *strongScanner = weakScanner;
-        // 连续扫描已收集结果时关闭页面保留结果与复制状态，避免被“已取消扫描”覆盖。
-        if (strongScanner.continuousScan && strongSelf.continuousResultTexts.count > 0) {
+        if (event == QCScanCallbackEventCancelled) {
+            strongSelf.continuousLastIdentity = nil;
+            strongSelf.continuousLastBounds = CGRectNull;
+            strongSelf.continuousLastSeenTime = 0;
+            if (strongScanner.continuousScan && strongSelf.continuousResultTexts.count > 0) {
+                return;
+            }
+            [strongSelf showResultMessage:@"已取消扫描。"];
             return;
         }
-        [strongSelf showResultMessage:@"已取消扫描。"];
-    };
-    scanner.resultsHandler = ^(NSArray<QCQRResult *> *results, QCScanResultSource source) {
-        __strong typeof(weakSelf) strongSelf = weakSelf;
-        if (!strongSelf) {
+        if (!results || results.count == 0) {
             return;
         }
-        QCScannerViewController *strongScanner = weakScanner;
         if (strongScanner.continuousScan) {
             for (QCQRResult *result in results) {
                 [strongSelf appendContinuousResult:result scanner:strongScanner];
@@ -1944,31 +2078,32 @@ static void QCDemoSmartDecodeStep(CGImageRef image,
     }
     __weak typeof(self) weakSelf = self;
     __weak QC1DScannerViewController *weakScanner = scanner;
-    // 识别成功统一由 resultsHandler 投递；completion 仅处理关闭/取消。
-    scanner.completion = ^(QC1DResult * _Nullable result) {
-        if (result) {
-            return;
-        }
+    // 识别成功与取消统一由 resultsHandler 投递。
+    scanner.resultsHandler = ^(NSArray<QC1DResult *> * _Nullable results, QCScanResultSource source, QCScanCallbackEvent event) {
         __strong typeof(weakSelf) strongSelf = weakSelf;
         if (!strongSelf) {
             return;
         }
         QC1DScannerViewController *strongScanner = weakScanner;
-        if (strongScanner.continuousScan && strongSelf.continuousResultTexts.count > 0) {
+        if (event == QCScanCallbackEventCancelled) {
+            strongSelf.continuousLastIdentity = nil;
+            strongSelf.continuousLastBounds = CGRectNull;
+            strongSelf.continuousLastSeenTime = 0;
+            if (strongScanner.continuousScan && strongSelf.continuousResultTexts.count > 0) {
+                return;
+            }
+            [strongSelf showResultMessage:@"已取消扫描。"];
             return;
         }
-        [strongSelf showResultMessage:@"已取消扫描。"];
-    };
-    scanner.resultsHandler = ^(NSArray<QC1DResult *> *results, QCScanResultSource source) {
-        __strong typeof(weakSelf) strongSelf = weakSelf;
-        if (!strongSelf) {
+        if (!results || results.count == 0) {
             return;
         }
-        QC1DScannerViewController *strongScanner = weakScanner;
         if (strongScanner.continuousScan) {
             for (QC1DResult *item in results) {
                 [strongSelf appendContinuousResultItem:QCDemoResultItemFromOneD(item, @"连续扫描")
-                                               prefix:@"连续扫描结果"];
+                                               prefix:@"连续扫描结果"
+                                          dedupBounds:QCDemoBoundingRectFromOneDQuad(item.quad)
+                                         scanInterval:strongScanner.continuousScanInterval];
             }
             return;
         }
@@ -2005,31 +2140,32 @@ static void QCDemoSmartDecodeStep(CGImageRef image,
     }
     __weak typeof(self) weakSelf = self;
     __weak QC2DScannerViewController *weakScanner = scanner;
-    // 识别成功统一由 resultsHandler 投递；completion 仅处理关闭/取消。
-    scanner.completion = ^(QC2DResult * _Nullable result) {
-        if (result) {
-            return;
-        }
+    // 识别成功与取消统一由 resultsHandler 投递。
+    scanner.resultsHandler = ^(NSArray<QC2DResult *> * _Nullable results, QCScanResultSource source, QCScanCallbackEvent event) {
         __strong typeof(weakSelf) strongSelf = weakSelf;
         if (!strongSelf) {
             return;
         }
         QC2DScannerViewController *strongScanner = weakScanner;
-        if (strongScanner.continuousScan && strongSelf.continuousResultTexts.count > 0) {
+        if (event == QCScanCallbackEventCancelled) {
+            strongSelf.continuousLastIdentity = nil;
+            strongSelf.continuousLastBounds = CGRectNull;
+            strongSelf.continuousLastSeenTime = 0;
+            if (strongScanner.continuousScan && strongSelf.continuousResultTexts.count > 0) {
+                return;
+            }
+            [strongSelf showResultMessage:@"已取消扫描。"];
             return;
         }
-        [strongSelf showResultMessage:@"已取消扫描。"];
-    };
-    scanner.resultsHandler = ^(NSArray<QC2DResult *> *results, QCScanResultSource source) {
-        __strong typeof(weakSelf) strongSelf = weakSelf;
-        if (!strongSelf) {
+        if (!results || results.count == 0) {
             return;
         }
-        QC2DScannerViewController *strongScanner = weakScanner;
         if (strongScanner.continuousScan) {
             for (QC2DResult *item in results) {
                 [strongSelf appendContinuousResultItem:QCDemoResultItemFromTwoD(item, @"连续扫描")
-                                               prefix:@"连续扫描结果"];
+                                               prefix:@"连续扫描结果"
+                                          dedupBounds:QCDemoBoundingRectFromTwoDQuad(item.quad)
+                                         scanInterval:strongScanner.continuousScanInterval];
             }
             return;
         }
@@ -2063,31 +2199,32 @@ static void QCDemoSmartDecodeStep(CGImageRef image,
     }
     __weak typeof(self) weakSelf = self;
     __weak QCMaxiCodeScannerViewController *weakScanner = scanner;
-    // 识别成功统一由 resultsHandler 投递；completion 仅处理关闭/取消。
-    scanner.completion = ^(QCMaxiCodeResult * _Nullable result) {
-        if (result) {
-            return;
-        }
+    // 识别成功与取消统一由 resultsHandler 投递。
+    scanner.resultsHandler = ^(NSArray<QCMaxiCodeResult *> * _Nullable results, QCScanResultSource source, QCScanCallbackEvent event) {
         __strong typeof(weakSelf) strongSelf = weakSelf;
         if (!strongSelf) {
             return;
         }
         QCMaxiCodeScannerViewController *strongScanner = weakScanner;
-        if (strongScanner.continuousScan && strongSelf.continuousResultTexts.count > 0) {
+        if (event == QCScanCallbackEventCancelled) {
+            strongSelf.continuousLastIdentity = nil;
+            strongSelf.continuousLastBounds = CGRectNull;
+            strongSelf.continuousLastSeenTime = 0;
+            if (strongScanner.continuousScan && strongSelf.continuousResultTexts.count > 0) {
+                return;
+            }
+            [strongSelf showResultMessage:@"已取消 MaxiCode 扫描。"];
             return;
         }
-        [strongSelf showResultMessage:@"已取消 MaxiCode 扫描。"];
-    };
-    scanner.resultsHandler = ^(NSArray<QCMaxiCodeResult *> *results, QCScanResultSource source) {
-        __strong typeof(weakSelf) strongSelf = weakSelf;
-        if (!strongSelf) {
+        if (!results || results.count == 0) {
             return;
         }
-        QCMaxiCodeScannerViewController *strongScanner = weakScanner;
         if (strongScanner.continuousScan) {
             for (QCMaxiCodeResult *item in results) {
                 [strongSelf appendContinuousResultItem:QCDemoResultItemFromMaxiCode(item, @"连续扫描")
-                                               prefix:@"MaxiCode 连续扫描结果"];
+                                               prefix:@"MaxiCode 连续扫描结果"
+                                          dedupBounds:QCDemoBoundingRectFromMaxiQuad(item.quad)
+                                         scanInterval:strongScanner.continuousScanInterval];
             }
             return;
         }
@@ -2121,31 +2258,32 @@ static void QCDemoSmartDecodeStep(CGImageRef image,
     }
     __weak typeof(self) weakSelf = self;
     __weak QCMixedScannerViewController *weakScanner = scanner;
-    // 识别成功统一由 resultsHandler 投递；completion 仅处理关闭/取消。
-    scanner.completion = ^(QCMixedScanResult * _Nullable result) {
-        if (result) {
-            return;
-        }
+    // 识别成功与取消统一由 resultsHandler 投递。
+    scanner.resultsHandler = ^(NSArray<QCMixedScanResult *> * _Nullable results, QCScanResultSource source, QCScanCallbackEvent event) {
         __strong typeof(weakSelf) strongSelf = weakSelf;
         if (!strongSelf) {
             return;
         }
         QCMixedScannerViewController *strongScanner = weakScanner;
-        if (strongScanner.continuousScan && strongSelf.continuousResultTexts.count > 0) {
+        if (event == QCScanCallbackEventCancelled) {
+            strongSelf.continuousLastIdentity = nil;
+            strongSelf.continuousLastBounds = CGRectNull;
+            strongSelf.continuousLastSeenTime = 0;
+            if (strongScanner.continuousScan && strongSelf.continuousResultTexts.count > 0) {
+                return;
+            }
+            [strongSelf showResultMessage:@"已取消混合扫码。"];
             return;
         }
-        [strongSelf showResultMessage:@"已取消混合扫码。"];
-    };
-    scanner.resultsHandler = ^(NSArray<QCMixedScanResult *> *results, QCScanResultSource source) {
-        __strong typeof(weakSelf) strongSelf = weakSelf;
-        if (!strongSelf) {
+        if (!results || results.count == 0) {
             return;
         }
-        QCMixedScannerViewController *strongScanner = weakScanner;
         if (strongScanner.continuousScan) {
             for (QCMixedScanResult *item in results) {
                 [strongSelf appendContinuousResultItem:QCDemoResultItemFromMixed(item, @"连续扫描")
-                                               prefix:[NSString stringWithFormat:@"%@ 连续扫描结果", item.symbologyName]];
+                                               prefix:[NSString stringWithFormat:@"%@ 连续扫描结果", item.symbologyName]
+                                          dedupBounds:QCDemoBoundingRectFromMixedResult(item)
+                                         scanInterval:strongScanner.continuousScanInterval];
             }
             return;
         }

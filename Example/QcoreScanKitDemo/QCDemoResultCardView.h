@@ -50,6 +50,8 @@ NS_ASSUME_NONNULL_BEGIN
 
 /// 当前展示的结果条目。
 @property (nonatomic, strong, readonly) QCDemoResultItem *item;
+/// 多结果场景下的显示序号（从 1 开始）；0 表示不显示编号。
+@property (nonatomic, assign) NSUInteger sequenceNumber;
 /// 技术详情是否已展开。
 @property (nonatomic, assign, readonly, getter=isExpanded) BOOL expanded;
 /// 点击「复制」后的回调。

@@ -62,6 +62,9 @@
 /// 按 UIImage 当前方向生成可用于解码的 CGImage；调用方负责 CGImageRelease。
 - (CGImageRef)qc_createCGImageWithOrientation:(UIImage *)image CF_RETURNS_RETAINED;
 
+- (void)qc_notifyResults:(nullable NSArray<QCMaxiCodeResult *> *)results source:(QCScanResultSource)source event:(QCScanCallbackEvent)event;
+- (void)qc_deliverAlbumResults:(NSArray<QCMaxiCodeResult *> *)results;
+
 @end
 
 @implementation QCMaxiCodeScannerViewController
@@ -323,12 +326,7 @@
     }
     self.finishing = YES;
     [self stopScanning];
-    if ([self.delegate respondsToSelector:@selector(maxiCodeScannerViewControllerDidCancel:)]) {
-        [self.delegate maxiCodeScannerViewControllerDidCancel:self];
-    }
-    if (self.completion) {
-        self.completion(nil);
-    }
+    [self qc_notifyResults:nil source:QCScanResultSourceCamera event:QCScanCallbackEventCancelled];
     [self qc_dismissOrPop];
 }
 
@@ -815,7 +813,7 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     self.blurHintShown = NO;
     [self.feedbackGenerator impactOccurred];
     [self.feedbackGenerator prepare];
-    [self qc_notifyResults:@[result] source:QCScanResultSourceCamera];
+    [self qc_notifyResults:@[result] source:QCScanResultSourceCamera event:QCScanCallbackEventResults];
     if (!self.continuousScan) {
         self.finishing = YES;
         [self stopScanning];
@@ -849,27 +847,25 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
                    dispatch_get_main_queue(), task);
 }
 
-/// 通知统一 resultsHandler / 统一 delegate，或回退到旧单结果回调（completion / delegate）。
+/// 通过统一回调投递识别结果或取消事件。
 /// @param results 本次结果数组。
 /// @param source 结果来源。
-- (void)qc_notifyResults:(NSArray<QCMaxiCodeResult *> *)results source:(QCScanResultSource)source {
-    if (results.count == 0) {
-        return;
+- (void)qc_notifyResults:(NSArray<QCMaxiCodeResult *> * _Nullable)results source:(QCScanResultSource)source event:(QCScanCallbackEvent)event {
+    if (event == QCScanCallbackEventResults) {
+        if (results.count == 0) {
+            return;
+        }
+        results = [results copy];
+    } else {
+        results = nil;
     }
     if (self.resultsHandler) {
-        self.resultsHandler([results copy], source);
+        self.resultsHandler(results, source, event);
         return;
     }
-    if ([self.delegate respondsToSelector:@selector(maxiCodeScannerViewController:didRecognizeResults:source:)]) {
-        [self.delegate maxiCodeScannerViewController:self didRecognizeResults:[results copy] source:source];
-        return;
-    }
-    QCMaxiCodeResult *result = results.firstObject;
-    if ([self.delegate respondsToSelector:@selector(maxiCodeScannerViewController:didRecognizeResult:)]) {
-        [self.delegate maxiCodeScannerViewController:self didRecognizeResult:result];
-    }
-    if (self.completion) {
-        self.completion(result);
+    SEL selector = @selector(maxiCodeScannerViewController:didReceiveResults:source:event:);
+    if ([self.delegate respondsToSelector:selector]) {
+        [self.delegate maxiCodeScannerViewController:self didReceiveResults:results source:source event:event];
     }
 }
 
@@ -937,23 +933,18 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     return @[result];
 }
 
-/// 投递相册多码识别结果：统一优先回传 resultsHandler / 统一 delegate，未设置时回退旧单码回调。
+/// 投递相册多码识别结果到统一回调。
 /// @param results 全部有效结果。
 - (void)qc_deliverAlbumResults:(NSArray<QCMaxiCodeResult *> *)results {
     if (results.count == 0) {
         return;
     }
-    BOOL hasUnifiedDelegate = [self.delegate respondsToSelector:@selector(maxiCodeScannerViewController:didRecognizeResults:source:)];
-    if (self.resultsHandler || hasUnifiedDelegate) {
-        [self qc_notifyResults:results source:QCScanResultSourceAlbum];
-        if (!self.continuousScan) {
-            self.finishing = YES;
-            [self stopScanning];
-            [self qc_dismissOrPop];
-        }
-        return;
+    [self qc_notifyResults:results source:QCScanResultSourceAlbum event:QCScanCallbackEventResults];
+    if (!self.continuousScan) {
+        self.finishing = YES;
+        [self stopScanning];
+        [self qc_dismissOrPop];
     }
-    [self qc_handleRecognizedResult:results.firstObject];
 }
 
 /// 打开相册选择器进行静态图 MaxiCode 识别。

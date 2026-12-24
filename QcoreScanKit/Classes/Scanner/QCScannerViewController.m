@@ -116,8 +116,7 @@ static UIButton *QCScannerMakeCircleButton(NSString *accessibilityLabel, CGFloat
 /// 根据当前界面方向同步视频输出连接与预览层方向。
 - (void)updateVideoOrientation;
 
-/// 通知统一 resultsHandler，或回退到旧回调。
-- (void)qc_notifyResults:(NSArray<QCQRResult *> *)results source:(QCScanResultSource)source;
+- (void)qc_notifyResults:(nullable NSArray<QCQRResult *> *)results source:(QCScanResultSource)source event:(QCScanCallbackEvent)event;
 
 /// 过滤空文本并去重相册多码识别结果。
 - (NSArray<QCQRResult *> *)qc_validAlbumResults:(nullable NSArray<QCQRResult *> *)results;
@@ -887,12 +886,7 @@ static UIButton *QCScannerMakeCircleButton(NSString *accessibilityLabel, CGFloat
     [self.scanOverlayView stopScanLineAnimation];
     [self stopScanning];
     [self setTorchOn:NO completion:nil];
-    if ([self.delegate respondsToSelector:@selector(scannerViewControllerDidCancel:)]) {
-        [self.delegate scannerViewControllerDidCancel:self];
-    }
-    if (self.completion) {
-        self.completion(nil);
-    }
+    [self qc_notifyResults:nil source:QCScanResultSourceCamera event:QCScanCallbackEventCancelled];
     UIViewController *presentingViewController = self.presentingViewController;
     if (presentingViewController) {
         [presentingViewController dismissViewControllerAnimated:YES completion:nil];
@@ -1332,27 +1326,25 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
 
 #pragma mark - Result
 
-/// 通知统一 resultsHandler / 统一 delegate，或回退到旧单结果回调（completion / delegate）。
+/// 通过统一回调投递识别结果或取消事件。
 /// @param results 本次结果数组。
 /// @param source 结果来源。
-- (void)qc_notifyResults:(NSArray<QCQRResult *> *)results source:(QCScanResultSource)source {
-    if (results.count == 0) {
-        return;
+- (void)qc_notifyResults:(NSArray<QCQRResult *> * _Nullable)results source:(QCScanResultSource)source event:(QCScanCallbackEvent)event {
+    if (event == QCScanCallbackEventResults) {
+        if (results.count == 0) {
+            return;
+        }
+        results = [results copy];
+    } else {
+        results = nil;
     }
     if (self.resultsHandler) {
-        self.resultsHandler([results copy], source);
+        self.resultsHandler(results, source, event);
         return;
     }
-    if ([self.delegate respondsToSelector:@selector(scannerViewController:didRecognizeResults:source:)]) {
-        [self.delegate scannerViewController:self didRecognizeResults:[results copy] source:source];
-        return;
-    }
-    QCQRResult *result = results.firstObject;
-    if ([self.delegate respondsToSelector:@selector(scannerViewController:didRecognizeResult:)]) {
-        [self.delegate scannerViewController:self didRecognizeResult:result];
-    }
-    if (self.completion) {
-        self.completion(result);
+    SEL selector = @selector(scannerViewController:didReceiveResults:source:event:);
+    if ([self.delegate respondsToSelector:selector]) {
+        [self.delegate scannerViewController:self didReceiveResults:results source:source event:event];
     }
 }
 
@@ -1369,7 +1361,7 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     [feedback prepare];
     [feedback impactOccurred];
 
-    [self qc_notifyResults:@[result] source:QCScanResultSourceCamera];
+    [self qc_notifyResults:@[result] source:QCScanResultSourceCamera event:QCScanCallbackEventResults];
     if (self.continuousScan) {
         [self scheduleResumeAfterResult];
     }
@@ -1950,27 +1942,22 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     return [valid copy];
 }
 
-/// 投递相册多码识别结果：统一优先回传 resultsHandler / 统一 delegate，未设置时回退旧单码回调。
+/// 投递相册多码识别结果到统一回调。
 /// @param results 全部有效二维码结果。
 - (void)deliverAlbumResults:(NSArray<QCQRResult *> *)results {
     if (results.count == 0) {
         return;
     }
-    BOOL hasUnifiedDelegate = [self.delegate respondsToSelector:@selector(scannerViewController:didRecognizeResults:source:)];
-    if (self.resultsHandler || hasUnifiedDelegate) {
-        if (!self.continuousScan) {
-            [self stopScanning];
-        }
-        UIImpactFeedbackGenerator *feedback = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium];
-        [feedback prepare];
-        [feedback impactOccurred];
-        [self qc_notifyResults:results source:QCScanResultSourceAlbum];
-        if (self.continuousScan) {
-            [self scheduleResumeAfterResult];
-        }
-        return;
+    if (!self.continuousScan) {
+        [self stopScanning];
     }
-    [self deliverResult:results.firstObject];
+    UIImpactFeedbackGenerator *feedback = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium];
+    [feedback prepare];
+    [feedback impactOccurred];
+    [self qc_notifyResults:results source:QCScanResultSourceAlbum event:QCScanCallbackEventResults];
+    if (self.continuousScan) {
+        [self scheduleResumeAfterResult];
+    }
 }
 
 /// 显示相册图片识别中的加载遮罩与状态文案，同时拦截重复点击。

@@ -16,12 +16,9 @@ NS_ASSUME_NONNULL_BEGIN
 
 @class QCScannerViewController;
 
-/// 扫描完成回调；取消扫描时 result 为 nil。回调均在主线程执行。
-typedef void (^QCScannerCompletion)(QCQRResult * _Nullable result);
-
-/// 统一结果回调；results 为本次识别到的全部结果，source 区分实时相机与相册选图；回调均在主线程执行。
-/// 设置后，相机与相册结果均通过本 block 投递，不再触发 completion / delegate。
-typedef void (^QCScannerResultsHandler)(NSArray<QCQRResult *> *results, QCScanResultSource source);
+/// 统一结果回调；识别成功与取消共用，回调均在主线程执行。
+/// event == Results 时 results 为本次全部结果并用 source 区分相机/相册；event == Cancelled 时 results 为 nil。
+typedef void (^QCScannerResultsHandler)(NSArray<QCQRResult *> * _Nullable results, QCScanResultSource source, QCScanCallbackEvent event);
 
 /// 实时相机帧识别策略。
 typedef NS_ENUM(NSInteger, QCScannerLiveScanMode) {
@@ -54,24 +51,16 @@ typedef void (^QCScannerMultiCodeCandidatesHandler)(QCScannerViewController *sca
 
 @optional
 
-/// 兼容保留的单结果回调：实现统一多结果方法后不会再接收成功结果；新接入请使用统一多结果方法。
-/// 识别到二维码。连续扫描模式下每次识别成功都会回调。
-/// @param scannerViewController 扫描页实例。
-/// @param result 识别结果。
-- (void)scannerViewController:(QCScannerViewController *)scannerViewController
-            didRecognizeResult:(QCQRResult *)result;
-
-/// 统一多结果回调；相机实时扫码与相册选图共用，source 区分来源。连续扫描模式下相机结果逐次回调。
-/// 与旧版单结果方法同时实现时本方法优先，旧方法不再接收成功结果；取消仍通过旧版取消方法回调。
-/// @param results 本次识别到的全部结果（相机通常为 1 条，相册为全部结果）。
+/// 统一回调；相机实时扫码与相册选图共用，连续扫描模式下相机结果逐次回调。
+/// 识别成功时 results 非空、event 为 Results；取消或关闭扫码页时 results 为 nil、event 为 Cancelled（source 固定 Camera）。
+/// @param scanner 扫描页实例。
+/// @param results 本次识别到的全部结果；取消时为 nil。
 /// @param source 结果来源。
-- (void)scannerViewController:(QCScannerViewController *)scannerViewController
-            didRecognizeResults:(NSArray<QCQRResult *> *)results
-                         source:(QCScanResultSource)source;
-
-/// 用户点击关闭按钮取消扫描；页面随后会自动关闭。
-/// @param scannerViewController 扫描页实例。
-- (void)scannerViewControllerDidCancel:(QCScannerViewController *)scannerViewController;
+/// @param event 回调事件。
+- (void)scannerViewController:(QCScannerViewController *)scanner
+          didReceiveResults:(NSArray<QCQRResult *> * _Nullable)results
+                     source:(QCScanResultSource)source
+                      event:(QCScanCallbackEvent)event;
 
 @end
 
@@ -82,16 +71,12 @@ typedef void (^QCScannerMultiCodeCandidatesHandler)(QCScannerViewController *sca
 /// 识别与取消回调代理，弱引用。
 @property (nonatomic, weak, nullable) id<QCScannerViewControllerDelegate> delegate;
 
-/// 兼容保留的单结果 Block 回调；取消时传入 nil。新接入请使用 resultsHandler；与 delegate 可同时使用。
-@property (nonatomic, copy, nullable) QCScannerCompletion completion;
-
-/// 统一结果回调；优先级：本 block > delegate 统一多结果方法 > 旧 completion / 旧 delegate 单结果。
-/// 相机实时扫码返回单元素数组（source = Camera），相册多码返回全部结果（source = Album）。
-/// 非连续模式下相机/相册结果都会停止扫描但不自动关闭，由宿主展示结果后自行关闭；连续模式下会在间隔后恢复扫描。
+/// 统一结果回调；识别成功与取消均通过本 block 投递。
+/// 识别成功时 results 非空、source 区分相机/相册、event 为 Results；取消时 results 为 nil、event 为 Cancelled。
 @property (nonatomic, copy, nullable) QCScannerResultsHandler resultsHandler;
 
 /// 是否连续扫描；默认 NO。为 NO 时识别到首个结果后停止；为 YES 时每次识别成功均回调，并按间隔恢复扫描。
-/// 连续扫描关闭页面时仍会触发取消回调（result 为 nil），业务方如需保留已扫描结果应自行累计处理。
+/// 连续扫描关闭页面时仍会触发统一回调（event == Cancelled、results 为 nil），业务方如需保留已扫描结果应自行累计处理。
 @property (nonatomic, assign) BOOL continuousScan;
 
 /// 连续扫描模式下两次识别的间隔（秒），默认 1.5；小于等于 0 时按 1.5 处理。
@@ -169,7 +154,7 @@ typedef void (^QCScannerMultiCodeCandidatesHandler)(QCScannerViewController *sca
 @property (nonatomic, copy, nullable) QCScannerMultiCodeCandidatesHandler multiCodeCandidatesHandler;
 
 /// 在手动选择模式下确认使用某个候选结果，主线程调用；结果必须是当前候选之一，否则忽略。
-/// 确认后按普通识别成功流程回调 delegate / completion；非连续扫描模式下随后停止扫描。
+/// 确认后按普通识别成功流程触发统一回调；非连续扫描模式下随后停止扫描。
 /// @param result 当前候选中的某个识别结果。
 - (void)selectMultiCodeResult:(QCQRResult *)result;
 

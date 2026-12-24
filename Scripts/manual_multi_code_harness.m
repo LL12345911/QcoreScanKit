@@ -36,7 +36,11 @@ int main(void) {
             handlerCalls++; lastCandidates = cands; (void)s;
         };
         __block QCQRResult *delivered = nil;
-        vc.completion = ^(QCQRResult *r) { delivered = r; };
+        vc.resultsHandler = ^(NSArray<QCQRResult *> * _Nullable results, QCScanResultSource source, QCScanCallbackEvent event) {
+            if (event == QCScanCallbackEventResults) {
+                delivered = results.firstObject;
+            }
+        };
 
         CGSize buf = CGSizeMake(1080, 1920);
         NSArray *cands = @[ Make(@"A", 100, 200, 400), Make(@"B", 560, 200, 400), Make(@"C", 330, 1300, 400) ];

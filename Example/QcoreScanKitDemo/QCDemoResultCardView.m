@@ -59,12 +59,24 @@ static CGFloat QCDemoResultTextHeight(NSString *text, UIFont *font, CGFloat widt
     return ceil(CGRectGetHeight(rect));
 }
 
+/// 生成头部码类徽标文案；多结果时带序号前缀。
+/// @param item 结果条目。
+/// @param sequenceNumber 结果序号；0 表示不显示。
+/// @return 徽标文案。
+static NSString *QCDemoResultBadgeText(QCDemoResultItem *item, NSUInteger sequenceNumber) {
+    if (sequenceNumber == 0) {
+        return item.symbology;
+    }
+    return [NSString stringWithFormat:@"#%lu · %@", (unsigned long)sequenceNumber, item.symbology];
+}
+
 /// 计算卡片布局；布局与高度计算共用同一份逻辑，保证两者一致。
 /// @param item 结果条目。
+/// @param sequenceNumber 结果序号；0 表示不显示。
 /// @param width 卡片宽度。
 /// @param expanded 技术详情是否展开。
 /// @return 各子视图 Frame 与总高度。
-static QCDemoResultCardLayout QCDemoResultCardComputeLayout(QCDemoResultItem *item, CGFloat width, BOOL expanded) {
+static QCDemoResultCardLayout QCDemoResultCardComputeLayout(QCDemoResultItem *item, NSUInteger sequenceNumber, CGFloat width, BOOL expanded) {
     QCDemoResultCardLayout layout;
     memset(&layout, 0, sizeof(layout));
     CGFloat contentWidth = MAX(width - kQCDemoResultCardPadding * 2.0, 1.0);
@@ -78,7 +90,8 @@ static QCDemoResultCardLayout QCDemoResultCardComputeLayout(QCDemoResultItem *it
 
     // 徽标按码类文字自适应宽度，但要给右侧复制按钮留出空间。
     UIFont *badgeFont = [UIFont systemFontOfSize:11.0 weight:UIFontWeightSemibold];
-    CGSize badgeTextSize = [item.symbology sizeWithAttributes:@{NSFontAttributeName: badgeFont}];
+    NSString *badgeText = QCDemoResultBadgeText(item, sequenceNumber);
+    CGSize badgeTextSize = [badgeText sizeWithAttributes:@{NSFontAttributeName: badgeFont}];
     CGFloat maxBadgeWidth = MAX(contentWidth - kQCDemoResultCopyWidth - 8.0, 32.0);
     CGFloat badgeWidth = MIN(ceil(badgeTextSize.width) + 16.0, maxBadgeWidth);
     layout.badgeRect = CGRectMake(kQCDemoResultCardPadding,
@@ -279,7 +292,7 @@ static NSURL * _Nullable QCDemoLinkURLFromText(NSString *text) {
 
 /// 把结果条目的内容填充到各子视图。
 - (void)populateSubviews {
-    self.badgeLabel.text = self.item.symbology;
+    self.badgeLabel.text = QCDemoResultBadgeText(self.item, self.sequenceNumber);
     self.sourceLabel.text = self.item.source;
     self.valueLabel.text = self.item.value;
     self.detailLabel.text = [self.item.detailLines componentsJoinedByString:@"\n"];
@@ -299,7 +312,7 @@ static NSURL * _Nullable QCDemoLinkURLFromText(NSString *text) {
 /// 同步子视图 Frame。
 - (void)layoutSubviews {
     [super layoutSubviews];
-    QCDemoResultCardLayout layout = QCDemoResultCardComputeLayout(self.item, CGRectGetWidth(self.bounds), self.expanded);
+    QCDemoResultCardLayout layout = QCDemoResultCardComputeLayout(self.item, self.sequenceNumber, CGRectGetWidth(self.bounds), self.expanded);
     self.badgeLabel.frame = layout.badgeRect;
     self.itemCopyButton.frame = layout.copyRect;
 
@@ -328,9 +341,20 @@ static NSURL * _Nullable QCDemoLinkURLFromText(NSString *text) {
     [self setNeedsLayout];
 }
 
+/// 更新多结果场景下的显示序号并刷新徽标。
+/// @param sequenceNumber 结果序号；0 表示不显示编号。
+- (void)setSequenceNumber:(NSUInteger)sequenceNumber {
+    if (_sequenceNumber == sequenceNumber) {
+        return;
+    }
+    _sequenceNumber = sequenceNumber;
+    self.badgeLabel.text = QCDemoResultBadgeText(self.item, sequenceNumber);
+    [self setNeedsLayout];
+}
+
 /// 计算卡片在指定宽度下的高度。
 + (CGFloat)heightForItem:(QCDemoResultItem *)item width:(CGFloat)width expanded:(BOOL)expanded {
-    return QCDemoResultCardComputeLayout(item, width, expanded).totalHeight;
+    return QCDemoResultCardComputeLayout(item, 0, width, expanded).totalHeight;
 }
 
 #pragma mark - Actions

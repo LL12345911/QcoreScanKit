@@ -15,36 +15,25 @@ NS_ASSUME_NONNULL_BEGIN
 
 @class QCMaxiCodeScannerViewController;
 
-/// MaxiCode 扫描完成回调；取消扫描时 result 为 nil。回调均在主线程执行。
-typedef void (^QCMaxiCodeScannerCompletion)(QCMaxiCodeResult * _Nullable result);
-
-/// 统一结果回调；results 为本次识别到的全部结果，source 区分实时相机与相册选图；回调均在主线程执行。
-/// 设置后，相机与相册结果均通过本 block 投递，不再触发 completion / delegate。
-typedef void (^QCMaxiCodeScannerResultsHandler)(NSArray<QCMaxiCodeResult *> *results, QCScanResultSource source);
+/// 统一结果回调；识别成功与取消共用，回调均在主线程执行。
+/// event == Results 时 results 为本次全部结果并用 source 区分相机/相册；event == Cancelled 时 results 为 nil。
+typedef void (^QCMaxiCodeScannerResultsHandler)(NSArray<QCMaxiCodeResult *> * _Nullable results, QCScanResultSource source, QCScanCallbackEvent event);
 
 /// MaxiCode 扫描页代理回调，均在主线程执行。
 @protocol QCMaxiCodeScannerViewControllerDelegate <NSObject>
 
 @optional
 
-/// 兼容保留的单结果回调：实现统一多结果方法后不会再接收成功结果；新接入请使用统一多结果方法。
-/// 识别到 MaxiCode。连续扫描模式下每次识别成功都会回调。
+/// 统一回调；相机实时扫码与相册选图共用，连续扫描模式下相机结果逐次回调。
+/// 识别成功时 results 非空、event 为 Results；取消或关闭扫码页时 results 为 nil、event 为 Cancelled（source 固定 Camera）。
 /// @param scanner 扫描页实例。
-/// @param result 识别结果。
-- (void)maxiCodeScannerViewController:(QCMaxiCodeScannerViewController *)scanner
-                 didRecognizeResult:(QCMaxiCodeResult *)result;
-
-/// 统一多结果回调；相机实时扫码与相册选图共用，source 区分来源。连续扫描模式下相机结果逐次回调。
-/// 与旧版单结果方法同时实现时本方法优先，旧方法不再接收成功结果；取消仍通过旧版取消方法回调。
-/// @param results 本次识别到的全部结果（相机通常为 1 条，相册为全部结果）。
+/// @param results 本次识别到的全部结果；取消时为 nil。
 /// @param source 结果来源。
+/// @param event 回调事件。
 - (void)maxiCodeScannerViewController:(QCMaxiCodeScannerViewController *)scanner
-                 didRecognizeResults:(NSArray<QCMaxiCodeResult *> *)results
-                              source:(QCScanResultSource)source;
-
-/// 用户点击返回按钮或调用 closeScanner 取消扫描。
-/// @param scanner 扫描页实例。
-- (void)maxiCodeScannerViewControllerDidCancel:(QCMaxiCodeScannerViewController *)scanner;
+          didReceiveResults:(NSArray<QCMaxiCodeResult *> * _Nullable)results
+                     source:(QCScanResultSource)source
+                      event:(QCScanCallbackEvent)event;
 
 @end
 
@@ -54,12 +43,8 @@ typedef void (^QCMaxiCodeScannerResultsHandler)(NSArray<QCMaxiCodeResult *> *res
 /// 识别与取消回调代理，弱引用。
 @property (nonatomic, weak, nullable) id<QCMaxiCodeScannerViewControllerDelegate> delegate;
 
-/// 兼容保留的单结果 Block 回调；取消时传入 nil。新接入请使用 resultsHandler；与 delegate 可同时使用。
-@property (nonatomic, copy, nullable) QCMaxiCodeScannerCompletion completion;
-
-/// 统一结果回调；优先级：本 block > delegate 统一多结果方法 > 旧 completion / 旧 delegate 单结果。
-/// 相机实时扫码返回单元素数组（source = Camera），相册识别返回结果数组（source = Album）。
-/// 非连续模式下回调后页面自动关闭，连续模式下返回相机继续扫描。
+/// 统一结果回调；识别成功与取消均通过本 block 投递。
+/// 识别成功时 results 非空、source 区分相机/相册、event 为 Results；取消时 results 为 nil、event 为 Cancelled。
 @property (nonatomic, copy, nullable) QCMaxiCodeScannerResultsHandler resultsHandler;
 
 /// 是否连续扫描；默认 NO。为 NO 时识别到首个结果后回调并关闭页面。
