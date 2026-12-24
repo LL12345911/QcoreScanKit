@@ -591,84 +591,149 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     return nil;
 }
 
-/// 相册静态图混合识别：在总时间预算内依次尝试 QR（Deep）、TwoD、OneD、MaxiCode 与水印提取。
+/// 追加一条混合识别结果；空文本跳过，相同码类与文本去重。
+/// @param kind 码类大类。
+/// @param symbologyName 码制名称。
+/// @param text 解码文本。
+/// @param addonText 附加码，可为 nil。
+/// @param rawResult 原始结果。
+/// @param results 结果数组。
+/// @param seenKeys 去重集合。
+- (void)qc_appendMixedAlbumResultWithKind:(QCMixedScanCodeKind)kind
+                           symbologyName:(NSString *)symbologyName
+                                    text:(nullable NSString *)text
+                               addonText:(nullable NSString *)addonText
+                               rawResult:(nullable id)rawResult
+                                 toArray:(NSMutableArray<QCMixedScanResult *> *)results
+                                seenKeys:(NSMutableSet<NSString *> *)seenKeys {
+    if (text.length == 0) {
+        return;
+    }
+    NSString *key = [NSString stringWithFormat:@"%ld|%@|%@", (long)kind, text, addonText ?: @""];
+    if ([seenKeys containsObject:key]) {
+        return;
+    }
+    [seenKeys addObject:key];
+    QCMixedScanResult *result = [[QCMixedScanResult alloc] initWithKind:kind
+                                                        symbologyName:symbologyName
+                                                                 text:text
+                                                            addonText:addonText
+                                                            rawResult:rawResult];
+    [results addObject:result];
+}
+
+/// 投递相册多码识别结果：统一优先回传 resultsHandler / 统一 delegate，未设置时回退旧单码回调。
+/// @param results 全部有效结果。
+- (void)qc_deliverAlbumResults:(NSArray<QCMixedScanResult *> *)results {
+    if (results.count == 0) {
+        return;
+    }
+    BOOL hasUnifiedDelegate = [self.delegate respondsToSelector:@selector(mixedScannerViewController:didRecognizeResults:source:)];
+    if (self.resultsHandler || hasUnifiedDelegate) {
+        [self qc_notifyResults:results source:QCScanResultSourceAlbum];
+        if (!self.continuousScan) {
+            self.finishing = YES;
+            [self stopScanning];
+            [self qc_dismissOrPop];
+        }
+        return;
+    }
+    [self qc_handleRecognizedResult:results.firstObject];
+}
+
+/// 相册静态图混合识别：在总时间预算内依次尝试 QR（Deep 多码）、TwoD（多码）、OneD（多码）、MaxiCode 与水印提取，
+/// 汇总全部命中的码值；预算耗尽时提前结束并返回已收集结果。
 /// @param cgImage 已按方向归一化的静态图。
-/// @return 首个命中的统一结果；未命中返回 nil。
-- (nullable QCMixedScanResult *)qc_decodeAlbumCGImage:(CGImageRef)cgImage {
+/// @return 全部命中的统一结果数组；未命中返回空数组。
+- (NSArray<QCMixedScanResult *> *)qc_decodeAlbumCGImage:(CGImageRef)cgImage {
     CFTimeInterval begin = CFAbsoluteTimeGetCurrent();
     double totalMs = self.albumDecodeTimeBudget > 0.0 ? self.albumDecodeTimeBudget * 1000.0 : 0.0;
+    NSMutableArray<QCMixedScanResult *> *results = [NSMutableArray array];
+    NSMutableSet<NSString *> *seenKeys = [NSMutableSet set];
 
-    QCQROptions qrOptions = QCQROptionsDefault();
-    qrOptions.multi = NO;
-    qrOptions.maxResults = 1;
-    qrOptions.effort = QCDetectorEffortDeep;
-    qrOptions.timeBudgetMs = totalMs > 0.0 ? MIN(5000.0, [self qc_remainingMsSince:begin totalMs:totalMs]) : 0.0;
-    QCQRResult *qrResult = QCQRDecode(cgImage, &qrOptions, NULL);
-    if (qrResult.decoded && qrResult.text.length > 0) {
-        return [[QCMixedScanResult alloc] initWithKind:QCMixedScanCodeKindQRCode
-                                         symbologyName:@"QR Code"
-                                                  text:qrResult.text
-                                             addonText:nil
-                                             rawResult:qrResult];
+    if (![self qc_budgetExhaustedSince:begin totalMs:totalMs]) {
+        QCQROptions qrOptions = QCQROptionsDefault();
+        qrOptions.multi = YES;
+        qrOptions.maxResults = 8;
+        qrOptions.effort = QCDetectorEffortDeep;
+        qrOptions.timeBudgetMs = totalMs > 0.0 ? MIN(5000.0, [self qc_remainingMsSince:begin totalMs:totalMs]) : 0.0;
+        NSArray<QCQRResult *> *qrResults = QCQRDecodeAll(cgImage, &qrOptions, NULL);
+        for (QCQRResult *item in qrResults) {
+            if (!item.decoded || item.text.length == 0) {
+                continue;
+            }
+            [self qc_appendMixedAlbumResultWithKind:QCMixedScanCodeKindQRCode
+                                     symbologyName:@"QR Code"
+                                              text:item.text
+                                         addonText:nil
+                                         rawResult:item
+                                           toArray:results
+                                          seenKeys:seenKeys];
+        }
     }
-    if ([self qc_budgetExhaustedSince:begin totalMs:totalMs]) {
-        return nil;
+    if (![self qc_budgetExhaustedSince:begin totalMs:totalMs]) {
+        QC2DOptions twoDOptions = QC2DOptionsDefault();
+        twoDOptions.multi = YES;
+        twoDOptions.maxResults = 8;
+        twoDOptions.timeBudgetMs = totalMs > 0.0 ? MIN(4000.0, [self qc_remainingMsSince:begin totalMs:totalMs]) : 0.0;
+        NSArray<QC2DResult *> *twoDResults = QC2DDecodeAll(cgImage, &twoDOptions, NULL);
+        for (QC2DResult *item in twoDResults) {
+            if (!item.decoded || item.text.length == 0) {
+                continue;
+            }
+            [self qc_appendMixedAlbumResultWithKind:QCMixedScanCodeKindTwoD
+                                     symbologyName:[self qc_twoDSymbologyName:item.symbology]
+                                              text:item.text
+                                         addonText:nil
+                                         rawResult:item
+                                           toArray:results
+                                          seenKeys:seenKeys];
+        }
     }
-
-    QC2DOptions twoDOptions = QC2DOptionsDefault();
-    twoDOptions.multi = NO;
-    twoDOptions.maxResults = 1;
-    twoDOptions.timeBudgetMs = totalMs > 0.0 ? MIN(4000.0, [self qc_remainingMsSince:begin totalMs:totalMs]) : 0.0;
-    QC2DResult *twoDResult = QC2DDecode(cgImage, &twoDOptions, NULL);
-    if (twoDResult.decoded && twoDResult.text.length > 0) {
-        return [[QCMixedScanResult alloc] initWithKind:QCMixedScanCodeKindTwoD
-                                         symbologyName:[self qc_twoDSymbologyName:twoDResult.symbology]
-                                                  text:twoDResult.text
-                                             addonText:nil
-                                             rawResult:twoDResult];
+    if (![self qc_budgetExhaustedSince:begin totalMs:totalMs]) {
+        QC1DOptions oneDOptions = QC1DOptionsDefault();
+        oneDOptions.multi = YES;
+        oneDOptions.maxResults = 8;
+        oneDOptions.timeBudgetMs = totalMs > 0.0 ? MIN(3000.0, [self qc_remainingMsSince:begin totalMs:totalMs]) : 0.0;
+        NSArray<QC1DResult *> *oneDResults = QC1DDecodeAll(cgImage, &oneDOptions, NULL);
+        for (QC1DResult *item in oneDResults) {
+            if (!item.decoded || item.text.length == 0) {
+                continue;
+            }
+            [self qc_appendMixedAlbumResultWithKind:QCMixedScanCodeKindOneD
+                                     symbologyName:[self qc_oneDSymbologyName:item.symbology]
+                                              text:item.text
+                                         addonText:item.addonText
+                                         rawResult:item
+                                           toArray:results
+                                          seenKeys:seenKeys];
+        }
     }
-    if ([self qc_budgetExhaustedSince:begin totalMs:totalMs]) {
-        return nil;
+    if (![self qc_budgetExhaustedSince:begin totalMs:totalMs]) {
+        QCMaxiCodeResult *maxiResult = QCMaxiCodeDecode(cgImage, NULL);
+        if (maxiResult.decoded && maxiResult.text.length > 0) {
+            [self qc_appendMixedAlbumResultWithKind:QCMixedScanCodeKindMaxiCode
+                                     symbologyName:@"MaxiCode"
+                                              text:maxiResult.text
+                                         addonText:nil
+                                         rawResult:maxiResult
+                                           toArray:results
+                                          seenKeys:seenKeys];
+        }
     }
-
-    QC1DOptions oneDOptions = QC1DOptionsDefault();
-    oneDOptions.multi = NO;
-    oneDOptions.maxResults = 1;
-    oneDOptions.timeBudgetMs = totalMs > 0.0 ? MIN(3000.0, [self qc_remainingMsSince:begin totalMs:totalMs]) : 0.0;
-    NSArray<QC1DResult *> *oneDResults = QC1DDecodeAll(cgImage, &oneDOptions, NULL);
-    QC1DResult *oneDResult = oneDResults.firstObject;
-    if (oneDResult.decoded && oneDResult.text.length > 0) {
-        return [[QCMixedScanResult alloc] initWithKind:QCMixedScanCodeKindOneD
-                                         symbologyName:[self qc_oneDSymbologyName:oneDResult.symbology]
-                                                  text:oneDResult.text
-                                             addonText:oneDResult.addonText
-                                             rawResult:oneDResult];
+    if (![self qc_budgetExhaustedSince:begin totalMs:totalMs]) {
+        QCWatermarkResult *watermarkResult = QCWatermarkExtract(cgImage, NULL);
+        if (watermarkResult.valid && watermarkResult.text.length > 0) {
+            [self qc_appendMixedAlbumResultWithKind:QCMixedScanCodeKindWatermark
+                                     symbologyName:@"水印码"
+                                              text:watermarkResult.text
+                                         addonText:nil
+                                         rawResult:watermarkResult
+                                           toArray:results
+                                          seenKeys:seenKeys];
+        }
     }
-    if ([self qc_budgetExhaustedSince:begin totalMs:totalMs]) {
-        return nil;
-    }
-
-    QCMaxiCodeResult *maxiResult = QCMaxiCodeDecode(cgImage, NULL);
-    if (maxiResult.text.length > 0) {
-        return [[QCMixedScanResult alloc] initWithKind:QCMixedScanCodeKindMaxiCode
-                                         symbologyName:@"MaxiCode"
-                                                  text:maxiResult.text
-                                             addonText:nil
-                                             rawResult:maxiResult];
-    }
-    if ([self qc_budgetExhaustedSince:begin totalMs:totalMs]) {
-        return nil;
-    }
-
-    QCWatermarkResult *watermarkResult = QCWatermarkExtract(cgImage, NULL);
-    if (watermarkResult.valid && watermarkResult.text.length > 0) {
-        return [[QCMixedScanResult alloc] initWithKind:QCMixedScanCodeKindWatermark
-                                         symbologyName:@"水印码"
-                                                  text:watermarkResult.text
-                                             addonText:nil
-                                             rawResult:watermarkResult];
-    }
-    return nil;
+    return [results copy];
 }
 
 /// 计算自起始时间起的剩余毫秒预算。
@@ -700,7 +765,7 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     if (self.finishing || !result) {
         return;
     }
-    [self qc_notifyResult:result];
+    [self qc_notifyResults:@[result] source:QCScanResultSourceCamera];
     if (!self.continuousScan) {
         self.finishing = YES;
         [self stopScanning];
@@ -734,9 +799,22 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
                    dispatch_get_main_queue(), task);
 }
 
-/// 通知 delegate 与 completion 识别结果。
-/// @param result 统一识别结果。
-- (void)qc_notifyResult:(QCMixedScanResult *)result {
+/// 通知统一 resultsHandler / 统一 delegate，或回退到旧单结果回调（completion / delegate）。
+/// @param results 本次结果数组。
+/// @param source 结果来源。
+- (void)qc_notifyResults:(NSArray<QCMixedScanResult *> *)results source:(QCScanResultSource)source {
+    if (results.count == 0) {
+        return;
+    }
+    if (self.resultsHandler) {
+        self.resultsHandler([results copy], source);
+        return;
+    }
+    if ([self.delegate respondsToSelector:@selector(mixedScannerViewController:didRecognizeResults:source:)]) {
+        [self.delegate mixedScannerViewController:self didRecognizeResults:[results copy] source:source];
+        return;
+    }
+    QCMixedScanResult *result = results.firstObject;
     if ([self.delegate respondsToSelector:@selector(mixedScannerViewController:didRecognizeResult:)]) {
         [self.delegate mixedScannerViewController:self didRecognizeResult:result];
     }
@@ -858,6 +936,7 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     self.albumDecoding = YES;
     self.albumButton.enabled = NO;
     self.hintLabel.text = @"正在识别图片中的全部码类…";
+    [self.overlayView showLoadingWithMessage:@"正在识别图片中的全部码类…"];
     __weak typeof(self) weakSelf = self;
     [result.itemProvider loadObjectOfClass:[UIImage class]
                          completionHandler:^(__kindof id<NSItemProviderReading> _Nullable object,
@@ -869,6 +948,7 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
                 return;
             }
             if (!image) {
+                [strongSelf.overlayView hideLoading];
                 strongSelf.albumDecoding = NO;
                 strongSelf.albumButton.enabled = YES;
                 strongSelf.hintLabel.text = [NSString stringWithFormat:@"读取图片失败：%@",
@@ -878,6 +958,7 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
             }
             CGImageRef cgImage = [strongSelf qc_createCGImageWithOrientation:image];
             if (!cgImage) {
+                [strongSelf.overlayView hideLoading];
                 strongSelf.albumDecoding = NO;
                 strongSelf.albumButton.enabled = YES;
                 strongSelf.hintLabel.text = @"无法解析所选图片。";
@@ -890,20 +971,21 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
                     CGImageRelease(cgImage);
                     return;
                 }
-                QCMixedScanResult *decoded = [decodeSelf qc_decodeAlbumCGImage:cgImage];
+                NSArray<QCMixedScanResult *> *decodedResults = [decodeSelf qc_decodeAlbumCGImage:cgImage];
                 CGImageRelease(cgImage);
                 dispatch_async(dispatch_get_main_queue(), ^{
                     __strong typeof(weakSelf) finalSelf = weakSelf;
                     if (!finalSelf) {
                         return;
                     }
+                    [finalSelf.overlayView hideLoading];
                     finalSelf.albumDecoding = NO;
                     finalSelf.albumButton.enabled = YES;
-                    if (decoded) {
+                    if (decodedResults.count > 0) {
                         if (finalSelf.continuousScan) {
                             [finalSelf startScanning];
                         }
-                        [finalSelf qc_handleRecognizedResult:decoded];
+                        [finalSelf qc_deliverAlbumResults:decodedResults];
                     } else {
                         finalSelf.hintLabel.text = @"未识别到支持的码值，请更换清晰的图片重试。";
                         [finalSelf startScanning];

@@ -10,6 +10,7 @@
 
 #import <UIKit/UIKit.h>
 #import "QCQR.h"
+#import "QCScannerOverlayView.h"
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -17,6 +18,10 @@ NS_ASSUME_NONNULL_BEGIN
 
 /// 扫描完成回调；取消扫描时 result 为 nil。回调均在主线程执行。
 typedef void (^QCScannerCompletion)(QCQRResult * _Nullable result);
+
+/// 统一结果回调；results 为本次识别到的全部结果，source 区分实时相机与相册选图；回调均在主线程执行。
+/// 设置后，相机与相册结果均通过本 block 投递，不再触发 completion / delegate。
+typedef void (^QCScannerResultsHandler)(NSArray<QCQRResult *> *results, QCScanResultSource source);
 
 /// 实时相机帧识别策略。
 typedef NS_ENUM(NSInteger, QCScannerLiveScanMode) {
@@ -49,11 +54,20 @@ typedef void (^QCScannerMultiCodeCandidatesHandler)(QCScannerViewController *sca
 
 @optional
 
+/// 兼容保留的单结果回调：实现统一多结果方法后不会再接收成功结果；新接入请使用统一多结果方法。
 /// 识别到二维码。连续扫描模式下每次识别成功都会回调。
 /// @param scannerViewController 扫描页实例。
 /// @param result 识别结果。
 - (void)scannerViewController:(QCScannerViewController *)scannerViewController
             didRecognizeResult:(QCQRResult *)result;
+
+/// 统一多结果回调；相机实时扫码与相册选图共用，source 区分来源。连续扫描模式下相机结果逐次回调。
+/// 与旧版单结果方法同时实现时本方法优先，旧方法不再接收成功结果；取消仍通过旧版取消方法回调。
+/// @param results 本次识别到的全部结果（相机通常为 1 条，相册为全部结果）。
+/// @param source 结果来源。
+- (void)scannerViewController:(QCScannerViewController *)scannerViewController
+            didRecognizeResults:(NSArray<QCQRResult *> *)results
+                         source:(QCScanResultSource)source;
 
 /// 用户点击关闭按钮取消扫描；页面随后会自动关闭。
 /// @param scannerViewController 扫描页实例。
@@ -68,8 +82,13 @@ typedef void (^QCScannerMultiCodeCandidatesHandler)(QCScannerViewController *sca
 /// 识别与取消回调代理，弱引用。
 @property (nonatomic, weak, nullable) id<QCScannerViewControllerDelegate> delegate;
 
-/// Block 回调；取消时传入 nil。与 delegate 可同时使用。
+/// 兼容保留的单结果 Block 回调；取消时传入 nil。新接入请使用 resultsHandler；与 delegate 可同时使用。
 @property (nonatomic, copy, nullable) QCScannerCompletion completion;
+
+/// 统一结果回调；优先级：本 block > delegate 统一多结果方法 > 旧 completion / 旧 delegate 单结果。
+/// 相机实时扫码返回单元素数组（source = Camera），相册多码返回全部结果（source = Album）。
+/// 非连续模式下相机/相册结果都会停止扫描但不自动关闭，由宿主展示结果后自行关闭；连续模式下会在间隔后恢复扫描。
+@property (nonatomic, copy, nullable) QCScannerResultsHandler resultsHandler;
 
 /// 是否连续扫描；默认 NO。为 NO 时识别到首个结果后停止；为 YES 时每次识别成功均回调，并按间隔恢复扫描。
 /// 连续扫描关闭页面时仍会触发取消回调（result 为 nil），业务方如需保留已扫描结果应自行累计处理。
@@ -121,7 +140,7 @@ typedef void (^QCScannerMultiCodeCandidatesHandler)(QCScannerViewController *sca
 @property (nonatomic, strong) UIColor *buttonTintColor;
 
 /// QR 检测选项；默认单码优先（multi = NO、maxResults = 1）。
-/// 相册静态图片直接使用该配置；实时相机帧的档位由 liveScanMode 控制。
+/// 相册静态图片以多码模式执行（最多 8 个，此处的 maxResults 更大时取设置值）；实时相机帧的档位由 liveScanMode 控制。
 @property (nonatomic, assign) QCQROptions qrOptions;
 
 /// 实时相机帧识别策略，默认 QCScannerLiveScanModeAuto。
@@ -185,7 +204,7 @@ typedef void (^QCScannerMultiCodeCandidatesHandler)(QCScannerViewController *sca
 @property (nonatomic, assign) BOOL thermalThrottlingEnabled;
 
 /// 相册选图识别的单次时间上限（秒），默认 15.0；小于等于 0 表示不限制。
-/// 相册路径固定使用 Deep 档：最长边超过 2048 像素的图片先识别缩小后的版本，未识别再用原图执行完整恢复链路，
+/// 相册路径使用多码模式与 Deep 兜底：最长边超过 2048 像素的图片先识别缩小后的版本，未识别再用原图执行完整恢复链路，
 /// 两次尝试各自受该上限约束。极端污损图超过上限后停止识别并提示“识别超时”，保证任何图片都有确定的结束时间。
 /// qrOptions.timeBudgetMs 若大于该上限会被压缩到该值。
 @property (nonatomic, assign) NSTimeInterval albumDecodeTimeBudget;

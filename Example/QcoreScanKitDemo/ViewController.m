@@ -1425,26 +1425,50 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
     }
     __weak typeof(self) weakSelf = self;
     __weak QCScannerViewController *weakScanner = scanner;
+    // 识别成功统一由 resultsHandler 投递；completion 仅处理关闭/取消。
     scanner.completion = ^(QCQRResult * _Nullable result) {
+        if (result) {
+            return;
+        }
         __strong typeof(weakSelf) strongSelf = weakSelf;
         if (!strongSelf) {
             return;
         }
         QCScannerViewController *strongScanner = weakScanner;
-        if (!result) {
-            // 连续扫描已收集结果时关闭页面保留结果与复制状态，避免被“已取消扫描”覆盖。
-            if (strongScanner.continuousScan && strongSelf.continuousResultTexts.count > 0) {
-                return;
-            }
-            [strongSelf showResultMessage:@"已取消扫描。"];
+        // 连续扫描已收集结果时关闭页面保留结果与复制状态，避免被“已取消扫描”覆盖。
+        if (strongScanner.continuousScan && strongSelf.continuousResultTexts.count > 0) {
             return;
         }
+        [strongSelf showResultMessage:@"已取消扫描。"];
+    };
+    scanner.resultsHandler = ^(NSArray<QCQRResult *> *results, QCScanResultSource source) {
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (!strongSelf) {
+            return;
+        }
+        QCScannerViewController *strongScanner = weakScanner;
         if (strongScanner.continuousScan) {
-            [strongSelf appendContinuousResult:result scanner:strongScanner];
+            for (QCQRResult *result in results) {
+                [strongSelf appendContinuousResult:result scanner:strongScanner];
+            }
             return;
         }
-        [strongSelf showResultItems:@[QCDemoResultItemFromQR(result, @"二维码扫描")]
-                            summary:@"识别成功 · 来自二维码扫描"];
+        NSMutableArray<QCDemoResultItem *> *items = [NSMutableArray array];
+        for (QCQRResult *result in results) {
+            if (result.text.length == 0) {
+                continue;
+            }
+            [items addObject:QCDemoResultItemFromQR(result, source == QCScanResultSourceAlbum ? @"相册选图" : @"二维码扫描")];
+        }
+        if (items.count == 0) {
+            return;
+        }
+        NSString *summary = items.count > 1
+            ? [NSString stringWithFormat:@"识别成功 · 共 %lu 个结果 · 来自%@", (unsigned long)items.count,
+               source == QCScanResultSourceAlbum ? @"相册选图" : @"二维码扫描"]
+            : [NSString stringWithFormat:@"识别成功 · 来自%@",
+               source == QCScanResultSourceAlbum ? @"相册选图" : @"二维码扫描"];
+        [strongSelf showResultItems:[items copy] summary:summary];
         if (strongScanner) {
             UIViewController *presentingViewController = strongScanner.presentingViewController;
             if (presentingViewController) {
@@ -1920,25 +1944,49 @@ static void QCDemoSmartDecodeStep(CGImageRef image,
     }
     __weak typeof(self) weakSelf = self;
     __weak QC1DScannerViewController *weakScanner = scanner;
+    // 识别成功统一由 resultsHandler 投递；completion 仅处理关闭/取消。
     scanner.completion = ^(QC1DResult * _Nullable result) {
+        if (result) {
+            return;
+        }
         __strong typeof(weakSelf) strongSelf = weakSelf;
         if (!strongSelf) {
             return;
         }
         QC1DScannerViewController *strongScanner = weakScanner;
-        if (!result) {
-            if (strongScanner.continuousScan && strongSelf.continuousResultTexts.count > 0) {
-                return;
-            }
-            [strongSelf showResultMessage:@"已取消扫描。"];
+        if (strongScanner.continuousScan && strongSelf.continuousResultTexts.count > 0) {
             return;
         }
+        [strongSelf showResultMessage:@"已取消扫描。"];
+    };
+    scanner.resultsHandler = ^(NSArray<QC1DResult *> *results, QCScanResultSource source) {
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (!strongSelf) {
+            return;
+        }
+        QC1DScannerViewController *strongScanner = weakScanner;
         if (strongScanner.continuousScan) {
-            [strongSelf appendContinuousResultItem:QCDemoResultItemFromOneD(result, @"连续扫描") prefix:@"连续扫描结果"];
+            for (QC1DResult *item in results) {
+                [strongSelf appendContinuousResultItem:QCDemoResultItemFromOneD(item, @"连续扫描")
+                                               prefix:@"连续扫描结果"];
+            }
             return;
         }
-        [strongSelf showResultItems:@[QCDemoResultItemFromOneD(result, @"一维码扫描")]
-                            summary:@"识别成功 · 来自一维码扫描"];
+        NSMutableArray<QCDemoResultItem *> *items = [NSMutableArray array];
+        for (QC1DResult *item in results) {
+            if (item.text.length == 0) {
+                continue;
+            }
+            [items addObject:QCDemoResultItemFromOneD(item, source == QCScanResultSourceAlbum ? @"相册选图" : @"一维码扫描")];
+        }
+        if (items.count == 0) {
+            return;
+        }
+        NSString *origin = source == QCScanResultSourceAlbum ? @"相册选图" : @"一维码扫描";
+        NSString *summary = items.count > 1
+            ? [NSString stringWithFormat:@"识别成功 · 共 %lu 个结果 · 来自%@", (unsigned long)items.count, origin]
+            : [NSString stringWithFormat:@"识别成功 · 来自%@", origin];
+        [strongSelf showResultItems:[items copy] summary:summary];
     };
     [self presentViewController:scanner animated:YES completion:nil];
 }
@@ -1957,25 +2005,49 @@ static void QCDemoSmartDecodeStep(CGImageRef image,
     }
     __weak typeof(self) weakSelf = self;
     __weak QC2DScannerViewController *weakScanner = scanner;
+    // 识别成功统一由 resultsHandler 投递；completion 仅处理关闭/取消。
     scanner.completion = ^(QC2DResult * _Nullable result) {
+        if (result) {
+            return;
+        }
         __strong typeof(weakSelf) strongSelf = weakSelf;
         if (!strongSelf) {
             return;
         }
         QC2DScannerViewController *strongScanner = weakScanner;
-        if (!result) {
-            if (strongScanner.continuousScan && strongSelf.continuousResultTexts.count > 0) {
-                return;
-            }
-            [strongSelf showResultMessage:@"已取消扫描。"];
+        if (strongScanner.continuousScan && strongSelf.continuousResultTexts.count > 0) {
             return;
         }
+        [strongSelf showResultMessage:@"已取消扫描。"];
+    };
+    scanner.resultsHandler = ^(NSArray<QC2DResult *> *results, QCScanResultSource source) {
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (!strongSelf) {
+            return;
+        }
+        QC2DScannerViewController *strongScanner = weakScanner;
         if (strongScanner.continuousScan) {
-            [strongSelf appendContinuousResultItem:QCDemoResultItemFromTwoD(result, @"连续扫描") prefix:@"连续扫描结果"];
+            for (QC2DResult *item in results) {
+                [strongSelf appendContinuousResultItem:QCDemoResultItemFromTwoD(item, @"连续扫描")
+                                               prefix:@"连续扫描结果"];
+            }
             return;
         }
-        [strongSelf showResultItems:@[QCDemoResultItemFromTwoD(result, @"PDF417 / Data Matrix / Aztec 扫描")]
-                            summary:@"识别成功 · 来自 PDF417 / Data Matrix / Aztec 扫描"];
+        NSString *origin = source == QCScanResultSourceAlbum ? @"相册选图" : @"PDF417 / Data Matrix / Aztec 扫描";
+        NSMutableArray<QCDemoResultItem *> *items = [NSMutableArray array];
+        for (QC2DResult *item in results) {
+            if (item.text.length == 0) {
+                continue;
+            }
+            [items addObject:QCDemoResultItemFromTwoD(item, origin)];
+        }
+        if (items.count == 0) {
+            return;
+        }
+        NSString *summary = items.count > 1
+            ? [NSString stringWithFormat:@"识别成功 · 共 %lu 个结果 · 来自%@", (unsigned long)items.count, origin]
+            : [NSString stringWithFormat:@"识别成功 · 来自%@", origin];
+        [strongSelf showResultItems:[items copy] summary:summary];
     };
     [self presentViewController:scanner animated:YES completion:nil];
 }
@@ -1991,25 +2063,49 @@ static void QCDemoSmartDecodeStep(CGImageRef image,
     }
     __weak typeof(self) weakSelf = self;
     __weak QCMaxiCodeScannerViewController *weakScanner = scanner;
+    // 识别成功统一由 resultsHandler 投递；completion 仅处理关闭/取消。
     scanner.completion = ^(QCMaxiCodeResult * _Nullable result) {
+        if (result) {
+            return;
+        }
         __strong typeof(weakSelf) strongSelf = weakSelf;
         if (!strongSelf) {
             return;
         }
         QCMaxiCodeScannerViewController *strongScanner = weakScanner;
-        if (!result) {
-            if (strongScanner.continuousScan && strongSelf.continuousResultTexts.count > 0) {
-                return;
-            }
-            [strongSelf showResultMessage:@"已取消 MaxiCode 扫描。"];
+        if (strongScanner.continuousScan && strongSelf.continuousResultTexts.count > 0) {
             return;
         }
+        [strongSelf showResultMessage:@"已取消 MaxiCode 扫描。"];
+    };
+    scanner.resultsHandler = ^(NSArray<QCMaxiCodeResult *> *results, QCScanResultSource source) {
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (!strongSelf) {
+            return;
+        }
+        QCMaxiCodeScannerViewController *strongScanner = weakScanner;
         if (strongScanner.continuousScan) {
-            [strongSelf appendContinuousResultItem:QCDemoResultItemFromMaxiCode(result, @"连续扫描") prefix:@"MaxiCode 连续扫描结果"];
+            for (QCMaxiCodeResult *item in results) {
+                [strongSelf appendContinuousResultItem:QCDemoResultItemFromMaxiCode(item, @"连续扫描")
+                                               prefix:@"MaxiCode 连续扫描结果"];
+            }
             return;
         }
-        [strongSelf showResultItems:@[QCDemoResultItemFromMaxiCode(result, @"MaxiCode 扫描")]
-                            summary:@"识别成功 · 来自 MaxiCode 扫描"];
+        NSString *origin = source == QCScanResultSourceAlbum ? @"相册选图" : @"MaxiCode 扫描";
+        NSMutableArray<QCDemoResultItem *> *items = [NSMutableArray array];
+        for (QCMaxiCodeResult *item in results) {
+            if (item.text.length == 0) {
+                continue;
+            }
+            [items addObject:QCDemoResultItemFromMaxiCode(item, origin)];
+        }
+        if (items.count == 0) {
+            return;
+        }
+        NSString *summary = items.count > 1
+            ? [NSString stringWithFormat:@"识别成功 · 共 %lu 个结果 · 来自%@", (unsigned long)items.count, origin]
+            : [NSString stringWithFormat:@"识别成功 · 来自%@", origin];
+        [strongSelf showResultItems:[items copy] summary:summary];
     };
     [self presentViewController:scanner animated:YES completion:nil];
 }
@@ -2025,26 +2121,49 @@ static void QCDemoSmartDecodeStep(CGImageRef image,
     }
     __weak typeof(self) weakSelf = self;
     __weak QCMixedScannerViewController *weakScanner = scanner;
+    // 识别成功统一由 resultsHandler 投递；completion 仅处理关闭/取消。
     scanner.completion = ^(QCMixedScanResult * _Nullable result) {
+        if (result) {
+            return;
+        }
         __strong typeof(weakSelf) strongSelf = weakSelf;
         if (!strongSelf) {
             return;
         }
         QCMixedScannerViewController *strongScanner = weakScanner;
-        if (!result) {
-            if (strongScanner.continuousScan && strongSelf.continuousResultTexts.count > 0) {
-                return;
-            }
-            [strongSelf showResultMessage:@"已取消混合扫码。"];
+        if (strongScanner.continuousScan && strongSelf.continuousResultTexts.count > 0) {
             return;
         }
+        [strongSelf showResultMessage:@"已取消混合扫码。"];
+    };
+    scanner.resultsHandler = ^(NSArray<QCMixedScanResult *> *results, QCScanResultSource source) {
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (!strongSelf) {
+            return;
+        }
+        QCMixedScannerViewController *strongScanner = weakScanner;
         if (strongScanner.continuousScan) {
-            [strongSelf appendContinuousResultItem:QCDemoResultItemFromMixed(result, @"连续扫描")
-                                           prefix:[NSString stringWithFormat:@"%@ 连续扫描结果", result.symbologyName]];
+            for (QCMixedScanResult *item in results) {
+                [strongSelf appendContinuousResultItem:QCDemoResultItemFromMixed(item, @"连续扫描")
+                                               prefix:[NSString stringWithFormat:@"%@ 连续扫描结果", item.symbologyName]];
+            }
             return;
         }
-        [strongSelf showResultItems:@[QCDemoResultItemFromMixed(result, @"混合扫码")]
-                            summary:[NSString stringWithFormat:@"识别成功 · %@ · 来自混合扫码", result.symbologyName]];
+        NSString *origin = source == QCScanResultSourceAlbum ? @"相册选图" : @"混合扫码";
+        NSMutableArray<QCDemoResultItem *> *items = [NSMutableArray array];
+        for (QCMixedScanResult *item in results) {
+            if (item.text.length == 0) {
+                continue;
+            }
+            [items addObject:QCDemoResultItemFromMixed(item, origin)];
+        }
+        if (items.count == 0) {
+            return;
+        }
+        NSString *summary = items.count > 1
+            ? [NSString stringWithFormat:@"识别成功 · 共 %lu 个结果 · 来自%@", (unsigned long)items.count, origin]
+            : [NSString stringWithFormat:@"识别成功 · %@ · 来自%@", items.firstObject.symbology, origin];
+        [strongSelf showResultItems:[items copy] summary:summary];
     };
     [self presentViewController:scanner animated:YES completion:nil];
 }

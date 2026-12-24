@@ -7,11 +7,100 @@
 
 #import "QCScannerOverlayView.h"
 
+/// 扫描页图片识别加载视图：半透明遮罩 + 居中卡片（指示器与文案），用于覆盖整页并拦截重复操作。
+@interface QCScannerLoadingView : UIView
+
+/// 中央卡片容器。
+@property (nonatomic, strong) UIView *panel;
+/// 旋转指示器。
+@property (nonatomic, strong) UIActivityIndicatorView *indicator;
+/// 状态文案。
+@property (nonatomic, strong) UILabel *label;
+
+/// 更新提示文案并触发重新布局。
+/// @param message 提示文案。
+- (void)setMessage:(nullable NSString *)message;
+
+@end
+
+@implementation QCScannerLoadingView
+
+/// 使用指定区域初始化加载视图。
+/// @param frame 视图区域。
+/// @return 返回初始化后的加载视图。
+- (instancetype)initWithFrame:(CGRect)frame {
+    self = [super initWithFrame:frame];
+    if (self) {
+        self.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.32];
+        self.userInteractionEnabled = YES;
+        self.accessibilityViewIsModal = YES;
+
+        _panel = [[UIView alloc] initWithFrame:CGRectZero];
+        _panel.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.86];
+        _panel.layer.cornerRadius = 14.0;
+        _panel.layer.masksToBounds = YES;
+        _panel.userInteractionEnabled = NO;
+        [self addSubview:_panel];
+
+        _indicator = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleLarge];
+        _indicator.color = [UIColor whiteColor];
+        _indicator.hidesWhenStopped = YES;
+        [_panel addSubview:_indicator];
+
+        _label = [[UILabel alloc] initWithFrame:CGRectZero];
+        _label.font = [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline];
+        _label.textColor = [UIColor whiteColor];
+        _label.textAlignment = NSTextAlignmentCenter;
+        _label.numberOfLines = 0;
+        [_panel addSubview:_label];
+    }
+    return self;
+}
+
+/// 更新提示文案。
+/// @param message 提示文案；nil 或空字符串使用默认文案。
+- (void)setMessage:(nullable NSString *)message {
+    NSString *text = message.length > 0 ? message : @"正在识别图片中的码…";
+    self.label.text = text;
+    self.accessibilityLabel = text;
+    [self setNeedsLayout];
+}
+
+/// 根据安全区与文案尺寸居中排布卡片、指示器与文案。
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    CGRect bounds = self.bounds;
+    if (CGRectIsEmpty(bounds)) {
+        return;
+    }
+    UIEdgeInsets safeInsets = self.safeAreaInsets;
+    CGFloat safeWidth = MAX(0.0, bounds.size.width - safeInsets.left - safeInsets.right);
+    CGFloat safeHeight = MAX(0.0, bounds.size.height - safeInsets.top - safeInsets.bottom);
+    CGFloat panelWidth = MIN(280.0, MAX(0.0, safeWidth - 48.0));
+    if (panelWidth < 160.0) {
+        panelWidth = MAX(0.0, safeWidth - 24.0);
+    }
+    CGFloat labelWidth = MAX(0.0, panelWidth - 32.0);
+    CGSize labelSize = [self.label sizeThatFits:CGSizeMake(labelWidth, CGFLOAT_MAX)];
+    CGFloat labelHeight = MAX(20.0, ceil(labelSize.height));
+    CGFloat indicatorSize = 36.0;
+    CGFloat panelHeight = 20.0 + indicatorSize + 12.0 + labelHeight + 20.0;
+    CGFloat panelX = round(safeInsets.left + (safeWidth - panelWidth) * 0.5);
+    CGFloat panelY = round(safeInsets.top + (safeHeight - panelHeight) * 0.5);
+    self.panel.frame = CGRectMake(panelX, panelY, panelWidth, panelHeight);
+    self.indicator.frame = CGRectMake(round((panelWidth - indicatorSize) * 0.5), 20.0, indicatorSize, indicatorSize);
+    self.label.frame = CGRectMake(16.0, 20.0 + indicatorSize + 12.0, labelWidth, labelHeight);
+}
+
+@end
+
 @interface QCScannerOverlayView ()
 
 @property (nonatomic, strong) CAShapeLayer *maskLayer;
 @property (nonatomic, strong) CAShapeLayer *cornerLayer;
 @property (nonatomic, strong) CALayer *scanLineLayer;
+@property (nonatomic, strong, nullable) QCScannerLoadingView *loadingView;
+@property (nonatomic, assign, readwrite, getter=isLoadingVisible) BOOL loadingVisible;
 
 @end
 
@@ -78,6 +167,18 @@
     _scanLineLayer.shadowRadius = 6.0;
     _scanLineLayer.shadowOffset = CGSizeZero;
     [self.layer addSublayer:_scanLineLayer];
+
+    // 应用切后台或从控制中心/来电等打断返回后，Core Animation 可能移除或暂停图层动画；
+    // 回到前台时主动校准一次，避免扫描线停在原地。
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(handleApplicationDidBecomeActive:)
+                                                 name:UIApplicationDidBecomeActiveNotification
+                                               object:nil];
+}
+
+/// 移除通知监听。
+- (void)dealloc {
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
 }
 
 #pragma mark - Layout
@@ -86,6 +187,19 @@
 - (void)layoutSubviews {
     [super layoutSubviews];
     [self rebuildPaths];
+    if (self.loadingView && self.loadingView.superview) {
+        self.loadingView.frame = self.loadingView.superview.bounds;
+    }
+}
+
+/// 视图移出父视图时收起加载遮罩，避免遮罩残留在原父视图上。
+- (void)didMoveToSuperview {
+    [super didMoveToSuperview];
+    if (self.superview == nil) {
+        [self hideLoading];
+    } else if (self.loadingVisible && self.loadingView) {
+        [self installLoadingViewInContainer:self.superview];
+    }
 }
 
 /// 执行 rebuildPaths 对应的业务逻辑。
@@ -143,37 +257,72 @@
     [CATransaction commit];
 
     if (_scanLineAnimating) {
-        [self attachScanLineAnimation];
+        // 布局阶段只补齐缺失动画；已存在且行程未变化时保持当前进度，避免每次 layout
+        // 都重建动画导致扫描线回到起点并看起来停住。
+        [self attachScanLineAnimationForcingRestart:NO];
     }
+}
+
+#pragma mark - Window & Lifecycle
+
+/// 视图移入窗口后补挂动画：扫码页可能在 viewDidAppear 前或转场期间就调用启动，
+/// 此时 window 尚未就绪，动画请求不能直接丢弃。
+- (void)didMoveToWindow {
+    [super didMoveToWindow];
+    if (self.window == nil) {
+        return;
+    }
+    [self setNeedsLayout];
+    if (_scanLineAnimating) {
+        [self attachScanLineAnimationForcingRestart:NO];
+    }
+}
+
+/// 应用回到活跃状态时恢复扫描线动画。
+/// @param notification 通知对象。
+- (void)handleApplicationDidBecomeActive:(NSNotification *)notification {
+    (void)notification;
+    if (!_scanLineAnimating || self.window == nil) {
+        return;
+    }
+    // 系统暂停后动画对象可能仍在图层上但时间轴不再推进，这里强制重建一次确保恢复。
+    [self attachScanLineAnimationForcingRestart:YES];
 }
 
 #pragma mark - Animation
 
-/// 启动 startScanLineAnimation 相关流程。
+/// 启动循环扫描线动画。
 - (void)startScanLineAnimation {
     _scanLineAnimating = YES;
-    if (self.window == nil || CGRectIsEmpty(_scanRect)) {
-        return;
-    }
-    [self attachScanLineAnimation];
+    [self attachScanLineAnimationForcingRestart:NO];
 }
 
-/// 停止 stopScanLineAnimation 相关流程。
+/// 停止循环扫描线动画。
 - (void)stopScanLineAnimation {
     _scanLineAnimating = NO;
     [_scanLineLayer removeAnimationForKey:@"qc.scanLine"];
 }
 
-/// 执行 attachScanLineAnimation 对应的业务逻辑。
-- (void)attachScanLineAnimation {
-    if (CGRectIsEmpty(_scanRect) || _scanLineLayer.hidden) {
+/// 挂载扫描线动画；已有时按需复用。
+/// @param forceRestart YES 时无条件重建动画，用于应用回到前台后的时间轴校准。
+- (void)attachScanLineAnimationForcingRestart:(BOOL)forceRestart {
+    if (!_scanLineAnimating || self.window == nil || CGRectIsEmpty(_scanRect) || _scanLineLayer.hidden) {
         return;
     }
-    [_scanLineLayer removeAnimationForKey:@"qc.scanLine"];
     CGFloat travel = MAX(0.0, _scanRect.size.height - 8.0);
     if (travel <= 0.0) {
+        [_scanLineLayer removeAnimationForKey:@"qc.scanLine"];
         return;
     }
+    CAAnimation *existing = [_scanLineLayer animationForKey:@"qc.scanLine"];
+    if (!forceRestart && [existing isKindOfClass:[CABasicAnimation class]]) {
+        CABasicAnimation *basic = (CABasicAnimation *)existing;
+        if ([basic.toValue isKindOfClass:[NSNumber class]] &&
+            fabs([basic.toValue doubleValue] - travel) < 0.5) {
+            return;
+        }
+    }
+    [_scanLineLayer removeAnimationForKey:@"qc.scanLine"];
     CABasicAnimation *animation = [CABasicAnimation animationWithKeyPath:@"transform.translation.y"];
     animation.fromValue = @(0.0);
     animation.toValue = @(travel);
@@ -182,6 +331,58 @@
     animation.repeatCount = HUGE_VALF;
     animation.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
     [_scanLineLayer addAnimation:animation forKey:@"qc.scanLine"];
+}
+
+#pragma mark - Loading
+
+/// 显示图片识别加载遮罩。
+/// @param message 提示文案；nil 或空字符串时使用默认文案。
+- (void)showLoadingWithMessage:(nullable NSString *)message {
+    UIView *container = self.superview;
+    if (!container) {
+        return;
+    }
+    if (!self.loadingView) {
+        self.loadingView = [[QCScannerLoadingView alloc] initWithFrame:container.bounds];
+    }
+    [self installLoadingViewInContainer:container];
+    [self.loadingView setMessage:message];
+    self.loadingView.hidden = NO;
+    self.loadingVisible = YES;
+    [self.loadingView.indicator startAnimating];
+    [self.loadingView setNeedsLayout];
+}
+
+/// 更新加载提示文案。
+/// @param message 新的提示文案。
+- (void)updateLoadingMessage:(NSString *)message {
+    if (!self.loadingView || !self.loadingVisible) {
+        return;
+    }
+    [self.loadingView setMessage:message];
+    [self.loadingView setNeedsLayout];
+}
+
+/// 隐藏图片识别加载遮罩并停止指示器动画。
+- (void)hideLoading {
+    self.loadingVisible = NO;
+    [self.loadingView.indicator stopAnimating];
+    self.loadingView.hidden = YES;
+}
+
+/// 将加载遮罩安装到宿主视图最上层，确保盖住返回、手电筒与相册按钮。
+/// @param container 宿主视图。
+- (void)installLoadingViewInContainer:(UIView *)container {
+    if (!self.loadingView || !container) {
+        return;
+    }
+    if (self.loadingView.superview != container) {
+        [self.loadingView removeFromSuperview];
+        [container addSubview:self.loadingView];
+    }
+    self.loadingView.frame = container.bounds;
+    self.loadingView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    [container bringSubviewToFront:self.loadingView];
 }
 
 #pragma mark - Setters

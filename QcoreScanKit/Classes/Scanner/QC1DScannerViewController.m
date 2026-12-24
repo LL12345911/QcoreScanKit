@@ -483,7 +483,7 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     if (self.finishing || !result) {
         return;
     }
-    [self qc_notifyResult:result];
+    [self qc_notifyResults:@[result] source:QCScanResultSourceCamera];
     if (!self.continuousScan) {
         self.finishing = YES;
         [self stopScanning];
@@ -521,9 +521,22 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
                    dispatch_get_main_queue(), task);
 }
 
-/// 通知 delegate 与 completion 识别结果。
-/// @param result 识别结果。
-- (void)qc_notifyResult:(QC1DResult *)result {
+/// 通知统一 resultsHandler / 统一 delegate，或回退到旧单结果回调（completion / delegate）。
+/// @param results 本次结果数组。
+/// @param source 结果来源。
+- (void)qc_notifyResults:(NSArray<QC1DResult *> *)results source:(QCScanResultSource)source {
+    if (results.count == 0) {
+        return;
+    }
+    if (self.resultsHandler) {
+        self.resultsHandler([results copy], source);
+        return;
+    }
+    if ([self.delegate respondsToSelector:@selector(oneDScannerViewController:didRecognizeResults:source:)]) {
+        [self.delegate oneDScannerViewController:self didRecognizeResults:[results copy] source:source];
+        return;
+    }
+    QC1DResult *result = results.firstObject;
     if ([self.delegate respondsToSelector:@selector(oneDScannerViewController:didRecognizeResult:)]) {
         [self.delegate oneDScannerViewController:self didRecognizeResult:result];
     }
@@ -601,8 +614,54 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
 
 #pragma mark - Album
 
+/// 过滤空文本并去重相册多码识别结果。
+/// @param results 原始一维码结果数组。
+/// @return 有效且去重后的结果数组。
+- (NSArray<QC1DResult *> *)qc_validAlbumResults:(nullable NSArray<QC1DResult *> *)results {
+    if (results.count == 0) {
+        return @[];
+    }
+    NSMutableArray<QC1DResult *> *valid = [NSMutableArray array];
+    NSMutableSet<NSString *> *seen = [NSMutableSet set];
+    for (QC1DResult *result in results) {
+        if (!result.decoded || result.text.length == 0) {
+            continue;
+        }
+        NSString *key = [NSString stringWithFormat:@"%ld|%@|%@",
+                         (long)result.symbology, result.text, result.addonText ?: @""];
+        if ([seen containsObject:key]) {
+            continue;
+        }
+        [seen addObject:key];
+        [valid addObject:result];
+    }
+    return [valid copy];
+}
+
+/// 投递相册多码识别结果：统一优先回传 resultsHandler / 统一 delegate，未设置时回退旧单码回调。
+/// @param results 全部有效结果。
+- (void)qc_deliverAlbumResults:(NSArray<QC1DResult *> *)results {
+    if (results.count == 0) {
+        return;
+    }
+    BOOL hasUnifiedDelegate = [self.delegate respondsToSelector:@selector(oneDScannerViewController:didRecognizeResults:source:)];
+    if (self.resultsHandler || hasUnifiedDelegate) {
+        [self qc_notifyResults:results source:QCScanResultSourceAlbum];
+        if (!self.continuousScan) {
+            self.finishing = YES;
+            [self stopScanning];
+            [self qc_dismissOrPop];
+        }
+        return;
+    }
+    [self qc_handleRecognizedResult:results.firstObject];
+}
+
 /// 打开相册选择器进行静态图一维码识别。
 - (void)openAlbumPicker {
+    if (self.overlayView.loadingVisible) {
+        return;
+    }
     [self stopScanning];
     PHPickerConfiguration *configuration = [[PHPickerConfiguration alloc] init];
     configuration.filter = [PHPickerFilter imagesFilter];
@@ -627,6 +686,7 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
         [self startScanning];
         return;
     }
+    [self.overlayView showLoadingWithMessage:@"正在识别图片中的一维码…"];
     __weak typeof(self) weakSelf = self;
     [result.itemProvider loadObjectOfClass:[UIImage class]
                          completionHandler:^(__kindof id<NSItemProviderReading> _Nullable object,
@@ -638,6 +698,7 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
                 return;
             }
             if (!image) {
+                [strongSelf.overlayView hideLoading];
                 strongSelf.hintLabel.text = [NSString stringWithFormat:@"读取图片失败：%@",
                                              error.localizedDescription ?: @"未知错误"];
                 [strongSelf startScanning];
@@ -645,28 +706,31 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
             }
             CGImageRef cgImage = [strongSelf qc_createCGImageWithOrientation:image];
             if (!cgImage) {
+                [strongSelf.overlayView hideLoading];
                 strongSelf.hintLabel.text = @"无法解析所选图片。";
                 [strongSelf startScanning];
                 return;
             }
             dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
                 QC1DOptions options = strongSelf.scanOptions;
-                options.multi = NO;
-                options.maxResults = 1;
+                options.multi = YES;
+                options.maxResults = options.maxResults > 8 ? options.maxResults : 8;
                 options.timeBudgetMs = 0.0;
                 NSError *decodeError = nil;
-                QC1DResult *decoded = QC1DDecode(cgImage, &options, &decodeError);
+                NSArray<QC1DResult *> *rawResults = QC1DDecodeAll(cgImage, &options, &decodeError);
+                NSArray<QC1DResult *> *decodedResults = [strongSelf qc_validAlbumResults:rawResults];
                 CGImageRelease(cgImage);
                 dispatch_async(dispatch_get_main_queue(), ^{
                     __strong typeof(weakSelf) finalSelf = weakSelf;
                     if (!finalSelf) {
                         return;
                     }
-                    if (decoded) {
+                    [finalSelf.overlayView hideLoading];
+                    if (decodedResults.count > 0) {
                         if (finalSelf.continuousScan) {
                             [finalSelf startScanning];
                         }
-                        [finalSelf qc_handleRecognizedResult:decoded];
+                        [finalSelf qc_deliverAlbumResults:decodedResults];
                     } else {
                         finalSelf.hintLabel.text = [NSString stringWithFormat:@"未识别到一维码：%@",
                                                     decodeError.localizedDescription ?: @"未知原因"];

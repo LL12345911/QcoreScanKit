@@ -10,6 +10,12 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
+/// 扫码结果来源。
+typedef NS_ENUM(NSInteger, QCScanResultSource) {
+    QCScanResultSourceCamera = 0, ///< 实时相机扫码或手动多码选码。
+    QCScanResultSourceAlbum = 1,  ///< 相册选图识别。
+};
+
 /// 纯代码绘制的扫描取景覆盖层。
 @interface QCScannerOverlayView : UIView
 
@@ -28,11 +34,25 @@ NS_ASSUME_NONNULL_BEGIN
 /// 四角折线宽度，默认 3pt。
 @property (nonatomic, assign) CGFloat cornerLineWidth;
 
-/// 启动循环扫描线动画；视图不在窗口或取景框为空时不执行。
+/// 启动循环扫描线动画；视图尚未入窗或取景框未就绪时会在就绪后自动挂载。
 - (void)startScanLineAnimation;
 
 /// 停止扫描线动画。
 - (void)stopScanLineAnimation;
+
+/// 是否正在显示图片识别加载遮罩。
+@property (nonatomic, assign, readonly, getter=isLoadingVisible) BOOL loadingVisible;
+
+/// 在扫描页显示图片识别加载遮罩，覆盖整页并拦截重复操作。
+/// @param message 提示文案；传 nil 或空字符串时使用默认文案。
+- (void)showLoadingWithMessage:(nullable NSString *)message;
+
+/// 更新当前加载提示文案；未显示时无效果。
+/// @param message 新的提示文案。
+- (void)updateLoadingMessage:(NSString *)message;
+
+/// 隐藏图片识别加载遮罩并停止指示器动画。
+- (void)hideLoading;
 
 @end
 

@@ -815,7 +815,7 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     self.blurHintShown = NO;
     [self.feedbackGenerator impactOccurred];
     [self.feedbackGenerator prepare];
-    [self qc_notifyResult:result];
+    [self qc_notifyResults:@[result] source:QCScanResultSourceCamera];
     if (!self.continuousScan) {
         self.finishing = YES;
         [self stopScanning];
@@ -849,9 +849,22 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
                    dispatch_get_main_queue(), task);
 }
 
-/// 通知 delegate 与 completion 识别结果。
-/// @param result 识别结果。
-- (void)qc_notifyResult:(QCMaxiCodeResult *)result {
+/// 通知统一 resultsHandler / 统一 delegate，或回退到旧单结果回调（completion / delegate）。
+/// @param results 本次结果数组。
+/// @param source 结果来源。
+- (void)qc_notifyResults:(NSArray<QCMaxiCodeResult *> *)results source:(QCScanResultSource)source {
+    if (results.count == 0) {
+        return;
+    }
+    if (self.resultsHandler) {
+        self.resultsHandler([results copy], source);
+        return;
+    }
+    if ([self.delegate respondsToSelector:@selector(maxiCodeScannerViewController:didRecognizeResults:source:)]) {
+        [self.delegate maxiCodeScannerViewController:self didRecognizeResults:[results copy] source:source];
+        return;
+    }
+    QCMaxiCodeResult *result = results.firstObject;
     if ([self.delegate respondsToSelector:@selector(maxiCodeScannerViewController:didRecognizeResult:)]) {
         [self.delegate maxiCodeScannerViewController:self didRecognizeResult:result];
     }
@@ -914,8 +927,40 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
 
 #pragma mark - Album
 
+/// 过滤无效结果并包装为数组，保持与其他扫码页一致的多结果回调接口。
+/// @param result 原始 MaxiCode 结果，可为 nil。
+/// @return 有效结果数组。
+- (NSArray<QCMaxiCodeResult *> *)qc_validAlbumResults:(nullable QCMaxiCodeResult *)result {
+    if (!result || !result.decoded || result.text.length == 0) {
+        return @[];
+    }
+    return @[result];
+}
+
+/// 投递相册多码识别结果：统一优先回传 resultsHandler / 统一 delegate，未设置时回退旧单码回调。
+/// @param results 全部有效结果。
+- (void)qc_deliverAlbumResults:(NSArray<QCMaxiCodeResult *> *)results {
+    if (results.count == 0) {
+        return;
+    }
+    BOOL hasUnifiedDelegate = [self.delegate respondsToSelector:@selector(maxiCodeScannerViewController:didRecognizeResults:source:)];
+    if (self.resultsHandler || hasUnifiedDelegate) {
+        [self qc_notifyResults:results source:QCScanResultSourceAlbum];
+        if (!self.continuousScan) {
+            self.finishing = YES;
+            [self stopScanning];
+            [self qc_dismissOrPop];
+        }
+        return;
+    }
+    [self qc_handleRecognizedResult:results.firstObject];
+}
+
 /// 打开相册选择器进行静态图 MaxiCode 识别。
 - (void)openAlbumPicker {
+    if (self.overlayView.loadingVisible) {
+        return;
+    }
     [self stopScanning];
     PHPickerConfiguration *configuration = [[PHPickerConfiguration alloc] init];
     configuration.filter = [PHPickerFilter imagesFilter];
@@ -940,6 +985,7 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
         [self startScanning];
         return;
     }
+    [self.overlayView showLoadingWithMessage:@"正在识别图片中的MaxiCode…"];
     __weak typeof(self) weakSelf = self;
     [result.itemProvider loadObjectOfClass:[UIImage class]
                          completionHandler:^(__kindof id<NSItemProviderReading> _Nullable object,
@@ -951,6 +997,7 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
                 return;
             }
             if (!image) {
+                [strongSelf.overlayView hideLoading];
                 strongSelf.hintLabel.text = [NSString stringWithFormat:@"读取图片失败：%@",
                                              error.localizedDescription ?: @"未知错误"];
                 [strongSelf startScanning];
@@ -958,24 +1005,27 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
             }
             CGImageRef cgImage = [strongSelf qc_createCGImageWithOrientation:image];
             if (!cgImage) {
+                [strongSelf.overlayView hideLoading];
                 strongSelf.hintLabel.text = @"无法解析所选图片。";
                 [strongSelf startScanning];
                 return;
             }
             dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
                 NSError *decodeError = nil;
-                QCMaxiCodeResult *decoded = QCMaxiCodeDecode(cgImage, &decodeError);
+                QCMaxiCodeResult *rawResult = QCMaxiCodeDecode(cgImage, &decodeError);
+                NSArray<QCMaxiCodeResult *> *decodedResults = [strongSelf qc_validAlbumResults:rawResult];
                 CGImageRelease(cgImage);
                 dispatch_async(dispatch_get_main_queue(), ^{
                     __strong typeof(weakSelf) finalSelf = weakSelf;
                     if (!finalSelf) {
                         return;
                     }
-                    if (decoded) {
+                    [finalSelf.overlayView hideLoading];
+                    if (decodedResults.count > 0) {
                         if (finalSelf.continuousScan) {
                             [finalSelf startScanning];
                         }
-                        [finalSelf qc_handleRecognizedResult:decoded];
+                        [finalSelf qc_deliverAlbumResults:decodedResults];
                     } else {
                         finalSelf.hintLabel.text = [NSString stringWithFormat:@"未识别到 MaxiCode：%@",
                                                     decodeError.localizedDescription ?: @"未知原因"];

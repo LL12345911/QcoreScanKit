@@ -116,6 +116,15 @@ static UIButton *QCScannerMakeCircleButton(NSString *accessibilityLabel, CGFloat
 /// 根据当前界面方向同步视频输出连接与预览层方向。
 - (void)updateVideoOrientation;
 
+/// 通知统一 resultsHandler，或回退到旧回调。
+- (void)qc_notifyResults:(NSArray<QCQRResult *> *)results source:(QCScanResultSource)source;
+
+/// 过滤空文本并去重相册多码识别结果。
+- (NSArray<QCQRResult *> *)qc_validAlbumResults:(nullable NSArray<QCQRResult *> *)results;
+
+/// 投递相册多码识别结果。
+- (void)deliverAlbumResults:(NSArray<QCQRResult *> *)results;
+
 @end
 
 @implementation QCScannerViewController {
@@ -1319,9 +1328,36 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
 
 #pragma mark - Result
 
+/// 通知统一 resultsHandler / 统一 delegate，或回退到旧单结果回调（completion / delegate）。
+/// @param results 本次结果数组。
+/// @param source 结果来源。
+- (void)qc_notifyResults:(NSArray<QCQRResult *> *)results source:(QCScanResultSource)source {
+    if (results.count == 0) {
+        return;
+    }
+    if (self.resultsHandler) {
+        self.resultsHandler([results copy], source);
+        return;
+    }
+    if ([self.delegate respondsToSelector:@selector(scannerViewController:didRecognizeResults:source:)]) {
+        [self.delegate scannerViewController:self didRecognizeResults:[results copy] source:source];
+        return;
+    }
+    QCQRResult *result = results.firstObject;
+    if ([self.delegate respondsToSelector:@selector(scannerViewController:didRecognizeResult:)]) {
+        [self.delegate scannerViewController:self didRecognizeResult:result];
+    }
+    if (self.completion) {
+        self.completion(result);
+    }
+}
+
 /// 在主线程派发识别结果并触发对应回调。
 /// @param result 识别结果。
 - (void)deliverResult:(QCQRResult *)result {
+    if (!result) {
+        return;
+    }
     if (!self.continuousScan) {
         [self stopScanning];
     }
@@ -1329,12 +1365,7 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     [feedback prepare];
     [feedback impactOccurred];
 
-    if ([self.delegate respondsToSelector:@selector(scannerViewController:didRecognizeResult:)]) {
-        [self.delegate scannerViewController:self didRecognizeResult:result];
-    }
-    if (self.completion) {
-        self.completion(result);
-    }
+    [self qc_notifyResults:@[result] source:QCScanResultSourceCamera];
     if (self.continuousScan) {
         [self scheduleResumeAfterResult];
     }
@@ -1829,10 +1860,9 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
 - (void)decodeAlbumImage:(UIImage *)image {
     [self showAlbumDecodingState];
     QCQROptions options = self.qrOptions;
-    // 扫描页只回调单个结果：相册静态图强制单码路径，避免 multi=YES 在已识别后继续全图
-    // 多码恢复导致普通照片耗时从数十毫秒增加到数秒。
-    options.multi = NO;
-    options.maxResults = 1;
+    // 相册静态图支持同图多码：一次性返回全部可解码二维码，避免多码图片只回调首个结果。
+    options.multi = YES;
+    options.maxResults = self.qrOptions.maxResults > 8 ? self.qrOptions.maxResults : 8;
     options.returnUnreadableDetections = NO;
     options.effort = QCDetectorEffortDeep;
     // 相册图以 Deep 档完整恢复作为兜底，并用短预算 Fast 预检加快普通照片；极端污损图可能长时间停在加载态，
@@ -1841,7 +1871,7 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     if (budgetMs > 0 && (options.timeBudgetMs <= 0.0 || options.timeBudgetMs > budgetMs)) {
         options.timeBudgetMs = budgetMs;
     }
-    // 相册首轮快速预检：普通照片在 Fast 单码路径下通常几十毫秒即可出结果，
+    // 相册首轮快速预检：普通照片在 Fast 多码路径下通常几十毫秒即可返回全部可解码结果，
     // 避免直接进入 Deep 深搜时被异常耗时拖到超时；Fast 未识别仍会执行下方完整 Deep 链路，不降低识别能力。
     QCQROptions fastOptions = options;
     fastOptions.effort = QCDetectorEffortFast;
@@ -1849,30 +1879,34 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     fastOptions.timeBudgetMs = fastBudgetMs;
     __weak typeof(self) weakSelf = self;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-        QCQRResult *result = nil;
+        __strong typeof(weakSelf) decodeSelf = weakSelf;
+        if (!decodeSelf) {
+            return;
+        }
+        NSArray<QCQRResult *> *results = @[];
         CFAbsoluteTime decodeStart = CFAbsoluteTimeGetCurrent();
         // 大图先识别缩小后的版本：全分辨率照片上的二维码模块通常远大于识别所需，缩小后耗时降低数倍；
         // 缩小图未识别时再对原图执行完整 Deep 恢复链路，保证识别能力不减弱。
         CGImageRef scaledImage = QCScannerCreateDownscaledCGImage(image, 2048.0);
         if (scaledImage) {
             NSError *scaledError = nil;
-            result = QCQRDecode(scaledImage, &fastOptions, &scaledError);
-            if (!(result && result.decoded)) {
-                result = QCQRDecode(scaledImage, &options, &scaledError);
+            results = [decodeSelf qc_validAlbumResults:QCQRDecodeAll(scaledImage, &fastOptions, &scaledError)];
+            if (results.count == 0) {
+                results = [decodeSelf qc_validAlbumResults:QCQRDecodeAll(scaledImage, &options, &scaledError)];
             }
             CGImageRelease(scaledImage);
         }
-        CGImageRef cgImage = (result && result.decoded) ? NULL : QCScannerCreateNormalizedCGImage(image);
+        CGImageRef cgImage = (results.count > 0) ? NULL : QCScannerCreateNormalizedCGImage(image);
         if (cgImage) {
             NSError *error = nil;
-            result = QCQRDecode(cgImage, &fastOptions, &error);
-            if (!(result && result.decoded)) {
-                result = QCQRDecode(cgImage, &options, &error);
+            results = [decodeSelf qc_validAlbumResults:QCQRDecodeAll(cgImage, &fastOptions, &error)];
+            if (results.count == 0) {
+                results = [decodeSelf qc_validAlbumResults:QCQRDecodeAll(cgImage, &options, &error)];
             }
             CGImageRelease(cgImage);
         }
         // 识别耗时达到预算的 95% 且没有结果，视为超时而非“图中没有码”，用于区分提示文案。
-        BOOL timedOut = (budgetMs > 0 && !(result && result.decoded) &&
+        BOOL timedOut = (budgetMs > 0 && results.count == 0 &&
                          (CFAbsoluteTimeGetCurrent() - decodeStart) * 1000.0 >= budgetMs * 0.95);
         dispatch_async(dispatch_get_main_queue(), ^{
             __strong typeof(weakSelf) strongSelf = weakSelf;
@@ -1880,14 +1914,59 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
                 return;
             }
             [strongSelf hideAlbumDecodingState];
-            if (result && result.decoded) {
-                [strongSelf deliverResult:result];
+            if (results.count > 0) {
+                [strongSelf deliverAlbumResults:results];
             } else {
                 [strongSelf showToast:timedOut ? @"识别超时，请尝试更清晰的图片" : @"未识别到二维码"];
                 [strongSelf resumeAfterAlbumWithoutResult];
             }
         });
     });
+}
+
+/// 过滤空文本并去重相册多码识别结果。
+/// @param results 原始二维码结果数组。
+/// @return 有效且去重后的结果数组。
+- (NSArray<QCQRResult *> *)qc_validAlbumResults:(nullable NSArray<QCQRResult *> *)results {
+    if (results.count == 0) {
+        return @[];
+    }
+    NSMutableArray<QCQRResult *> *valid = [NSMutableArray array];
+    NSMutableSet<NSString *> *seen = [NSMutableSet set];
+    for (QCQRResult *result in results) {
+        if (!result.decoded || result.text.length == 0) {
+            continue;
+        }
+        if ([seen containsObject:result.text]) {
+            continue;
+        }
+        [seen addObject:result.text];
+        [valid addObject:result];
+    }
+    return [valid copy];
+}
+
+/// 投递相册多码识别结果：统一优先回传 resultsHandler / 统一 delegate，未设置时回退旧单码回调。
+/// @param results 全部有效二维码结果。
+- (void)deliverAlbumResults:(NSArray<QCQRResult *> *)results {
+    if (results.count == 0) {
+        return;
+    }
+    BOOL hasUnifiedDelegate = [self.delegate respondsToSelector:@selector(scannerViewController:didRecognizeResults:source:)];
+    if (self.resultsHandler || hasUnifiedDelegate) {
+        if (!self.continuousScan) {
+            [self stopScanning];
+        }
+        UIImpactFeedbackGenerator *feedback = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium];
+        [feedback prepare];
+        [feedback impactOccurred];
+        [self qc_notifyResults:results source:QCScanResultSourceAlbum];
+        if (self.continuousScan) {
+            [self scheduleResumeAfterResult];
+        }
+        return;
+    }
+    [self deliverResult:results.firstObject];
 }
 
 /// 显示相册图片识别中的加载遮罩与状态文案，同时拦截重复点击。

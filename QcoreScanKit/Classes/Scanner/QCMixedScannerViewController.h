@@ -10,6 +10,7 @@
 //
 
 #import <UIKit/UIKit.h>
+#import "QCScannerOverlayView.h"
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -27,6 +28,7 @@ typedef NS_ENUM(NSInteger, QCMixedScanCodeKind) {
 /// 混合扫码统一识别结果。
 @interface QCMixedScanResult : NSObject
 
+/// 兼容保留的单结果回调：实现统一多结果方法后不会再接收成功结果；新接入请使用统一多结果方法。
 /// 识别到的码类大类。
 @property (nonatomic, readonly) QCMixedScanCodeKind kind;
 
@@ -63,6 +65,10 @@ typedef NS_ENUM(NSInteger, QCMixedScanCodeKind) {
 /// 混合扫码完成回调；取消扫描时 result 为 nil。回调均在主线程执行。
 typedef void (^QCMixedScannerCompletion)(QCMixedScanResult * _Nullable result);
 
+/// 统一结果回调；results 为本次识别到的全部结果，source 区分实时相机与相册选图；回调均在主线程执行。
+/// 设置后，相机与相册结果均通过本 block 投递，不再触发 completion / delegate。
+typedef void (^QCMixedScannerResultsHandler)(NSArray<QCMixedScanResult *> *results, QCScanResultSource source);
+
 /// 混合扫码页代理回调，均在主线程执行。
 @protocol QCMixedScannerViewControllerDelegate <NSObject>
 
@@ -73,6 +79,14 @@ typedef void (^QCMixedScannerCompletion)(QCMixedScanResult * _Nullable result);
 /// @param result 统一识别结果。
 - (void)mixedScannerViewController:(QCMixedScannerViewController *)scanner
                didRecognizeResult:(QCMixedScanResult *)result;
+
+/// 统一多结果回调；相机实时扫码与相册选图共用，source 区分来源。连续扫描模式下相机结果逐次回调。
+/// 与旧版单结果方法同时实现时本方法优先，旧方法不再接收成功结果；取消仍通过旧版取消方法回调。
+/// @param results 本次识别到的全部结果（相机通常为 1 条，相册为全部结果）。
+/// @param source 结果来源。
+- (void)mixedScannerViewController:(QCMixedScannerViewController *)scanner
+               didRecognizeResults:(NSArray<QCMixedScanResult *> *)results
+                            source:(QCScanResultSource)source;
 
 /// 用户点击返回按钮或调用 closeScanner 取消扫描。
 /// @param scanner 扫描页实例。
@@ -88,8 +102,13 @@ typedef void (^QCMixedScannerCompletion)(QCMixedScanResult * _Nullable result);
 /// 识别与取消回调代理，弱引用。
 @property (nonatomic, weak, nullable) id<QCMixedScannerViewControllerDelegate> delegate;
 
-/// Block 回调；取消时传入 nil。与 delegate 可同时使用。
+/// 兼容保留的单结果 Block 回调；取消时传入 nil。新接入请使用 resultsHandler；与 delegate 可同时使用。
 @property (nonatomic, copy, nullable) QCMixedScannerCompletion completion;
+
+/// 统一结果回调；优先级：本 block > delegate 统一多结果方法 > 旧 completion / 旧 delegate 单结果。
+/// 相机实时扫码返回单元素数组（source = Camera），相册多码返回全部码类结果（source = Album）。
+/// 非连续模式下回调后页面自动关闭，连续模式下返回相机继续扫描。
+@property (nonatomic, copy, nullable) QCMixedScannerResultsHandler resultsHandler;
 
 /// 是否连续扫描；默认 NO。为 NO 时识别到首个结果后回调并关闭页面。
 @property (nonatomic, assign) BOOL continuousScan;

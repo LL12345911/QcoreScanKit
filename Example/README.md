@@ -47,9 +47,9 @@ pod 'QcoreScanKit', :path => '../'
 - 首页「生成与工具」分组提供：「MaxiCode 扫描」支持相机/相册识别、扫描框 ROI 优先解码、多帧最佳帧重试、连续失败自动变焦与对焦配置、成功触觉反馈；「水印码（生成 / 提取）」支持生成隐藏水印图并从相册提取（原尺寸、四分旋转及常用等比缩放回退）。
 - 首页提供「QR 图片识别」入口：从相册选择图片后在后台调用 `QCQRDecodeAll`（`Deep` 增强、最多 8 个结果、15 秒时间预算），展示文本、版本、纠错等级、方向、角点与耗时；有结果时「复制解码结果」按钮同步高亮可用。
 - 首页提供「一维码图片识别」入口：从相册选择图片后在后台调用 `QC1DDecodeAll`，覆盖 EAN-13 / UPC-A / Code 128 / Code 39 / ITF / Codabar，展示码制、文本、方向、角点与耗时；有结果时「复制解码结果」按钮同步高亮可用。
-- 首页提供「一维码扫描」入口：打开独立 `QC1DScannerViewController`，支持实时 Y 平面扫描、EAN-13/UPC-A/Code 128/Code 39/ITF/Codabar 全类型、EAN 2/5 位附加码、手电筒、相册选图与连续扫描。
+- 首页提供「一维码扫描」入口：打开独立 `QC1DScannerViewController`，支持实时 Y 平面扫描、EAN-13/UPC-A/Code 128/Code 39/ITF/Codabar 全类型、EAN 2/5 位附加码、手电筒、相册选图与连续扫描；相册选图后显示识别中加载遮罩与指示器，相机与相册结果统一通过 `resultsHandler` 回调，多码图片一次性展示全部识别结果。
 - 首页提供「PDF417 / Data Matrix / Aztec 图片识别」入口：从相册选择图片后在后台调用 `QC2DDecodeAll`，识别 PDF417 / Data Matrix / Aztec，展示码制、文本、方向、角点与耗时；有结果时「复制解码结果」按钮同步高亮可用。
-- 首页提供「PDF417 / Data Matrix / Aztec 扫描」入口：打开独立 `QC2DScannerViewController`，直接读取 AVCapture Y 平面调用 `QC2DDecodeGrayAll` 实时识别 PDF417 / Data Matrix / Aztec，支持手电筒、相册选图与连续扫描。
+- 首页提供「PDF417 / Data Matrix / Aztec 扫描」入口：打开独立 `QC2DScannerViewController`，直接读取 AVCapture Y 平面调用 `QC2DDecodeGrayAll` 实时识别 PDF417 / Data Matrix / Aztec，支持手电筒、相册选图与连续扫描；相册选图后显示识别中加载遮罩与指示器，相机与相册结果统一通过 `resultsHandler` 回调，多码图片一次性展示全部识别结果。
 - 连续扫描实现见 `QcoreScanKitDemo/ViewController.m`，自定义扫描页实现见 `QcoreScanKitDemo/CustomScannerViewController.h/.m`。
 
 ## 一维码（OneD）模块
