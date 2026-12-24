@@ -109,13 +109,13 @@ typedef void (^QCScannerMultiCodeCandidatesHandler)(QCScannerViewController *sca
 /// 手电筒开启状态自定义图片；nil 时使用资源包 light_on 或 SF Symbols。
 @property (nonatomic, strong, nullable) UIImage *torchButtonOnImage;
 
-/// 手电筒按钮下方标题，默认“手电筒”；设为空字符串时隐藏。
+/// 手电筒按钮标题；为兼容旧调用保留，当前界面不再展示按钮下方标题。
 @property (nonatomic, copy) NSString *torchButtonTitle;
 
 /// 相册按钮自定义图片；nil 时使用资源包 scankit_album 或 SF Symbols。
 @property (nonatomic, strong, nullable) UIImage *albumButtonImage;
 
-/// 相册按钮下方标题，默认“相册”；设为空字符串时隐藏。
+/// 相册按钮标题；为兼容旧调用保留，当前界面不再展示按钮下方标题。
 @property (nonatomic, copy) NSString *albumButtonTitle;
 
 /// 顶部返回按钮与底部圆形按钮背景色，默认黑色 45% 透明。

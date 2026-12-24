@@ -49,8 +49,6 @@
         [strongSelf presentViewController:alert animated:YES completion:nil];
     };
 
-    self.torchButtonTitle = @"照明";
-    self.albumButtonTitle = @"相册";
     self.buttonBackgroundColor = [UIColor colorWithWhite:0.0 alpha:0.55];
     self.buttonTintColor = [UIColor whiteColor];
 

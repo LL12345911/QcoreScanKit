@@ -59,9 +59,7 @@ static UIButton *QCScannerMakeCircleButton(NSString *accessibilityLabel, CGFloat
 @property (nonatomic, strong) UILabel *titleLabel;
 @property (nonatomic, strong) UILabel *hintLabel;
 @property (nonatomic, strong) UIButton *torchButton;
-@property (nonatomic, strong) UILabel *torchLabel;
 @property (nonatomic, strong) UIButton *albumButton;
-@property (nonatomic, strong) UILabel *albumLabel;
 @property (nonatomic, strong) UIView *messageView;
 @property (nonatomic, strong) UILabel *messageTitleLabel;
 @property (nonatomic, strong) UILabel *messageLabel;
@@ -338,9 +336,7 @@ static UIButton *QCScannerMakeCircleButton(NSString *accessibilityLabel, CGFloat
     [self.view addSubview:self.titleLabel];
     [self.view addSubview:self.hintLabel];
     [self.view addSubview:self.torchButton];
-    [self.view addSubview:self.torchLabel];
     [self.view addSubview:self.albumButton];
-    [self.view addSubview:self.albumLabel];
     [self.view addSubview:self.messageView];
     [self.view addSubview:self.toastLabel];
     [self.view addSubview:self.loadingView];
@@ -442,16 +438,17 @@ static UIButton *QCScannerMakeCircleButton(NSString *accessibilityLabel, CGFloat
                                        kQCScannerTitleHeight);
     self.titleLabel.hidden = (self.titleText.length == 0) || (titleWidth < 1.0);
 
-    // 底部功能按钮区域保持在安全区内
+    // 底部功能按钮区域保持在安全区内，尺寸与边距与其它扫码页一致
     BOOL showTorch = !self.torchButton.hidden;
     BOOL showAlbum = !self.albumButton.hidden;
-    CGFloat controlTop = height - safeBottom - 104.0;
+    CGFloat controlSize = 56.0;
+    CGFloat controlTop = height - safeBottom - 24.0 - controlSize;
     if (controlTop < safeTop + 56.0) {
         controlTop = safeTop + 56.0;
     }
 
     // 提示文案：位于取景框下方，不遮挡底部按钮
-    BOOL hintHidden = (!self.messageView.hidden) || (self.hintText.length == 0);
+    BOOL hintHidden = (!self.messageView.hidden) || (self.hintLabel.text.length == 0);
     self.hintLabel.hidden = hintHidden;
     if (!hintHidden) {
         CGFloat hintWidth = MAX(0.0, safeWidth - 40.0);
@@ -465,16 +462,16 @@ static UIButton *QCScannerMakeCircleButton(NSString *accessibilityLabel, CGFloat
         self.hintLabel.frame = CGRectMake(safeLeft + 20.0, round(hintTop), hintWidth, hintHeight);
     }
 
-    CGFloat labelWidth = MIN(84.0, MAX(40.0, safeWidth * 0.5 - 8.0));
-    CGFloat centerX = safeLeft + safeWidth * 0.5;
-    CGFloat spacing = MIN(62.0, MAX(0.0, safeWidth * 0.5 - labelWidth * 0.5 - 8.0));
-    if (showTorch && showAlbum) {
-        [self layoutControlButton:self.torchButton label:self.torchLabel centerX:centerX - spacing top:controlTop labelWidth:labelWidth];
-        [self layoutControlButton:self.albumButton label:self.albumLabel centerX:centerX + spacing top:controlTop labelWidth:labelWidth];
-    } else if (showTorch) {
-        [self layoutControlButton:self.torchButton label:self.torchLabel centerX:centerX top:controlTop labelWidth:labelWidth];
-    } else if (showAlbum) {
-        [self layoutControlButton:self.albumButton label:self.albumLabel centerX:centerX top:controlTop labelWidth:labelWidth];
+    // 相册固定在左下角，手电筒固定在右下角，与一维码/二维码/MaxiCode/混合扫码页保持一致
+    if (showAlbum) {
+        self.albumButton.frame = CGRectMake(safeLeft + 24.0, controlTop, controlSize, controlSize);
+    } else {
+        self.albumButton.frame = CGRectZero;
+    }
+    if (showTorch) {
+        self.torchButton.frame = CGRectMake(safeRight - 24.0 - controlSize, controlTop, controlSize, controlSize);
+    } else {
+        self.torchButton.frame = CGRectZero;
     }
 
     self.scanOverlayView.hidden = !self.messageView.hidden;
@@ -502,22 +499,6 @@ static UIButton *QCScannerMakeCircleButton(NSString *accessibilityLabel, CGFloat
             [self updateVideoOrientation];
         }
     }
-}
-
-/// 执行 layoutControlButton:label:centerX:top:labelWidth:，根据边界、内容与安全区更新控件布局。
-/// @param button 目标按钮控件。
-/// @param label 目标文本标签。
-/// @param centerX 目标水平中心坐标。
-/// @param top 顶部坐标或上边距。
-/// @param labelWidth 标题标签可用宽度。
-- (void)layoutControlButton:(UIButton *)button
-                      label:(UILabel *)label
-                    centerX:(CGFloat)centerX
-                        top:(CGFloat)top
-                 labelWidth:(CGFloat)labelWidth {
-    CGFloat buttonSize = 52.0;
-    button.frame = CGRectMake(round(centerX - buttonSize * 0.5), round(top), buttonSize, buttonSize);
-    label.frame = CGRectMake(round(centerX - labelWidth * 0.5), round(top + buttonSize + 6.0), labelWidth, 18.0);
 }
 
 /// 执行 layoutMessageViewWithBounds:scanRect:safeInsets:，根据边界、内容与安全区更新控件布局。
@@ -669,8 +650,15 @@ static UIButton *QCScannerMakeCircleButton(NSString *accessibilityLabel, CGFloat
         AVCaptureDeviceInput *input = nil;
         AVCaptureVideoDataOutput *output = nil;
         BOOL success = NO;
-        if (device) {
+        NSString *failureMessage = nil;
+        if (!device) {
+            failureMessage = @"当前设备没有可用相机。";
+        } else {
             input = [AVCaptureDeviceInput deviceInputWithDevice:device error:&error];
+            if (!input) {
+                failureMessage = [NSString stringWithFormat:@"相机初始化失败：%@",
+                                  error.localizedDescription ?: @"未知错误"];
+            }
         }
         if (input) {
             output = [[AVCaptureVideoDataOutput alloc] init];
@@ -692,6 +680,9 @@ static UIButton *QCScannerMakeCircleButton(NSString *accessibilityLabel, CGFloat
             [session commitConfiguration];
         }
         if (!success) {
+            if (failureMessage.length == 0) {
+                failureMessage = @"相机初始化失败：无法配置相机会话。";
+            }
             session = nil;
             input = nil;
             output = nil;
@@ -704,10 +695,14 @@ static UIButton *QCScannerMakeCircleButton(NSString *accessibilityLabel, CGFloat
             strongSelf.configuringSession = NO;
             if (!success) {
                 strongSelf.sessionUnavailable = YES;
-                [strongSelf showMessageWithTitle:@"相机不可用"
-                                         message:@"无法初始化相机，请检查设备状态，或使用下方相册按钮选择二维码图片。"
-                              showsSettingsButton:NO];
+                // 与其它扫码页保持一致：相机不可用时不弹出整页提示卡片，
+                // 直接在取景框下方提示原因（当前设备没有可用相机 / 相机初始化失败）。
+                strongSelf.hintLabel.text = failureMessage ?: @"当前设备没有可用相机。";
+                strongSelf.messageView.hidden = YES;
+                strongSelf.scanOverlayView.hidden = NO;
+                strongSelf.hintLabel.hidden = NO;
                 [strongSelf refreshTorchAvailability];
+                [strongSelf.view setNeedsLayout];
                 return;
             }
             strongSelf.captureSession = session;
@@ -1777,7 +1772,6 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     BOOL hasTorch = (device != nil) && device.hasTorch && [device isTorchModeSupported:AVCaptureTorchModeOn];
     BOOL show = self.showsTorchButton && self.cameraAuthorized && hasTorch;
     self.torchButton.hidden = !show;
-    self.torchLabel.hidden = !show || (self.torchButtonTitle.length == 0);
     [self.view setNeedsLayout];
 }
 
@@ -1788,7 +1782,6 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     }
     BOOL show = self.showsAlbumButton;
     self.albumButton.hidden = !show;
-    self.albumLabel.hidden = !show || (self.albumButtonTitle.length == 0);
     [self.view setNeedsLayout];
 }
 
@@ -2110,7 +2103,7 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     }
     self.messageView.hidden = YES;
     self.scanOverlayView.hidden = NO;
-    self.hintLabel.hidden = (self.hintText.length == 0);
+    self.hintLabel.hidden = (self.hintLabel.text.length == 0);
     if (self.viewVisible) {
         [self.scanOverlayView startScanLineAnimation];
     }
@@ -2240,14 +2233,10 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     }
 }
 
-/// 设置 TorchButtonTitle: 对应的属性值并刷新界面。
-/// @param torchButtonTitle 手电筒按钮下方标题。
+/// 设置 TorchButtonTitle: 对应的属性值（仅为兼容旧调用保留，界面不再显示下方标题）。
+/// @param torchButtonTitle 手电筒按钮标题。
 - (void)setTorchButtonTitle:(NSString *)torchButtonTitle {
     _torchButtonTitle = [torchButtonTitle copy];
-    if (self.isViewLoaded) {
-        self.torchLabel.text = _torchButtonTitle ?: @"";
-        [self refreshTorchAvailability];
-    }
 }
 
 /// 设置 AlbumButtonImage: 对应的属性值并刷新界面。
@@ -2259,14 +2248,10 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     }
 }
 
-/// 设置 AlbumButtonTitle: 对应的属性值并刷新界面。
-/// @param albumButtonTitle 相册按钮下方标题。
+/// 设置 AlbumButtonTitle: 对应的属性值（仅为兼容旧调用保留，界面不再显示下方标题）。
+/// @param albumButtonTitle 相册按钮标题。
 - (void)setAlbumButtonTitle:(NSString *)albumButtonTitle {
     _albumButtonTitle = [albumButtonTitle copy];
-    if (self.isViewLoaded) {
-        self.albumLabel.text = _albumButtonTitle ?: @"";
-        [self refreshAlbumAvailability];
-    }
 }
 
 /// 设置 ButtonBackgroundColor: 对应的属性值并刷新界面。
@@ -2411,50 +2396,34 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     return _hintLabel;
 }
 
-/// 执行 torchButton 对应的业务逻辑。
-/// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
+/// 手电筒按钮，按需创建；样式与其它扫码页保持一致。
+/// @return 手电筒按钮。
 - (UIButton *)torchButton {
     if (!_torchButton) {
-        _torchButton = QCScannerMakeCircleButton(@"打开手电筒", 52.0);
+        _torchButton = [UIButton buttonWithType:UIButtonTypeSystem];
+        _torchButton.backgroundColor = self.buttonBackgroundColor;
+        _torchButton.tintColor = self.buttonTintColor;
+        _torchButton.layer.cornerRadius = 28.0;
+        _torchButton.layer.masksToBounds = YES;
+        _torchButton.accessibilityLabel = @"手电筒";
         [_torchButton addTarget:self action:@selector(handleTorchButtonTap) forControlEvents:UIControlEventTouchUpInside];
     }
     return _torchButton;
 }
 
-/// 执行 torchLabel 对应的业务逻辑。
-/// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
-- (UILabel *)torchLabel {
-    if (!_torchLabel) {
-        _torchLabel = [[UILabel alloc] initWithFrame:CGRectZero];
-        _torchLabel.font = [UIFont systemFontOfSize:12.0];
-        _torchLabel.textColor = [UIColor whiteColor];
-        _torchLabel.textAlignment = NSTextAlignmentCenter;
-        _torchLabel.text = self.torchButtonTitle ?: @"";
-    }
-    return _torchLabel;
-}
-
-/// 执行 albumButton 对应的业务逻辑。
-/// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
+/// 相册按钮，按需创建；样式与其它扫码页保持一致。
+/// @return 相册按钮。
 - (UIButton *)albumButton {
     if (!_albumButton) {
-        _albumButton = QCScannerMakeCircleButton(@"从相册选择", 52.0);
+        _albumButton = [UIButton buttonWithType:UIButtonTypeSystem];
+        _albumButton.backgroundColor = self.buttonBackgroundColor;
+        _albumButton.tintColor = self.buttonTintColor;
+        _albumButton.layer.cornerRadius = 28.0;
+        _albumButton.layer.masksToBounds = YES;
+        _albumButton.accessibilityLabel = @"相册";
         [_albumButton addTarget:self action:@selector(handleAlbumButtonTap) forControlEvents:UIControlEventTouchUpInside];
     }
     return _albumButton;
-}
-
-/// 执行 albumLabel 对应的业务逻辑。
-/// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
-- (UILabel *)albumLabel {
-    if (!_albumLabel) {
-        _albumLabel = [[UILabel alloc] initWithFrame:CGRectZero];
-        _albumLabel.font = [UIFont systemFontOfSize:12.0];
-        _albumLabel.textColor = [UIColor whiteColor];
-        _albumLabel.textAlignment = NSTextAlignmentCenter;
-        _albumLabel.text = self.albumButtonTitle ?: @"";
-    }
-    return _albumLabel;
 }
 
 /// 执行 messageView 对应的业务逻辑。
