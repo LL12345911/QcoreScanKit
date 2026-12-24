@@ -129,9 +129,9 @@ static const NSUInteger QCMixedSecondaryCycleCount = 5;
     _hintText = @"将 QR / 一维码 / PDF417 / Data Matrix / Aztec / MaxiCode 放入框内，自动识别";
     _buttonBackgroundColor = [[UIColor blackColor] colorWithAlphaComponent:0.45];
     _buttonTintColor = [UIColor whiteColor];
-    _scanAreaMaxSide = 300.0;
+    _scanAreaMaxSide = 340.0;
     _scanAreaHorizontalInset = 24.0;
-    _scanAreaHeight = 240.0;
+    _scanAreaHeight = 300.0;
     _accentColor = [UIColor colorWithRed:0.20 green:0.78 blue:0.55 alpha:1.0];
     _captureSessionPreset = AVCaptureSessionPreset1280x720;
     _preferredFramesPerSecond = 30;
@@ -246,7 +246,7 @@ static const NSUInteger QCMixedSecondaryCycleCount = 5;
 
     CGFloat horizontalInset = self.scanAreaHorizontalInset + MAX(insets.left, insets.right);
     CGFloat scanWidth = MIN(self.scanAreaMaxSide, MAX(160.0, width - horizontalInset * 2.0));
-    CGFloat scanHeight = MIN(self.scanAreaHeight, MAX(80.0, height * 0.28));
+    CGFloat scanHeight = MIN(self.scanAreaHeight, MAX(80.0, height * 0.34));
     CGFloat scanCenterY = height * 0.42;
     CGRect scanRect = CGRectMake((width - scanWidth) * 0.5,
                                  scanCenterY - scanHeight * 0.5,

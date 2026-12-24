@@ -130,13 +130,13 @@ typedef void (^QCMixedScannerResultsHandler)(NSArray<QCMixedScanResult *> * _Nul
 /// 顶部返回按钮与底部圆形按钮图标 / 文字颜色，默认白色。
 @property (nonatomic, strong) UIColor *buttonTintColor;
 
-/// 取景框最大宽度，默认 300pt。
+/// 取景框最大宽度，默认 340pt。
 @property (nonatomic, assign) CGFloat scanAreaMaxSide;
 
 /// 取景框距离屏幕左右边缘的最小间距，默认 24pt。
 @property (nonatomic, assign) CGFloat scanAreaHorizontalInset;
 
-/// 取景框高度，默认 240pt。
+/// 取景框高度，默认 300pt。
 @property (nonatomic, assign) CGFloat scanAreaHeight;
 
 /// 取景框四角与扫描线强调色。
