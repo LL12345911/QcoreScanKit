@@ -154,18 +154,22 @@ final class ScanViewController: UIViewController {
         scanner.titleText = "扫描二维码"
         scanner.hintText = "将二维码放入框内，即可自动扫描"
         scanner.continuousScan = true
-        scanner.completion = { [weak self] result in
-            guard let result = result else { return }
-            self?.handle(text: result.text, symbology: "QR Code")
+        scanner.resultsHandler = { [weak self] results, source, event in
+            guard event == .results, let results = results else { return }
+            for result in results {
+                self?.handle(text: result.text, symbology: "QR Code")
+            }
         }
         present(scanner, animated: true)
     }
 
     func openMixedScanner() {
         let scanner = QCMixedScannerViewController()
-        scanner.completion = { [weak self] result in
-            guard let result = result else { return }
-            self?.handle(text: result.text, symbology: result.symbologyName)
+        scanner.resultsHandler = { [weak self] results, source, event in
+            guard event == .results, let results = results else { return }
+            for result in results {
+                self?.handle(text: result.text, symbology: result.symbologyName)
+            }
         }
         present(scanner, animated: true)
     }
@@ -230,14 +234,14 @@ Demo 首页演示了：
 
 - 首页头部能力标签完整列出支持码类（12 类）：QR、EAN-13、UPC-A、Code 128、Code 39、ITF / ITF-14、Codabar、PDF417、Data Matrix、Aztec、MaxiCode、水印码。
 - 分别以模态方式与 `UINavigationController` push 方式打开 `QCScannerViewController` 标准扫描页，支持连续扫描开关；并提供「QR 测试（选择图片识别）」相册识别入口。
-- 连续扫描模式下去重累计结果并保持首次识别顺序（最多保留 200 条），扫描页提示实时更新为已扫描数量/重复码状态；关闭扫描页后保留结果列表与复制内容，不会被“已取消扫描”覆盖。
-- 首页内容支持上下滚动；结果区为可选中、可滚动的 `UITextView`；存在解码结果时「复制解码结果」按钮高亮可用，点击复制最近一次结果或连续扫描累计的全部去重结果。
+- 连续扫描模式下按识别顺序逐条累计结果并自动编号（最多保留 200 条）；去重采用「码类 + 码值 + 附加码」身份、按 continuousScanInterval 推导的自适应滑动窗口（默认约 2.25 秒）与角点空间连续性联合判断，仅相邻且位置/尺寸连续的重复识别才忽略；扫描页提示实时更新为已扫描数量或重复码提示；关闭扫描页后保留结果列表与复制内容，不会被“已取消扫描”覆盖。
+- 首页内容支持上下滚动；结果区为可选中、可滚动的 `UITextView`；存在解码结果时「复制解码结果」按钮高亮可用，点击复制最近一次结果或连续扫描累计的全部结果。
 - 提供「自定义扫描页」入口，源码位于 `Example/QcoreScanKitDemo/CustomScannerViewController.h/.m`，演示主题色、取景框尺寸、按钮文案/颜色、自定义返回图片与二次确认关闭，以及安全区内叠加自定义控件。
 - 通过 `UIImage (QCQRCode)` 生成内置示例二维码图片，再调用图片解码 API 识别，验证生成与解码闭环。
 - 提供「自定义生成码图」入口，源码位于 `Example/QcoreScanKitDemo/GenerateCodeViewController.h/.m`：可选择 QR Code、EAN-13、UPC-A、Code 128、Code 39、ITF、Codabar、PDF417、Data Matrix、Aztec、MaxiCode、水印码共 12 种码类，输入自定义值后预览生成结果，并通过 Photos 框架保存到系统相册（已配置 `NSPhotoLibraryAddUsageDescription`）。
 - 新增「混合扫码（全部码类）」入口：单页相机识别 QR / 一维码 / PDF417 / Data Matrix / Aztec / MaxiCode，相册选图额外尝试隐藏水印；源码位于 `QcoreScanKit/Classes/Scanner/QCMixedScannerViewController.h/.m`。
 - 新增「可选模块」分组：「MaxiCode 独立扫描」打开独立相机 / 相册扫描页；「水印码（生成 / 提取）」打开独立页面，支持生成 600×600 隐藏水印图、保存到相册及从相册图片提取水印文本。
-- 通过 `completion` 回调接收扫描结果，单次扫描结束后按进入方式自动 dismiss 或 pop。
+- 通过统一 `resultsHandler` 回调接收识别结果与取消事件，单次扫描结束后按进入方式自动 dismiss 或 pop。
 
 ## 扫描页面使用
 
@@ -248,8 +252,12 @@ QCScannerViewController *scanner = [[QCScannerViewController alloc] init];
 scanner.titleText = @"扫描二维码";
 scanner.hintText = @"将二维码放入框内，即可自动扫描";
 scanner.continuousScan = NO; // 设为 YES 可连续扫描
-scanner.completion = ^(QCQRResult * _Nullable result) {
-    if (result) {
+scanner.resultsHandler = ^(NSArray<QCQRResult *> * _Nullable results, QCScanResultSource source, QCScanCallbackEvent event) {
+    if (event == QCScanCallbackEventCancelled) {
+        NSLog(@"已取消扫描");
+        return;
+    }
+    for (QCQRResult *result in results) {
         NSLog(@"QR: %@", result.text);
     }
 };
@@ -276,12 +284,16 @@ scanner.modalPresentationStyle = UIModalPresentationFullScreen;
 @end
 
 - (void)scannerViewController:(QCScannerViewController *)scannerController
-           didRecognizeResult:(QCQRResult *)result {
-    // 主线程回调
-}
-
-- (void)scannerViewControllerDidCancel:(QCScannerViewController *)scannerController {
-    // 用户点击关闭
+           didReceiveResults:(NSArray<QCQRResult *> * _Nullable)results
+                      source:(QCScanResultSource)source
+                       event:(QCScanCallbackEvent)event {
+    // 主线程回调；event == Cancelled 时表示用户取消/关闭
+    if (event == QCScanCallbackEventCancelled) {
+        return;
+    }
+    for (QCQRResult *result in results) {
+        NSLog(@"%@", result.text);
+    }
 }
 ```
 
@@ -292,8 +304,7 @@ scanner.modalPresentationStyle = UIModalPresentationFullScreen;
 ```objc
 #import <QcoreScanKit/QcoreScanKit.h>
 
-@interface ScanDemoViewController () <QCScannerViewControllerDelegate,
-                                      QCMixedScannerViewControllerDelegate>
+@interface ScanDemoViewController () <QCMixedScannerViewControllerDelegate>
 @property (nonatomic, strong) UILabel *resultLabel;
 @property (nonatomic, strong) NSMutableOrderedSet<NSString *> *results;
 @end
@@ -313,7 +324,6 @@ scanner.modalPresentationStyle = UIModalPresentationFullScreen;
 
 - (void)openQRScanner {
     QCScannerViewController *scanner = [[QCScannerViewController alloc] init];
-    scanner.delegate = self;
     scanner.titleText = @"扫描二维码";
     scanner.hintText = @"将二维码放入框内，即可自动扫描";
     scanner.continuousScan = YES;
@@ -329,37 +339,28 @@ scanner.modalPresentationStyle = UIModalPresentationFullScreen;
 
     __weak typeof(self) weakSelf = self;
     __weak QCScannerViewController *weakScanner = scanner;
-    scanner.completion = ^(QCQRResult * _Nullable result) {
+    scanner.resultsHandler = ^(NSArray<QCQRResult *> * _Nullable results, QCScanResultSource source, QCScanCallbackEvent event) {
         __strong typeof(weakSelf) strongSelf = weakSelf;
         if (!strongSelf) {
             return;
         }
-        if (!result) {
+        if (event == QCScanCallbackEventCancelled) {
             // 关闭页面时若已有累计结果则保留，不覆盖为“已取消”。
             if (strongSelf.results.count == 0) {
                 strongSelf.resultLabel.text = @"已取消扫描";
             }
             return;
         }
-        if (![strongSelf.results containsObject:result.text]) {
+        for (QCQRResult *result in results) {
+            // 按识别顺序累计；如需去重可在此按业务规则判断。
             [strongSelf.results addObject:result.text];
+            strongSelf.resultLabel.text = [NSString stringWithFormat:@"QR（版本 %d，纠错 %@）\n%@",
+                                           result.version, result.ecLevel, result.text];
+            weakScanner.hintText = [NSString stringWithFormat:@"已扫描 %lu 个，继续扫描",
+                                    (unsigned long)strongSelf.results.count];
         }
-        strongSelf.resultLabel.text = [NSString stringWithFormat:@"QR（版本 %d，纠错 %@）\n%@",
-                                       result.version, result.ecLevel, result.text];
-        weakScanner.hintText = [NSString stringWithFormat:@"已扫描 %lu 个，继续扫描",
-                                (unsigned long)strongSelf.results.count];
     };
     [self presentViewController:scanner animated:YES completion:nil];
-}
-
-/// 代理回调（主线程）；与 completion 可同时使用。
-- (void)scannerViewController:(QCScannerViewController *)scannerController
-           didRecognizeResult:(QCQRResult *)result {
-    NSLog(@"delegate QR: %@", result.text);
-}
-
-- (void)scannerViewControllerDidCancel:(QCScannerViewController *)scannerController {
-    NSLog(@"扫描页已关闭");
 }
 
 #pragma mark - 2. 混合扫码页
@@ -375,9 +376,18 @@ scanner.modalPresentationStyle = UIModalPresentationFullScreen;
     [self presentViewController:scanner animated:YES completion:nil];
 }
 
-/// 混合扫码代理回调：按 kind 取对应子模块原始结果展示详情。
+/// 混合扫码代理回调：识别成功与取消共用；按 kind 取对应子模块原始结果展示详情。
 - (void)mixedScannerViewController:(QCMixedScannerViewController *)scanner
-               didRecognizeResult:(QCMixedScanResult *)result {
+                didReceiveResults:(NSArray<QCMixedScanResult *> * _Nullable)results
+                           source:(QCScanResultSource)source
+                            event:(QCScanCallbackEvent)event {
+    if (event == QCScanCallbackEventCancelled) {
+        return;
+    }
+    QCMixedScanResult *result = results.firstObject;
+    if (!result) {
+        return;
+    }
     NSString *detail = @"";
     switch (result.kind) {
         case QCMixedScanCodeKindQRCode: {
@@ -509,27 +519,25 @@ scanner.modalPresentationStyle = UIModalPresentationFullScreen;
 @end
 ```
 
-### 统一结果回调（resultsHandler）
+### 统一回调（resultsHandler / Delegate）
 
-五个扫码页（`QCScannerViewController`、`QC1DScannerViewController`、`QC2DScannerViewController`、`QCMaxiCodeScannerViewController`、`QCMixedScannerViewController`）均提供统一的 `resultsHandler`，相机实时扫码与相册选图走同一套返回结构，来源通过 `QCScanResultSource` 区分：
+五个扫码页（`QCScannerViewController`、`QC1DScannerViewController`、`QC2DScannerViewController`、`QCMaxiCodeScannerViewController`、`QCMixedScannerViewController`）统一使用同一回调处理识别结果与取消，支持 Block 与 Delegate 两种写法：
 
-- `QCScanResultSourceCamera`：实时相机扫码或手动多码选码，返回单元素数组。
-- `QCScanResultSourceAlbum`：相册选图识别，返回该图片识别到的全部结果。
-- 支持 Block 与 Delegate 两种写法，且二者共用同一个返回结构；同一时刻只走优先级最高的一条链路，避免重复回调。
-- 各码类仍保留强类型结果模型（`QCQRResult`、`QC1DResult`、`QC2DResult`、`QCMaxiCodeResult`、`QCMixedScanResult`），不合并成通用弱类型。
-
-回调优先级（从高到低）：
-
-1. `resultsHandler` Block（同时覆盖相机与相册）
-2. Delegate 统一多结果方法 `...didRecognizeResults:source:`（同时覆盖相机与相册）
-3. 旧 `completion` / 旧 Delegate 单结果方法（兼容回退，取消流程仍走此链路）
-
-取消流程不进入上述优先级：仍按旧 `completion(nil)` / 旧 Delegate 取消方法回调。当 Delegate 同时实现统一多结果方法与旧单结果方法时，只调用统一多结果方法。
+- `QCScanCallbackEventResults`：识别成功，`results` 为本次识别到的全部结果（非空），`source` 区分来源。
+- `QCScanCallbackEventCancelled`：用户取消或关闭扫码页，`results` 为 `nil`，`source` 固定为 `QCScanResultSourceCamera`。
+- `QCScanResultSourceCamera`：实时相机扫码或手动多码选码，通常返回单元素数组。
+- `QCScanResultSourceAlbum`：相册选图识别，返回图片内识别到的全部结果。
+- Block 与 Delegate 同时设置时，Block 优先，同一时刻只会回调一条链路，避免重复回调。
+- 各码类继续使用强类型结果模型（`QCQRResult`、`QC1DResult`、`QC2DResult`、`QCMaxiCodeResult`、`QCMixedScanResult`），不合并成通用弱类型。
 
 Block 写法：
 
 ```objc
-scanner.resultsHandler = ^(NSArray<QCQRResult *> *results, QCScanResultSource source) {
+scanner.resultsHandler = ^(NSArray<QCQRResult *> * _Nullable results, QCScanResultSource source, QCScanCallbackEvent event) {
+    if (event == QCScanCallbackEventCancelled) {
+        NSLog(@"扫描已取消");
+        return;
+    }
     BOOL fromAlbum = (source == QCScanResultSourceAlbum);
     NSLog(@"%@识别到 %lu 个结果", fromAlbum ? @"相册" : @"相机", (unsigned long)results.count);
     for (QCQRResult *result in results) {
@@ -547,8 +555,13 @@ Delegate 写法：
 @implementation MyScannerController
 
 - (void)scannerViewController:(QCScannerViewController *)scannerViewController
-         didRecognizeResults:(NSArray<QCQRResult *> *)results
-                      source:(QCScanResultSource)source {
+           didReceiveResults:(NSArray<QCQRResult *> * _Nullable)results
+                      source:(QCScanResultSource)source
+                       event:(QCScanCallbackEvent)event {
+    if (event == QCScanCallbackEventCancelled) {
+        NSLog(@"扫描已取消");
+        return;
+    }
     BOOL fromAlbum = (source == QCScanResultSourceAlbum);
     NSLog(@"%@识别到 %lu 个结果", fromAlbum ? @"相册" : @"相机", (unsigned long)results.count);
 }
@@ -557,33 +570,34 @@ Delegate 写法：
 ```
 
 其他扫码页的 Delegate 方法名分别为：
-- `oneDScannerViewController:didRecognizeResults:source:`
-- `twoDScannerViewController:didRecognizeResults:source:`
-- `maxiCodeScannerViewController:didRecognizeResults:source:`
-- `mixedScannerViewController:didRecognizeResults:source:`
-
-旧 `completion` / 旧 Delegate 单结果方法保留用于兼容已有接入与取消回调，新接入统一使用 `resultsHandler` 或统一 Delegate 方法。
+- `oneDScannerViewController:didReceiveResults:source:event:`
+- `twoDScannerViewController:didReceiveResults:source:event:`
+- `maxiCodeScannerViewController:didReceiveResults:source:event:`
+- `mixedScannerViewController:didReceiveResults:source:event:`
 
 ### 连续扫描与结果收集
 
-`continuousScan = YES` 时，扫描页每次识别成功都会在主线程回调，等待 `continuousScanInterval` 后自动恢复扫描；关闭页面时仍会触发一次 `result == nil` 的取消回调。业务方如需保留多码结果，应自行去重累计，并在 `result == nil` 时判断是否已有结果，避免覆盖为“已取消扫描”。Demo 实现见 `Example/QcoreScanKitDemo/ViewController.m`：
+`continuousScan = YES` 时，扫描页每次识别成功都会在主线程回调 `QCScanCallbackEventResults`，等待 `continuousScanInterval` 后自动恢复扫描；关闭页面时会触发一次 `QCScanCallbackEventCancelled`、`results == nil` 的取消事件。业务方如需保留多码结果，应自行累计并按需去重（Demo 使用「码类 + 码值 + 附加码」身份、自适应滑动窗口与角点位置/尺寸连续性联合去重，切换不同码或位置/尺寸明显变化后立即重新累计），并在取消事件中判断是否已有结果，避免覆盖为“已取消扫描”。Demo 实现见 `Example/QcoreScanKitDemo/ViewController.m`：
 
 ```objc
-@property (nonatomic, strong) NSMutableOrderedSet<NSString *> *scannedTexts;
+@property (nonatomic, strong) NSMutableArray<NSString *> *scannedTexts;
 
 scanner.continuousScan = YES;
 scanner.continuousScanInterval = 1.2;
 __weak QCScannerViewController *weakScanner = scanner;
-scanner.completion = ^(QCQRResult * _Nullable result) {
+scanner.resultsHandler = ^(NSArray<QCQRResult *> * _Nullable results, QCScanResultSource source, QCScanCallbackEvent event) {
     QCScannerViewController *strongScanner = weakScanner;
-    if (!result) {
+    if (event == QCScanCallbackEventCancelled) {
         // 关闭页面：已有累计结果时保留，不覆盖为“已取消扫描”。
         return;
     }
-    if (![self.scannedTexts containsObject:result.text]) {
-        [self.scannedTexts addObject:result.text];
-        // 更新结果列表，并同步「复制解码结果」对应的累计文本。
+    QCQRResult *result = results.firstObject;
+    if (!result) {
+        return;
     }
+    // 按识别顺序累计；Demo 在短时间窗口内对相邻相同码值做滑动去重。
+    [self.scannedTexts addObject:result.text];
+    // 更新结果列表，并同步「复制解码结果」对应的累计文本。
     strongScanner.hintText = [NSString stringWithFormat:@"已扫描 %lu 个，继续扫描下一个二维码",
                               (unsigned long)self.scannedTexts.count];
 };
@@ -591,14 +605,14 @@ scanner.completion = ^(QCQRResult * _Nullable result) {
 
 ### 可配置项
 
-- `continuousScan` / `continuousScanInterval`：连续扫描及结果间隔（默认 1.5 秒）。连续扫描每次识别成功都会回调，关闭页面仍会触发取消回调（`result == nil`）；SDK 不限制结果数量，由业务方自行去重、累计和保留。
+- `continuousScan` / `continuousScanInterval`：连续扫描及结果间隔（默认 1.5 秒）。连续扫描每次识别成功都会回调，关闭页面仍会触发统一取消事件（`event == QCScanCallbackEventCancelled`、`results == nil`）；SDK 不限制结果数量，由业务方自行累计、编号和按需做短时间去重。
 - `showsBackButton` / `showsTorchButton` / `showsAlbumButton`：控制返回、手电筒与相册入口。
 - `backButtonImage` / `backButtonTitle` / `backButtonAccessibilityLabel`：自定义返回按钮图标与标题；默认使用资源包 `scankit_back` 返回箭头，设置标题后与图片组合显示，按钮宽度随内容自适应。
 - `backButtonTapHandler`：自定义返回按钮点击行为；设置后替换默认 `closeScanner`，需在回调中自行关闭页面。
 - `torchButtonImage` / `torchButtonOnImage` / `torchButtonTitle`、`albumButtonImage` / `albumButtonTitle`：自定义手电筒与相册按钮图标、下方标题（标题设为空字符串可隐藏）。
 - `buttonBackgroundColor` / `buttonTintColor`：统一设置顶部返回按钮与底部圆形按钮的背景色、图标与文字颜色。
 - `qrOptions`：`QCQROptions` 检测选项（默认单码优先）；其中 `effort` 控制识别强度。相册选图使用多码模式（`multi=YES`，至少返回 8 个结果，`maxResults` 更大时取设置值）和 `Deep` 兜底，读取与解码期间显示“正在识别二维码…”加载遮罩与指示器并拦截重复点击，结果返回后自动隐藏。
-- `resultsHandler`：统一结果回调（`NSArray<QCQRResult *> *results, QCScanResultSource source`）；相机实时扫码返回单元素数组，相册识别返回全部二维码结果。设置后跳过 `completion` / 旧 delegate 单结果方法。非连续模式下页面会停止扫描但不自动关闭，由宿主展示结果后自行关闭；连续模式下按间隔恢复扫描。
+- `resultsHandler`：统一回调（`NSArray<QCQRResult *> * _Nullable results, QCScanResultSource source, QCScanCallbackEvent event`）；识别成功时 `results` 非空，相机实时扫码返回单元素数组，相册识别返回全部二维码结果；取消时 `results` 为 `nil`、`event` 为 `QCScanCallbackEventCancelled`。非连续模式下页面会停止扫描但不自动关闭，由宿主展示结果后自行关闭；连续模式下按间隔恢复扫描。
 - `qrOptions.multi` / `qrOptions.maxResults`：`multi = YES` 开启多码检测，`maxResults = 0` 表示不限制返回数量（或不小于画面内码的数量）。默认单码模式（`multi = NO`、`maxResults = 1`）为最低首帧延迟直接返回首个可解码结果。
 - `multiCodeStrategy`：同一帧出现多个可解码二维码时的选择策略，默认 `QCScannerMultiCodeStrategyNearestCenter`（优先离画面中心最近，距离相同取包围盒面积更大，再按检测顺序稳定取舍）；可设为 `QCScannerMultiCodeStrategyLargest`（优先包围盒面积最大，面积相同取更靠近中心）或 `QCScannerMultiCodeStrategyManual`（不自动选择，暂停回调等待用户点击候选，见下方「多码场景示例」）。仅在 `qrOptions.multi = YES` 时生效。
 - `showsMultiCodeCandidateBoxes`：`Manual` 策略下是否显示内置可点击候选框，默认 `YES`；设为 `NO` 后需通过 `multiCodeCandidatesHandler` 自行展示候选并调用 `selectMultiCodeResult:` 完成选择。
@@ -643,8 +657,10 @@ qrOptions.multi = YES;
 qrOptions.maxResults = 0;                  // 不限制返回数量
 scanner.qrOptions = qrOptions;
 scanner.multiCodeStrategy = QCScannerMultiCodeStrategyNearestCenter; // 或 QCScannerMultiCodeStrategyLargest
-scanner.completion = ^(QCQRResult * _Nullable result) {
-    if (result) { NSLog(@"QR: %@", result.text); } // 已按策略选定的单个结果
+scanner.resultsHandler = ^(NSArray<QCQRResult *> * _Nullable results, QCScanResultSource source, QCScanCallbackEvent event) {
+    if (event == QCScanCallbackEventCancelled) { return; }
+    QCQRResult *result = results.firstObject; // 已按策略选定的单个结果
+    if (result) { NSLog(@"QR: %@", result.text); }
 };
 [self presentViewController:scanner animated:YES completion:nil];
 ```
@@ -660,7 +676,9 @@ scanner.qrOptions = qrOptions;
 scanner.multiCodeStrategy = QCScannerMultiCodeStrategyManual;
 scanner.showsMultiCodeCandidateBoxes = YES; // 默认 YES，可省略
 scanner.hintText = @"检测到多个二维码，请点击选择";
-scanner.completion = ^(QCQRResult * _Nullable result) {
+scanner.resultsHandler = ^(NSArray<QCQRResult *> * _Nullable results, QCScanResultSource source, QCScanCallbackEvent event) {
+    if (event == QCScanCallbackEventCancelled) { return; }
+    QCQRResult *result = results.firstObject;
     if (result) { NSLog(@"用户选中: %@", result.text); }
 };
 [self presentViewController:scanner animated:YES completion:nil];
@@ -687,7 +705,9 @@ scanner.multiCodeCandidatesHandler = ^(QCScannerViewController *s, NSArray<QCQRR
     }
     [weakSelf showCandidateList:texts inScanner:s]; // 自行展示列表，用户点选后调用下方选择方法
 };
-scanner.completion = ^(QCQRResult * _Nullable result) {
+scanner.resultsHandler = ^(NSArray<QCQRResult *> * _Nullable results, QCScanResultSource source, QCScanCallbackEvent event) {
+    if (event == QCScanCallbackEventCancelled) { return; }
+    QCQRResult *result = results.firstObject;
     if (result) { NSLog(@"用户选中: %@", result.text); }
 };
 [self presentViewController:scanner animated:YES completion:nil];
@@ -707,7 +727,7 @@ scanner.completion = ^(QCQRResult * _Nullable result) {
 ```objc
 #import <QcoreScanKit/QcoreScanKit.h>
 
-@interface CustomScanController () <QCScannerViewControllerDelegate>
+@interface CustomScanController ()
 @end
 
 @implementation CustomScanController
@@ -752,27 +772,19 @@ scanner.completion = ^(QCQRResult * _Nullable result) {
     options.effort = QCDetectorEffortBalanced;
     scanner.qrOptions = options;
 
-    // 代理与 Block 可同时使用；回调均在主线程执行
-    scanner.delegate = self;
-    scanner.completion = ^(QCQRResult * _Nullable result) {
-        if (result) {
+    // 统一回调；回调均在主线程执行
+    scanner.resultsHandler = ^(NSArray<QCQRResult *> * _Nullable results, QCScanResultSource source, QCScanCallbackEvent event) {
+        if (event == QCScanCallbackEventCancelled) {
+            // 关闭页面取消事件；连续扫描已有结果时可按业务需要保留，不要直接清空。
+            return;
+        }
+        for (QCQRResult *result in results) {
             NSLog(@"扫码结果：%@（版本 %d，纠错 %@）", result.text, result.version, result.ecLevel);
-        } else {
-            // 关闭页面取消回调；连续扫描已有结果时可按业务需要保留，不要直接清空。
         }
     };
 
     scanner.modalPresentationStyle = UIModalPresentationFullScreen;
     [self presentViewController:scanner animated:YES completion:nil];
-}
-
-- (void)scannerViewController:(QCScannerViewController *)scannerController
-           didRecognizeResult:(QCQRResult *)result {
-    // 连续扫描模式下每次识别成功都会回调
-}
-
-- (void)scannerViewControllerDidCancel:(QCScannerViewController *)scannerController {
-    // 用户点击关闭或调用 closeScanner 后回调
 }
 
 @end
@@ -828,8 +840,11 @@ scanner.albumButtonImage = [UIImage imageNamed:@"scan_album"];
 ```objc
 BrandedScannerViewController *scanner = [[BrandedScannerViewController alloc] init];
 scanner.titleText = @"品牌自定义扫描页";
-scanner.completion = ^(QCQRResult * _Nullable result) {
-    // 处理结果
+scanner.resultsHandler = ^(NSArray<QCQRResult *> * _Nullable results, QCScanResultSource source, QCScanCallbackEvent event) {
+    if (event == QCScanCallbackEventCancelled) {
+        return;
+    }
+    // 处理 results 中的全部识别结果
 };
 [self.navigationController pushViewController:scanner animated:YES];
 ```
@@ -937,11 +952,15 @@ scanner.frameTimeBudget = 0.15;          // QR / TwoD / OneD 单阶段预算（�
 scanner.albumDecodeTimeBudget = 15.0;    // 相册静态图总预算（秒）
 scanner.modalPresentationStyle = UIModalPresentationFullScreen;
 
-// completion 与 delegate 可同时使用，均在主线程回调；取消时 result 为 nil。
+// 统一回调；主线程执行；识别成功与取消共用。
 __weak typeof(self) weakSelf = self;
-scanner.completion = ^(QCMixedScanResult * _Nullable result) {
-    if (!result) {
+scanner.resultsHandler = ^(NSArray<QCMixedScanResult *> * _Nullable results, QCScanResultSource source, QCScanCallbackEvent event) {
+    if (event == QCScanCallbackEventCancelled) {
         return; // 用户取消
+    }
+    QCMixedScanResult *result = results.firstObject;
+    if (!result) {
+        return;
     }
     weakSelf.resultLabel.text = [NSString stringWithFormat:@"%@：%@", result.symbologyName, result.text];
 
@@ -992,23 +1011,27 @@ scanner.completion = ^(QCMixedScanResult * _Nullable result) {
 }
 
 - (void)mixedScannerViewController:(QCMixedScannerViewController *)scanner
-               didRecognizeResult:(QCMixedScanResult *)result {
-    NSString *display = result.addonText.length > 0
-        ? [NSString stringWithFormat:@"%@（附加码 %@）", result.text, result.addonText]
-        : result.text;
-    NSLog(@"[%@] %@", result.symbologyName, display);
-}
-
-- (void)mixedScannerViewControllerDidCancel:(QCMixedScannerViewController *)scanner {
-    NSLog(@"混合扫码已取消");
+                didReceiveResults:(NSArray<QCMixedScanResult *> * _Nullable)results
+                           source:(QCScanResultSource)source
+                            event:(QCScanCallbackEvent)event {
+    if (event == QCScanCallbackEventCancelled) {
+        NSLog(@"混合扫码已取消");
+        return;
+    }
+    for (QCMixedScanResult *result in results) {
+        NSString *display = result.addonText.length > 0
+            ? [NSString stringWithFormat:@"%@（附加码 %@）", result.text, result.addonText]
+            : result.text;
+        NSLog(@"[%@] %@", result.symbologyName, display);
+    }
 }
 ```
 
 - 回调结果 `QCMixedScanResult` 包含 `kind`（`QRCode` / `OneD` / `TwoD` / `MaxiCode` / `Watermark`）、`symbologyName`、`text`、`addonText`（一维码附加码）与 `rawResult`（对应子模块原始结果，可按类型取版本、角点等详情）。
 - 实时帧调度：每帧都优先以 Fast 模式尝试 QR，未命中时在后续帧轮转调度单个二级解码器（TwoD → OneD → TwoD → OneD → MaxiCode），避免每帧同时跑全部解码器拖慢预览；每个阶段使用 `frameTimeBudget`（默认 0.15s），MaxiCode 低频轮转，不进入 QR 热路径。
 - 相册静态图：在 `albumDecodeTimeBudget`（默认 15s）内依次尝试 QR（Deep 多码）、TwoD（多码）、OneD（多码）、MaxiCode 与水印提取，汇总全部命中结果并按码类+码值去重；读取与识别期间显示全屏加载遮罩、旋转指示器与「正在识别图片中的全部码类…」提示，并拦截重复操作。
-- `resultsHandler`：统一结果回调（`NSArray<QCMixedScanResult *> *results, QCScanResultSource source`）；相机实时扫码返回单元素数组，相册识别返回全部码类结果；设置后跳过 `completion` / 旧 delegate 单结果方法。
-- 支持连续扫描、手电筒、相册选图、`resultsHandler` / 统一 `delegate` 与旧 `completion` 回调；布局为纯 Frame，适配安全区与暗色模式。
+- `resultsHandler`：统一回调（`NSArray<QCMixedScanResult *> * _Nullable results, QCScanResultSource source, QCScanCallbackEvent event`）；识别成功时相机实时扫码返回单元素数组，相册识别返回全部码类结果；取消时 `results` 为 `nil`、`event` 为 `QCScanCallbackEventCancelled`。
+- 支持连续扫描、手电筒、相册选图与统一 `resultsHandler` / `delegate` 回调；布局为纯 Frame，适配安全区与暗色模式。
 - 宿主需在 Info.plist 中配置 `NSCameraUsageDescription`；Demo 首页「扫码」分组提供「混合扫码（全部码类）」入口，并可在设置页开关显隐。
 
 ### 可选模块：MaxiCode
@@ -1049,8 +1072,11 @@ QCMaxiCodeScannerViewController *scanner = [[QCMaxiCodeScannerViewController all
 scanner.continuousScan = NO;
 scanner.titleText = @"扫描 MaxiCode";
 scanner.hintText = @"将 MaxiCode 完整放入框内，即可自动扫描";
-scanner.completion = ^(QCMaxiCodeResult * _Nullable scanResult) {
-    if (scanResult) {
+scanner.resultsHandler = ^(NSArray<QCMaxiCodeResult *> * _Nullable results, QCScanResultSource source, QCScanCallbackEvent event) {
+    if (event == QCScanCallbackEventCancelled) {
+        return;
+    }
+    for (QCMaxiCodeResult *scanResult in results) {
         NSLog(@"扫描到 MaxiCode：%@", scanResult.text);
     }
 };
@@ -1060,7 +1086,7 @@ scanner.modalPresentationStyle = UIModalPresentationFullScreen;
 
 - Mode 2 / 3 可通过 `postalCode`、`countryCode`、`serviceClass` 携带结构化邮政信息。
 - 复杂场景解码：先做全局 Otsu 二值化；识别失败时自动切换局部自适应阈值（积分图均值），候选区域定位支持细/标准/粗三档网格多尺度扫描，并对候选区域依次尝试 0°/90°/270°、±3°~±15° 小角度旋转、轻微剪切与上下宽度差 ≤16% 的梯形透视矫正；同时保留反色识别与 180° 行错位采样兼容。
-- 独立扫描页：`QCMaxiCodeScannerViewController`，支持相册选图（提供统一 `resultsHandler` 回调）、手电筒与连续扫描，相册读取与识别期间显示加载遮罩与指示器，不影响 `QCScannerViewController` 默认链路；相机帧优先裁剪扫描框 ROI 解码，失败后回退整帧，并按清晰度缓存最佳帧，连续 8 帧失败重试最佳帧、12 帧失败自动 2x 变焦重试、18 帧且清晰度偏低时提示保持稳定等待对焦、30 帧失败给出靠近/稳定提示，识别成功触发触觉反馈；会话启动时配置中心连续自动对焦与连续自动曝光。
+- 独立扫描页：`QCMaxiCodeScannerViewController`，支持相册选图（识别成功与取消统一通过 `resultsHandler` 回调）、手电筒与连续扫描，相册读取与识别期间显示加载遮罩与指示器，不影响 `QCScannerViewController` 默认链路；相机帧优先裁剪扫描框 ROI 解码，失败后回退整帧，并按清晰度缓存最佳帧，连续 8 帧失败重试最佳帧、12 帧失败自动 2x 变焦重试、18 帧且清晰度偏低时提示保持稳定等待对焦、30 帧失败给出靠近/稳定提示，识别成功触发触觉反馈；会话启动时配置中心连续自动对焦与连续自动曝光。
 - 性能参考（Apple Silicon macOS，Release 编译、720×1280 灰度帧）：正常场景约 3.0ms，±12° 倾斜场景约 3.2~5.5ms，空白帧约 6.5ms；倾斜/剪切/透视矫正只在精准解码失败后触发，不影响正常帧路径。
 - 当前限制：强透视、曲面弯折、严重遮挡或过小码仍可能无法识别；相机扫描页建议保持平稳、让码完整落入扫描框，弱光时开启手电筒。
 - 测试图位于 `TestImages/maxicode_*.png`。
@@ -1187,7 +1213,7 @@ NSArray<QC1DResult *> *all = QC1DDecodeAll(cgImage, &options, &error);
 - 每个结果包含 `text`、`addonText`、`rawBytes`、`symbology`、四角 `quad` 与 `orientation`；`enabledTypes` 可只开启需要识别的码制，`timeBudgetMs` 用于控制单次检测预算。
 - `QC1DDecode` / `QC1DDecodeAll` 同步执行多角度扫描，视频流或大图建议放在后台队列，并结合 `timeBudgetMs` 控制单帧耗时。
 - OneD 模块不依赖 QR 核心与 UIKit，可单独 `pod 'QcoreScanKit/OneD'` 或直接复制 `Core/OneD/` 到其他工程；未接入时 `QCScannerViewController` 默认链路仍只识别 QR Code，性能与识别能力不受影响。
-- 一维码相机扫描页 `QC1DScannerViewController` 支持相册多码识别，读取与识别期间显示加载遮罩与指示器，并拦截重复点击；通过统一 `resultsHandler` 或统一 delegate 可获取相机与相册全部结果，旧 `completion` / delegate 单结果方法仍兼容。
+- 一维码相机扫描页 `QC1DScannerViewController` 支持相册多码识别，读取与识别期间显示加载遮罩与指示器，并拦截重复点击；通过统一 `resultsHandler` 或统一 delegate 可获取相机与相册全部结果与取消事件。
 
 ### 生成一维码图片（OneD）
 
@@ -1268,7 +1294,7 @@ QC2DResult *grayResult = QC2DDecodeGray(gray, width, height, bytesPerRow, &optio
 - 结果包含 `text`、`rawBytes`、`symbology`、四角 `quad`（TL/TR/BR/BL，图像像素坐标）与 `orientation`（度，(-180, 180]）；`enabledTypes` 可只开启需要的码制，`timeBudgetMs` 控制单次识别预算。
 - TwoD 模块基于系统 `Vision` 框架，独立于 QR 核心与 OneD，可单独 `pod 'QcoreScanKit/TwoD'` 或直接复制 `Core/TwoD/` 到其他工程；未调用 `QC2D*` API 时不会进入 QR / OneD 识别链路，现有识别能力与效率不受影响。
 - 测试图片与校验脚本见 `TestImages/TwoD/`（PDF417 / Data Matrix / Aztec、90° 旋转与空白负样本）。
-- 实时相机扫描可使用 `QC2DScannerViewController`：直接读取 AVCapture Y 平面并调用 `QC2DDecodeGrayAll`，支持连续扫描、码制筛选、手电筒与相册多码选图，相册读取与识别期间显示加载遮罩与指示器，通过统一 `resultsHandler` 可获取相机与相册全部结果，与 `QCScannerViewController` / `QC1DScannerViewController` 链路相互独立。
+- 实时相机扫描可使用 `QC2DScannerViewController`：直接读取 AVCapture Y 平面并调用 `QC2DDecodeGrayAll`，支持连续扫描、码制筛选、手电筒与相册多码选图，相册读取与识别期间显示加载遮罩与指示器，通过统一 `resultsHandler` 可获取相机与相册全部结果与取消事件，与 `QCScannerViewController` / `QC1DScannerViewController` 链路相互独立。
 
 ### 生成二维码图片（TwoD）
 
