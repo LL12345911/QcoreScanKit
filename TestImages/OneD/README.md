@@ -1,6 +1,6 @@
 # QcoreScanKit 一维码测试图片集
 
-本目录包含 17 张一维码测试图与清单 `manifest.json`，覆盖 EAN-13、UPC-A、Code 128、Code 39、ITF-14、Codabar、EAN-13 2/5 位附加码、ISBN/ISSN、旋转、轻度模糊、低对比度、多码与空白负样本。
+本目录包含 32 张一维码测试图与清单 `manifest.json`，除基础码制、附加码、ISBN/ISSN、多码与负样本外，新增斜拍、透视、桶形畸变、褶皱、失焦/运动模糊、反光、阴影梯度与局部污损等鲁棒性样本（编号 18–32）。
 
 ## 文件说明
 
@@ -15,6 +15,10 @@
 2. `multi=true` 的条目设置 `options.multi = YES`；正样本应解码出 `expected` 中全部文本（顺序不限）。
 3. `expect_no_decode=true` 的负样本应返回空结果。
 4. `expected_addon` 校验 EAN 附加码 `result.addonText`；`expected_book_kind` / `expected_issn` 校验 ISBN/ISSN 业务辅助函数。
+
+## 鲁棒性样本（18–32）
+
+鲁棒性样本的完整场景、预期码值与校验结果见 [`../ROBUSTNESS_ONED_TWOD.md`](../ROBUSTNESS_ONED_TWOD.md)。新增样本通过 `Scripts/generate_oned_twod_robust_test_images.m` 生成并自动追加到本目录 `manifest.json`。
 
 ## 重新生成与校验
 

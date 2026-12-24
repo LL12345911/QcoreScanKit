@@ -10,7 +10,9 @@
 | `manifest.json` | 每张图片的类别、场景、预期文本、推荐档位等元数据 |
 | `test-results.json` | 最近一次全量能力矩阵结果 |
 | `REPORT.md` | 测试结论、逐图矩阵与代码审查记录 |
-| `OneD/` | 一维码测试图片集（EAN-13 / UPC-A / Code 128 / Code 39 等），见 `OneD/README.md` |
+| `OneD/` | 一维码测试图片集（32 张，含基础与鲁棒性样本），见 `OneD/README.md` |
+| `TwoD/` | 二维条码测试图片集（PDF417 / Data Matrix / Aztec，24 张），见 `TwoD/README.md` |
+| `ROBUSTNESS_ONED_TWOD.md` | OneD / TwoD 鲁棒性测试样本、码值与校验报告 |
 
 ## 使用方式
 

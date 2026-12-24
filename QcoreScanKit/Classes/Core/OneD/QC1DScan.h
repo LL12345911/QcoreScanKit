@@ -819,6 +819,9 @@ static inline QC1DScanPendingEntry *QC1DScanPendingAdd(QC1DScanCandidateState *s
     return entry;
 }
 
+/// 对扫描线做局部均值与标准差归一化（定义见后文）。
+static inline bool QC1DScanNormalizeLine(const uint8_t *line, int length, uint8_t *scratch);
+
 static inline bool QC1DScanVerifyCandidate(const QC1DScanResult *candidate,
                                            const uint8_t *gray, int width, int height, int bytesPerRow,
                                            double originX, double originY, double dx, double dy,
@@ -860,6 +863,7 @@ static inline bool QC1DScanVerifyCandidate(const QC1DScanResult *candidate,
     int widths[QC1D_SCAN_MAX_RUNS];
     int starts[QC1D_SCAN_MAX_RUNS];
     uint8_t isBlack[QC1D_SCAN_MAX_RUNS];
+    uint8_t *scratch = (uint8_t *)malloc((size_t)lineLength);
     unsigned int singleMask = 1u << (unsigned int)(candidate->type - 1);
     double offsets[4] = {
         halfHeight * 0.35, -halfHeight * 0.35,
@@ -874,46 +878,40 @@ static inline bool QC1DScanVerifyCandidate(const QC1DScanResult *candidate,
             line[i] = (uint8_t)QC1DScanGrayAt(gray, width, height, bytesPerRow,
                                               startX + dx * (double)i, startY + dy * (double)i);
         }
-        int runCount = QC1DScanExtractRuns(line, lineLength, widths, starts, isBlack,
-                                           QC1D_SCAN_MAX_RUNS);
-        if (runCount < 19) {
-            continue;
-        }
-        // 只复核候选起点附近的起始黑条：平移线与原扫描线方向一致，真条码的起始位置基本不变，
-        // 避免像整线扫描那样遍历全部起始点，把复核耗时控制在极低水平。
-        int bestIndex = -1;
-        int bestDistance = 0x7fffffff;
-        for (int index = 0; index < runCount; index++) {
-            if (!isBlack[index] || !QC1DScanHasQuietZone(widths, isBlack, runCount, index)) {
+        // 第一条通路用原始 Otsu 阈值；失败后对平行线做局部对比度归一化再试一次，
+        // 覆盖强阴影/渐变下暗侧条空被吞掉的情况。复核只在候选已出现两次后触发，兜底代价可控。
+        for (int pass = 0; pass < 2 && !confirmed; pass++) {
+            if (pass == 1) {
+                if (!scratch || !QC1DScanNormalizeLine(line, lineLength, scratch)) {
+                    break;
+                }
+            }
+            const uint8_t *source = pass == 0 ? line : scratch;
+            int runCount = QC1DScanExtractRuns(source, lineLength, widths, starts, isBlack,
+                                               QC1D_SCAN_MAX_RUNS);
+            if (runCount < 19) {
                 continue;
             }
-            int dist = starts[index] - margin;
-            if (dist < 0) {
-                dist = -dist;
+            // 在平行线上按静区闸门尝试所有候选起点：像素级弯曲/桶形畸变会让各行的
+            // 起始位置产生数像素到数十像素偏移，固定单点复核会漏掉正确起点。
+            for (int index = 0; index < runCount && !confirmed; index++) {
+                if (!isBlack[index] || !QC1DScanHasQuietZone(widths, isBlack, runCount, index)) {
+                    continue;
+                }
+                char text[QC1D_SCAN_MAX_TEXT];
+                int type = 0;
+                if (!QC1DScanDecodeAtIndex(widths, runCount, index, singleMask, &type,
+                                           text, (int)sizeof(text), NULL, 0)) {
+                    continue;
+                }
+                if (type == candidate->type && strcmp(text, candidate->text) == 0) {
+                    confirmed = true;
+                }
             }
-            if (dist < bestDistance) {
-                bestDistance = dist;
-                bestIndex = index;
-            }
-        }
-        int tolerance = span / 8;
-        if (tolerance < 8) {
-            tolerance = 8;
-        }
-        if (bestIndex < 0 || bestDistance > tolerance) {
-            continue;
-        }
-        char text[QC1D_SCAN_MAX_TEXT];
-        int type = 0;
-        if (!QC1DScanDecodeAtIndex(widths, runCount, bestIndex, singleMask, &type,
-                                   text, (int)sizeof(text), NULL, 0)) {
-            continue;
-        }
-        if (type == candidate->type && strcmp(text, candidate->text) == 0) {
-            confirmed = true;
         }
     }
     free(line);
+    free(scratch);
     return confirmed;
 }
 
@@ -1100,11 +1098,14 @@ static inline bool QC1DScanDecodeRuns(const int *widths, const int *starts,
     return false;
 }
 
-/// 对单条扫描线做正向与反向解码。
-/// @param line 采样后的灰度扫描线。
+/// 对已提取的条空序列做正向与反向解码。
+/// @param widths 条空宽度。
+/// @param starts 各段起始样本索引。
+/// @param isBlack 黑白标志。
+/// @param runCount 段数。
 /// @param lineLength 扫描线样本数。
-/// @param originX 起点画面 x。
-/// @param originY 起点画面 y。
+/// @param originX 扫描线起点画面 x。
+/// @param originY 扫描线起点画面 y。
 /// @param dx 扫描方向 x。
 /// @param dy 扫描方向 y。
 /// @param mask 码制掩码。
@@ -1114,17 +1115,15 @@ static inline bool QC1DScanDecodeRuns(const int *widths, const int *starts,
 /// @param height 图像高度。
 /// @param gray 灰度缓冲。
 /// @param bytesPerRow 行跨度。
+/// @param state 候选确认状态。
 /// @return 已达到 maxResults 返回 true。
-static inline bool QC1DScanDecodeLine(const uint8_t *line, int lineLength,
-                                      double originX, double originY, double dx, double dy,
-                                      unsigned int mask, int maxResults, QC1DScanResults *out,
-                                      int width, int height, const uint8_t *gray,
-                                      int bytesPerRow, QC1DScanCandidateState *state) {
-    int widths[QC1D_SCAN_MAX_RUNS];
-    int starts[QC1D_SCAN_MAX_RUNS];
-    uint8_t isBlack[QC1D_SCAN_MAX_RUNS];
-    int runCount = QC1DScanExtractRuns(line, lineLength, widths, starts, isBlack,
-                                       QC1D_SCAN_MAX_RUNS);
+static inline bool QC1DScanDecodeExtractedRuns(const int *widths, const int *starts,
+                                               const uint8_t *isBlack, int runCount,
+                                               int lineLength, double originX, double originY,
+                                               double dx, double dy, unsigned int mask,
+                                               int maxResults, QC1DScanResults *out,
+                                               int width, int height, const uint8_t *gray,
+                                               int bytesPerRow, QC1DScanCandidateState *state) {
     if (runCount < 19) {
         return false;
     }
@@ -1149,6 +1148,106 @@ static inline bool QC1DScanDecodeLine(const uint8_t *line, int lineLength,
     return QC1DScanDecodeRuns(revWidths, revStarts, revIsBlack, runCount, mask, maxResults, out,
                               revOriginX, revOriginY, -dx, -dy, width, height, gray, bytesPerRow,
                               state);
+}
+
+/// 对扫描线做局部均值与标准差对比度归一化，抑制强光照梯度并保留条空边缘。
+/// @param line 原始扫描线。
+/// @param length 样本数。
+/// @param scratch 输出缓冲，长度至少为 length。
+/// @return 局部归一化成功返回 true。
+static inline bool QC1DScanNormalizeLine(const uint8_t *line, int length, uint8_t *scratch) {
+    if (!line || !scratch || length < 16) {
+        return false;
+    }
+    int half = length / 48;
+    if (half < 16) half = 16;
+    if (half > 64) half = 64;
+    // 用局部均值与标准差做亮度压平：均匀背景直接输出白色，条空区按局部对比度拉伸，
+    // 同时避免把背景压成灰色后引入阈值噪声。
+    long sum = 0;
+    double sumsq = 0.0;
+    int count = 0;
+    for (int i = 0; i <= half && i < length; i++) {
+        int v = line[i];
+        sum += v;
+        sumsq += (double)v * (double)v;
+        count++;
+    }
+    for (int i = 0; i < length; i++) {
+        int mean = count > 0 ? (int)(sum / count) : 128;
+        double variance = count > 0 ? sumsq / (double)count - (double)mean * (double)mean : 0.0;
+        double stddev = variance > 0.0 ? sqrt(variance) : 0.0;
+        if (stddev < 8.0) {
+            scratch[i] = 255;
+        } else {
+            double scale = 110.0 / (stddev + 1.0);
+            if (scale < 1.0) scale = 1.0;
+            if (scale > 6.0) scale = 6.0;
+            int v = (int)lrint(128.0 + ((double)line[i] - (double)mean) * scale);
+            if (v < 0) v = 0;
+            if (v > 255) v = 255;
+            scratch[i] = (uint8_t)v;
+        }
+        int add = i + half + 1;
+        if (add < length) {
+            int v = line[add];
+            sum += v;
+            sumsq += (double)v * (double)v;
+            count++;
+        }
+        int remove = i - half;
+        if (remove >= 0) {
+            int v = line[remove];
+            sum -= v;
+            sumsq -= (double)v * (double)v;
+            count--;
+        }
+    }
+    return true;
+}
+
+/// 对单条扫描线做正向与反向解码。
+/// @param line 采样后的灰度扫描线。
+/// @param lineLength 扫描线样本数。
+/// @param scratch 局部归一化备用缓冲，长度至少为 lineLength。
+/// @param originX 起点画面 x。
+/// @param originY 起点画面 y。
+/// @param dx 扫描方向 x。
+/// @param dy 扫描方向 y。
+/// @param mask 码制掩码。
+/// @param maxResults 最大结果数。
+/// @param out 结果集合。
+/// @param width 图像宽度。
+/// @param height 图像高度。
+/// @param gray 灰度缓冲。
+/// @param bytesPerRow 行跨度。
+/// @param state 候选确认状态。
+/// @return 已达到 maxResults 返回 true。
+static inline bool QC1DScanDecodeLine(const uint8_t *line, int lineLength, uint8_t *scratch,
+                                      double originX, double originY, double dx, double dy,
+                                      unsigned int mask, int maxResults, QC1DScanResults *out,
+                                      int width, int height, const uint8_t *gray,
+                                      int bytesPerRow, QC1DScanCandidateState *state) {
+    int widths[QC1D_SCAN_MAX_RUNS];
+    int starts[QC1D_SCAN_MAX_RUNS];
+    uint8_t isBlack[QC1D_SCAN_MAX_RUNS];
+    int runCount = QC1DScanExtractRuns(line, lineLength, widths, starts, isBlack,
+                                       QC1D_SCAN_MAX_RUNS);
+    if (QC1DScanDecodeExtractedRuns(widths, starts, isBlack, runCount, lineLength,
+                                    originX, originY, dx, dy, mask, maxResults, out,
+                                    width, height, gray, bytesPerRow, state)) {
+        return true;
+    }
+    // 正常 Otsu 阈值失败后再走局部均值归一化兜底：强阴影/渐变场景同一行左右对比度差异大，
+    // 全局阈值会把暗侧条空吞掉；兜底只在失败路径执行，不影响正常扫码耗时。
+    if (!scratch || !QC1DScanNormalizeLine(line, lineLength, scratch)) {
+        return false;
+    }
+    runCount = QC1DScanExtractRuns(scratch, lineLength, widths, starts, isBlack,
+                                   QC1D_SCAN_MAX_RUNS);
+    return QC1DScanDecodeExtractedRuns(widths, starts, isBlack, runCount, lineLength,
+                                       originX, originY, dx, dy, mask, maxResults, out,
+                                       width, height, gray, bytesPerRow, state);
 }
 
 /// 扫描灰度图中的一维码。
@@ -1183,7 +1282,10 @@ static inline int QC1DScanGray(const uint8_t *gray, int width, int height, int b
                                (double)height * (double)height) * 0.5 + 2.0;
     int lineLength = (int)ceil(halfDiagonal * 2.0) + 1;
     uint8_t *line = (uint8_t *)malloc((size_t)lineLength);
-    if (!line) {
+    uint8_t *scratch = (uint8_t *)malloc((size_t)lineLength);
+    if (!line || !scratch) {
+        free(line);
+        free(scratch);
         return 0;
     }
     int minDimension = width < height ? width : height;
@@ -1196,11 +1298,12 @@ static inline int QC1DScanGray(const uint8_t *gray, int width, int height, int b
     bool finished = false;
     QC1DScanCandidateState state;
     memset(&state, 0, sizeof(state));
-    // 优先水平（0°）与垂直（90°），其余方向保持 10° 递增，兼顾横竖码速度与斜向码耗时。
-    static const int angleOrder[18] = {
-        0, 90, 10, 20, 30, 40, 50, 60, 70, 80, 100, 110, 120, 130, 140, 150, 160, 170,
+    // 优先水平（0°）与垂直（90°），先 10° 粗扫再 5° 细扫；反向解码覆盖 180° 旋转，
+    // 因此只需覆盖 0..90° 的线方向，总角度数与旧版 18 档基本持平且细斜角命中率更高。
+    static const int angleOrder[19] = {
+        0, 90, 10, 20, 30, 40, 50, 60, 70, 80, 5, 15, 25, 35, 45, 55, 65, 75, 85,
     };
-    for (int angleIndex = 0; angleIndex < 18 && !finished; angleIndex++) {
+    for (int angleIndex = 0; angleIndex < 19 && !finished; angleIndex++) {
         double angle = (double)angleOrder[angleIndex] * M_PI / 180.0;
         double dx = cos(angle);
         double dy = sin(angle);
@@ -1229,7 +1332,7 @@ static inline int QC1DScanGray(const uint8_t *gray, int width, int height, int b
                     line[i] = gray[(size_t)iy * (size_t)bytesPerRow + (size_t)ix];
                 }
             }
-            if (QC1DScanDecodeLine(line, lineLength, originX, originY, dx, dy,
+            if (QC1DScanDecodeLine(line, lineLength, scratch, originX, originY, dx, dy,
                                    mask, maxResults, out, width, height, gray, bytesPerRow,
                                    &state)) {
                 finished = true;
@@ -1238,6 +1341,7 @@ static inline int QC1DScanGray(const uint8_t *gray, int width, int height, int b
         }
     }
     free(line);
+    free(scratch);
     return out->count;
 }
 

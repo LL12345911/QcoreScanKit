@@ -1,6 +1,6 @@
 # QcoreScanKit 二维码测试图片集
 
-本目录包含 7 张二维码测试图与清单 `manifest.json`，覆盖 PDF417、Data Matrix（ECC 200）与 Aztec，并包含 90 度旋转与空白负样本。
+本目录包含 24 张二维码测试图与清单 `manifest.json`，覆盖 PDF417、Data Matrix（ECC 200）与 Aztec，并包含旋转、斜拍、透视、桶形畸变、褶皱、模糊、反光、阴影、局部污损、多码与空白负样本（编号 08–24 为鲁棒性样本）。
 
 ## 文件说明
 
@@ -15,6 +15,10 @@
 2. `multi=true` 的条目设置 `options.multi = YES`；正样本应解码出 `expected` 中全部文本（顺序不限）。
 3. `expect_no_decode=true` 的负样本应返回空结果，并返回 `QC2DErrorNotFound`。
 4. 可选 `expected_type` 校验结果码制：`PDF417` / `DataMatrix` / `Aztec`；也可通过 `options.enabledTypes` 只开启指定码制。
+
+## 鲁棒性样本（08–24）
+
+鲁棒性样本的完整场景、预期码值与校验结果见 [`../ROBUSTNESS_ONED_TWOD.md`](../ROBUSTNESS_ONED_TWOD.md)。新增样本通过 `Scripts/generate_oned_twod_robust_test_images.m` 生成并自动追加到本目录 `manifest.json`。
 
 ## 重新生成与校验
 
