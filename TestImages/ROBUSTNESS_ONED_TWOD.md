@@ -69,7 +69,7 @@ xcrun clang -fobjc-arc -fmodules -isysroot "$(xcrun --show-sdk-path)" \
   -framework Foundation -framework CoreGraphics -framework CoreImage \
   -framework ImageIO -framework Vision \
   QcoreScanKit/Classes/Core/OneD/QC1D.m QcoreScanKit/Classes/Core/OneD/QC1DEncode.m \
-  QcoreScanKit/Classes/Core/TwoD/QC2D.m QcoreScanKit/Classes/Core/TwoD/QC2DEncode.m \
+  QcoreScanKit/Classes/Core/TwoD/QC2D.m \
   Scripts/generate_oned_twod_robust_test_images.m -o /tmp/generate_oned_twod_robust_test_images
 /tmp/generate_oned_twod_robust_test_images TestImages
 

@@ -1,10 +1,11 @@
 //
-//  QC2DEncode.m
+//  QC2DEncode.h
 //  QcoreScanKit
 //
-//  PDF417 / Data Matrix / Aztec 图片生成实现。
+//  PDF417 / Data Matrix / Aztec 图片生成内部实现（公开声明见 QC2D.h）。
 //  PDF417 与 Aztec 使用系统 CoreImage 生成器；Data Matrix 使用内置 ECC 200 编码器
 //  （支持 10×10 至 52×52 标准正方形符号），与 Vision 解码后端解耦。
+//  由 QC2D.m 唯一包含一次，避免与公开头声明冲突或产生重复符号。
 //
 
 #import "QC2D.h"
@@ -52,7 +53,7 @@ static const int QC2DDMSSymbolCount = (int)(sizeof(QC2DDMSSymbols) / sizeof(QC2D
 /// @param code 错误码。
 /// @param message 错误描述。
 /// @return 返回 NSError 对象。
-static NSError *QC2DEncodeError(QC2DErrorCode code, NSString *message) {
+static inline NSError *QC2DEncodeError(QC2DErrorCode code, NSString *message) {
     return [NSError errorWithDomain:QC2DErrorDomain
                                code:code
                            userInfo:@{NSLocalizedDescriptionKey: message}];
@@ -64,7 +65,7 @@ static int gQC2DDMExp[512];
 static int gQC2DDMLog[256];
 
 /// 初始化 GF(256) 指数/对数表，本原多项式 0x12D。
-static void QC2DDMInitGF(void) {
+static inline void QC2DDMInitGF(void) {
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{
         memset(gQC2DDMLog, 0, sizeof(gQC2DDMLog));
@@ -99,7 +100,7 @@ static inline int QC2DDMMul(int a, int b) {
 /// @param dataLen 数据码字数量。
 /// @param ecc 输出纠错码字缓冲。
 /// @param eccLen 纠错码字数量。
-static void QC2DDMComputeECC(const uint8_t *data, int dataLen, uint8_t *ecc, int eccLen) {
+static inline void QC2DDMComputeECC(const uint8_t *data, int dataLen, uint8_t *ecc, int eccLen) {
     QC2DDMInitGF();
     if (!data || !ecc || dataLen <= 0 || eccLen <= 0 || eccLen >= 255) {
         return;
@@ -185,7 +186,7 @@ static inline void QC2DDMSetBit(QC2DDMPlacement *p, int col, int row, bool value
 /// @param col 列坐标。
 /// @param pos 码字序号。
 /// @param bit 码字内位序号 1..8（1 为最高位）。
-static void QC2DDMModule(QC2DDMPlacement *p, int row, int col, int pos, int bit) {
+static inline void QC2DDMModule(QC2DDMPlacement *p, int row, int col, int pos, int bit) {
     if (!p || !p->bits || pos < 0 || pos >= p->codewordCount) {
         return;
     }
@@ -209,7 +210,7 @@ static void QC2DDMModule(QC2DDMPlacement *p, int row, int col, int pos, int bit)
 /// @param row 行坐标。
 /// @param col 列坐标。
 /// @param pos 码字序号。
-static void QC2DDMUtah(QC2DDMPlacement *p, int row, int col, int pos) {
+static inline void QC2DDMUtah(QC2DDMPlacement *p, int row, int col, int pos) {
     QC2DDMModule(p, row - 2, col - 2, pos, 1);
     QC2DDMModule(p, row - 2, col - 1, pos, 2);
     QC2DDMModule(p, row - 1, col - 2, pos, 3);
@@ -223,7 +224,7 @@ static void QC2DDMUtah(QC2DDMPlacement *p, int row, int col, int pos) {
 /// 放置右上角特殊码字。
 /// @param p 放置状态。
 /// @param pos 码字序号。
-static void QC2DDMCorner1(QC2DDMPlacement *p, int pos) {
+static inline void QC2DDMCorner1(QC2DDMPlacement *p, int pos) {
     QC2DDMModule(p, p->rows - 1, 0, pos, 1);
     QC2DDMModule(p, p->rows - 1, 1, pos, 2);
     QC2DDMModule(p, p->rows - 1, 2, pos, 3);
@@ -237,7 +238,7 @@ static void QC2DDMCorner1(QC2DDMPlacement *p, int pos) {
 /// 放置右下角特殊码字（条件 A）。
 /// @param p 放置状态。
 /// @param pos 码字序号。
-static void QC2DDMCorner2(QC2DDMPlacement *p, int pos) {
+static inline void QC2DDMCorner2(QC2DDMPlacement *p, int pos) {
     QC2DDMModule(p, p->rows - 3, 0, pos, 1);
     QC2DDMModule(p, p->rows - 2, 0, pos, 2);
     QC2DDMModule(p, p->rows - 1, 0, pos, 3);
@@ -251,7 +252,7 @@ static void QC2DDMCorner2(QC2DDMPlacement *p, int pos) {
 /// 放置左下角特殊码字（条件 B）。
 /// @param p 放置状态。
 /// @param pos 码字序号。
-static void QC2DDMCorner3(QC2DDMPlacement *p, int pos) {
+static inline void QC2DDMCorner3(QC2DDMPlacement *p, int pos) {
     QC2DDMModule(p, p->rows - 3, 0, pos, 1);
     QC2DDMModule(p, p->rows - 2, 0, pos, 2);
     QC2DDMModule(p, p->rows - 1, 0, pos, 3);
@@ -265,7 +266,7 @@ static void QC2DDMCorner3(QC2DDMPlacement *p, int pos) {
 /// 放置左下角特殊码字（条件 C）。
 /// @param p 放置状态。
 /// @param pos 码字序号。
-static void QC2DDMCorner4(QC2DDMPlacement *p, int pos) {
+static inline void QC2DDMCorner4(QC2DDMPlacement *p, int pos) {
     QC2DDMModule(p, p->rows - 1, 0, pos, 1);
     QC2DDMModule(p, p->rows - 1, p->cols - 1, pos, 2);
     QC2DDMModule(p, 0, p->cols - 3, pos, 3);
@@ -278,7 +279,7 @@ static void QC2DDMCorner4(QC2DDMPlacement *p, int pos) {
 
 /// 执行 Data Matrix 数据区码字放置。
 /// @param p 放置状态；bits 需预先分配并填充 -1。
-static void QC2DDMPlace(QC2DDMPlacement *p) {
+static inline void QC2DDMPlace(QC2DDMPlacement *p) {
     int pos = 0;
     int row = 4;
     int col = 0;
@@ -327,7 +328,7 @@ static void QC2DDMPlace(QC2DDMPlacement *p) {
 /// @param symbol 目标符号。
 /// @param outCodewords 输出数据区码字（dataCapacity 字节），调用方分配。
 /// @return 成功返回 YES；超长或编码失败返回 NO。
-static BOOL QC2DDMEncodeDataCodewords(NSString *text, const QC2DDMSSymbol *symbol,
+static inline BOOL QC2DDMEncodeDataCodewords(NSString *text, const QC2DDMSSymbol *symbol,
                                       uint8_t *outCodewords) {
     NSData *data = [text dataUsingEncoding:NSUTF8StringEncoding];
     if (!data || data.length == 0 || data.length > 408) {
@@ -400,7 +401,7 @@ static BOOL QC2DDMEncodeDataCodewords(NSString *text, const QC2DDMSSymbol *symbo
 /// @param opts 生成选项。
 /// @param error 错误输出。
 /// @return 新创建的 CGImageRef；失败返回 NULL。
-static CGImageRef QC2DDMRenderMatrix(const uint8_t *modules, int moduleCount,
+static inline CGImageRef QC2DDMRenderMatrix(const uint8_t *modules, int moduleCount,
                                      const QC2DGenerateOptions *opts, NSError **error) CF_RETURNS_RETAINED {
     long long totalModules = (long long)moduleCount + (long long)opts->quietZone * 2;
     long long pixelEdgeLL = totalModules * opts->scale;
@@ -469,7 +470,7 @@ static CGImageRef QC2DDMRenderMatrix(const uint8_t *modules, int moduleCount,
 /// @param opts 生成选项。
 /// @param error 错误输出。
 /// @return 新创建的 CGImageRef；失败返回 NULL。
-static CGImageRef QC2DDMCreateImage(NSString *text, const QC2DGenerateOptions *opts, NSError **error) {
+static inline CGImageRef QC2DDMCreateImage(NSString *text, const QC2DGenerateOptions *opts, NSError **error) {
     NSData *utf8 = [text dataUsingEncoding:NSUTF8StringEncoding];
     if (!utf8 || utf8.length == 0) {
         if (error) {
@@ -662,7 +663,7 @@ static CGImageRef QC2DDMCreateImage(NSString *text, const QC2DGenerateOptions *o
 /// @param opts 生成选项。
 /// @param error 错误输出。
 /// @return 新创建的 CGImageRef；失败返回 NULL。
-static CGImageRef QC2DRenderCoreImageSource(CGImageRef source,
+static inline CGImageRef QC2DRenderCoreImageSource(CGImageRef source,
                                             const QC2DGenerateOptions *opts,
                                             NSError **error) {
     if (!source) {
@@ -743,7 +744,7 @@ static CGImageRef QC2DRenderCoreImageSource(CGImageRef source,
 /// @param opts 生成选项。
 /// @param error 错误输出。
 /// @return 新创建的 CGImageRef；失败返回 NULL。
-static CGImageRef QC2DCreateCoreImageBarcode(NSString *text, QC2DBarcodeType symbology,
+static inline CGImageRef QC2DCreateCoreImageBarcode(NSString *text, QC2DBarcodeType symbology,
                                              const QC2DGenerateOptions *opts, NSError **error) CF_RETURNS_RETAINED {
     NSString *filterName = symbology == QC2DBarcodeTypePDF417
         ? @"CIPDF417BarcodeGenerator"
@@ -796,7 +797,7 @@ static CGImageRef QC2DCreateCoreImageBarcode(NSString *text, QC2DBarcodeType sym
 /// @param outOptions 输出有效选项。
 /// @param error 错误输出。
 /// @return 参数合法返回 YES。
-static BOOL QC2DEncodeResolveOptions(const QC2DGenerateOptions *opts,
+static inline BOOL QC2DEncodeResolveOptions(const QC2DGenerateOptions *opts,
                                      QC2DGenerateOptions *outOptions,
                                      NSError **error) {
     QC2DGenerateOptions resolved = opts ? *opts : QC2DGenerateOptionsDefault();

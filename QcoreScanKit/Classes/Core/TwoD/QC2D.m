@@ -7,6 +7,7 @@
 //
 
 #import "QC2D.h"
+#import "QC2DEncode.h"
 #import <Vision/Vision.h>
 #import <math.h>
 
