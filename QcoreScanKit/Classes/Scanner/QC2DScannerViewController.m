@@ -107,77 +107,14 @@
     self.view.backgroundColor = [UIColor blackColor];
     self.view.clipsToBounds = YES;
 
-    self.previewContainer = [[UIView alloc] initWithFrame:self.view.bounds];
-    self.previewContainer.backgroundColor = [UIColor blackColor];
-    self.previewContainer.userInteractionEnabled = NO;
     [self.view addSubview:self.previewContainer];
-
-    self.previewLayer = [AVCaptureVideoPreviewLayer layerWithSession:self.captureSession];
-    self.previewLayer.videoGravity = AVLayerVideoGravityResizeAspectFill;
     [self.previewContainer.layer addSublayer:self.previewLayer];
-
-    self.overlayView = [[QCScannerOverlayView alloc] initWithFrame:self.view.bounds];
-    self.overlayView.maskColor = [[UIColor blackColor] colorWithAlphaComponent:0.55];
-    self.overlayView.accentColor = self.accentColor;
     [self.view addSubview:self.overlayView];
-
-    self.titleLabel = [[UILabel alloc] init];
-    self.titleLabel.font = [UIFont systemFontOfSize:17.0 weight:UIFontWeightSemibold];
-    self.titleLabel.textColor = self.buttonTintColor;
-    self.titleLabel.textAlignment = NSTextAlignmentCenter;
-    self.titleLabel.text = self.titleText;
-    self.titleLabel.hidden = (self.titleText.length == 0);
     [self.view addSubview:self.titleLabel];
-
-    self.hintLabel = [[UILabel alloc] init];
-    self.hintLabel.font = [UIFont systemFontOfSize:15.0];
-    self.hintLabel.textColor = [UIColor whiteColor];
-    self.hintLabel.textAlignment = NSTextAlignmentCenter;
-    self.hintLabel.numberOfLines = 0;
-    self.hintLabel.text = self.hintText;
     [self.view addSubview:self.hintLabel];
-
-    self.backButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    self.backButton.backgroundColor = self.buttonBackgroundColor;
-    self.backButton.tintColor = self.buttonTintColor;
-    self.backButton.layer.cornerRadius = 20.0;
-    self.backButton.layer.masksToBounds = YES;
-    self.backButton.accessibilityLabel = @"关闭";
-    UIImage *backImage = [UIImage qc_scannerImageNamed:@"scankit_back"];
-    if (!backImage) {
-        backImage = [UIImage qc_scannerSymbolNamed:@"chevron.left" pointSize:18.0];
-    }
-    [self.backButton setImage:backImage forState:UIControlStateNormal];
-    self.backButton.imageView.contentMode = UIViewContentModeScaleAspectFit;
-    [self.backButton addTarget:self action:@selector(closeScanner) forControlEvents:UIControlEventTouchUpInside];
-    self.backButton.hidden = !self.showsBackButton;
     [self.view addSubview:self.backButton];
-
-    self.torchButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    self.torchButton.backgroundColor = self.buttonBackgroundColor;
-    self.torchButton.tintColor = self.buttonTintColor;
-    self.torchButton.layer.cornerRadius = 28.0;
-    self.torchButton.layer.masksToBounds = YES;
-    self.torchButton.accessibilityLabel = @"手电筒";
-    [self.torchButton addTarget:self action:@selector(toggleTorch) forControlEvents:UIControlEventTouchUpInside];
-    self.torchButton.hidden = !self.showsTorchButton;
     [self.view addSubview:self.torchButton];
     [self updateTorchButtonIcon];
-
-    self.albumButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    self.albumButton.backgroundColor = self.buttonBackgroundColor;
-    self.albumButton.tintColor = self.buttonTintColor;
-    self.albumButton.layer.cornerRadius = 28.0;
-    self.albumButton.layer.masksToBounds = YES;
-    self.albumButton.accessibilityLabel = @"相册";
-    UIImage *albumImage = [UIImage qc_scannerImageNamed:@"scankit_album"];
-    if (!albumImage) {
-        albumImage = [UIImage qc_scannerSymbolNamed:@"photo.on.rectangle" pointSize:22.0];
-    }
-    albumImage = [UIImage qc_scannerFittedImage:albumImage maxSize:CGSizeMake(24.0, 24.0)];
-    [self.albumButton setImage:albumImage forState:UIControlStateNormal];
-    [self.albumButton addTarget:self action:@selector(openAlbumPicker) forControlEvents:UIControlEventTouchUpInside];
-    self.albumButton.hidden = !self.showsAlbumButton;
     [self.view addSubview:self.albumButton];
 }
 
@@ -746,6 +683,128 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
         [image drawInRect:CGRectMake(0.0, 0.0, image.size.width, image.size.height)];
     }];
     return normalized.CGImage != NULL ? CGImageRetain(normalized.CGImage) : NULL;
+}
+
+#pragma mark - Lazy Load
+
+/// 相机预览容器，按需创建，布局阶段同步为页面边界。
+/// @return 预览容器视图。
+- (UIView *)previewContainer {
+    if (!_previewContainer) {
+        _previewContainer = [[UIView alloc] initWithFrame:CGRectZero];
+        _previewContainer.backgroundColor = [UIColor blackColor];
+        _previewContainer.userInteractionEnabled = NO;
+    }
+    return _previewContainer;
+}
+
+/// 相机预览图层，按需绑定当前采集会话。
+/// @return 视频预览图层。
+- (AVCaptureVideoPreviewLayer *)previewLayer {
+    if (!_previewLayer) {
+        _previewLayer = [AVCaptureVideoPreviewLayer layerWithSession:self.captureSession];
+        _previewLayer.videoGravity = AVLayerVideoGravityResizeAspectFill;
+    }
+    return _previewLayer;
+}
+
+/// 扫描遮罩与取景框视图，按需创建并应用主题色。
+/// @return 扫描遮罩视图。
+- (QCScannerOverlayView *)overlayView {
+    if (!_overlayView) {
+        _overlayView = [[QCScannerOverlayView alloc] initWithFrame:CGRectZero];
+        _overlayView.maskColor = [[UIColor blackColor] colorWithAlphaComponent:0.55];
+        _overlayView.accentColor = self.accentColor;
+    }
+    return _overlayView;
+}
+
+/// 页面标题标签，按需创建并应用标题文案。
+/// @return 标题标签。
+- (UILabel *)titleLabel {
+    if (!_titleLabel) {
+        _titleLabel = [[UILabel alloc] init];
+        _titleLabel.font = [UIFont systemFontOfSize:17.0 weight:UIFontWeightSemibold];
+        _titleLabel.textColor = self.buttonTintColor;
+        _titleLabel.textAlignment = NSTextAlignmentCenter;
+        _titleLabel.text = self.titleText;
+        _titleLabel.hidden = (self.titleText.length == 0);
+    }
+    return _titleLabel;
+}
+
+/// 页面提示标签，按需创建并应用提示文案。
+/// @return 提示标签。
+- (UILabel *)hintLabel {
+    if (!_hintLabel) {
+        _hintLabel = [[UILabel alloc] init];
+        _hintLabel.font = [UIFont systemFontOfSize:15.0];
+        _hintLabel.textColor = [UIColor whiteColor];
+        _hintLabel.textAlignment = NSTextAlignmentCenter;
+        _hintLabel.numberOfLines = 0;
+        _hintLabel.text = self.hintText;
+    }
+    return _hintLabel;
+}
+
+/// 返回按钮，按需创建并绑定关闭事件。
+/// @return 返回按钮。
+- (UIButton *)backButton {
+    if (!_backButton) {
+        _backButton = [UIButton buttonWithType:UIButtonTypeSystem];
+        _backButton.backgroundColor = self.buttonBackgroundColor;
+        _backButton.tintColor = self.buttonTintColor;
+        _backButton.layer.cornerRadius = 20.0;
+        _backButton.layer.masksToBounds = YES;
+        _backButton.accessibilityLabel = @"关闭";
+        UIImage *backImage = [UIImage qc_scannerImageNamed:@"scankit_back"];
+        if (!backImage) {
+            backImage = [UIImage qc_scannerSymbolNamed:@"chevron.left" pointSize:18.0];
+        }
+        [_backButton setImage:backImage forState:UIControlStateNormal];
+        _backButton.imageView.contentMode = UIViewContentModeScaleAspectFit;
+        [_backButton addTarget:self action:@selector(closeScanner) forControlEvents:UIControlEventTouchUpInside];
+        _backButton.hidden = !self.showsBackButton;
+    }
+    return _backButton;
+}
+
+/// 手电筒按钮，按需创建并绑定开关事件。
+/// @return 手电筒按钮。
+- (UIButton *)torchButton {
+    if (!_torchButton) {
+        _torchButton = [UIButton buttonWithType:UIButtonTypeSystem];
+        _torchButton.backgroundColor = self.buttonBackgroundColor;
+        _torchButton.tintColor = self.buttonTintColor;
+        _torchButton.layer.cornerRadius = 28.0;
+        _torchButton.layer.masksToBounds = YES;
+        _torchButton.accessibilityLabel = @"手电筒";
+        [_torchButton addTarget:self action:@selector(toggleTorch) forControlEvents:UIControlEventTouchUpInside];
+        _torchButton.hidden = !self.showsTorchButton;
+    }
+    return _torchButton;
+}
+
+/// 相册按钮，按需创建并绑定选图事件。
+/// @return 相册按钮。
+- (UIButton *)albumButton {
+    if (!_albumButton) {
+        _albumButton = [UIButton buttonWithType:UIButtonTypeSystem];
+        _albumButton.backgroundColor = self.buttonBackgroundColor;
+        _albumButton.tintColor = self.buttonTintColor;
+        _albumButton.layer.cornerRadius = 28.0;
+        _albumButton.layer.masksToBounds = YES;
+        _albumButton.accessibilityLabel = @"相册";
+        UIImage *albumImage = [UIImage qc_scannerImageNamed:@"scankit_album"];
+        if (!albumImage) {
+            albumImage = [UIImage qc_scannerSymbolNamed:@"photo.on.rectangle" pointSize:22.0];
+        }
+        albumImage = [UIImage qc_scannerFittedImage:albumImage maxSize:CGSizeMake(24.0, 24.0)];
+        [_albumButton setImage:albumImage forState:UIControlStateNormal];
+        [_albumButton addTarget:self action:@selector(openAlbumPicker) forControlEvents:UIControlEventTouchUpInside];
+        _albumButton.hidden = !self.showsAlbumButton;
+    }
+    return _albumButton;
 }
 
 @end

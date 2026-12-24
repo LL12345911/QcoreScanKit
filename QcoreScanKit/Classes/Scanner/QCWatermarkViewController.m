@@ -66,94 +66,17 @@
     [super viewDidLoad];
     self.view.backgroundColor = [UIColor systemGroupedBackgroundColor];
 
-    self.titleLabel = [[UILabel alloc] init];
-    self.titleLabel.font = [UIFont systemFontOfSize:17.0 weight:UIFontWeightSemibold];
-    self.titleLabel.textColor = [UIColor labelColor];
-    self.titleLabel.textAlignment = NSTextAlignmentCenter;
-    self.titleLabel.text = self.titleText;
-    self.titleLabel.hidden = self.titleText.length == 0;
     [self.view addSubview:self.titleLabel];
-
-    self.backButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    self.backButton.backgroundColor = [[UIColor blackColor] colorWithAlphaComponent:0.08];
-    self.backButton.tintColor = [UIColor labelColor];
-    self.backButton.layer.cornerRadius = 20.0;
-    self.backButton.layer.masksToBounds = YES;
-    self.backButton.accessibilityLabel = @"关闭";
-    [self.backButton setImage:[UIImage systemImageNamed:@"chevron.left"] forState:UIControlStateNormal];
-    self.backButton.imageView.contentMode = UIViewContentModeScaleAspectFit;
-    [self.backButton addTarget:self action:@selector(closeScanner) forControlEvents:UIControlEventTouchUpInside];
-    self.backButton.hidden = !self.showsBackButton;
     [self.view addSubview:self.backButton];
-
-    self.hintLabel = [[UILabel alloc] init];
-    self.hintLabel.font = [UIFont systemFontOfSize:14.0];
-    self.hintLabel.textColor = [UIColor secondaryLabelColor];
-    self.hintLabel.textAlignment = NSTextAlignmentCenter;
-    self.hintLabel.numberOfLines = 0;
-    self.hintLabel.text = self.hintText;
     [self.view addSubview:self.hintLabel];
-
-    self.previewContainer = [[UIView alloc] init];
-    self.previewContainer.backgroundColor = [UIColor secondarySystemGroupedBackgroundColor];
-    self.previewContainer.layer.cornerRadius = 18.0;
-    self.previewContainer.layer.masksToBounds = YES;
     [self.view addSubview:self.previewContainer];
-
-    self.previewImageView = [[UIImageView alloc] init];
-    self.previewImageView.contentMode = UIViewContentModeScaleAspectFit;
-    self.previewImageView.clipsToBounds = YES;
     [self.previewContainer addSubview:self.previewImageView];
-
-    self.placeholderLabel = [[UILabel alloc] init];
-    self.placeholderLabel.font = [UIFont systemFontOfSize:15.0];
-    self.placeholderLabel.textColor = [UIColor secondaryLabelColor];
-    self.placeholderLabel.textAlignment = NSTextAlignmentCenter;
-    self.placeholderLabel.numberOfLines = 0;
-    self.placeholderLabel.text = @"尚未选择或生成水印图片";
     [self.previewContainer addSubview:self.placeholderLabel];
-
-    self.payloadTextField = [[UITextField alloc] init];
-    self.payloadTextField.borderStyle = UITextBorderStyleNone;
-    self.payloadTextField.backgroundColor = [UIColor secondarySystemGroupedBackgroundColor];
-    self.payloadTextField.layer.cornerRadius = 12.0;
-    self.payloadTextField.layer.masksToBounds = YES;
-    self.payloadTextField.font = [UIFont systemFontOfSize:15.0];
-    self.payloadTextField.textColor = [UIColor labelColor];
-    self.payloadTextField.placeholder = @"输入水印文本（UTF-8 不超过 26 字节）";
-    self.payloadTextField.text = self.defaultPayload;
-    self.payloadTextField.clearButtonMode = UITextFieldViewModeWhileEditing;
-    self.payloadTextField.returnKeyType = UIReturnKeyDone;
-    self.payloadTextField.leftView = [[UIView alloc] initWithFrame:CGRectMake(0.0, 0.0, 12.0, 44.0)];
-    self.payloadTextField.leftViewMode = UITextFieldViewModeAlways;
-    self.payloadTextField.rightView = [[UIView alloc] initWithFrame:CGRectMake(0.0, 0.0, 12.0, 44.0)];
-    self.payloadTextField.rightViewMode = UITextFieldViewModeAlways;
     [self.view addSubview:self.payloadTextField];
-
-    self.extractButton = [self qc_makeButtonWithTitle:@"相册提取" primary:YES];
-    [self.extractButton addTarget:self action:@selector(qc_openAlbumPicker) forControlEvents:UIControlEventTouchUpInside];
     [self.view addSubview:self.extractButton];
-
-    self.generateButton = [self qc_makeButtonWithTitle:@"生成水印图" primary:NO];
-    [self.generateButton addTarget:self action:@selector(qc_generateWatermarkImage) forControlEvents:UIControlEventTouchUpInside];
     [self.view addSubview:self.generateButton];
-
-    self.saveButton = [self qc_makeButtonWithTitle:@"保存生成的水印图到相册" primary:NO];
-    [self.saveButton addTarget:self action:@selector(qc_saveGeneratedImage) forControlEvents:UIControlEventTouchUpInside];
     [self.view addSubview:self.saveButton];
     [self qc_setSaveButtonEnabled:NO];
-
-    self.resultTextView = [[UITextView alloc] init];
-    self.resultTextView.editable = NO;
-    self.resultTextView.selectable = YES;
-    self.resultTextView.scrollEnabled = YES;
-    self.resultTextView.backgroundColor = [UIColor secondarySystemGroupedBackgroundColor];
-    self.resultTextView.layer.cornerRadius = 12.0;
-    self.resultTextView.layer.masksToBounds = YES;
-    self.resultTextView.font = [UIFont systemFontOfSize:15.0];
-    self.resultTextView.textColor = [UIColor labelColor];
-    self.resultTextView.textContainerInset = UIEdgeInsetsMake(12.0, 12.0, 12.0, 12.0);
-    self.resultTextView.text = @"提取结果会显示在这里（长按可复制）。";
     [self.view addSubview:self.resultTextView];
 }
 
@@ -442,6 +365,163 @@
             });
         });
     }];
+}
+
+#pragma mark - Lazy Load
+
+/// 页面标题标签，按需创建并应用标题文案。
+/// @return 标题标签。
+- (UILabel *)titleLabel {
+    if (!_titleLabel) {
+        _titleLabel = [[UILabel alloc] init];
+        _titleLabel.font = [UIFont systemFontOfSize:17.0 weight:UIFontWeightSemibold];
+        _titleLabel.textColor = [UIColor labelColor];
+        _titleLabel.textAlignment = NSTextAlignmentCenter;
+        _titleLabel.text = self.titleText;
+        _titleLabel.hidden = self.titleText.length == 0;
+    }
+    return _titleLabel;
+}
+
+/// 返回按钮，按需创建并绑定关闭事件。
+/// @return 返回按钮。
+- (UIButton *)backButton {
+    if (!_backButton) {
+        _backButton = [UIButton buttonWithType:UIButtonTypeSystem];
+        _backButton.backgroundColor = [[UIColor blackColor] colorWithAlphaComponent:0.08];
+        _backButton.tintColor = [UIColor labelColor];
+        _backButton.layer.cornerRadius = 20.0;
+        _backButton.layer.masksToBounds = YES;
+        _backButton.accessibilityLabel = @"关闭";
+        [_backButton setImage:[UIImage systemImageNamed:@"chevron.left"] forState:UIControlStateNormal];
+        _backButton.imageView.contentMode = UIViewContentModeScaleAspectFit;
+        [_backButton addTarget:self action:@selector(closeScanner) forControlEvents:UIControlEventTouchUpInside];
+        _backButton.hidden = !self.showsBackButton;
+    }
+    return _backButton;
+}
+
+/// 页面提示标签，按需创建并应用提示文案。
+/// @return 提示标签。
+- (UILabel *)hintLabel {
+    if (!_hintLabel) {
+        _hintLabel = [[UILabel alloc] init];
+        _hintLabel.font = [UIFont systemFontOfSize:14.0];
+        _hintLabel.textColor = [UIColor secondaryLabelColor];
+        _hintLabel.textAlignment = NSTextAlignmentCenter;
+        _hintLabel.numberOfLines = 0;
+        _hintLabel.text = self.hintText;
+    }
+    return _hintLabel;
+}
+
+/// 图片预览容器，按需创建。
+/// @return 预览容器视图。
+- (UIView *)previewContainer {
+    if (!_previewContainer) {
+        _previewContainer = [[UIView alloc] init];
+        _previewContainer.backgroundColor = [UIColor secondarySystemGroupedBackgroundColor];
+        _previewContainer.layer.cornerRadius = 18.0;
+        _previewContainer.layer.masksToBounds = YES;
+    }
+    return _previewContainer;
+}
+
+/// 图片预览视图，按需创建。
+/// @return 图片预览视图。
+- (UIImageView *)previewImageView {
+    if (!_previewImageView) {
+        _previewImageView = [[UIImageView alloc] init];
+        _previewImageView.contentMode = UIViewContentModeScaleAspectFit;
+        _previewImageView.clipsToBounds = YES;
+    }
+    return _previewImageView;
+}
+
+/// 无图片时的占位提示，按需创建。
+/// @return 占位标签。
+- (UILabel *)placeholderLabel {
+    if (!_placeholderLabel) {
+        _placeholderLabel = [[UILabel alloc] init];
+        _placeholderLabel.font = [UIFont systemFontOfSize:15.0];
+        _placeholderLabel.textColor = [UIColor secondaryLabelColor];
+        _placeholderLabel.textAlignment = NSTextAlignmentCenter;
+        _placeholderLabel.numberOfLines = 0;
+        _placeholderLabel.text = @"尚未选择或生成水印图片";
+    }
+    return _placeholderLabel;
+}
+
+/// 水印文本输入框，按需创建并填入默认文本。
+/// @return 文本输入框。
+- (UITextField *)payloadTextField {
+    if (!_payloadTextField) {
+        _payloadTextField = [[UITextField alloc] init];
+        _payloadTextField.borderStyle = UITextBorderStyleNone;
+        _payloadTextField.backgroundColor = [UIColor secondarySystemGroupedBackgroundColor];
+        _payloadTextField.layer.cornerRadius = 12.0;
+        _payloadTextField.layer.masksToBounds = YES;
+        _payloadTextField.font = [UIFont systemFontOfSize:15.0];
+        _payloadTextField.textColor = [UIColor labelColor];
+        _payloadTextField.placeholder = @"输入水印文本（UTF-8 不超过 26 字节）";
+        _payloadTextField.text = self.defaultPayload;
+        _payloadTextField.clearButtonMode = UITextFieldViewModeWhileEditing;
+        _payloadTextField.returnKeyType = UIReturnKeyDone;
+        _payloadTextField.leftView = [[UIView alloc] initWithFrame:CGRectMake(0.0, 0.0, 12.0, 44.0)];
+        _payloadTextField.leftViewMode = UITextFieldViewModeAlways;
+        _payloadTextField.rightView = [[UIView alloc] initWithFrame:CGRectMake(0.0, 0.0, 12.0, 44.0)];
+        _payloadTextField.rightViewMode = UITextFieldViewModeAlways;
+    }
+    return _payloadTextField;
+}
+
+/// 相册提取按钮，按需创建并绑定提取事件。
+/// @return 相册提取按钮。
+- (UIButton *)extractButton {
+    if (!_extractButton) {
+        _extractButton = [self qc_makeButtonWithTitle:@"相册提取" primary:YES];
+        [_extractButton addTarget:self action:@selector(qc_openAlbumPicker) forControlEvents:UIControlEventTouchUpInside];
+    }
+    return _extractButton;
+}
+
+/// 生成水印图按钮，按需创建并绑定生成事件。
+/// @return 生成按钮。
+- (UIButton *)generateButton {
+    if (!_generateButton) {
+        _generateButton = [self qc_makeButtonWithTitle:@"生成水印图" primary:NO];
+        [_generateButton addTarget:self action:@selector(qc_generateWatermarkImage) forControlEvents:UIControlEventTouchUpInside];
+    }
+    return _generateButton;
+}
+
+/// 保存水印图按钮，按需创建并绑定保存事件。
+/// @return 保存按钮。
+- (UIButton *)saveButton {
+    if (!_saveButton) {
+        _saveButton = [self qc_makeButtonWithTitle:@"保存生成的水印图到相册" primary:NO];
+        [_saveButton addTarget:self action:@selector(qc_saveGeneratedImage) forControlEvents:UIControlEventTouchUpInside];
+    }
+    return _saveButton;
+}
+
+/// 提取结果文本框，按需创建并填入初始占位文案。
+/// @return 结果文本框。
+- (UITextView *)resultTextView {
+    if (!_resultTextView) {
+        _resultTextView = [[UITextView alloc] init];
+        _resultTextView.editable = NO;
+        _resultTextView.selectable = YES;
+        _resultTextView.scrollEnabled = YES;
+        _resultTextView.backgroundColor = [UIColor secondarySystemGroupedBackgroundColor];
+        _resultTextView.layer.cornerRadius = 12.0;
+        _resultTextView.layer.masksToBounds = YES;
+        _resultTextView.font = [UIFont systemFontOfSize:15.0];
+        _resultTextView.textColor = [UIColor labelColor];
+        _resultTextView.textContainerInset = UIEdgeInsetsMake(12.0, 12.0, 12.0, 12.0);
+        _resultTextView.text = @"提取结果会显示在这里（长按可复制）。";
+    }
+    return _resultTextView;
 }
 
 @end

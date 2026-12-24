@@ -35,24 +35,9 @@
         self.userInteractionEnabled = YES;
         self.accessibilityViewIsModal = YES;
 
-        _panel = [[UIView alloc] initWithFrame:CGRectZero];
-        _panel.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.86];
-        _panel.layer.cornerRadius = 14.0;
-        _panel.layer.masksToBounds = YES;
-        _panel.userInteractionEnabled = NO;
-        [self addSubview:_panel];
-
-        _indicator = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleLarge];
-        _indicator.color = [UIColor whiteColor];
-        _indicator.hidesWhenStopped = YES;
-        [_panel addSubview:_indicator];
-
-        _label = [[UILabel alloc] initWithFrame:CGRectZero];
-        _label.font = [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline];
-        _label.textColor = [UIColor whiteColor];
-        _label.textAlignment = NSTextAlignmentCenter;
-        _label.numberOfLines = 0;
-        [_panel addSubview:_label];
+        [self addSubview:self.panel];
+        [self.panel addSubview:self.indicator];
+        [self.panel addSubview:self.label];
     }
     return self;
 }
@@ -90,6 +75,45 @@
     self.panel.frame = CGRectMake(panelX, panelY, panelWidth, panelHeight);
     self.indicator.frame = CGRectMake(round((panelWidth - indicatorSize) * 0.5), 20.0, indicatorSize, indicatorSize);
     self.label.frame = CGRectMake(16.0, 20.0 + indicatorSize + 12.0, labelWidth, labelHeight);
+}
+
+#pragma mark - Lazy Load
+
+/// 中央卡片容器，按需创建。
+/// @return 卡片视图。
+- (UIView *)panel {
+    if (!_panel) {
+        _panel = [[UIView alloc] initWithFrame:CGRectZero];
+        _panel.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.86];
+        _panel.layer.cornerRadius = 14.0;
+        _panel.layer.masksToBounds = YES;
+        _panel.userInteractionEnabled = NO;
+    }
+    return _panel;
+}
+
+/// 旋转指示器，按需创建。
+/// @return 活动指示器。
+- (UIActivityIndicatorView *)indicator {
+    if (!_indicator) {
+        _indicator = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleLarge];
+        _indicator.color = [UIColor whiteColor];
+        _indicator.hidesWhenStopped = YES;
+    }
+    return _indicator;
+}
+
+/// 状态文案标签，按需创建。
+/// @return 提示标签。
+- (UILabel *)label {
+    if (!_label) {
+        _label = [[UILabel alloc] initWithFrame:CGRectZero];
+        _label.font = [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline];
+        _label.textColor = [UIColor whiteColor];
+        _label.textAlignment = NSTextAlignmentCenter;
+        _label.numberOfLines = 0;
+    }
+    return _label;
 }
 
 @end
