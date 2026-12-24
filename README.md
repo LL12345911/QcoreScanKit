@@ -236,9 +236,9 @@ Demo 首页演示了：
 - 分别以模态方式与 `UINavigationController` push 方式打开 `QCScannerViewController` 标准扫描页，支持连续扫描开关；并提供「QR 测试（选择图片识别）」相册识别入口。
 - 连续扫描模式下按识别顺序逐条累计结果并自动编号（最多保留 200 条）；去重采用「码类 + 码值 + 附加码」身份、按 continuousScanInterval 推导的自适应滑动窗口（默认约 2.25 秒）与角点空间连续性联合判断，仅相邻且位置/尺寸连续的重复识别才忽略；扫描页提示实时更新为已扫描数量或重复码提示；关闭扫描页后保留结果列表与复制内容，不会被“已取消扫描”覆盖。
 - 首页内容支持上下滚动；结果区为可选中、可滚动的 `UITextView`；存在解码结果时「复制解码结果」按钮高亮可用，点击复制最近一次结果或连续扫描累计的全部结果。
-- 提供「自定义扫描页」入口，源码位于 `Example/QcoreScanKitDemo/CustomScannerViewController.h/.m`，演示主题色、取景框尺寸、按钮文案/颜色、自定义返回图片与二次确认关闭，以及安全区内叠加自定义控件。
+- 提供「自定义扫描页」入口，源码位于 `Example/QcoreScanKitDemo/Features/Scanner/CustomScannerViewController.h/.m`，演示主题色、取景框尺寸、按钮文案/颜色、自定义返回图片与二次确认关闭，以及安全区内叠加自定义控件。
 - 通过 `UIImage (QCQRCode)` 生成内置示例二维码图片，再调用图片解码 API 识别，验证生成与解码闭环。
-- 提供「自定义生成码图」入口，源码位于 `Example/QcoreScanKitDemo/GenerateCodeViewController.h/.m`：可选择 QR Code、EAN-13、UPC-A、Code 128、Code 39、ITF、Codabar、PDF417、Data Matrix、Aztec、MaxiCode、水印码共 12 种码类，输入自定义值后预览生成结果，并通过 Photos 框架保存到系统相册（已配置 `NSPhotoLibraryAddUsageDescription`）。
+- 提供「自定义生成码图」入口，源码位于 `Example/QcoreScanKitDemo/Features/Generate/GenerateCodeViewController.h/.m`：可选择 QR Code、EAN-13、UPC-A、Code 128、Code 39、ITF、Codabar、PDF417、Data Matrix、Aztec、MaxiCode、水印码共 12 种码类，输入自定义值后预览生成结果，并通过 Photos 框架保存到系统相册（已配置 `NSPhotoLibraryAddUsageDescription`）。码类枚举、QR 参数映射、码图生成与识别验证拆分在 `Features/Generate/QCDemoGenerateSupport.h/.m`。
 - 新增「混合扫码（全部码类）」入口：单页相机识别 QR / 一维码 / PDF417 / Data Matrix / Aztec / MaxiCode，相册选图额外尝试隐藏水印；源码位于 `QcoreScanKit/Classes/Scanner/QCMixedScannerViewController.h/.m`。
 - 新增「可选模块」分组：「MaxiCode 独立扫描」打开独立相机 / 相册扫描页；「水印码（生成 / 提取）」打开独立页面，支持生成 600×600 隐藏水印图、保存到相册及从相册图片提取水印文本。
 - 通过统一 `resultsHandler` 回调接收识别结果与取消事件，单次扫描结束后按进入方式自动 dismiss 或 pop。
@@ -577,7 +577,7 @@ Delegate 写法：
 
 ### 连续扫描与结果收集
 
-`continuousScan = YES` 时，扫描页每次识别成功都会在主线程回调 `QCScanCallbackEventResults`，等待 `continuousScanInterval` 后自动恢复扫描；关闭页面时会触发一次 `QCScanCallbackEventCancelled`、`results == nil` 的取消事件。业务方如需保留多码结果，应自行累计并按需去重（Demo 使用「码类 + 码值 + 附加码」身份、自适应滑动窗口与角点位置/尺寸连续性联合去重，切换不同码或位置/尺寸明显变化后立即重新累计），并在取消事件中判断是否已有结果，避免覆盖为“已取消扫描”。Demo 实现见 `Example/QcoreScanKitDemo/ViewController.m`：
+`continuousScan = YES` 时，扫描页每次识别成功都会在主线程回调 `QCScanCallbackEventResults`，等待 `continuousScanInterval` 后自动恢复扫描；关闭页面时会触发一次 `QCScanCallbackEventCancelled`、`results == nil` 的取消事件。业务方如需保留多码结果，应自行累计并按需去重（Demo 使用「码类 + 码值 + 附加码」身份、自适应滑动窗口与角点位置/尺寸连续性联合去重，切换不同码或位置/尺寸明显变化后立即重新累计），并在取消事件中判断是否已有结果，避免覆盖为“已取消扫描”。Demo 实现见 `Example/QcoreScanKitDemo/Home/ViewController.m`：
 
 ```objc
 @property (nonatomic, strong) NSMutableArray<NSString *> *scannedTexts;
@@ -722,7 +722,7 @@ scanner.resultsHandler = ^(NSArray<QCQRResult *> * _Nullable results, QCScanResu
 
 #### 1. 基于标准扫描页自定义样式与行为（推荐）
 
-`QCScannerViewController` 暴露了文案、取景框、按钮图标、按钮标题、颜色、扫描参数与返回按钮回调，适合在不重写相机与识别逻辑的前提下定制页面。Example 工程中的 `CustomScannerViewController` 即按此方式实现，完整可运行代码也可直接参考 `Example/QcoreScanKitDemo/CustomScannerViewController.h/.m`：
+`QCScannerViewController` 暴露了文案、取景框、按钮图标、按钮标题、颜色、扫描参数与返回按钮回调，适合在不重写相机与识别逻辑的前提下定制页面。Example 工程中的 `CustomScannerViewController` 即按此方式实现，完整可运行代码也可直接参考 `Example/QcoreScanKitDemo/Features/Scanner/CustomScannerViewController.h/.m`：
 
 ```objc
 #import <QcoreScanKit/QcoreScanKit.h>

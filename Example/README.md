@@ -50,7 +50,9 @@ pod 'QcoreScanKit', :path => '../'
 - 首页提供「一维码扫描」入口：打开独立 `QC1DScannerViewController`，支持实时 Y 平面扫描、EAN-13/UPC-A/Code 128/Code 39/ITF/Codabar 全类型、EAN 2/5 位附加码、手电筒、相册选图与连续扫描；相册选图后显示识别中加载遮罩与指示器，相机与相册结果及取消事件统一通过 `resultsHandler` 回调，多码图片一次性展示全部识别结果。
 - 首页提供「PDF417 / Data Matrix / Aztec 图片识别」入口：从相册选择图片后在后台调用 `QC2DDecodeAll`，识别 PDF417 / Data Matrix / Aztec，展示码制、文本、方向、角点与耗时；有结果时「复制解码结果」按钮同步高亮可用。
 - 首页提供「PDF417 / Data Matrix / Aztec 扫描」入口：打开独立 `QC2DScannerViewController`，直接读取 AVCapture Y 平面调用 `QC2DDecodeGrayAll` 实时识别 PDF417 / Data Matrix / Aztec，支持手电筒、相册选图与连续扫描；相册选图后显示识别中加载遮罩与指示器，相机与相册结果及取消事件统一通过 `resultsHandler` 回调，多码图片一次性展示全部识别结果。
-- 连续扫描实现见 `QcoreScanKitDemo/ViewController.m`，自定义扫描页实现见 `QcoreScanKitDemo/CustomScannerViewController.h/.m`。
+- Demo 源码按职责分类：`App/` 为应用入口与代理，`Home/` 为首页流程、首页组件与智能识别，`Components/` 为共享布局、结果卡片与结果构造，`Features/` 下按功能分为 `Generate/`（生成码图）、`SampleTest/`（样本测试）、`Scanner/`（自定义扫描页）、`Settings/`（设置页）。
+- 连续扫描与页面流程见 `QcoreScanKitDemo/Home/ViewController.m`；首页组件排布、结果构造与智能识别分别拆分为 `Home/QCDemoHomeComponents.h/.m`、`Components/QCDemoResultFactory.h/.m`、`Home/QCDemoSmartImageDecoder.h/.m`；自定义扫描页实现见 `Features/Scanner/CustomScannerViewController.h/.m`。
+- 其余页面按职责继续拆分：设置页内部模型与组件见 `Components/QCDemoSettingsModels.h/.m`、`Components/QCDemoSettingsComponents.h/.m`；样本测试的样本定义、内置样本列表、图片加载与解码辅助及结果行视图见 `Features/SampleTest/QCDemoSampleTestSupport.h/.m`；生成页的码类枚举、QR 参数映射、码图生成与识别验证见 `Features/Generate/QCDemoGenerateSupport.h/.m`；控制器仅保留页面生命周期、交互与布局逻辑。
 
 ## 一维码（OneD）模块
 
