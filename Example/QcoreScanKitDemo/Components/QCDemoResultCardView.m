@@ -232,62 +232,107 @@ static NSURL * _Nullable QCDemoLinkURLFromText(NSString *text) {
     return self;
 }
 
-/// 创建并添加卡片内的全部子视图。
+/// 添加卡片内的全部子视图，具体样式由各子视图懒加载 getter 配置。
 - (void)buildSubviews {
-    self.badgeLabel = [[UILabel alloc] init];
-    self.badgeLabel.font = QCDemoScaledFont(UIFontTextStyleCaption2, 11.0, UIFontWeightSemibold, 13.0);
-    self.badgeLabel.textColor = [UIColor systemBlueColor];
-    self.badgeLabel.backgroundColor = [[UIColor systemBlueColor] colorWithAlphaComponent:0.12];
-    self.badgeLabel.textAlignment = NSTextAlignmentCenter;
-    self.badgeLabel.lineBreakMode = NSLineBreakByTruncatingTail;
-    self.badgeLabel.layer.cornerRadius = 6.0;
-    self.badgeLabel.layer.masksToBounds = YES;
     [self addSubview:self.badgeLabel];
-
-    self.sourceLabel = [[UILabel alloc] init];
-    self.sourceLabel.font = QCDemoScaledFont(UIFontTextStyleCaption1, 12.0, UIFontWeightRegular, 13.5);
-    self.sourceLabel.textColor = [UIColor secondaryLabelColor];
-    self.sourceLabel.lineBreakMode = NSLineBreakByTruncatingTail;
     [self addSubview:self.sourceLabel];
-
-    self.itemCopyButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    self.itemCopyButton.titleLabel.font = QCDemoScaledFont(UIFontTextStyleFootnote, 13.0, UIFontWeightSemibold, 15.0);
-    [self.itemCopyButton setTitle:@"复制" forState:UIControlStateNormal];
-    [self.itemCopyButton setTitleColor:[UIColor systemBlueColor] forState:UIControlStateNormal];
-    self.itemCopyButton.backgroundColor = [UIColor tertiarySystemFillColor];
-    self.itemCopyButton.layer.cornerRadius = 8.0;
-    self.itemCopyButton.accessibilityLabel = @"复制本条码值";
-    [self.itemCopyButton addTarget:self action:@selector(itemCopyButtonTapped) forControlEvents:UIControlEventTouchUpInside];
     [self addSubview:self.itemCopyButton];
-
-    self.valueLabel = [[UILabel alloc] init];
-    self.valueLabel.font = QCDemoResultValueFont();
-    self.valueLabel.textColor = [UIColor labelColor];
-    self.valueLabel.numberOfLines = 0;
-    self.valueLabel.lineBreakMode = NSLineBreakByCharWrapping;
     [self addSubview:self.valueLabel];
-
-    self.linkButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    self.linkButton.titleLabel.font = [UIFont systemFontOfSize:13.0 weight:UIFontWeightSemibold];
-    [self.linkButton setTitle:@"打开链接 ↗" forState:UIControlStateNormal];
-    [self.linkButton setTitleColor:[UIColor systemBlueColor] forState:UIControlStateNormal];
-    self.linkButton.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
-    self.linkButton.accessibilityLabel = @"打开链接";
-    [self.linkButton addTarget:self action:@selector(linkButtonTapped) forControlEvents:UIControlEventTouchUpInside];
     [self addSubview:self.linkButton];
-
-    self.toggleButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    self.toggleButton.titleLabel.font = [UIFont systemFontOfSize:12.5 weight:UIFontWeightMedium];
-    [self.toggleButton setTitleColor:[UIColor secondaryLabelColor] forState:UIControlStateNormal];
-    self.toggleButton.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
-    [self.toggleButton addTarget:self action:@selector(toggleButtonTapped) forControlEvents:UIControlEventTouchUpInside];
     [self addSubview:self.toggleButton];
-
-    self.detailLabel = [[UILabel alloc] init];
-    self.detailLabel.font = QCDemoResultDetailFont();
-    self.detailLabel.textColor = [UIColor secondaryLabelColor];
-    self.detailLabel.numberOfLines = 0;
     [self addSubview:self.detailLabel];
+}
+
+#pragma mark - Lazy Loading
+
+/// 码类徽标。
+- (UILabel *)badgeLabel {
+    if (!_badgeLabel) {
+        _badgeLabel = [[UILabel alloc] init];
+        _badgeLabel.font = QCDemoScaledFont(UIFontTextStyleCaption2, 11.0, UIFontWeightSemibold, 13.0);
+        _badgeLabel.textColor = [UIColor systemBlueColor];
+        _badgeLabel.backgroundColor = [[UIColor systemBlueColor] colorWithAlphaComponent:0.12];
+        _badgeLabel.textAlignment = NSTextAlignmentCenter;
+        _badgeLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+        _badgeLabel.layer.cornerRadius = 6.0;
+        _badgeLabel.layer.masksToBounds = YES;
+    }
+    return _badgeLabel;
+}
+
+/// 来源说明。
+- (UILabel *)sourceLabel {
+    if (!_sourceLabel) {
+        _sourceLabel = [[UILabel alloc] init];
+        _sourceLabel.font = QCDemoScaledFont(UIFontTextStyleCaption1, 12.0, UIFontWeightRegular, 13.5);
+        _sourceLabel.textColor = [UIColor secondaryLabelColor];
+        _sourceLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+    }
+    return _sourceLabel;
+}
+
+/// 单独复制按钮。
+- (UIButton *)itemCopyButton {
+    if (!_itemCopyButton) {
+        _itemCopyButton = [UIButton buttonWithType:UIButtonTypeSystem];
+        _itemCopyButton.titleLabel.font = QCDemoScaledFont(UIFontTextStyleFootnote, 13.0, UIFontWeightSemibold, 15.0);
+        [_itemCopyButton setTitle:@"复制" forState:UIControlStateNormal];
+        [_itemCopyButton setTitleColor:[UIColor systemBlueColor] forState:UIControlStateNormal];
+        _itemCopyButton.backgroundColor = [UIColor tertiarySystemFillColor];
+        _itemCopyButton.layer.cornerRadius = 8.0;
+        _itemCopyButton.accessibilityLabel = @"复制本条码值";
+        [_itemCopyButton addTarget:self action:@selector(itemCopyButtonTapped) forControlEvents:UIControlEventTouchUpInside];
+    }
+    return _itemCopyButton;
+}
+
+/// 码值文本。
+- (UILabel *)valueLabel {
+    if (!_valueLabel) {
+        _valueLabel = [[UILabel alloc] init];
+        _valueLabel.font = QCDemoResultValueFont();
+        _valueLabel.textColor = [UIColor labelColor];
+        _valueLabel.numberOfLines = 0;
+        _valueLabel.lineBreakMode = NSLineBreakByCharWrapping;
+    }
+    return _valueLabel;
+}
+
+/// 打开链接按钮。
+- (UIButton *)linkButton {
+    if (!_linkButton) {
+        _linkButton = [UIButton buttonWithType:UIButtonTypeSystem];
+        _linkButton.titleLabel.font = [UIFont systemFontOfSize:13.0 weight:UIFontWeightSemibold];
+        [_linkButton setTitle:@"打开链接 ↗" forState:UIControlStateNormal];
+        [_linkButton setTitleColor:[UIColor systemBlueColor] forState:UIControlStateNormal];
+        _linkButton.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
+        _linkButton.accessibilityLabel = @"打开链接";
+        [_linkButton addTarget:self action:@selector(linkButtonTapped) forControlEvents:UIControlEventTouchUpInside];
+    }
+    return _linkButton;
+}
+
+/// 技术详情展开 / 收起按钮。
+- (UIButton *)toggleButton {
+    if (!_toggleButton) {
+        _toggleButton = [UIButton buttonWithType:UIButtonTypeSystem];
+        _toggleButton.titleLabel.font = [UIFont systemFontOfSize:12.5 weight:UIFontWeightMedium];
+        [_toggleButton setTitleColor:[UIColor secondaryLabelColor] forState:UIControlStateNormal];
+        _toggleButton.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
+        [_toggleButton addTarget:self action:@selector(toggleButtonTapped) forControlEvents:UIControlEventTouchUpInside];
+    }
+    return _toggleButton;
+}
+
+/// 技术详情文本。
+- (UILabel *)detailLabel {
+    if (!_detailLabel) {
+        _detailLabel = [[UILabel alloc] init];
+        _detailLabel.font = QCDemoResultDetailFont();
+        _detailLabel.textColor = [UIColor secondaryLabelColor];
+        _detailLabel.numberOfLines = 0;
+    }
+    return _detailLabel;
 }
 
 /// 把结果条目的内容填充到各子视图。

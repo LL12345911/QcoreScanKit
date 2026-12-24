@@ -54,13 +54,22 @@
     self.buttonBackgroundColor = [UIColor colorWithWhite:0.0 alpha:0.55];
     self.buttonTintColor = [UIColor whiteColor];
 
-    self.brandLabel = [[UILabel alloc] init];
-    self.brandLabel.text = @"LIVE";
-    self.brandLabel.textAlignment = NSTextAlignmentRight;
-    self.brandLabel.font = [UIFont systemFontOfSize:12.0 weight:UIFontWeightSemibold];
-    self.brandLabel.textColor = self.accentColor;
-    self.brandLabel.userInteractionEnabled = NO;
     [self.view addSubview:self.brandLabel];
+}
+
+#pragma mark - Lazy Loading
+
+/// 顶部右侧自定义角标，按需创建。
+- (UILabel *)brandLabel {
+    if (!_brandLabel) {
+        _brandLabel = [[UILabel alloc] init];
+        _brandLabel.text = @"LIVE";
+        _brandLabel.textAlignment = NSTextAlignmentRight;
+        _brandLabel.font = [UIFont systemFontOfSize:12.0 weight:UIFontWeightSemibold];
+        _brandLabel.textColor = self.accentColor;
+        _brandLabel.userInteractionEnabled = NO;
+    }
+    return _brandLabel;
 }
 
 - (void)viewDidLayoutSubviews {

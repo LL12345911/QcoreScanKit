@@ -7,41 +7,12 @@
 //
 
 #import <UIKit/UIKit.h>
+#import "QCDemoSettingsModels.h"
 
 NS_ASSUME_NONNULL_BEGIN
 
 /// 设置变更通知：首页入口显隐或悬浮按钮显示状态变化时发出。
 FOUNDATION_EXPORT NSNotificationName const QCDemoSettingsDidChangeNotification;
-
-/// 一个可开关的首页功能入口描述。
-@interface QCDemoSettingItem : NSObject
-
-/// 入口唯一标识，用于持久化隐藏状态。
-@property (nonatomic, copy, readonly) NSString *identifier;
-/// 入口展示名称。
-@property (nonatomic, copy, readonly) NSString *title;
-
-/// 初始化入口描述。
-/// @param identifier 入口唯一标识。
-/// @param title 入口展示名称。
-- (instancetype)initWithIdentifier:(NSString *)identifier title:(NSString *)title;
-
-@end
-
-/// 设置页的一个分组，对应首页的一组入口。
-@interface QCDemoSettingSection : NSObject
-
-/// 分组标题。
-@property (nonatomic, copy, readonly) NSString *title;
-/// 分组内的入口列表。
-@property (nonatomic, copy, readonly) NSArray<QCDemoSettingItem *> *items;
-
-/// 初始化分组描述。
-/// @param title 分组标题。
-/// @param items 分组内的入口列表。
-- (instancetype)initWithTitle:(NSString *)title items:(NSArray<QCDemoSettingItem *> *)items;
-
-@end
 
 /// 首页设置页。
 @interface QCDemoSettingsViewController : UIViewController

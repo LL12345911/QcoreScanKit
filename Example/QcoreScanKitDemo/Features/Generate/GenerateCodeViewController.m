@@ -8,35 +8,9 @@
 
 #import "GenerateCodeViewController.h"
 #import "QCDemoLayout.h"
+#import "QCDemoGenerateSupport.h"
 #import <Photos/Photos.h>
 #import <QcoreScanKit/QcoreScanKit.h>
-
-/// 生成码类索引，顺序与展示的码类按钮一致。
-typedef NS_ENUM(NSInteger, QCDemoGenerateSymbology) {
-    QCDemoGenerateSymbologyQRCode = 0,
-    QCDemoGenerateSymbologyEAN13,
-    QCDemoGenerateSymbologyUPCA,
-    QCDemoGenerateSymbologyCode128,
-    QCDemoGenerateSymbologyCode39,
-    QCDemoGenerateSymbologyITF,
-    QCDemoGenerateSymbologyCodabar,
-    QCDemoGenerateSymbologyPDF417,
-    QCDemoGenerateSymbologyDataMatrix,
-    QCDemoGenerateSymbologyAztec,
-    QCDemoGenerateSymbologyMaxiCode,
-    QCDemoGenerateSymbologyWatermark,
-};
-
-/// QR 图片尺寸候选（像素），顺序与尺寸分段控件一致。
-static const NSInteger kQCDemoQRPixelSizes[5] = {300, 600, 1000, 1500, 2000};
-
-/// QR 纠错等级分段控件顺序：L / M / Q / H。
-static const NSInteger kQCDemoQRErrorCorrectionLevels[4] = {
-    QCQRErrorCorrectionLevelL,
-    QCQRErrorCorrectionLevelM,
-    QCQRErrorCorrectionLevelQ,
-    QCQRErrorCorrectionLevelH,
-};
 
 @interface GenerateCodeViewController () <UITextViewDelegate>
 
@@ -108,85 +82,6 @@ static const NSInteger kQCDemoQRErrorCorrectionLevels[4] = {
 @property (nonatomic, assign) BOOL savingToAlbum;
 
 @end
-
-/// 用生成的图片调用对应码类的解码接口。
-/// @param image 生成的码图位图。
-/// @param symbology 生成的码类。
-/// @param outText 输出：解码到的第一个非空文本；未解码时为 nil。
-/// @param outReason 输出：未解码时的原因说明。
-static void QCDemoVerifyGeneratedImage(CGImageRef image,
-                                       QCDemoGenerateSymbology symbology,
-                                       NSString * _Nullable * _Nullable outText,
-                                       NSString * _Nullable * _Nullable outReason) {
-    NSString *firstText = nil;
-    NSString *reason = nil;
-    NSError *error = nil;
-    if (symbology == QCDemoGenerateSymbologyQRCode) {
-        QCQROptions options = QCQROptionsDefault();
-        options.multi = NO;
-        NSArray<QCQRResult *> *results = QCQRDecodeAll(image, &options, &error);
-        for (QCQRResult *item in results) {
-            if (item.text.length > 0) {
-                firstText = item.text;
-                break;
-            }
-        }
-    } else if (symbology >= QCDemoGenerateSymbologyEAN13 && symbology <= QCDemoGenerateSymbologyCodabar) {
-        QC1DOptions options = QC1DOptionsDefault();
-        NSArray<QC1DResult *> *results = QC1DDecodeAll(image, &options, &error);
-        for (QC1DResult *item in results) {
-            if (item.text.length > 0) {
-                firstText = item.text;
-                break;
-            }
-        }
-    } else if (symbology >= QCDemoGenerateSymbologyPDF417 && symbology <= QCDemoGenerateSymbologyAztec) {
-        QC2DOptions options = QC2DOptionsDefault();
-        NSArray<QC2DResult *> *results = QC2DDecodeAll(image, &options, &error);
-        for (QC2DResult *item in results) {
-            if (item.text.length > 0) {
-                firstText = item.text;
-                break;
-            }
-        }
-    } else if (symbology == QCDemoGenerateSymbologyMaxiCode) {
-        QCMaxiCodeResult *result = QCMaxiCodeDecode(image, &error);
-        if (result.text.length > 0) {
-            firstText = result.text;
-        }
-    } else if (symbology == QCDemoGenerateSymbologyWatermark) {
-        QCWatermarkResult *result = QCWatermarkExtract(image, &error);
-        if (result.text.length > 0) {
-            firstText = result.text;
-        }
-    }
-    if (firstText == nil) {
-        reason = error.localizedDescription ?: @"未识别到码值";
-    }
-    if (outText != NULL) {
-        *outText = firstText;
-    }
-    if (outReason != NULL) {
-        *outReason = reason;
-    }
-}
-
-/// 判断解码文本是否与输入内容一致：完全一致、带校验位 / 起止符的补全（前缀）或包含关系均视为一致。
-/// @param decoded 解码文本。
-/// @param payload 用户输入内容。
-/// @return 一致返回 YES。
-static BOOL QCDemoDecodedMatchesPayload(NSString *decoded, NSString *payload) {
-    if (decoded.length == 0 || payload.length == 0) {
-        return NO;
-    }
-    if ([decoded isEqualToString:payload]) {
-        return YES;
-    }
-    if ([decoded hasPrefix:payload] || [payload hasPrefix:decoded]) {
-        return YES;
-    }
-    return [decoded containsString:payload];
-}
 
 @implementation GenerateCodeViewController
 
@@ -338,205 +233,333 @@ static BOOL QCDemoDecodedMatchesPayload(NSString *decoded, NSString *payload) {
 
 /// 创建页面视图树并配置基础样式。
 - (void)setupUI {
-    self.contentScrollView = [[UIScrollView alloc] init];
-    self.contentScrollView.backgroundColor = [UIColor clearColor];
-    self.contentScrollView.alwaysBounceVertical = YES;
-    self.contentScrollView.keyboardDismissMode = UIScrollViewKeyboardDismissModeOnDrag;
     [self.view addSubview:self.contentScrollView];
-
-    self.inputSectionLabel = [self makeSectionLabel:@"自定义内容"];
     [self.contentScrollView addSubview:self.inputSectionLabel];
-
-    self.inputCardView = [[UIView alloc] init];
-    self.inputCardView.backgroundColor = [UIColor secondarySystemGroupedBackgroundColor];
-    self.inputCardView.layer.cornerRadius = 16.0;
-    self.inputCardView.layer.masksToBounds = YES;
     [self.contentScrollView addSubview:self.inputCardView];
-
-    self.inputTextView = [[UITextView alloc] init];
-    self.inputTextView.backgroundColor = [UIColor clearColor];
-    self.inputTextView.textColor = [UIColor labelColor];
-    self.inputTextView.font = QCDemoScaledFont(UIFontTextStyleBody, 15.0, UIFontWeightRegular, 17.0);
-    self.inputTextView.adjustsFontForContentSizeCategory = YES;
-    self.inputTextView.textContainerInset = UIEdgeInsetsMake(10.0, 12.0, 10.0, 12.0);
-    self.inputTextView.textContainer.lineFragmentPadding = 0.0;
-    self.inputTextView.autocorrectionType = UITextAutocorrectionTypeNo;
-    self.inputTextView.autocapitalizationType = UITextAutocapitalizationTypeNone;
-    self.inputTextView.spellCheckingType = UITextSpellCheckingTypeNo;
-    self.inputTextView.delegate = self;
-    self.inputTextView.accessibilityLabel = @"自定义内容";
-    UIToolbar *toolbar = [[UIToolbar alloc] initWithFrame:CGRectMake(0.0, 0.0, 0.0, 44.0)];
-    UIBarButtonItem *flexible = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemFlexibleSpace
-                                                                              target:nil
-                                                                              action:nil];
-    UIBarButtonItem *doneItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonItemStyleDone
-                                                                              target:self
-                                                                              action:@selector(dismissKeyboard)];
-    toolbar.items = @[flexible, doneItem];
-    [toolbar sizeToFit];
-    self.inputTextView.inputAccessoryView = toolbar;
     [self.inputCardView addSubview:self.inputTextView];
-
-    self.inputPlaceholderLabel = [[UILabel alloc] init];
-    self.inputPlaceholderLabel.font = self.inputTextView.font;
-    self.inputPlaceholderLabel.textColor = [UIColor tertiaryLabelColor];
-    self.inputPlaceholderLabel.userInteractionEnabled = NO;
     [self.inputCardView addSubview:self.inputPlaceholderLabel];
-
-    self.exampleButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    self.exampleButton.titleLabel.font = [UIFont systemFontOfSize:13.0 weight:UIFontWeightMedium];
-    [self.exampleButton setTitle:@"恢复示例" forState:UIControlStateNormal];
-    self.exampleButton.contentHorizontalAlignment = UIControlContentHorizontalAlignmentRight;
-    self.exampleButton.accessibilityLabel = @"恢复当前码类的默认示例";
-    [self.exampleButton addTarget:self action:@selector(exampleButtonTapped) forControlEvents:UIControlEventTouchUpInside];
     [self.contentScrollView addSubview:self.exampleButton];
-
-    self.typeSectionLabel = [self makeSectionLabel:@"码类"];
     [self.contentScrollView addSubview:self.typeSectionLabel];
-
-    self.typeScrollView = [[UIScrollView alloc] init];
-    self.typeScrollView.backgroundColor = [UIColor clearColor];
-    self.typeScrollView.showsHorizontalScrollIndicator = NO;
-    self.typeScrollView.alwaysBounceHorizontal = YES;
     [self.contentScrollView addSubview:self.typeScrollView];
-
-    NSMutableArray<UIButton *> *buttons = [NSMutableArray arrayWithCapacity:self.symbologyTitles.count];
-    for (NSUInteger index = 0; index < self.symbologyTitles.count; index++) {
-        UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
-        [button setTitle:self.symbologyTitles[index] forState:UIControlStateNormal];
-        button.titleLabel.font = [UIFont systemFontOfSize:14.0 weight:UIFontWeightMedium];
-        button.layer.cornerRadius = 18.0;
-        button.layer.masksToBounds = YES;
-        button.tag = (NSInteger)index;
-        button.accessibilityLabel = [NSString stringWithFormat:@"码类 %@", self.symbologyTitles[index]];
-        [button addTarget:self action:@selector(symbologyButtonTapped:) forControlEvents:UIControlEventTouchUpInside];
-        [self.typeScrollView addSubview:button];
-        [buttons addObject:button];
-    }
-    self.typeButtons = [buttons copy];
-
-    self.typeHintLabel = [[UILabel alloc] init];
-    self.typeHintLabel.font = [UIFont systemFontOfSize:12.0];
-    self.typeHintLabel.textColor = [UIColor secondaryLabelColor];
-    self.typeHintLabel.numberOfLines = 2;
+    (void)self.typeButtons;
     [self.contentScrollView addSubview:self.typeHintLabel];
-
-    self.qrOptionsCardView = [[UIView alloc] init];
-    self.qrOptionsCardView.backgroundColor = [UIColor secondarySystemGroupedBackgroundColor];
-    self.qrOptionsCardView.layer.cornerRadius = 16.0;
-    self.qrOptionsCardView.layer.masksToBounds = YES;
     [self.contentScrollView addSubview:self.qrOptionsCardView];
-
-    self.ecLevelLabel = [[UILabel alloc] init];
-    self.ecLevelLabel.font = [UIFont systemFontOfSize:13.0];
-    self.ecLevelLabel.textColor = [UIColor secondaryLabelColor];
-    self.ecLevelLabel.text = @"纠错等级";
     [self.qrOptionsCardView addSubview:self.ecLevelLabel];
-
-    self.ecLevelControl = [[UISegmentedControl alloc] initWithItems:@[@"L", @"M", @"Q", @"H"]];
-    self.ecLevelControl.selectedSegmentIndex = 1;
-    self.ecLevelControl.accessibilityLabel = @"QR 纠错等级";
-    [self.ecLevelControl addTarget:self action:@selector(qrOptionChanged:) forControlEvents:UIControlEventValueChanged];
     [self.qrOptionsCardView addSubview:self.ecLevelControl];
-
-    self.pixelSizeLabel = [[UILabel alloc] init];
-    self.pixelSizeLabel.font = [UIFont systemFontOfSize:13.0];
-    self.pixelSizeLabel.textColor = [UIColor secondaryLabelColor];
-    self.pixelSizeLabel.text = @"尺寸(px)";
     [self.qrOptionsCardView addSubview:self.pixelSizeLabel];
-
-    self.pixelSizeControl = [[UISegmentedControl alloc] initWithItems:@[@"300", @"600", @"1000", @"1500", @"2000"]];
-    self.pixelSizeControl.selectedSegmentIndex = 1;
-    self.pixelSizeControl.accessibilityLabel = @"QR 图片尺寸";
-    [self.pixelSizeControl addTarget:self action:@selector(qrOptionChanged:) forControlEvents:UIControlEventValueChanged];
     [self.qrOptionsCardView addSubview:self.pixelSizeControl];
-
-    self.previewSectionLabel = [self makeSectionLabel:@"预览"];
     [self.contentScrollView addSubview:self.previewSectionLabel];
-
-    self.previewCardView = [[UIView alloc] init];
-    self.previewCardView.backgroundColor = [UIColor whiteColor];
-    self.previewCardView.layer.cornerRadius = 16.0;
-    self.previewCardView.layer.borderWidth = 1.0;
-    self.previewCardView.layer.borderColor = [[UIColor systemGray4Color] colorWithAlphaComponent:0.35].CGColor;
-    self.previewCardView.layer.masksToBounds = YES;
     [self.contentScrollView addSubview:self.previewCardView];
-
-    self.previewImageView = [[UIImageView alloc] init];
-    self.previewImageView.contentMode = UIViewContentModeScaleAspectFit;
-    self.previewImageView.backgroundColor = [UIColor clearColor];
-    self.previewImageView.layer.magnificationFilter = kCAFilterNearest;
-    self.previewImageView.hidden = YES;
-    self.previewImageView.accessibilityLabel = @"生成码图预览";
     [self.previewCardView addSubview:self.previewImageView];
-
-    self.previewPlaceholderLabel = [[UILabel alloc] init];
-    self.previewPlaceholderLabel.text = @"点击「生成码图」查看预览";
-    self.previewPlaceholderLabel.font = [UIFont systemFontOfSize:14.0 weight:UIFontWeightMedium];
-    self.previewPlaceholderLabel.textColor = [UIColor systemGray2Color];
-    self.previewPlaceholderLabel.textAlignment = NSTextAlignmentCenter;
     [self.previewCardView addSubview:self.previewPlaceholderLabel];
-
-    self.statusLabel = [[UILabel alloc] init];
-    self.statusLabel.font = QCDemoScaledFont(UIFontTextStyleFootnote, 12.5, UIFontWeightRegular, 14.0);
-    self.statusLabel.textColor = [UIColor secondaryLabelColor];
-    self.statusLabel.numberOfLines = 2;
-    self.statusLabel.textAlignment = NSTextAlignmentCenter;
     [self.contentScrollView addSubview:self.statusLabel];
-
-    self.generateButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    self.generateButton.titleLabel.font = QCDemoScaledFont(UIFontTextStyleHeadline, 16.0, UIFontWeightSemibold, 19.0);
-    self.generateButton.titleLabel.adjustsFontForContentSizeCategory = YES;
-    [self.generateButton setTitle:@"生成码图" forState:UIControlStateNormal];
-    [self.generateButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
-    self.generateButton.backgroundColor = [UIColor systemBlueColor];
-    self.generateButton.layer.cornerRadius = 14.0;
-    self.generateButton.layer.masksToBounds = YES;
-    [self.generateButton addTarget:self action:@selector(generateButtonTapped) forControlEvents:UIControlEventTouchUpInside];
     [self.contentScrollView addSubview:self.generateButton];
-
-    self.saveButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    self.saveButton.titleLabel.font = QCDemoScaledFont(UIFontTextStyleHeadline, 16.0, UIFontWeightSemibold, 19.0);
-    self.saveButton.titleLabel.adjustsFontForContentSizeCategory = YES;
-    [self.saveButton setTitle:@"保存到相册" forState:UIControlStateNormal];
-    [self.saveButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
-    self.saveButton.backgroundColor = [UIColor systemGrayColor];
-    self.saveButton.layer.cornerRadius = 14.0;
-    self.saveButton.layer.masksToBounds = YES;
-    [self.saveButton addTarget:self action:@selector(saveButtonTapped) forControlEvents:UIControlEventTouchUpInside];
     [self.contentScrollView addSubview:self.saveButton];
-
-    self.verifyButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    self.verifyButton.titleLabel.font = QCDemoScaledFont(UIFontTextStyleHeadline, 16.0, UIFontWeightSemibold, 19.0);
-    self.verifyButton.titleLabel.adjustsFontForContentSizeCategory = YES;
-    [self.verifyButton setTitle:@"识别验证" forState:UIControlStateNormal];
-    [self.verifyButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
-    self.verifyButton.backgroundColor = [UIColor systemGrayColor];
-    self.verifyButton.layer.cornerRadius = 14.0;
-    self.verifyButton.layer.masksToBounds = YES;
-    self.verifyButton.accessibilityLabel = @"识别验证生成的码图";
-    [self.verifyButton addTarget:self action:@selector(verifyButtonTapped) forControlEvents:UIControlEventTouchUpInside];
     [self.contentScrollView addSubview:self.verifyButton];
-
-    self.shareButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    self.shareButton.titleLabel.font = QCDemoScaledFont(UIFontTextStyleHeadline, 16.0, UIFontWeightSemibold, 19.0);
-    self.shareButton.titleLabel.adjustsFontForContentSizeCategory = YES;
-    [self.shareButton setTitle:@"分享" forState:UIControlStateNormal];
-    [self.shareButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
-    self.shareButton.backgroundColor = [UIColor systemGrayColor];
-    self.shareButton.layer.cornerRadius = 14.0;
-    self.shareButton.layer.masksToBounds = YES;
-    self.shareButton.accessibilityLabel = @"分享生成的码图";
-    [self.shareButton addTarget:self action:@selector(shareButtonTapped) forControlEvents:UIControlEventTouchUpInside];
     [self.contentScrollView addSubview:self.shareButton];
-
-    self.verifyLabel = [[UILabel alloc] init];
-    self.verifyLabel.font = QCDemoScaledFont(UIFontTextStyleFootnote, 12.5, UIFontWeightRegular, 14.0);
-    self.verifyLabel.textColor = [UIColor secondaryLabelColor];
-    self.verifyLabel.numberOfLines = 3;
     [self.contentScrollView addSubview:self.verifyLabel];
-
     [self refreshSaveButtonState];
+}
+
+#pragma mark - Lazy Loading
+
+- (UIScrollView *)contentScrollView {
+    if (!_contentScrollView) {
+        _contentScrollView = [[UIScrollView alloc] init];
+        _contentScrollView.backgroundColor = [UIColor clearColor];
+        _contentScrollView.alwaysBounceVertical = YES;
+        _contentScrollView.keyboardDismissMode = UIScrollViewKeyboardDismissModeOnDrag;
+    }
+    return _contentScrollView;
+}
+
+- (UILabel *)inputSectionLabel {
+    if (!_inputSectionLabel) {
+        _inputSectionLabel = [self makeSectionLabel:@"自定义内容"];
+    }
+    return _inputSectionLabel;
+}
+
+- (UIView *)inputCardView {
+    if (!_inputCardView) {
+        _inputCardView = [[UIView alloc] init];
+        _inputCardView.backgroundColor = [UIColor secondarySystemGroupedBackgroundColor];
+        _inputCardView.layer.cornerRadius = 16.0;
+        _inputCardView.layer.masksToBounds = YES;
+    }
+    return _inputCardView;
+}
+
+- (UITextView *)inputTextView {
+    if (!_inputTextView) {
+        _inputTextView = [[UITextView alloc] init];
+        _inputTextView.backgroundColor = [UIColor clearColor];
+        _inputTextView.textColor = [UIColor labelColor];
+        _inputTextView.font = QCDemoScaledFont(UIFontTextStyleBody, 15.0, UIFontWeightRegular, 17.0);
+        _inputTextView.adjustsFontForContentSizeCategory = YES;
+        _inputTextView.textContainerInset = UIEdgeInsetsMake(10.0, 12.0, 10.0, 12.0);
+        _inputTextView.textContainer.lineFragmentPadding = 0.0;
+        _inputTextView.autocorrectionType = UITextAutocorrectionTypeNo;
+        _inputTextView.autocapitalizationType = UITextAutocapitalizationTypeNone;
+        _inputTextView.spellCheckingType = UITextSpellCheckingTypeNo;
+        _inputTextView.delegate = self;
+        _inputTextView.accessibilityLabel = @"自定义内容";
+        UIToolbar *toolbar = [[UIToolbar alloc] initWithFrame:CGRectMake(0.0, 0.0, 0.0, 44.0)];
+        UIBarButtonItem *flexible = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemFlexibleSpace
+                                                                                  target:nil
+                                                                                  action:nil];
+        UIBarButtonItem *doneItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonItemStyleDone
+                                                                                  target:self
+                                                                                  action:@selector(dismissKeyboard)];
+        toolbar.items = @[flexible, doneItem];
+        [toolbar sizeToFit];
+        _inputTextView.inputAccessoryView = toolbar;
+    }
+    return _inputTextView;
+}
+
+- (UILabel *)inputPlaceholderLabel {
+    if (!_inputPlaceholderLabel) {
+        _inputPlaceholderLabel = [[UILabel alloc] init];
+        _inputPlaceholderLabel.font = self.inputTextView.font;
+        _inputPlaceholderLabel.textColor = [UIColor tertiaryLabelColor];
+        _inputPlaceholderLabel.userInteractionEnabled = NO;
+    }
+    return _inputPlaceholderLabel;
+}
+
+- (UIButton *)exampleButton {
+    if (!_exampleButton) {
+        _exampleButton = [UIButton buttonWithType:UIButtonTypeSystem];
+        _exampleButton.titleLabel.font = [UIFont systemFontOfSize:13.0 weight:UIFontWeightMedium];
+        [_exampleButton setTitle:@"恢复示例" forState:UIControlStateNormal];
+        _exampleButton.contentHorizontalAlignment = UIControlContentHorizontalAlignmentRight;
+        _exampleButton.accessibilityLabel = @"恢复当前码类的默认示例";
+        [_exampleButton addTarget:self action:@selector(exampleButtonTapped) forControlEvents:UIControlEventTouchUpInside];
+    }
+    return _exampleButton;
+}
+
+- (UILabel *)typeSectionLabel {
+    if (!_typeSectionLabel) {
+        _typeSectionLabel = [self makeSectionLabel:@"码类"];
+    }
+    return _typeSectionLabel;
+}
+
+- (UIScrollView *)typeScrollView {
+    if (!_typeScrollView) {
+        _typeScrollView = [[UIScrollView alloc] init];
+        _typeScrollView.backgroundColor = [UIColor clearColor];
+        _typeScrollView.showsHorizontalScrollIndicator = NO;
+        _typeScrollView.alwaysBounceHorizontal = YES;
+    }
+    return _typeScrollView;
+}
+
+- (NSArray<UIButton *> *)typeButtons {
+    if (!_typeButtons) {
+        NSMutableArray<UIButton *> *buttons = [NSMutableArray arrayWithCapacity:self.symbologyTitles.count];
+        for (NSUInteger index = 0; index < self.symbologyTitles.count; index++) {
+            UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
+            [button setTitle:self.symbologyTitles[index] forState:UIControlStateNormal];
+            button.titleLabel.font = [UIFont systemFontOfSize:14.0 weight:UIFontWeightMedium];
+            button.layer.cornerRadius = 18.0;
+            button.layer.masksToBounds = YES;
+            button.tag = (NSInteger)index;
+            button.accessibilityLabel = [NSString stringWithFormat:@"码类 %@", self.symbologyTitles[index]];
+            [button addTarget:self action:@selector(symbologyButtonTapped:) forControlEvents:UIControlEventTouchUpInside];
+            [self.typeScrollView addSubview:button];
+            [buttons addObject:button];
+        }
+        _typeButtons = [buttons copy];
+    }
+    return _typeButtons;
+}
+
+- (UILabel *)typeHintLabel {
+    if (!_typeHintLabel) {
+        _typeHintLabel = [[UILabel alloc] init];
+        _typeHintLabel.font = [UIFont systemFontOfSize:12.0];
+        _typeHintLabel.textColor = [UIColor secondaryLabelColor];
+        _typeHintLabel.numberOfLines = 2;
+    }
+    return _typeHintLabel;
+}
+
+- (UIView *)qrOptionsCardView {
+    if (!_qrOptionsCardView) {
+        _qrOptionsCardView = [[UIView alloc] init];
+        _qrOptionsCardView.backgroundColor = [UIColor secondarySystemGroupedBackgroundColor];
+        _qrOptionsCardView.layer.cornerRadius = 16.0;
+        _qrOptionsCardView.layer.masksToBounds = YES;
+    }
+    return _qrOptionsCardView;
+}
+
+- (UILabel *)ecLevelLabel {
+    if (!_ecLevelLabel) {
+        _ecLevelLabel = [[UILabel alloc] init];
+        _ecLevelLabel.font = [UIFont systemFontOfSize:13.0];
+        _ecLevelLabel.textColor = [UIColor secondaryLabelColor];
+        _ecLevelLabel.text = @"纠错等级";
+    }
+    return _ecLevelLabel;
+}
+
+- (UISegmentedControl *)ecLevelControl {
+    if (!_ecLevelControl) {
+        _ecLevelControl = [[UISegmentedControl alloc] initWithItems:@[@"L", @"M", @"Q", @"H"]];
+        _ecLevelControl.selectedSegmentIndex = 1;
+        _ecLevelControl.accessibilityLabel = @"QR 纠错等级";
+        [_ecLevelControl addTarget:self action:@selector(qrOptionChanged:) forControlEvents:UIControlEventValueChanged];
+    }
+    return _ecLevelControl;
+}
+
+- (UILabel *)pixelSizeLabel {
+    if (!_pixelSizeLabel) {
+        _pixelSizeLabel = [[UILabel alloc] init];
+        _pixelSizeLabel.font = [UIFont systemFontOfSize:13.0];
+        _pixelSizeLabel.textColor = [UIColor secondaryLabelColor];
+        _pixelSizeLabel.text = @"尺寸(px)";
+    }
+    return _pixelSizeLabel;
+}
+
+- (UISegmentedControl *)pixelSizeControl {
+    if (!_pixelSizeControl) {
+        _pixelSizeControl = [[UISegmentedControl alloc] initWithItems:@[@"300", @"600", @"1000", @"1500", @"2000"]];
+        _pixelSizeControl.selectedSegmentIndex = 1;
+        _pixelSizeControl.accessibilityLabel = @"QR 图片尺寸";
+        [_pixelSizeControl addTarget:self action:@selector(qrOptionChanged:) forControlEvents:UIControlEventValueChanged];
+    }
+    return _pixelSizeControl;
+}
+
+- (UILabel *)previewSectionLabel {
+    if (!_previewSectionLabel) {
+        _previewSectionLabel = [self makeSectionLabel:@"预览"];
+    }
+    return _previewSectionLabel;
+}
+
+- (UIView *)previewCardView {
+    if (!_previewCardView) {
+        _previewCardView = [[UIView alloc] init];
+        _previewCardView.backgroundColor = [UIColor whiteColor];
+        _previewCardView.layer.cornerRadius = 16.0;
+        _previewCardView.layer.borderWidth = 1.0;
+        _previewCardView.layer.borderColor = [[UIColor systemGray4Color] colorWithAlphaComponent:0.35].CGColor;
+        _previewCardView.layer.masksToBounds = YES;
+    }
+    return _previewCardView;
+}
+
+- (UIImageView *)previewImageView {
+    if (!_previewImageView) {
+        _previewImageView = [[UIImageView alloc] init];
+        _previewImageView.contentMode = UIViewContentModeScaleAspectFit;
+        _previewImageView.backgroundColor = [UIColor clearColor];
+        _previewImageView.layer.magnificationFilter = kCAFilterNearest;
+        _previewImageView.hidden = YES;
+        _previewImageView.accessibilityLabel = @"生成码图预览";
+    }
+    return _previewImageView;
+}
+
+- (UILabel *)previewPlaceholderLabel {
+    if (!_previewPlaceholderLabel) {
+        _previewPlaceholderLabel = [[UILabel alloc] init];
+        _previewPlaceholderLabel.text = @"点击「生成码图」查看预览";
+        _previewPlaceholderLabel.font = [UIFont systemFontOfSize:14.0 weight:UIFontWeightMedium];
+        _previewPlaceholderLabel.textColor = [UIColor systemGray2Color];
+        _previewPlaceholderLabel.textAlignment = NSTextAlignmentCenter;
+    }
+    return _previewPlaceholderLabel;
+}
+
+- (UILabel *)statusLabel {
+    if (!_statusLabel) {
+        _statusLabel = [[UILabel alloc] init];
+        _statusLabel.font = QCDemoScaledFont(UIFontTextStyleFootnote, 12.5, UIFontWeightRegular, 14.0);
+        _statusLabel.textColor = [UIColor secondaryLabelColor];
+        _statusLabel.numberOfLines = 2;
+        _statusLabel.textAlignment = NSTextAlignmentCenter;
+    }
+    return _statusLabel;
+}
+
+- (UIButton *)generateButton {
+    if (!_generateButton) {
+        _generateButton = [UIButton buttonWithType:UIButtonTypeSystem];
+        _generateButton.titleLabel.font = QCDemoScaledFont(UIFontTextStyleHeadline, 16.0, UIFontWeightSemibold, 19.0);
+        _generateButton.titleLabel.adjustsFontForContentSizeCategory = YES;
+        [_generateButton setTitle:@"生成码图" forState:UIControlStateNormal];
+        [_generateButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+        _generateButton.backgroundColor = [UIColor systemBlueColor];
+        _generateButton.layer.cornerRadius = 14.0;
+        _generateButton.layer.masksToBounds = YES;
+        [_generateButton addTarget:self action:@selector(generateButtonTapped) forControlEvents:UIControlEventTouchUpInside];
+    }
+    return _generateButton;
+}
+
+- (UIButton *)saveButton {
+    if (!_saveButton) {
+        _saveButton = [UIButton buttonWithType:UIButtonTypeSystem];
+        _saveButton.titleLabel.font = QCDemoScaledFont(UIFontTextStyleHeadline, 16.0, UIFontWeightSemibold, 19.0);
+        _saveButton.titleLabel.adjustsFontForContentSizeCategory = YES;
+        [_saveButton setTitle:@"保存到相册" forState:UIControlStateNormal];
+        [_saveButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+        _saveButton.backgroundColor = [UIColor systemGrayColor];
+        _saveButton.layer.cornerRadius = 14.0;
+        _saveButton.layer.masksToBounds = YES;
+        [_saveButton addTarget:self action:@selector(saveButtonTapped) forControlEvents:UIControlEventTouchUpInside];
+    }
+    return _saveButton;
+}
+
+- (UIButton *)verifyButton {
+    if (!_verifyButton) {
+        _verifyButton = [UIButton buttonWithType:UIButtonTypeSystem];
+        _verifyButton.titleLabel.font = QCDemoScaledFont(UIFontTextStyleHeadline, 16.0, UIFontWeightSemibold, 19.0);
+        _verifyButton.titleLabel.adjustsFontForContentSizeCategory = YES;
+        [_verifyButton setTitle:@"识别验证" forState:UIControlStateNormal];
+        [_verifyButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+        _verifyButton.backgroundColor = [UIColor systemGrayColor];
+        _verifyButton.layer.cornerRadius = 14.0;
+        _verifyButton.layer.masksToBounds = YES;
+        _verifyButton.accessibilityLabel = @"识别验证生成的码图";
+        [_verifyButton addTarget:self action:@selector(verifyButtonTapped) forControlEvents:UIControlEventTouchUpInside];
+    }
+    return _verifyButton;
+}
+
+- (UIButton *)shareButton {
+    if (!_shareButton) {
+        _shareButton = [UIButton buttonWithType:UIButtonTypeSystem];
+        _shareButton.titleLabel.font = QCDemoScaledFont(UIFontTextStyleHeadline, 16.0, UIFontWeightSemibold, 19.0);
+        _shareButton.titleLabel.adjustsFontForContentSizeCategory = YES;
+        [_shareButton setTitle:@"分享" forState:UIControlStateNormal];
+        [_shareButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+        _shareButton.backgroundColor = [UIColor systemGrayColor];
+        _shareButton.layer.cornerRadius = 14.0;
+        _shareButton.layer.masksToBounds = YES;
+        _shareButton.accessibilityLabel = @"分享生成的码图";
+        [_shareButton addTarget:self action:@selector(shareButtonTapped) forControlEvents:UIControlEventTouchUpInside];
+    }
+    return _shareButton;
+}
+
+- (UILabel *)verifyLabel {
+    if (!_verifyLabel) {
+        _verifyLabel = [[UILabel alloc] init];
+        _verifyLabel.font = QCDemoScaledFont(UIFontTextStyleFootnote, 12.5, UIFontWeightRegular, 14.0);
+        _verifyLabel.textColor = [UIColor secondaryLabelColor];
+        _verifyLabel.numberOfLines = 3;
+    }
+    return _verifyLabel;
 }
 
 /// 创建分组标题标签。
@@ -588,7 +611,7 @@ static BOOL QCDemoDecodedMatchesPayload(NSString *decoded, NSString *payload) {
     if (index < 0 || index >= 4) {
         index = 1;
     }
-    return (QCQRErrorCorrectionLevel)kQCDemoQRErrorCorrectionLevels[index];
+    return QCDemoGenerateQRErrorCorrectionLevelAtIndex(index);
 }
 
 /// 当前选中的 QR 图片尺寸（像素）。
@@ -598,7 +621,7 @@ static BOOL QCDemoDecodedMatchesPayload(NSString *decoded, NSString *payload) {
     if (index < 0 || index >= 5) {
         index = 1;
     }
-    return kQCDemoQRPixelSizes[index];
+    return QCDemoGenerateQRPixelSizeAtIndex(index);
 }
 
 /// 切换 QR 纠错等级或尺寸后，若当前已有预览则按新选项重新生成。
@@ -942,87 +965,11 @@ static BOOL QCDemoDecodedMatchesPayload(NSString *decoded, NSString *payload) {
 /// @param error 错误输出。
 /// @return 生成成功的图片；失败返回 nil。
 - (nullable UIImage *)generateImageWithPayload:(NSString *)payload error:(NSError **)error {
-    QCDemoGenerateSymbology symbology = (QCDemoGenerateSymbology)self.selectedSymbologyIndex;
-    if (symbology == QCDemoGenerateSymbologyQRCode) {
-        QCQRGenerateOptions options = QCQRGenerateOptionsDefault();
-        options.errorCorrectionLevel = [self selectedECLevel];
-        options.pixelSize = (int)[self selectedPixelSize];
-        options.quietZone = 4;
-        return [UIImage qc_imageWithQRText:payload options:&options error:error];
-    }
-    if (symbology >= QCDemoGenerateSymbologyEAN13 && symbology <= QCDemoGenerateSymbologyCodabar) {
-        QC1DBarcodeType type = QC1DBarcodeTypeEAN13;
-        switch (symbology) {
-            case QCDemoGenerateSymbologyEAN13: type = QC1DBarcodeTypeEAN13; break;
-            case QCDemoGenerateSymbologyUPCA: type = QC1DBarcodeTypeUPCA; break;
-            case QCDemoGenerateSymbologyCode128: type = QC1DBarcodeTypeCode128; break;
-            case QCDemoGenerateSymbologyCode39: type = QC1DBarcodeTypeCode39; break;
-            case QCDemoGenerateSymbologyITF: type = QC1DBarcodeTypeITF; break;
-            case QCDemoGenerateSymbologyCodabar: type = QC1DBarcodeTypeCodabar; break;
-            default: break;
-        }
-        QC1DGenerateOptions options = QC1DGenerateOptionsDefault();
-        options.quietZone = 10;
-        options.moduleWidth = 3;
-        options.height = 120;
-        CGImageRef cgImage = QC1DCreateImage(payload, type, &options, error);
-        if (!cgImage) {
-            return nil;
-        }
-        UIImage *image = [UIImage imageWithCGImage:cgImage];
-        CGImageRelease(cgImage);
-        return image;
-    }
-    if (symbology >= QCDemoGenerateSymbologyPDF417 && symbology <= QCDemoGenerateSymbologyAztec) {
-        QC2DBarcodeType type = QC2DBarcodeTypePDF417;
-        if (symbology == QCDemoGenerateSymbologyDataMatrix) {
-            type = QC2DBarcodeTypeDataMatrix;
-        } else if (symbology == QCDemoGenerateSymbologyAztec) {
-            type = QC2DBarcodeTypeAztec;
-        }
-        QC2DGenerateOptions options = QC2DGenerateOptionsDefault();
-        options.scale = 6;
-        options.quietZone = 4;
-        CGImageRef cgImage = QC2DCreateImage(payload, type, &options, error);
-        if (!cgImage) {
-            return nil;
-        }
-        UIImage *image = [UIImage imageWithCGImage:cgImage];
-        CGImageRelease(cgImage);
-        return image;
-    }
-    if (symbology == QCDemoGenerateSymbologyMaxiCode) {
-        QCMaxiCodeGenerateOptions options = QCMaxiCodeGenerateOptionsDefault();
-        options.mode = QCMaxiCodeMode4;
-        options.scale = 8;
-        options.quietZone = 2;
-        CGImageRef cgImage = QCMaxiCodeCreateImage(payload, &options, error);
-        if (!cgImage) {
-            return nil;
-        }
-        UIImage *image = [UIImage imageWithCGImage:cgImage];
-        CGImageRelease(cgImage);
-        return image;
-    }
-    if (symbology == QCDemoGenerateSymbologyWatermark) {
-        NSData *pngData = QCWatermarkGeneratePNGData(payload, 0, 0, NULL, error);
-        if (!pngData) {
-            return nil;
-        }
-        UIImage *image = [UIImage imageWithData:pngData];
-        if (!image && error) {
-            *error = [NSError errorWithDomain:@"QcoreScanKitDemoGenerate"
-                                         code:2
-                                     userInfo:@{NSLocalizedDescriptionKey: @"水印图片数据解析失败"}];
-        }
-        return image;
-    }
-    if (error) {
-        *error = [NSError errorWithDomain:@"QcoreScanKitDemoGenerate"
-                                     code:1
-                                 userInfo:@{NSLocalizedDescriptionKey: @"不支持的码类"}];
-    }
-    return nil;
+    return QCDemoGenerateImageWithPayload(payload,
+                                          (QCDemoGenerateSymbology)self.selectedSymbologyIndex,
+                                          [self selectedECLevel],
+                                          [self selectedPixelSize],
+                                          error);
 }
 
 @end
