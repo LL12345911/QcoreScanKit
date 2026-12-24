@@ -274,7 +274,9 @@
     }
     [self setNeedsLayout];
     if (_scanLineAnimating) {
-        [self attachScanLineAnimationForcingRestart:NO];
+        // 从相册选择器等模态页面返回时，图层上的动画对象可能仍存在但已暂停；
+        // 重新入窗时强制重建，避免扫描线停在原地。
+        [self attachScanLineAnimationForcingRestart:YES];
     }
 }
 
@@ -294,7 +296,8 @@
 /// 启动循环扫描线动画。
 - (void)startScanLineAnimation {
     _scanLineAnimating = YES;
-    [self attachScanLineAnimationForcingRestart:NO];
+    // 显式启动视为需要恢复动画：即使图层上残留旧的动画对象，也强制重建一次。
+    [self attachScanLineAnimationForcingRestart:YES];
 }
 
 /// 停止循环扫描线动画。

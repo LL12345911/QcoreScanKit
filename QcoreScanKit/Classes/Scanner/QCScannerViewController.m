@@ -733,6 +733,10 @@ static UIButton *QCScannerMakeCircleButton(NSString *accessibilityLabel, CGFloat
     self.deepFrameBudgetBoost = 1.0;
     [self clearLiveTransientEnhancements];
     self.scanning = YES;
+    if (self.messageView.hidden) {
+        // 相册选择取消/识别失败后会重新启动会话；相机开始工作后同步恢复扫描线动画。
+        [self.scanOverlayView startScanLineAnimation];
+    }
     dispatch_async(self.sessionQueue, ^{
         AVCaptureSession *session = self.captureSession;
         if (session && !session.isRunning) {
