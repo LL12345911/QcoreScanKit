@@ -22,7 +22,7 @@ QcoreScanKit/
 │   │   │   ├── Decoder/
 │   │   │   ├── Detector/
 │   │   │   ├── OneD/                   # 一维码独立模块（header-only C + QC1D.m）
-│   │   │   ├── TwoD/                   # 二维码独立模块（PDF417 / Data Matrix / Aztec，基于 Vision）
+│   │   │   ├── TwoD/                   # 二维码独立模块（PDF417 / Data Matrix / Aztec，基于 Vision；QC2DEncode.h 为内部 header-only 生成实现）
 │   │   │   ├── MaxiCode/               # 可选模块：MaxiCode 编解码（默认不参与热路径）
 │   │   │   ├── Watermark/              # 可选模块：隐藏式 DCT 数字水印生成/提取
 │   │   │   └── Public/                 # QCore.h / QCQR.h / QCQRCodec.h
@@ -609,7 +609,7 @@ scanner.resultsHandler = ^(NSArray<QCQRResult *> * _Nullable results, QCScanResu
 - `showsBackButton` / `showsTorchButton` / `showsAlbumButton`：控制返回、手电筒与相册入口。
 - `backButtonImage` / `backButtonTitle` / `backButtonAccessibilityLabel`：自定义返回按钮图标与标题；默认使用资源包 `scankit_back` 返回箭头，设置标题后与图片组合显示，按钮宽度随内容自适应。
 - `backButtonTapHandler`：自定义返回按钮点击行为；设置后替换默认 `closeScanner`，需在回调中自行关闭页面。
-- `torchButtonImage` / `torchButtonOnImage` / `torchButtonTitle`、`albumButtonImage` / `albumButtonTitle`：自定义手电筒与相册按钮图标、下方标题（标题设为空字符串可隐藏）。
+- `torchButtonImage` / `torchButtonOnImage`、`albumButtonImage`：自定义手电筒与相册按钮图标；按钮与其它扫码页保持一致，固定为 56pt 圆形，相册位于左下角、手电筒位于右下角，不显示下方文字。`torchButtonTitle` / `albumButtonTitle` 仅为兼容旧调用保留，不再展示。
 - `buttonBackgroundColor` / `buttonTintColor`：统一设置顶部返回按钮与底部圆形按钮的背景色、图标与文字颜色。
 - `qrOptions`：`QCQROptions` 检测选项（默认单码优先）；其中 `effort` 控制识别强度。相册选图使用多码模式（`multi=YES`，至少返回 8 个结果，`maxResults` 更大时取设置值）和 `Deep` 兜底，读取与解码期间显示“正在识别二维码…”加载遮罩与指示器并拦截重复点击，结果返回后自动隐藏。
 - `resultsHandler`：统一回调（`NSArray<QCQRResult *> * _Nullable results, QCScanResultSource source, QCScanCallbackEvent event`）；识别成功时 `results` 非空，相机实时扫码返回单元素数组，相册识别返回全部二维码结果；取消时 `results` 为 `nil`、`event` 为 `QCScanCallbackEventCancelled`。非连续模式下页面会停止扫描但不自动关闭，由宿主展示结果后自行关闭；连续模式下按间隔恢复扫描。
@@ -632,7 +632,11 @@ scanner.resultsHandler = ^(NSArray<QCQRResult *> * _Nullable results, QCScanResu
 - `accentColor`：取景框四角、扫描线与设置按钮强调色。
 - `startScanning` / `stopScanning` / `resumeScanning` / `closeScanner`：生命周期控制。
 
-顶部返回按钮、标题、取景框、提示文案、底部按钮、消息面板与 Toast 均基于 `view.safeAreaInsets` 进行 Frame 手动布局；顶部标题始终相对整个视图宽度水平居中，并通过左右对称宽度避让返回按钮与安全区：自动避开刘海 / 灵动岛 / Home Indicator 与横屏左右安全区，底部按钮间距和按钮标题宽度会随可用宽度收缩。
+顶部返回按钮、标题、取景框、提示文案、底部按钮、消息面板与 Toast 均基于 `view.safeAreaInsets` 进行 Frame 手动布局；顶部标题始终相对整个视图宽度水平居中，并通过左右对称宽度避让返回按钮与安全区：自动避开刘海 / 灵动岛 / Home Indicator 与横屏左右安全区，底部按钮间距和按钮标题宽度会随可用宽度收缩。手电筒与相册按钮在全部内置扫码页中保持统一：56pt 圆形，相册位于左下角、手电筒位于右下角，底部安全区上方 24pt。
+
+内置扫码页与加载视图的子视图（预览容器、预览层、扫描遮罩、标题 / 提示、返回 / 手电筒 / 相册按钮、水印页预览与输入控件、加载卡片 / 指示器 / 文案等）均通过懒加载 getter 按需创建，`viewDidLoad` 仅负责组装视图与绑定事件。
+
+相机权限被拒绝时，`QCScannerViewController` 展示「需要相机权限」消息面板与「去设置」按钮；相机不可用时不再显示整页「相机不可用」卡片，改为在取景框下方提示「当前设备没有可用相机。」或「相机初始化失败：…」，与 `QC1DScannerViewController` / `QC2DScannerViewController` / `QCMaxiCodeScannerViewController` / `QCMixedScannerViewController` 保持一致。
 
 ### 多码场景示例
 
@@ -757,11 +761,9 @@ scanner.resultsHandler = ^(NSArray<QCQRResult *> * _Nullable results, QCScanResu
         [scannerController closeScanner];
     };
 
-    // 底部手电筒与相册按钮
+    // 底部手电筒与相册按钮（相册在左下角、手电筒在右下角）
     scanner.showsTorchButton = YES;
-    scanner.torchButtonTitle = @"照明";
     scanner.showsAlbumButton = YES;
-    scanner.albumButtonTitle = @"相册";
     scanner.buttonBackgroundColor = [UIColor colorWithWhite:0.0 alpha:0.55];
     scanner.buttonTintColor = [UIColor whiteColor];
 
@@ -1031,6 +1033,7 @@ scanner.resultsHandler = ^(NSArray<QCMixedScanResult *> * _Nullable results, QCS
 - 实时帧调度：每帧都优先以 Fast 模式尝试 QR，未命中时在后续帧轮转调度单个二级解码器（TwoD → OneD → TwoD → OneD → MaxiCode），避免每帧同时跑全部解码器拖慢预览；每个阶段使用 `frameTimeBudget`（默认 0.15s），MaxiCode 低频轮转，不进入 QR 热路径。
 - 相册静态图：在 `albumDecodeTimeBudget`（默认 15s）内依次尝试 QR（Deep 多码）、TwoD（多码）、OneD（多码）、MaxiCode 与水印提取，汇总全部命中结果并按码类+码值去重；读取与识别期间显示全屏加载遮罩、旋转指示器与「正在识别图片中的全部码类…」提示，并拦截重复操作。
 - `resultsHandler`：统一回调（`NSArray<QCMixedScanResult *> * _Nullable results, QCScanResultSource source, QCScanCallbackEvent event`）；识别成功时相机实时扫码返回单元素数组，相册识别返回全部码类结果；取消时 `results` 为 `nil`、`event` 为 `QCScanCallbackEventCancelled`。
+- 取景框默认最大宽度 340pt、高度 300pt（高度同时不超过屏幕高度的 34%），比其它独立扫码页略大，便于同一画面容纳更多码类；可通过 `scanAreaMaxSide`、`scanAreaHeight`、`scanAreaHorizontalInset` 调整。
 - 支持连续扫描、手电筒、相册选图与统一 `resultsHandler` / `delegate` 回调；布局为纯 Frame，适配安全区与暗色模式。
 - 宿主需在 Info.plist 中配置 `NSCameraUsageDescription`；Demo 首页「扫码」分组提供「混合扫码（全部码类）」入口，并可在设置页开关显隐。
 
@@ -1294,6 +1297,7 @@ QC2DResult *grayResult = QC2DDecodeGray(gray, width, height, bytesPerRow, &optio
 - 结果包含 `text`、`rawBytes`、`symbology`、四角 `quad`（TL/TR/BR/BL，图像像素坐标）与 `orientation`（度，(-180, 180]）；`enabledTypes` 可只开启需要的码制，`timeBudgetMs` 控制单次识别预算。
 - TwoD 模块基于系统 `Vision` 框架，独立于 QR 核心与 OneD，可单独 `pod 'QcoreScanKit/TwoD'` 或直接复制 `Core/TwoD/` 到其他工程；未调用 `QC2D*` API 时不会进入 QR / OneD 识别链路，现有识别能力与效率不受影响。
 - 测试图片与校验脚本见 `TestImages/TwoD/`（PDF417 / Data Matrix / Aztec、90° 旋转与空白负样本）。
+- 内部实现：PDF417 / Data Matrix / Aztec 码图生成实现位于 `Core/TwoD/QC2DEncode.h`，这是内部 header-only 文件，仅由 `QC2D.m` 包含一次，内部辅助函数统一使用 `static inline`；公开函数声明继续保留在 `QC2D.h`，导出符号与外部调用方式不变。
 - 实时相机扫描可使用 `QC2DScannerViewController`：直接读取 AVCapture Y 平面并调用 `QC2DDecodeGrayAll`，支持连续扫描、码制筛选、手电筒与相册多码选图，相册读取与识别期间显示加载遮罩与指示器，通过统一 `resultsHandler` 可获取相机与相册全部结果与取消事件，与 `QCScannerViewController` / `QC1DScannerViewController` 链路相互独立。
 
 ### 生成二维码图片（TwoD）
