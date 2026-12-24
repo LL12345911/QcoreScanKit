@@ -1033,7 +1033,7 @@ scanner.resultsHandler = ^(NSArray<QCMixedScanResult *> * _Nullable results, QCS
 - 实时帧调度：每帧都优先以 Fast 模式尝试 QR，未命中时在后续帧轮转调度单个二级解码器（TwoD → OneD → TwoD → OneD → MaxiCode），避免每帧同时跑全部解码器拖慢预览；每个阶段使用 `frameTimeBudget`（默认 0.15s），MaxiCode 低频轮转，不进入 QR 热路径。
 - 相册静态图：在 `albumDecodeTimeBudget`（默认 15s）内依次尝试 QR（Deep 多码）、TwoD（多码）、OneD（多码）、MaxiCode 与水印提取，汇总全部命中结果并按码类+码值去重；读取与识别期间显示全屏加载遮罩、旋转指示器与「正在识别图片中的全部码类…」提示，并拦截重复操作。
 - `resultsHandler`：统一回调（`NSArray<QCMixedScanResult *> * _Nullable results, QCScanResultSource source, QCScanCallbackEvent event`）；识别成功时相机实时扫码返回单元素数组，相册识别返回全部码类结果；取消时 `results` 为 `nil`、`event` 为 `QCScanCallbackEventCancelled`。
-- 取景框默认最大宽度 340pt、高度 340pt（高度同时不超过屏幕高度的 42%），比其它独立扫码页略大，便于同一画面容纳更多码类；可通过 `scanAreaMaxSide`、`scanAreaHeight`、`scanAreaHorizontalInset` 调整。
+- 取景框默认最大宽度 340pt、高度 300pt（高度同时不超过屏幕高度的 34%），比其它独立扫码页略大，便于同一画面容纳更多码类；可通过 `scanAreaMaxSide`、`scanAreaHeight`、`scanAreaHorizontalInset` 调整。
 - 支持连续扫描、手电筒、相册选图与统一 `resultsHandler` / `delegate` 回调；布局为纯 Frame，适配安全区与暗色模式。
 - 宿主需在 Info.plist 中配置 `NSCameraUsageDescription`；Demo 首页「扫码」分组提供「混合扫码（全部码类）」入口，并可在设置页开关显隐。
 

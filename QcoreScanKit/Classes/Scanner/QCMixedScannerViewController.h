@@ -136,7 +136,7 @@ typedef void (^QCMixedScannerResultsHandler)(NSArray<QCMixedScanResult *> * _Nul
 /// 取景框距离屏幕左右边缘的最小间距，默认 24pt。
 @property (nonatomic, assign) CGFloat scanAreaHorizontalInset;
 
-/// 取景框高度，默认 340pt。
+/// 取景框高度，默认 300pt。
 @property (nonatomic, assign) CGFloat scanAreaHeight;
 
 /// 取景框四角与扫描线强调色。
