@@ -1074,7 +1074,30 @@ static CGImageRef QCFullLoadImageFile(NSString *path) {
             }
             CGImageRelease(warped);
         }
-        // 3. 无边框原图应直接成功并返回全图四角。
+        // 3. 满屏透视（内容覆盖约 98%，仅四角残留少量背景三角区）应通过角落背景回退检测并恢复。
+        const double fullFrameQuad[4][2] = {{10, 8}, {590, 22}, {5, 585}, {596, 579}};
+        CGImageRef fullFrameWarped = QCFullCreatePerspectiveWarp(embedded, fullFrameQuad, side, side);
+        XCTAssertTrue(fullFrameWarped != NULL);
+        if (fullFrameWarped) {
+            error = nil;
+            QCBlindWatermarkQuad corners = {0};
+            CGImageRef recovered = QCBlindWatermarkRecoverPerspectiveAuto(fullFrameWarped,
+                                                                          CGSizeMake(side, side),
+                                                                          &corners,
+                                                                          &error);
+            XCTAssertTrue(recovered != NULL, @"满屏透视自动恢复失败: %@", error);
+            if (recovered) {
+                XCTAssertEqualWithAccuracy(corners.topLeft.x, 10.0, 2.0);
+                XCTAssertEqualWithAccuracy(corners.topLeft.y, 8.0, 2.0);
+                XCTAssertEqualWithAccuracy(corners.bottomRight.x, 596.0, 2.0);
+                XCTAssertEqualWithAccuracy(corners.bottomRight.y, 579.0, 2.0);
+                QCWatermarkResult *result = QCWatermarkExtract(recovered, NULL);
+                XCTAssertEqualObjects(result.text, payload);
+                CGImageRelease(recovered);
+            }
+            CGImageRelease(fullFrameWarped);
+        }
+        // 4. 无边框原图应直接成功并返回全图四角。
         QCBlindWatermarkQuad fullCorners = {0};
         CGImageRef direct = QCBlindWatermarkRecoverPerspectiveAuto(embedded,
                                                                    CGSizeMake(side, side),

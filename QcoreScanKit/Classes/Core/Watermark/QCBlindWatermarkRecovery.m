@@ -2126,49 +2126,42 @@ static double QCBlindRecoveryQuadArea(const double pts[4][2]) {
 /// @param height 图片高度。
 /// @param outQuad 输出四角（左上、右上、左下、右下）。
 /// @return 检测到非全图内容边框返回 YES；否则返回 NO。
-static BOOL QCBlindRecoveryDetectContentQuad(const uint8_t *src,
-                                             size_t width,
-                                             size_t height,
-                                             QCBlindWatermarkQuad *outQuad) {
+/// 按指定背景色从 RGBA 图像中检测内容四边形。
+/// @param src 输入 RGBA 像素。
+/// @param width 图像宽度。
+/// @param height 图像高度。
+/// @param bgR 背景色红色通道。
+/// @param bgG 背景色绿色通道。
+/// @param bgB 背景色蓝色通道。
+/// @param minContentRatio 允许的最小内容占比。
+/// @param maxContentRatio 允许的最大内容占比。
+/// @param maxBackgroundRatio 允许的最大背景占比。
+/// @param lineThresholdRatio 行/列有效内容像素阈值占图像宽高的比例。
+/// @param outQuad 成功时写入检测到的内容四角。
+/// @return 成功检测到凸四边形返回 YES，否则返回 NO。
+static BOOL QCBlindRecoveryDetectQuadWithBackground(const uint8_t *src,
+                                                    size_t width,
+                                                    size_t height,
+                                                    int bgR,
+                                                    int bgG,
+                                                    int bgB,
+                                                    double minContentRatio,
+                                                    double maxContentRatio,
+                                                    double maxBackgroundRatio,
+                                                    double lineThresholdRatio,
+                                                    QCBlindWatermarkQuad *outQuad) {
     if (!src || !outQuad || width < 16 || height < 16) {
         return NO;
     }
-    // 取四条边 1 像素宽的像素估计背景色（分别排序取中位数，兼容白边与黑边）。
-    size_t borderCount = (width * 2 + height * 2);
-    uint8_t *br = (uint8_t *)malloc(borderCount);
-    uint8_t *bg = (uint8_t *)malloc(borderCount);
-    uint8_t *bb = (uint8_t *)malloc(borderCount);
     uint8_t *mask = (uint8_t *)calloc(width * height, 1);
     int *rowCount = (int *)calloc(height, sizeof(int));
     int *colCount = (int *)calloc(width, sizeof(int));
-    if (!br || !bg || !bb || !mask || !rowCount || !colCount) {
-        free(br); free(bg); free(bb); free(mask); free(rowCount); free(colCount);
+    if (!mask || !rowCount || !colCount) {
+        free(mask);
+        free(rowCount);
+        free(colCount);
         return NO;
     }
-    size_t k = 0;
-    for (size_t x = 0; x < width; x++) {
-        const uint8_t *top = src + x * 4;
-        const uint8_t *bottom = src + ((height - 1) * width + x) * 4;
-        br[k] = top[0]; bg[k] = top[1]; bb[k] = top[2]; k++;
-        br[k] = bottom[0]; bg[k] = bottom[1]; bb[k] = bottom[2]; k++;
-    }
-    for (size_t y = 0; y < height; y++) {
-        const uint8_t *left = src + (y * width) * 4;
-        const uint8_t *right = src + (y * width + width - 1) * 4;
-        br[k] = left[0]; bg[k] = left[1]; bb[k] = left[2]; k++;
-        br[k] = right[0]; bg[k] = right[1]; bb[k] = right[2]; k++;
-    }
-    // 简单插入排序后取中位数（边像素数量最多为 4 倍单边，开销可忽略）。
-    for (size_t i = 1; i < k; i++) {
-        uint8_t vr = br[i], vg = bg[i], vb = bb[i];
-        size_t j = i;
-        while (j > 0 && (br[j - 1] > vr || (br[j - 1] == vr && bg[j - 1] > vg))) {
-            br[j] = br[j - 1]; bg[j] = bg[j - 1]; bb[j] = bb[j - 1];
-            j--;
-        }
-        br[j] = vr; bg[j] = vg; bb[j] = vb;
-    }
-    int bgR = br[k / 2], bgG = bg[k / 2], bgB = bb[k / 2];
     size_t contentPixels = 0;
     for (size_t y = 0; y < height; y++) {
         for (size_t x = 0; x < width; x++) {
@@ -2186,13 +2179,18 @@ static BOOL QCBlindRecoveryDetectContentQuad(const uint8_t *src,
             }
         }
     }
-    // 内容超过 90% 时认为没有留白边框。
-    if (contentPixels == 0 || (double)contentPixels > 0.90 * (double)(width * height)) {
-        free(br); free(bg); free(bb); free(mask); free(rowCount); free(colCount);
+    double totalPixels = (double)(width * height);
+    double contentRatio = (double)contentPixels / totalPixels;
+    double backgroundRatio = 1.0 - contentRatio;
+    if (contentPixels == 0 || contentRatio < minContentRatio ||
+        contentRatio > maxContentRatio || backgroundRatio > maxBackgroundRatio) {
+        free(mask);
+        free(rowCount);
+        free(colCount);
         return NO;
     }
-    int rowThreshold = MAX(2, (int)((double)width * 0.015));
-    int colThreshold = MAX(2, (int)((double)height * 0.015));
+    int rowThreshold = MAX(2, (int)((double)width * lineThresholdRatio));
+    int colThreshold = MAX(2, (int)((double)height * lineThresholdRatio));
     int yMin = -1, yMax = -1, xMin = -1, xMax = -1;
     for (size_t y = 0; y < height; y++) {
         if (rowCount[y] >= rowThreshold) {
@@ -2207,7 +2205,9 @@ static BOOL QCBlindRecoveryDetectContentQuad(const uint8_t *src,
         }
     }
     if (yMin < 0 || xMin < 0 || yMax - yMin < 16 || xMax - xMin < 16) {
-        free(br); free(bg); free(bb); free(mask); free(rowCount); free(colCount);
+        free(mask);
+        free(rowCount);
+        free(colCount);
         return NO;
     }
     size_t maxSamples = (size_t)(yMax - yMin + 1) + (size_t)(xMax - xMin + 1);
@@ -2215,12 +2215,12 @@ static BOOL QCBlindRecoveryDetectContentQuad(const uint8_t *src,
     double *leftV = (double *)malloc(sizeof(double) * maxSamples);
     double *rightT = (double *)malloc(sizeof(double) * maxSamples);
     double *rightV = (double *)malloc(sizeof(double) * maxSamples);
-    double *topT = (double *)malloc(sizeof(double) * maxSamples);
-    double *topV = (double *)malloc(sizeof(double) * maxSamples);
-    double *bottomT = (double *)malloc(sizeof(double) * maxSamples);
-    double *bottomV = (double *)malloc(sizeof(double) * maxSamples);
+    double *topT = (double *)malloc(sizeof(double) * (size_t)(xMax - xMin + 1));
+    double *topV = (double *)malloc(sizeof(double) * (size_t)(xMax - xMin + 1));
+    double *bottomT = (double *)malloc(sizeof(double) * (size_t)(xMax - xMin + 1));
+    double *bottomV = (double *)malloc(sizeof(double) * (size_t)(xMax - xMin + 1));
     if (!leftT || !leftV || !rightT || !rightV || !topT || !topV || !bottomT || !bottomV) {
-        free(br); free(bg); free(bb); free(mask); free(rowCount); free(colCount);
+        free(mask); free(rowCount); free(colCount);
         free(leftT); free(leftV); free(rightT); free(rightV);
         free(topT); free(topV); free(bottomT); free(bottomV);
         return NO;
@@ -2236,7 +2236,8 @@ static BOOL QCBlindRecoveryDetectContentQuad(const uint8_t *src,
         }
         if (first >= 0 && last - first >= 4) {
             leftT[leftN] = (double)y; leftV[leftN] = (double)first; leftN++;
-            rightT[rightN] = (double)y; rightV[rightN] = (double)last; rightN++;
+            // 右侧像素索引是最后一个内容像素，几何边界在像素外沿，需 +1 对齐四角坐标约定。
+            rightT[rightN] = (double)y; rightV[rightN] = (double)last + 1.0; rightN++;
         }
     }
     for (int x = xMin; x <= xMax; x++) {
@@ -2249,7 +2250,8 @@ static BOOL QCBlindRecoveryDetectContentQuad(const uint8_t *src,
         }
         if (first >= 0 && last - first >= 4) {
             topT[topN] = (double)x; topV[topN] = (double)first; topN++;
-            bottomT[bottomN] = (double)x; bottomV[bottomN] = (double)last; bottomN++;
+            // 底部像素索引是最后一个内容像素，几何边界在像素外沿，需 +1 对齐四角坐标约定。
+            bottomT[bottomN] = (double)x; bottomV[bottomN] = (double)last + 1.0; bottomN++;
         }
     }
     double aL = 0, bL = 0, aR = 0, bR = 0, aT = 0, bT = 0, aB = 0, bB = 0;
@@ -2264,7 +2266,7 @@ static BOOL QCBlindRecoveryDetectContentQuad(const uint8_t *src,
              QCBlindRecoveryIntersectLines(aL, bL, aB, bB, &pts[2][0], &pts[2][1]) &&
              QCBlindRecoveryIntersectLines(aR, bR, aB, bB, &pts[3][0], &pts[3][1]);
     }
-    free(br); free(bg); free(bb); free(mask); free(rowCount); free(colCount);
+    free(mask); free(rowCount); free(colCount);
     free(leftT); free(leftV); free(rightT); free(rightV);
     free(topT); free(topV); free(bottomT); free(bottomV);
     if (!ok) {
@@ -2310,6 +2312,139 @@ static BOOL QCBlindRecoveryDetectContentQuad(const uint8_t *src,
     return YES;
 }
 
+/// 从四条边像素中位数估计留白/截屏背景色并检测内容四边形。
+/// @param src 输入 RGBA 像素。
+/// @param width 图像宽度。
+/// @param height 图像高度。
+/// @param outQuad 成功时写入检测到的内容四角。
+/// @return 检测到边界清晰的内容四边形返回 YES，否则返回 NO。
+static BOOL QCBlindRecoveryDetectContentQuad(const uint8_t *src,
+                                             size_t width,
+                                             size_t height,
+                                             QCBlindWatermarkQuad *outQuad) {
+    if (!src || !outQuad || width < 16 || height < 16) {
+        return NO;
+    }
+    size_t borderCount = (width * 2 + height * 2);
+    uint8_t *br = (uint8_t *)malloc(borderCount);
+    uint8_t *bg = (uint8_t *)malloc(borderCount);
+    uint8_t *bb = (uint8_t *)malloc(borderCount);
+    if (!br || !bg || !bb) {
+        free(br); free(bg); free(bb);
+        return NO;
+    }
+    size_t k = 0;
+    for (size_t x = 0; x < width; x++) {
+        const uint8_t *top = src + x * 4;
+        const uint8_t *bottom = src + ((height - 1) * width + x) * 4;
+        br[k] = top[0]; bg[k] = top[1]; bb[k] = top[2]; k++;
+        br[k] = bottom[0]; bg[k] = bottom[1]; bb[k] = bottom[2]; k++;
+    }
+    for (size_t y = 0; y < height; y++) {
+        const uint8_t *left = src + (y * width) * 4;
+        const uint8_t *right = src + (y * width + width - 1) * 4;
+        br[k] = left[0]; bg[k] = left[1]; bb[k] = left[2]; k++;
+        br[k] = right[0]; bg[k] = right[1]; bb[k] = right[2]; k++;
+    }
+    // 简单插入排序后取中位数（边像素数量最多为 4 倍单边，开销可忽略）。
+    for (size_t i = 1; i < k; i++) {
+        uint8_t vr = br[i], vg = bg[i], vb = bb[i];
+        size_t j = i;
+        while (j > 0 && (br[j - 1] > vr || (br[j - 1] == vr && bg[j - 1] > vg))) {
+            br[j] = br[j - 1]; bg[j] = bg[j - 1]; bb[j] = bb[j - 1];
+            j--;
+        }
+        br[j] = vr; bg[j] = vg; bb[j] = vb;
+    }
+    int bgR = br[k / 2], bgG = bg[k / 2], bgB = bb[k / 2];
+    free(br); free(bg); free(bb);
+    return QCBlindRecoveryDetectQuadWithBackground(src, width, height,
+                                                    bgR, bgG, bgB,
+                                                    0.0, 0.90, 1.0, 0.015,
+                                                    outQuad);
+}
+
+/// 在常规边框背景估计失败时，从四角小色块推断背景色并检测满屏透视产生的细小背景三角区。
+/// 适用于内容覆盖图像 80%..99.95%、只在四角或边缘留下少量纯色背景（黑边/白边）的满屏透视变形；
+/// 要求至少两个角点颜色一致且背景占比受控，避免普通照片中被误当背景色的大面积天空或墙面。
+/// @param src 输入 RGBA 像素。
+/// @param width 图像宽度。
+/// @param height 图像高度。
+/// @param outQuad 成功时写入检测到的内容四角。
+/// @return 检测到满屏透视内容四边形返回 YES，否则返回 NO。
+static BOOL QCBlindRecoveryDetectContentQuadFromCorners(const uint8_t *src,
+                                                        size_t width,
+                                                        size_t height,
+                                                        QCBlindWatermarkQuad *outQuad) {
+    if (!src || !outQuad || width < 16 || height < 16) {
+        return NO;
+    }
+    size_t patch = MIN((size_t)3, MAX((size_t)1, MIN(width, height) / 100));
+    CGPoint corners[4] = {
+        CGPointMake(0.0, 0.0),
+        CGPointMake((CGFloat)(width - patch), 0.0),
+        CGPointMake(0.0, (CGFloat)(height - patch)),
+        CGPointMake((CGFloat)(width - patch), (CGFloat)(height - patch))
+    };
+    double color[4][3];
+    for (int i = 0; i < 4; i++) {
+        size_t ox = (size_t)corners[i].x;
+        size_t oy = (size_t)corners[i].y;
+        double sum[3] = {0.0, 0.0, 0.0};
+        size_t count = 0;
+        for (size_t dy = 0; dy < patch; dy++) {
+            for (size_t dx = 0; dx < patch; dx++) {
+                const uint8_t *p = src + ((oy + dy) * width + (ox + dx)) * 4;
+                sum[0] += p[0]; sum[1] += p[1]; sum[2] += p[2];
+                count++;
+            }
+        }
+        color[i][0] = sum[0] / (double)count;
+        color[i][1] = sum[1] / (double)count;
+        color[i][2] = sum[2] / (double)count;
+    }
+    int bestMembers[4] = {0, 0, 0, 0};
+    int bestCount = 0;
+    for (int i = 0; i < 4; i++) {
+        int members[4] = {0, 0, 0, 0};
+        int count = 0;
+        for (int j = 0; j < 4; j++) {
+            double d = fabs(color[i][0] - color[j][0]);
+            double dg = fabs(color[i][1] - color[j][1]);
+            double db = fabs(color[i][2] - color[j][2]);
+            if (dg > d) { d = dg; }
+            if (db > d) { d = db; }
+            if (d <= 22.0) {
+                members[count++] = j;
+            }
+        }
+        if (count > bestCount) {
+            bestCount = count;
+            for (int m = 0; m < 4; m++) {
+                bestMembers[m] = members[m];
+            }
+        }
+    }
+    if (bestCount < 2) {
+        return NO;
+    }
+    double bgSum[3] = {0.0, 0.0, 0.0};
+    for (int m = 0; m < bestCount; m++) {
+        int idx = bestMembers[m];
+        bgSum[0] += color[idx][0];
+        bgSum[1] += color[idx][1];
+        bgSum[2] += color[idx][2];
+    }
+    int bgR = (int)llround(bgSum[0] / (double)bestCount);
+    int bgG = (int)llround(bgSum[1] / (double)bestCount);
+    int bgB = (int)llround(bgSum[2] / (double)bestCount);
+    double maxBgRatio = bestCount >= 3 ? 0.18 : 0.05;
+    return QCBlindRecoveryDetectQuadWithBackground(src, width, height,
+                                                    bgR, bgG, bgB,
+                                                    0.80, 0.9995, maxBgRatio, 0.004,
+                                                    outQuad);
+}
+
 /// 判断检测到的四边形是否近似轴对齐矩形（适用于截屏留白裁剪融合路径）。
 /// @param quad 四角坐标。
 /// @param outRect 输出轴对齐外接矩形。
@@ -2319,7 +2454,8 @@ static BOOL QCBlindRecoveryQuadIsAxisAligned(QCBlindWatermarkQuad quad, CGRect *
     double xTR = quad.topRight.x, yTR = quad.topRight.y;
     double xBL = quad.bottomLeft.x, yBL = quad.bottomLeft.y;
     double xBR = quad.bottomRight.x, yBR = quad.bottomRight.y;
-    double tanLimit = tan(1.5 * M_PI / 180.0);
+    // 轴对齐判定需足够严格（0.5°）：满屏透视/轻微倾斜四边形（如 1°/600px 级）必须走逆透视而不是错误裁剪。
+    double tanLimit = tan(0.5 * M_PI / 180.0);
     double widthTop = fabs(xTR - xTL);
     double widthBottom = fabs(xBR - xBL);
     double heightLeft = fabs(yBL - yTL);
@@ -2802,6 +2938,9 @@ CGImageRef QCBlindWatermarkRecoverPerspectiveAuto(CGImageRef image,
     // 1. 检测白色/黑色留白或透视内容四边形；无可见边框时再直接检查原图。
     QCBlindWatermarkQuad quad;
     BOOL detected = QCBlindRecoveryDetectContentQuad(src, srcWidth, srcHeight, &quad);
+    if (!detected) {
+        detected = QCBlindRecoveryDetectContentQuadFromCorners(src, srcWidth, srcHeight, &quad);
+    }
     if (detected) {
         CGRect cropRect = CGRectZero;
         if (QCBlindRecoveryQuadIsAxisAligned(quad, &cropRect)) {
