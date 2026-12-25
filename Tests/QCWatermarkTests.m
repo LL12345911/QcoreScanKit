@@ -636,6 +636,35 @@ static CGImageRef QCWatermarkTestCreateSmoothRGBImage(int width, int height, int
     XCTAssertTrue([error.localizedDescription containsString:@"标准 DCT 最多 58 字节"]);
 }
 
+- (void)testExtendedBlindVersion5StrongRSAndInterleaveRoundTrip {
+    // 828×622 在 650 字节载荷下自动选用 64 字节 RS 校验 + 比特交织（version = 5）。
+    NSString *payload = [@"" stringByPaddingToLength:650 withString:@"K" startingAtIndex:0];
+    QCWatermarkOptions options = QCWatermarkOptionsDefault();
+    options.algorithm = QCWatermarkAlgorithmBlindDWT;
+    CGImageRef source = QCWatermarkTestCreateSolidImage(828, 622, 140);
+    XCTAssertTrue(source != NULL);
+    NSError *error = nil;
+    CGImageRef embedded = QCWatermarkEmbedImage(source, payload, &options, &error);
+    XCTAssertTrue(embedded != NULL, @"%@", error);
+    if (embedded) {
+        QCWatermarkResult *result = QCWatermarkExtract(embedded, &error);
+        XCTAssertNotNil(result, @"%@", error);
+        XCTAssertEqualObjects(result.text, payload);
+        XCTAssertTrue(result.extended);
+        NSData *jpegData = QCWatermarkTestJPEGData(embedded, 0.85);
+        XCTAssertNotNil(jpegData);
+        CGImageRef jpegImage = QCWatermarkTestImageFromData(jpegData);
+        XCTAssertTrue(jpegImage != NULL);
+        error = nil;
+        QCWatermarkResult *jpegResult = QCWatermarkExtract(jpegImage, &error);
+        XCTAssertNotNil(jpegResult, @"JPEG v5 扩展提取失败：%@", error);
+        XCTAssertEqualObjects(jpegResult.text, payload);
+        CGImageRelease(jpegImage);
+        CGImageRelease(embedded);
+    }
+    CGImageRelease(source);
+}
+
 - (void)testExtendedBlindWideImageOver4096RoundTrip {
     // 扩展模式与盲水印攻击/恢复模块保持一致：单边最大 16384、总像素不超过 200,000,000（2 亿像素）。
     XCTAssertEqual(QCWatermarkExtendedMaxPayloadBytes(5000, 400), (NSUInteger)3387);

@@ -273,10 +273,33 @@ static CGImageRef QCBlindTestOccludeCenter(CGImageRef image, double widthRatio, 
     XCTAssertEqual(options.passwordImage, 1u);
     XCTAssertEqual(options.passwordWatermark, 1u);
     XCTAssertFalse(options.fastMode);
+    XCTAssertFalse(options.adaptiveStrength);
     XCTAssertEqual(QCBlindWatermarkMaxPayloadBytes, 58);
     XCTAssertEqual(QCBlindWatermarkLegacyMaxPayloadBytes, 26);
     XCTAssertEqual(QCBlindWatermarkDefaultCarrierSize, 600);
     XCTAssertEqualObjects(QCBlindWatermarkErrorDomain, @"com.qcore.blindwatermark.error");
+}
+
+- (void)testAdaptiveStrengthDirectRoundTrip {
+    NSError *error = nil;
+    CGImageRef carrier = QCBlindWatermarkCreateBlankCarrierImage(0, 0, &error);
+    XCTAssertNotEqual(carrier, NULL, @"%@", error);
+    if (!carrier) {
+        return;
+    }
+    QCBlindWatermarkOptions options = QCBlindWatermarkOptionsDefault();
+    options.lumaOnly = YES;
+    options.adaptiveStrength = YES;
+    NSString *payload = @"QcoreScanKit-adaptive-strength-2026";
+    CGImageRef embedded = QCBlindWatermarkEmbedImage(carrier, payload, &options, &error);
+    XCTAssertNotEqual(embedded, NULL, @"%@", error);
+    if (embedded) {
+        QCBlindWatermarkResult *result = QCBlindWatermarkExtract(embedded, &options, &error);
+        XCTAssertNotNil(result, @"%@", error);
+        XCTAssertEqualObjects(result.text, payload);
+        CGImageRelease(embedded);
+    }
+    CGImageRelease(carrier);
 }
 
 - (void)testNilImageAndInvalidPayloadErrors {

@@ -67,6 +67,7 @@ static double gQCBlindDCTBasis[4][4];
 
 @interface QCBlindWatermarkRawResult ()
 @property (nonatomic, readwrite, copy) NSArray<NSNumber *> *averages;
+@property (nonatomic, readwrite, copy, nullable) NSArray<NSNumber *> *weightedAverages;
 @property (nonatomic, readwrite, copy) NSData *bits;
 @property (nonatomic, readwrite, copy) NSData *byteData;
 @property (nonatomic, readwrite, copy, nullable) NSString *text;
@@ -968,6 +969,72 @@ static void QCBlindCAFromBandTile(const uint8_t *bandPixels,
     }
 }
 
+/// 根据 8×8 亮度瓦片 2×2 内部差异估算纹理并计算自适应强度缩放系数。
+/// 水印只修改每个 2×2 的公共低频，因此 2×2 内部差异在嵌入前后几乎不变，嵌入端与提取端可独立算出同一系数。
+/// @param tile 8×8 亮度瓦片。
+/// @param opts 已校验的选项；adaptiveStrength 为 NO 时返回 1。
+/// @return 返回 d1/d2 的缩放系数（平滑区保持 1.0，纹理丰富区最高约 1.21）。
+static double QCBlindAdaptiveStrengthScaleFromTile(const double tile[8][8],
+                                                   const QCBlindWatermarkOptions *opts) {
+    if (!opts || !opts->adaptiveStrength || opts->d1 <= 0.0) {
+        return 1.0;
+    }
+    double baseStrength = opts->d1 / 1.5;
+    if (baseStrength <= 0.0) {
+        return 1.0;
+    }
+    double detailSum = 0.0;
+    for (int br = 0; br < 4; br++) {
+        for (int bc = 0; bc < 4; bc++) {
+            double a = tile[br * 2][bc * 2];
+            double b = tile[br * 2][bc * 2 + 1];
+            double c = tile[br * 2 + 1][bc * 2];
+            double d = tile[br * 2 + 1][bc * 2 + 1];
+            detailSum += (fabs(a - b) + fabs(c - d) + fabs(a - c) + fabs(b - d)) * 0.25;
+        }
+    }
+    double metric = detailSum / 16.0;
+    double t = (metric - 2.0) / 22.0;
+    if (t < 0.0) {
+        t = 0.0;
+    } else if (t > 1.0) {
+        t = 1.0;
+    }
+    // 平滑区保持基础强度不降低，避免把原本刚好能通过 JPEG/HEIC 重编码的平坦区域削弱到纠错能力之外；
+    // 纹理丰富区最高提升到基础强度的 34/28，利用纹理掩蔽增强抗重编码能力。
+    double highStrength = baseStrength < 34.0 ? 34.0 : baseStrength * (34.0 / 28.0);
+    double target = baseStrength + (highStrength - baseStrength) * t;
+    double scale = target / baseStrength;
+    if (scale < 1.0) {
+        scale = 1.0;
+    } else if (scale > 1.5) {
+        scale = 1.5;
+    }
+    return scale;
+}
+
+/// 从条带像素中读取亮度瓦片并计算自适应强度缩放系数。
+/// @param bandPixels 条带首行 RGBA8 像素指针。
+/// @param width 原图宽度。
+/// @param height 原图高度。
+/// @param x0 窗口左上角 x 坐标。
+/// @param y0 窗口左上角 y 坐标。
+/// @param opts 已校验的提取选项。
+/// @return 返回 d1/d2 的缩放系数；未启用自适应时直接返回 1。
+static double QCBlindAdaptiveStrengthScaleFromBand(const uint8_t *bandPixels,
+                                                   size_t width,
+                                                   size_t height,
+                                                   size_t x0,
+                                                   size_t y0,
+                                                   const QCBlindWatermarkOptions *opts) {
+    if (!opts || !opts->adaptiveStrength) {
+        return 1.0;
+    }
+    double tile[8][8];
+    QCBlindTileChannelFromBand(bandPixels, width, height, x0, y0, 0, tile);
+    return QCBlindAdaptiveStrengthScaleFromTile(tile, opts);
+}
+
 #pragma mark - 嵌入
 
 /// 计算单个 4×4 分块嵌入水印后叠加到四个像素上的变化量。
@@ -980,6 +1047,7 @@ static void QCBlindEmbedBlock64(const double original[4][4],
                                 int blockIndex,
                                 int bit,
                                 const QCBlindWatermarkOptions *opts,
+                                double strengthScale,
                                 double outDelta[4][4]) {
     double coef[4][4];
     QCBlindDCTForward(original, coef);
@@ -1000,11 +1068,13 @@ static void QCBlindEmbedBlock64(const double original[4][4],
     double v[4][4];
     QCBlindSVD(shuffled, u, sigma, v);
 
-    double newSigma0 = QCBlindQuantizeSigma(sigma[0], opts->d1, bit);
+    double d1 = opts->d1 * strengthScale;
+    double d2 = opts->d2 * strengthScale;
+    double newSigma0 = QCBlindQuantizeSigma(sigma[0], d1, bit);
     double newSigma1 = sigma[1];
-    BOOL useSecond = (!opts->fastMode && opts->d2 > 0.0);
+    BOOL useSecond = (!opts->fastMode && d2 > 0.0);
     if (useSecond) {
-        newSigma1 = QCBlindQuantizeSigma(sigma[1], opts->d2, bit);
+        newSigma1 = QCBlindQuantizeSigma(sigma[1], d2, bit);
     }
     double modified[4][4];
     for (int r = 0; r < 4; r++) {
@@ -1127,6 +1197,16 @@ static CGImageRef QCBlindEmbedBitsBanded(CGImageRef image,
                     : (int)(blockIndex % (size_t)bitCount);
                 int bit = wmBits[bitIndex] & 1;
                 int channelCount = localOpts.lumaOnly ? 1 : QCBlindChannelCount;
+                double strengthScale = 1.0;
+                if (localOpts.adaptiveStrength) {
+                    double lumaTile[8][8];
+                    for (int ty = 0; ty < 8; ty++) {
+                        for (int tx = 0; tx < 8; tx++) {
+                            lumaTile[ty][tx] = (double)channels[0][ty][tx];
+                        }
+                    }
+                    strengthScale = QCBlindAdaptiveStrengthScaleFromTile(lumaTile, &localOpts);
+                }
                 for (int c = 0; c < channelCount; c++) {
                     double original[4][4];
                     for (int r = 0; r < 4; r++) {
@@ -1139,7 +1219,7 @@ static CGImageRef QCBlindEmbedBitsBanded(CGImageRef image,
                         }
                     }
                     double delta[4][4];
-                    QCBlindEmbedBlock64(original, (int)blockIndex, bit, &localOpts, delta);
+                    QCBlindEmbedBlock64(original, (int)blockIndex, bit, &localOpts, strengthScale, delta);
                     for (int r = 0; r < 4; r++) {
                         for (int col = 0; col < 4; col++) {
                             double change = delta[r][col];
@@ -1189,7 +1269,8 @@ static CGImageRef QCBlindEmbedBitsBanded(CGImageRef image,
 /// @return 返回 [0, 1] 范围内的投票值。
 static double QCBlindExtractBlockValue(const double block[4][4],
                                        int blockIndex,
-                                       const QCBlindWatermarkOptions *opts) {
+                                       const QCBlindWatermarkOptions *opts,
+                                       double strengthScale) {
     double coef[4][4];
     QCBlindDCTForward(block, coef);
     int perm[16];
@@ -1207,9 +1288,11 @@ static double QCBlindExtractBlockValue(const double block[4][4],
     double v[4][4];
     QCBlindSVD(shuffled, u, sigma, v);
 
-    double value = QCBlindDemodulateSigma(sigma[0], opts->d1);
-    if (!opts->fastMode && opts->d2 > 0.0) {
-        double second = QCBlindDemodulateSigma(sigma[1], opts->d2);
+    double d1 = opts->d1 * strengthScale;
+    double d2 = opts->d2 * strengthScale;
+    double value = QCBlindDemodulateSigma(sigma[0], d1);
+    if (!opts->fastMode && d2 > 0.0) {
+        double second = QCBlindDemodulateSigma(sigma[1], d2);
         value = (value * 3.0 + second) / 4.0;
     }
     if (value < 0.0) {
@@ -1281,10 +1364,11 @@ static BOOL QCBlindAccumulateVotes(CGImageRef image,
             size_t x0 = bj * 8;
             int blockIndex = (int)(bi * blockCols + bj);
             int channelCount = opts->lumaOnly ? 1 : QCBlindChannelCount;
+            double strengthScale = QCBlindAdaptiveStrengthScaleFromBand(bandPixels, width, height, x0, y0, opts);
             for (int channel = 0; channel < channelCount; channel++) {
                 double block[4][4];
                 QCBlindCAFromBandTile(bandPixels, width, height, x0, y0, channel, block);
-                double value = QCBlindExtractBlockValue(block, blockIndex, opts);
+                double value = QCBlindExtractBlockValue(block, blockIndex, opts, strengthScale);
                 int idx256 = QCBlindBitIndexForBlock(blockIndex, mult256, offset256, QCBlindLegacyFrameBits);
                 outSums256[idx256] += value;
                 outCounts256[idx256] += 1;
@@ -1595,6 +1679,7 @@ QCBlindWatermarkOptions QCBlindWatermarkOptionsDefault(void) {
     options.passwordWatermark = 1;
     options.fastMode = NO;
     options.lumaOnly = NO;
+    options.adaptiveStrength = NO;
     return options;
 }
 
@@ -2120,18 +2205,70 @@ static CGImageRef QCBlindEmbedRawBitsInternal(CGImageRef image,
     return result;
 }
 
-/// 提取指定比特数的自由水印解密后平均投票值。
+/// 计算单个 4×4 低频分块在加权投票中的可靠性权重。
+/// 亮部/暗部接近像素截断、纹理过于平坦或软投票值靠近 0.5 决策边界的块权重更低，
+/// 纹理丰富且未饱和的块权重更高；权重仅用于额外候选，不改变原版等权平均结果。
+/// @param block 4×4 低频分块系数。
+/// @param value 当前块解调得到的 0..1 软投票值。
+/// @return 返回大于 0 的权重。
+static double QCBlindBlockVoteWeight(const double block[4][4], double value) {
+    double sum = 0.0;
+    double sumSq = 0.0;
+    for (int r = 0; r < 4; r++) {
+        for (int c = 0; c < 4; c++) {
+            double v = block[r][c];
+            sum += v;
+            sumSq += v * v;
+        }
+    }
+    double mean = sum / 16.0;
+    double variance = sumSq / 16.0 - mean * mean;
+    if (variance < 0.0) {
+        variance = 0.0;
+    }
+    // 4×4 cA 系数均值约为像素均值的 2 倍（每个系数是 2×2 像素和的一半）。
+    double meanY = mean * 0.5;
+    double clipWeight = 1.0;
+    if (meanY > 235.0) {
+        clipWeight = (255.0 - meanY) / 20.0;
+    } else if (meanY < 20.0) {
+        clipWeight = meanY / 20.0;
+    }
+    if (clipWeight < 0.05) {
+        clipWeight = 0.05;
+    } else if (clipWeight > 1.0) {
+        clipWeight = 1.0;
+    }
+    double texture = variance / 400.0;
+    if (texture > 1.0) {
+        texture = 1.0;
+    }
+    double textureWeight = 0.35 + 0.65 * texture;
+    double confidence = fabs(value - 0.5) * 2.0;
+    if (confidence > 1.0) {
+        confidence = 1.0;
+    }
+    double confidenceWeight = 0.5 + 0.5 * confidence;
+    return clipWeight * textureWeight * confidenceWeight;
+}
+
+/// 提取指定比特数的自由水印解密后平均投票值（等权与可靠性加权两套）。
 /// @param image 输入图像，不能为 NULL。
 /// @param bitCount 比特数，必须大于 0 且严格小于图片 4×4 分块数（原版 wm_size < block_num）。
 /// @param resolved 已校验的提取选项。
+/// @param outWeightedDecrypted 成功时写入 malloc 分配的加权平均值数组（调用方 free），可为 NULL。
 /// @param outTotalBlocks 接收三通道参与投票的分块总数，可为 NULL。
 /// @param error 失败时写入错误对象。
-/// @return 返回 malloc 分配的长度 bitCount 的平均值数组（调用方 free）；失败返回 NULL。
+/// @return 返回 malloc 分配的长度 bitCount 的等权平均值数组（调用方 free）；失败返回 NULL。
 static double *QCBlindExtractRawAveragesInternal(CGImageRef image,
                                                  int bitCount,
                                                  const QCBlindWatermarkOptions *resolved,
+                                                 double **outWeightedDecrypted,
                                                  NSUInteger *outTotalBlocks,
                                                  NSError **error) {
+    if (outWeightedDecrypted) {
+        *outWeightedDecrypted = NULL;
+    }
     size_t width = CGImageGetWidth(image);
     size_t height = CGImageGetHeight(image);
     long long capacity = QCBlindBlockCountForSize(width, height);
@@ -2146,15 +2283,24 @@ static double *QCBlindExtractRawAveragesInternal(CGImageRef image,
     }
     double *sums = (double *)calloc((size_t)bitCount, sizeof(double));
     uint32_t *counts = (uint32_t *)calloc((size_t)bitCount, sizeof(uint32_t));
+    double *weightedSums = (double *)calloc((size_t)bitCount, sizeof(double));
+    double *weightedCounts = (double *)calloc((size_t)bitCount, sizeof(double));
     double *averages = (double *)malloc((size_t)bitCount * sizeof(double));
+    double *weightedAverages = (double *)malloc((size_t)bitCount * sizeof(double));
     int *perm = (int *)malloc((size_t)bitCount * sizeof(int));
     double *decrypted = (double *)malloc((size_t)bitCount * sizeof(double));
-    if (!sums || !counts || !averages || !perm || !decrypted) {
+    double *weightedDecrypted = (double *)malloc((size_t)bitCount * sizeof(double));
+    if (!sums || !counts || !weightedSums || !weightedCounts || !averages || !weightedAverages ||
+        !perm || !decrypted || !weightedDecrypted) {
         free(sums);
         free(counts);
+        free(weightedSums);
+        free(weightedCounts);
         free(averages);
+        free(weightedAverages);
         free(perm);
         free(decrypted);
+        free(weightedDecrypted);
         if (error) {
             *error = QCBlindMakeError(QCBlindWatermarkErrorImageRead,
                                       @"自由水印提取失败：内存分配失败。");
@@ -2166,9 +2312,13 @@ static double *QCBlindExtractRawAveragesInternal(CGImageRef image,
     if (!QCBlindBandReaderInit(&reader, image, error)) {
         free(sums);
         free(counts);
+        free(weightedSums);
+        free(weightedCounts);
         free(averages);
+        free(weightedAverages);
         free(perm);
         free(decrypted);
+        free(weightedDecrypted);
         return NULL;
     }
     size_t paddedWidth = width + (width & 1);
@@ -2183,9 +2333,13 @@ static double *QCBlindExtractRawAveragesInternal(CGImageRef image,
             QCBlindBandReaderRelease(&reader);
             free(sums);
             free(counts);
+            free(weightedSums);
+            free(weightedCounts);
             free(averages);
+            free(weightedAverages);
             free(perm);
             free(decrypted);
+            free(weightedDecrypted);
             if (error && !*error) {
                 *error = QCBlindMakeError(QCBlindWatermarkErrorImageRead,
                                           @"自由水印提取失败：读取图像像素失败。");
@@ -2197,12 +2351,16 @@ static double *QCBlindExtractRawAveragesInternal(CGImageRef image,
             int blockIndex = (int)(bi * blockCols + bj);
             int bitIndex = blockIndex % bitCount;
             int channelCount = resolved->lumaOnly ? 1 : QCBlindChannelCount;
+            double strengthScale = QCBlindAdaptiveStrengthScaleFromBand(bandPixels, width, height, x0, y0, resolved);
             for (int channel = 0; channel < channelCount; channel++) {
                 double block[4][4];
                 QCBlindCAFromBandTile(bandPixels, width, height, x0, y0, channel, block);
-                double value = QCBlindExtractBlockValue(block, blockIndex, resolved);
+                double value = QCBlindExtractBlockValue(block, blockIndex, resolved, strengthScale);
+                double weight = QCBlindBlockVoteWeight(block, value);
                 sums[bitIndex] += value;
                 counts[bitIndex] += 1u;
+                weightedSums[bitIndex] += value * weight;
+                weightedCounts[bitIndex] += weight;
             }
         }
     }
@@ -2210,18 +2368,30 @@ static double *QCBlindExtractRawAveragesInternal(CGImageRef image,
 
     for (int i = 0; i < bitCount; i++) {
         averages[i] = counts[i] > 0u ? sums[i] / (double)counts[i] : 0.5;
+        weightedAverages[i] = weightedCounts[i] > 1e-12
+            ? weightedSums[i] / weightedCounts[i]
+            : averages[i];
     }
     QCBlindBuildWatermarkPermutation(resolved->passwordWatermark, bitCount, perm);
     for (int i = 0; i < bitCount; i++) {
         decrypted[perm[i]] = averages[i];
+        weightedDecrypted[perm[i]] = weightedAverages[i];
     }
     if (outTotalBlocks) {
         *outTotalBlocks = (NSUInteger)perChannelBlocks * (NSUInteger)QCBlindChannelCount;
     }
     free(sums);
     free(counts);
+    free(weightedSums);
+    free(weightedCounts);
     free(averages);
+    free(weightedAverages);
     free(perm);
+    if (outWeightedDecrypted) {
+        *outWeightedDecrypted = weightedDecrypted;
+    } else {
+        free(weightedDecrypted);
+    }
     return decrypted;
 }
 
@@ -2384,9 +2554,11 @@ QCBlindWatermarkRawResult *QCBlindWatermarkExtractRawResult(CGImageRef image,
     }
     QCBlindInitDCT();
     NSUInteger totalBlocks = 0;
+    double *weightedDecrypted = NULL;
     double *averages = QCBlindExtractRawAveragesInternal(image,
                                                          (int)bitCount,
                                                          &resolved,
+                                                         &weightedDecrypted,
                                                          &totalBlocks,
                                                          error);
     if (!averages) {
@@ -2395,6 +2567,7 @@ QCBlindWatermarkRawResult *QCBlindWatermarkExtractRawResult(CGImageRef image,
     uint8_t *bits = (uint8_t *)calloc(bitCount, 1);
     if (!bits) {
         free(averages);
+        free(weightedDecrypted);
         if (error) {
             *error = QCBlindMakeError(QCBlindWatermarkErrorImageRead,
                                       @"自由水印提取失败：内存分配失败。");
@@ -2408,8 +2581,13 @@ QCBlindWatermarkRawResult *QCBlindWatermarkExtractRawResult(CGImageRef image,
     }
     double agreement = 0.0;
     NSMutableArray<NSNumber *> *averageObjects = [[NSMutableArray alloc] initWithCapacity:bitCount];
+    NSMutableArray<NSNumber *> *weightedObjects = weightedDecrypted
+        ? [[NSMutableArray alloc] initWithCapacity:bitCount] : nil;
     for (NSUInteger i = 0; i < bitCount; i++) {
         [averageObjects addObject:@(averages[i])];
+        if (weightedDecrypted) {
+            [weightedObjects addObject:@(weightedDecrypted[i])];
+        }
         double ideal = bits[i] ? 1.0 : 0.0;
         double agree = 1.0 - fabs(averages[i] - ideal);
         if (agree < 0.0) {
@@ -2420,6 +2598,7 @@ QCBlindWatermarkRawResult *QCBlindWatermarkExtractRawResult(CGImageRef image,
         agreement += agree;
     }
     free(averages);
+    free(weightedDecrypted);
     NSData *bitData = [NSData dataWithBytes:bits length:bitCount];
     NSUInteger byteCount = (bitCount + 7u) / 8u;
     NSUInteger padding = byteCount * 8u - bitCount;
@@ -2442,12 +2621,14 @@ QCBlindWatermarkRawResult *QCBlindWatermarkExtractRawResult(CGImageRef image,
     NSData *byteData = [NSData dataWithBytes:packed length:byteCount];
     free(packed);
     NSString *text = [[NSString alloc] initWithData:byteData encoding:NSUTF8StringEncoding];
-    return [[QCBlindWatermarkRawResult alloc] initWithAverages:[averageObjects copy]
-                                                          bits:bitData
-                                                      byteData:byteData
-                                                          text:text
-                                                    confidence:agreement / (double)bitCount
-                                                    blockCount:totalBlocks];
+    QCBlindWatermarkRawResult *result = [[QCBlindWatermarkRawResult alloc] initWithAverages:[averageObjects copy]
+                                                                                         bits:bitData
+                                                                                     byteData:byteData
+                                                                                         text:text
+                                                                                   confidence:agreement / (double)bitCount
+                                                                                   blockCount:totalBlocks];
+    result.weightedAverages = [weightedObjects copy];
+    return result;
 }
 
 NSString *QCBlindWatermarkExtractRawString(CGImageRef image,

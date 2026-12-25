@@ -50,9 +50,12 @@ typedef struct {
     /// YES 时仅修改/读取亮度通道 Y，保持 U/V 色度不变，避免在平滑或灰色路面上出现彩色块状水印痕迹；
     /// 默认 NO（YUV 三通道同强度投票）。扩展自由水印模式（长载荷）默认使用 YES，旧三通道图片仍可从 Y 通道兼容提取。
     BOOL lumaOnly;
+    /// YES 时按 8×8 瓦片 2×2 内高频纹理自适应缩放 d1/d2：平滑区域保持基础强度，纹理丰富区域最高约升到 34/28；
+    /// 嵌入与提取使用同一确定性度量，默认 NO。有损重编码会改变高频纹理估计、造成步长漂移，扩展上传水印路径保持固定强度不启用该选项。
+    BOOL adaptiveStrength;
 } QCBlindWatermarkOptions;
 
-/// 默认抗攻击盲水印选项：d1 = 36、d2 = 20、passwordImage = 1、passwordWatermark = 1、fastMode = NO、lumaOnly = NO。
+/// 默认抗攻击盲水印选项：d1 = 36、d2 = 20、passwordImage = 1、passwordWatermark = 1、fastMode = NO、lumaOnly = NO、adaptiveStrength = NO。
 /// @return 返回初始化后的选项结构体。
 FOUNDATION_EXPORT QCBlindWatermarkOptions QCBlindWatermarkOptionsDefault(void);
 
