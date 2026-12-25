@@ -75,13 +75,14 @@ FOUNDATION_EXPORT QCWatermarkOptions QCWatermarkOptionsDefault(void);
 /// @return 返回最大载荷字节数；尺寸非法、超出支持范围或容量不足 8 字节时返回 0。
 FOUNDATION_EXPORT NSUInteger QCWatermarkExtendedMaxPayloadBytes(int width, int height);
 
-/// 计算建议的紧凑 JSON 载荷容量：小图（总像素低于 200 万）使用高鲁棒核心重复帧容量（120 字节），
+/// 计算建议的紧凑载荷容量：小图（总像素低于 200 万）优先使用高鲁棒核心重复帧容量（120 字节），
+/// 分块不足以启用核心重复帧时，按固定帧（256/512 bit）与扩展帧的实际容量取较大值并限制在 120 字节内；
 /// 大图返回扩展自由水印最大载荷字节数。
-/// 小图优先保留重要字段、丢弃次要字段以适配核心重复帧，使水印可抵抗 45° 旋转恢复、透视恢复、HEIC 重编码与遮挡；
-/// 大图仍写入完整优先字段集，不缩短常规载荷。
+/// 小图容量不足时由调用方结合 QCWatermarkCompactPayloadDataFittingCapacity 按信息重要程度逐项丢弃次要字段，
+/// 直到载荷能够容纳；大图仍写入完整优先字段集，不缩短常规载荷。
 /// @param width 载体宽度（像素），传 0 使用默认 600。
 /// @param height 载体高度（像素），传 0 使用默认 600。
-/// @return 返回建议容量字节数；尺寸非法或容量不足时返回 0。
+/// @return 返回建议容量字节数；尺寸非法或任何模式都无法容纳水印帧时返回 0。
 FOUNDATION_EXPORT NSUInteger QCWatermarkRecommendedPayloadCapacity(int width, int height);
 
 /// 单个图片水印提取结果。
@@ -127,6 +128,22 @@ FOUNDATION_EXPORT NSData *_Nullable QCWatermarkCompactJSONDataFittingCapacity(NS
                                                                                NSArray<NSString *> *dropOrder,
                                                                                NSUInteger capacityBytes,
                                                                                BOOL *_Nullable outTruncated);
+
+/// 按默认字段优先级将业务元数据裁剪为可容纳的水印载荷。
+/// 默认优先级（最不重要 → 最重要）：extra、remark、appBuildNumber、timeZone、locale、userName、realName、
+/// companyName、device、nameFlag、image、objectKey；核心字段（最重要 → 次要）：traceId、uploadTime、app、
+/// companyCode、companyId、userId。
+/// 完整紧凑 JSON 能容纳时原样返回（truncated = NO）；否则按默认优先级逐项删除次要字段，
+/// 每次删除后重新序列化，一旦长度不超过 capacityBytes 立即停止（保留最多字段）。
+/// 若所有可丢弃字段删除后仍超限，则按核心字段重要性依次尝试精简紧凑串 `v1|app|companyCode|companyId|userId|uploadTime|traceId`，
+/// 从次要核心字段开始留空，直到载荷能够容纳或仅剩最重要字段仍超限为止。
+/// @param metadata 业务元数据字典，需为合法 JSON 对象。
+/// @param capacityBytes 允许的最大 UTF-8 字节数。
+/// @param outTruncated 成功返回时写入是否发生了字段丢弃或回退；可为 NULL。
+/// @return 成功返回紧凑 JSON 或核心紧凑串数据；metadata 非法或最重要字段仍超出容量返回 nil。
+FOUNDATION_EXPORT NSData *_Nullable QCWatermarkCompactPayloadDataFittingCapacity(NSDictionary<NSString *, id> *metadata,
+                                                                                 NSUInteger capacityBytes,
+                                                                                 BOOL *_Nullable outTruncated);
 
 #pragma mark - 嵌入 / 生成 API
 

@@ -340,54 +340,35 @@ static NSString *QCBuildUploadPayload(NSDictionary *metadata,
                                       NSString **outMode) {
     NSUInteger capacity = QCWatermarkRecommendedPayloadCapacity(width, height);
     if (outCapacity) *outCapacity = capacity;
-    NSUInteger budget = capacity > 128 ? (capacity - 64) : (capacity > 0 ? capacity : 58);
+    // 大图预留 64 字节余量给更高 RS 校验；小图直接使用全部可用容量。
+    NSUInteger budget = capacity > 128 ? (capacity - 64) : capacity;
     if (outBudget) *outBudget = budget;
+    if (capacity == 0) {
+        if (outMode) *outMode = @"image_capacity_insufficient";
+        return nil;
+    }
 
-    NSMutableDictionary *full = [metadata mutableCopy];
-    NSData *payload = QCJSONData(full);
+    NSData *payload = QCJSONData(metadata);
     if (payload == nil) {
         if (outMode) *outMode = @"invalid_metadata";
         return nil;
     }
-
-    // 按“次要 → 重要”顺序裁剪：优先保留 traceId、uploadTime、app、
-    // companyCode、companyId、userId、objectKey 等追溯核心字段，其余字段可逐项丢弃。
-    NSArray<NSString *> *dropOrder = @[
-        @"extra", @"remark", @"appBuildNumber", @"timeZone", @"locale",
-        @"userName", @"realName", @"companyName", @"device",
-        @"nameFlag", @"image", @"objectKey",
-    ];
     BOOL truncated = NO;
-    NSData *fitted = QCWatermarkCompactJSONDataFittingCapacity(full, dropOrder, budget, &truncated);
-    if (fitted != nil) {
-        payload = fitted;
-    }
-
+    NSData *fitted = QCWatermarkCompactPayloadDataFittingCapacity(metadata, budget, &truncated);
     if (fitted == nil) {
-        for (NSString *key in dropOrder) {
-            [full removeObjectForKey:key];
-        }
-        full[@"truncated"] = @YES;
-        NSString *compact = [NSString stringWithFormat:@"v1|%@|%@|%@|%@|%@|%@",
-                             full[@"app"] ?: @"",
-                             full[@"companyCode"] ?: @"",
-                             full[@"companyId"] ?: @"",
-                             full[@"userId"] ?: @"",
-                             full[@"uploadTime"] ?: @"",
-                             full[@"traceId"] ?: @""];
-        payload = [compact dataUsingEncoding:NSUTF8StringEncoding];
         if (outMode) *outMode = @"compact_fallback";
-    } else {
-        if (outMode) *outMode = truncated ? @"truncated_json" : @"full_json";
+        return nil;
+    }
+    payload = fitted;
+    if (truncated) {
+        const uint8_t *first = (const uint8_t *)payload.bytes;
+        BOOL isJSON = payload.length > 0 && first[0] == '{';
+        if (outMode) *outMode = isJSON ? @"truncated_json" : @"compact_fallback";
+    } else if (outMode) {
+        *outMode = @"full_json";
     }
 
-    if (capacity == 0 && payload.length > 58) {
-        return nil;
-    }
-    if (capacity > 0 && payload.length > capacity) {
-        return nil;
-    }
-    if (payload.length == 0) {
+    if (payload.length == 0 || payload.length > budget) {
         return nil;
     }
     return [[NSString alloc] initWithData:payload encoding:NSUTF8StringEncoding];

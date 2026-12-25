@@ -835,6 +835,103 @@ NSData *QCWatermarkCompactJSONDataFittingCapacity(NSDictionary<NSString *, id> *
     return nil;
 }
 
+/// 返回默认的次要字段丢弃顺序（最不重要 → 最重要）。
+/// @return 返回字段名数组；调用方不应修改。
+static NSArray<NSString *> *QCWatermarkDefaultFieldDropOrder(void) {
+    static NSArray<NSString *> *order = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        order = @[
+            @"extra", @"remark", @"appBuildNumber", @"timeZone", @"locale",
+            @"userName", @"realName", @"companyName", @"device",
+            @"nameFlag", @"image", @"objectKey",
+        ];
+    });
+    return order;
+}
+
+/// 将元数据字段值安全转为紧凑串片段。
+/// @param value 字段值。
+/// @return NSString 原样返回，NSNumber 转描述，其他类型返回空串。
+static NSString *QCWatermarkCompactStringValue(id value) {
+    if ([value isKindOfClass:NSString.class]) {
+        return (NSString *)value;
+    }
+    if ([value isKindOfClass:NSNumber.class]) {
+        return [(NSNumber *)value stringValue];
+    }
+    return @"";
+}
+
+/// 按核心字段重要性构造紧凑串候选（固定 7 段：v1|app|companyCode|companyId|userId|uploadTime|traceId）。
+/// @param metadata 原始元数据。
+/// @param retainedCoreCount 从最重要字段 traceId 开始保留的核心字段数量（1..6）。
+/// @return 返回 UTF-8 紧凑串数据；没有任何非空核心字段时返回 nil。
+static NSData *QCWatermarkBuildCorePayloadData(NSDictionary<NSString *, id> *metadata, NSUInteger retainedCoreCount) {
+    NSArray<NSString *> *important = @[@"traceId", @"uploadTime", @"app", @"companyCode", @"companyId", @"userId"];
+    BOOL hasValue = NO;
+    for (NSUInteger i = 0; i < retainedCoreCount && i < important.count; i++) {
+        if (QCWatermarkCompactStringValue(metadata[important[i]]).length > 0) {
+            hasValue = YES;
+            break;
+        }
+    }
+    if (!hasValue) {
+        return nil;
+    }
+    NSString *(^valueAt)(NSUInteger) = ^NSString *(NSUInteger importanceIndex) {
+        if (importanceIndex >= retainedCoreCount || importanceIndex >= important.count) {
+            return @"";
+        }
+        return QCWatermarkCompactStringValue(metadata[important[importanceIndex]]);
+    };
+    // 固定段顺序兼容既有服务端解析：app|companyCode|companyId|userId|uploadTime|traceId。
+    NSString *compact = [NSString stringWithFormat:@"v1|%@|%@|%@|%@|%@|%@",
+                         valueAt(2), valueAt(3), valueAt(4), valueAt(5), valueAt(1), valueAt(0)];
+    return [compact dataUsingEncoding:NSUTF8StringEncoding];
+}
+
+NSData *QCWatermarkCompactPayloadDataFittingCapacity(NSDictionary<NSString *, id> *metadata,
+                                                     NSUInteger capacityBytes,
+                                                     BOOL *outTruncated) {
+    if (outTruncated) {
+        *outTruncated = NO;
+    }
+    if (![metadata isKindOfClass:NSDictionary.class] || metadata.count == 0 || capacityBytes == 0) {
+        return nil;
+    }
+    NSData *full = QCWatermarkCompactJSONData(metadata);
+    if (!full) {
+        return nil;
+    }
+    if (full.length <= capacityBytes) {
+        return full;
+    }
+    BOOL jsonTruncated = NO;
+    NSData *fitted = QCWatermarkCompactJSONDataFittingCapacity(metadata,
+                                                               QCWatermarkDefaultFieldDropOrder(),
+                                                               capacityBytes,
+                                                               &jsonTruncated);
+    if (fitted) {
+        if (outTruncated) {
+            *outTruncated = jsonTruncated;
+        }
+        return fitted;
+    }
+    // 核心字段 JSON 仍超限时，按 traceId、uploadTime、app、companyCode、companyId、userId 的重要性依次精简紧凑串，
+    // 优先保留最多核心字段，直到能容纳为止。
+    for (NSUInteger retained = 6; retained >= 1; retained--) {
+        NSData *compact = QCWatermarkBuildCorePayloadData(metadata, retained);
+        if (compact && compact.length <= capacityBytes) {
+            if (outTruncated) {
+                *outTruncated = YES;
+            }
+            return compact;
+        }
+    }
+    return nil;
+}
+
 /// 将整图无损旋转 0/90/180/270 度（turns × 90°），以整像素搬运避免插值破坏水印。
 static CGImageRef QCWatermarkCreateRotatedImage(CGImageRef image, int turns);
 
@@ -1031,15 +1128,25 @@ NSUInteger QCWatermarkRecommendedPayloadCapacity(int width, int height) {
         !QCWatermarkBlindImageSizeSupported((size_t)resolvedWidth, (size_t)resolvedHeight)) {
         return 0;
     }
+    NSUInteger blocks = QCWatermarkBlindBlockCount(resolvedWidth, resolvedHeight);
     NSUInteger capacityBits = QCWatermarkExtendedCapacityBits(resolvedWidth, resolvedHeight);
-    if (capacityBits < (NSUInteger)QCWatermarkCoreEncodedBits) {
-        return 0;
+    NSUInteger extendedMax = QCWatermarkExtendedMaxPayloadBytes(resolvedWidth, resolvedHeight);
+    NSUInteger fixedMax = 0;
+    if (blocks >= 512u) {
+        fixedMax = (NSUInteger)QCWatermarkPayloadBytes;
+    } else if (blocks >= 256u) {
+        fixedMax = (NSUInteger)QCWatermarkLegacyPayloadBytes;
     }
     double pixels = (double)resolvedWidth * (double)resolvedHeight;
     if (pixels < 2000000.0) {
-        return (NSUInteger)QCWatermarkCoreMaxPayloadBytes;
+        // 小图优先使用高鲁棒核心重复帧（120 字节）；达不到核心帧分块门槛时，
+        // 按固定帧与扩展帧中可容纳的较大值给容量，容量不足时由优先级裁剪继续丢弃次要字段。
+        if (capacityBits >= (NSUInteger)QCWatermarkCoreMinBlocks && extendedMax > 0) {
+            return MIN((NSUInteger)QCWatermarkCoreMaxPayloadBytes, extendedMax);
+        }
+        return MIN((NSUInteger)QCWatermarkCoreMaxPayloadBytes, MAX(fixedMax, extendedMax));
     }
-    return QCWatermarkExtendedMaxPayloadBytes(resolvedWidth, resolvedHeight);
+    return extendedMax;
 }
 
 /// 将 UTF-8 载荷封装为带自适应 Reed-Solomon 纠错与比特交织的扩展自由水印帧，并展开为长度 capacityBits 的 0/1 比特数组（尾部补 0）。

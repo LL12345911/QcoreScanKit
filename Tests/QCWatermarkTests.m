@@ -1074,6 +1074,119 @@ static CGImageRef QCWatermarkTestCreateSmoothRGBImage(int width, int height, int
     }
 }
 
+/// 校验小图容量不足时按字段重要性逐项丢弃次要字段，直到载荷能容纳为止。
+- (void)testSmallImagePriorityPayloadFitting {
+    // 小图推荐容量：核心帧可用（≥120）优先 120；不满足核心帧时退回固定帧/扩展帧实际可用容量。
+    XCTAssertEqual(QCWatermarkRecommendedPayloadCapacity(300, 300), 120u);
+    XCTAssertEqual(QCWatermarkRecommendedPayloadCapacity(220, 220), 58u);
+    XCTAssertEqual(QCWatermarkRecommendedPayloadCapacity(184, 184), 58u);
+    XCTAssertEqual(QCWatermarkRecommendedPayloadCapacity(180, 180), 26u);
+    XCTAssertEqual(QCWatermarkRecommendedPayloadCapacity(92, 83), 0u);
+
+    NSString *traceId = @"3F2504E0-4F89-41D3-9A0C-0305E82C3301";
+    NSDictionary *metadata = @{
+        @"traceId": traceId,
+        @"uploadTime": @"2026-12-25 21:00:00",
+        @"app": @"RoadDoctor",
+        @"companyCode": @"CAROL",
+        @"companyId": @"10086",
+        @"userId": @"u_123456",
+        @"extra": @{@"note": @"extra payload should be dropped first"},
+        @"remark": @"remark",
+        @"appBuildNumber": @"1.0(1)",
+        @"timeZone": @"Asia/Shanghai",
+        @"locale": @"zh_CN",
+        @"userName": @"tester",
+        @"realName": @"测试用户",
+        @"companyName": @"CarolTech",
+        @"device": @"iPhone",
+        @"nameFlag": @"1",
+        @"image": @"RoadDoctor/PatrolImgs/Images/a.jpg",
+        @"objectKey": @"RoadDoctor/PatrolImgs/Images/a.jpg",
+    };
+
+    // 容量充足：完整 JSON 原样返回，不丢弃字段。
+    BOOL truncated = YES;
+    NSData *full = QCWatermarkCompactPayloadDataFittingCapacity(metadata, 10000u, &truncated);
+    XCTAssertNotNil(full);
+    XCTAssertFalse(truncated);
+    NSDictionary *fullObj = [NSJSONSerialization JSONObjectWithData:full options:0 error:nil];
+    XCTAssertEqualObjects(fullObj, metadata);
+
+    // 容量不足但仍可容纳 JSON：保留全部核心字段，次要字段按 dropOrder 从最不重要开始丢弃，且保留的是连续后缀。
+    NSArray<NSString *> *dropOrder = @[
+        @"extra", @"remark", @"appBuildNumber", @"timeZone", @"locale",
+        @"userName", @"realName", @"companyName", @"device",
+        @"nameFlag", @"image", @"objectKey",
+    ];
+    unsigned long previousRetainedCount = NSUIntegerMax;
+    for (NSNumber *capNum in @[@320, @280, @240]) {
+        NSUInteger cap = capNum.unsignedIntegerValue;
+        truncated = NO;
+        NSData *data = QCWatermarkCompactPayloadDataFittingCapacity(metadata, cap, &truncated);
+        XCTAssertNotNil(data, @"capacity=%lu", (unsigned long)cap);
+        XCTAssertLessThanOrEqual(data.length, cap);
+        XCTAssertTrue(truncated);
+        NSDictionary *obj = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+        XCTAssertNotNil(obj);
+        for (NSString *core in @[@"traceId", @"uploadTime", @"app", @"companyCode", @"companyId", @"userId"]) {
+            XCTAssertEqualObjects(obj[core], metadata[core]);
+        }
+        BOOL sawRetained = NO;
+        unsigned long retainedSecondary = 0;
+        for (NSString *key in dropOrder) {
+            BOOL retained = obj[key] != nil;
+            if (retained) {
+                retainedSecondary++;
+                sawRetained = YES;
+            } else {
+                XCTAssertFalse(sawRetained, @"容量 %lu 下丢弃顺序应由次要到重要连续裁剪：%@", (unsigned long)cap, key);
+            }
+        }
+        XCTAssertLessThanOrEqual(retainedSecondary, previousRetainedCount);
+        previousRetainedCount = retainedSecondary;
+    }
+
+    // 核心字段 JSON 也放不下：回退紧凑串，并继续从次要核心字段开始丢弃，直到能容纳。
+    truncated = NO;
+    NSData *compact = QCWatermarkCompactPayloadDataFittingCapacity(metadata, 54u, &truncated);
+    XCTAssertNotNil(compact);
+    XCTAssertTrue(truncated);
+    XCTAssertLessThanOrEqual(compact.length, 54u);
+    NSString *compactText = [[NSString alloc] initWithData:compact encoding:NSUTF8StringEncoding];
+    NSString *expectedCompact = [NSString stringWithFormat:@"v1||||||%@", traceId];
+    XCTAssertEqualObjects(compactText, expectedCompact);
+    XCTAssertNil(QCWatermarkCompactPayloadDataFittingCapacity(metadata, 40u, NULL));
+
+    NSDictionary *shortTrace = @{@"traceId": @"T-1001"};
+    truncated = NO;
+    NSData *shortData = QCWatermarkCompactPayloadDataFittingCapacity(shortTrace, 14u, &truncated);
+    XCTAssertEqualObjects([[NSString alloc] initWithData:shortData encoding:NSUTF8StringEncoding], @"v1||||||T-1001");
+    XCTAssertTrue(truncated);
+
+    // 300×300 小图（无法使用核心重复帧）验证优先级载荷可实际嵌入并直接提取。
+    CGImageRef source = QCWatermarkTestCreateSolidImage(300, 300, 128);
+    XCTAssertTrue(source != NULL);
+    truncated = NO;
+    NSData *smallData = QCWatermarkCompactPayloadDataFittingCapacity(metadata, 120u, &truncated);
+    XCTAssertNotNil(smallData);
+    NSString *smallPayload = [[NSString alloc] initWithData:smallData encoding:NSUTF8StringEncoding];
+    XCTAssertLessThanOrEqual(smallData.length, 120u);
+    QCWatermarkOptions options = QCWatermarkOptionsDefault();
+    options.algorithm = QCWatermarkAlgorithmBlindDWT;
+    NSError *error = nil;
+    CGImageRef embedded = QCWatermarkEmbedImage(source, smallPayload, &options, &error);
+    XCTAssertTrue(embedded != NULL, @"%@", error);
+    if (embedded) {
+        error = nil;
+        QCWatermarkResult *res = QCWatermarkExtract(embedded, &error);
+        XCTAssertNotNil(res, @"300×300 优先级载荷提取失败：%@", error);
+        XCTAssertEqualObjects(res.text, smallPayload);
+        CGImageRelease(embedded);
+    }
+    CGImageRelease(source);
+}
+
 /// 校验高鲁棒核心重复帧（version = 6）自动嵌入/提取、推荐容量与 90° 无损旋转回退。
 - (void)testCoreRobustRepeatedFrameRoundTrip {
     XCTAssertEqual(QCWatermarkRecommendedPayloadCapacity(600, 600), 120u);
