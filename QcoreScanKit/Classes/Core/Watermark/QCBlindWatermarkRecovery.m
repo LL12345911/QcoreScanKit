@@ -2632,42 +2632,46 @@ CGImageRef QCBlindWatermarkRecoverRotationAuto(CGImageRef image,
         }
         CGImageRelease(candidate);
     }
-    // 2. -45°..45° 粗扫（5° 步长），再按 1°、0.25° 逐级细化；命中即提前返回。
+    // 2. 全 360° 粗扫（5° 步长，覆盖 -180°..175°），按离 0° 由近到远依次尝试正负角度，
+    //    使常见小角度旋转尽早命中；随后按 1°、0.25° 逐级细化。
     double bestAngle = 0.0;
     double bestScore = fastScore;
-    for (int step = -9; step <= 9; step++) {
-        if (step == 0) {
-            continue;
-        }
-        double angle = (double)step * 5.0;
-        uint8_t *canvas = QCBlindRecoveryRenderRotationCanvas(src, srcWidth, srcHeight, angle, outWidth, outHeight);
-        if (!canvas) {
-            continue;
-        }
-        CGImageRef candidate = QCBlindRecoveryCreateImageFromPixels(canvas, outWidth, outHeight);
-        free(canvas);
-        if (!candidate) {
-            continue;
-        }
-        double score = 0.0;
-        QCWatermarkResult *coreResult = QCBlindRecoveryEvaluateCoreImage(candidate, &score);
-        if (coreResult) {
-            if (outAngleDegrees) {
-                *outAngleDegrees = angle;
+    for (int step = 1; step <= 36; step++) {
+        for (int signIndex = 0; signIndex < 2; signIndex++) {
+            double angle = (signIndex == 0 ? 1.0 : -1.0) * (double)step * 5.0;
+            // +180° 与 -180° 等价，仅保留 -180° 避免重复评估。
+            if (angle >= 180.0) {
+                continue;
             }
-            free(src);
-            return candidate;
+            uint8_t *canvas = QCBlindRecoveryRenderRotationCanvas(src, srcWidth, srcHeight, angle, outWidth, outHeight);
+            if (!canvas) {
+                continue;
+            }
+            CGImageRef candidate = QCBlindRecoveryCreateImageFromPixels(canvas, outWidth, outHeight);
+            free(canvas);
+            if (!candidate) {
+                continue;
+            }
+            double score = 0.0;
+            QCWatermarkResult *coreResult = QCBlindRecoveryEvaluateCoreImage(candidate, &score);
+            if (coreResult) {
+                if (outAngleDegrees) {
+                    *outAngleDegrees = angle;
+                }
+                free(src);
+                return candidate;
+            }
+            if (score > bestScore) {
+                bestScore = score;
+                bestAngle = angle;
+            }
+            CGImageRelease(candidate);
         }
-        if (score > bestScore) {
-            bestScore = score;
-            bestAngle = angle;
-        }
-        CGImageRelease(candidate);
     }
     const double fineSteps[] = {-4.0, -3.0, -2.0, -1.0, 1.0, 2.0, 3.0, 4.0};
     for (size_t i = 0; i < sizeof(fineSteps) / sizeof(fineSteps[0]); i++) {
         double angle = bestAngle + fineSteps[i];
-        if (angle < -45.0 || angle > 45.0) {
+        if (angle <= -180.0 || angle > 180.0) {
             continue;
         }
         uint8_t *canvas = QCBlindRecoveryRenderRotationCanvas(src, srcWidth, srcHeight, angle, outWidth, outHeight);
@@ -2697,7 +2701,7 @@ CGImageRef QCBlindWatermarkRecoverRotationAuto(CGImageRef image,
     const double finerSteps[] = {-0.75, -0.5, -0.25, 0.25, 0.5, 0.75};
     for (size_t i = 0; i < sizeof(finerSteps) / sizeof(finerSteps[0]); i++) {
         double angle = bestAngle + finerSteps[i];
-        if (angle < -45.0 || angle > 45.0) {
+        if (angle <= -180.0 || angle > 180.0) {
             continue;
         }
         uint8_t *canvas = QCBlindRecoveryRenderRotationCanvas(src, srcWidth, srcHeight, angle, outWidth, outHeight);
@@ -2722,7 +2726,7 @@ CGImageRef QCBlindWatermarkRecoverRotationAuto(CGImageRef image,
     free(src);
     if (error) {
         *error = QCBlindRecoveryMakeError(QCBlindWatermarkRecoveryErrorNotMatched,
-                                          @"自动旋转恢复失败：-45°..45° 搜索与 90° 倍速通道均未检测到有效水印。");
+                                          @"自动旋转恢复失败：全 360° 角度搜索与 90° 倍速通道均未检测到有效水印。");
     }
     return NULL;
 }

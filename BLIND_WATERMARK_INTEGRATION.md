@@ -115,7 +115,7 @@ qore watermark --recover-placement attacked.png 56 56 389 389 555 555 recovered.
 - 裁剪 + 缩放 + 估计 + 恢复后仍能提取自由比特水印；
 - 高频伪二维码网格与模板大于原图（放大 1.2x）时的裁剪估计（验证抗混叠粗搜索与 `scale < 1`）；
 - 核心重复帧在精确/估计裁剪区域叠加 0.9 / 0.8 / 0.75 缩放后的 `QCBlindWatermarkExtractCropTemplate` 多候选融合恢复；
-- 核心重复帧在 90° 倍数无损旋转与 15° / -20° 小角度旋转后的 `QCBlindWatermarkRecoverRotationAuto` 自动角度恢复与提取；
+- 核心重复帧在 90° 倍数无损旋转与 15° / -20° / 60° / -120° 旋转后的 `QCBlindWatermarkRecoverRotationAuto` 自动角度恢复与提取（全 360° 搜索，按离 0° 由近到远按 5° 粗扫并按 1°/0.25° 细化）；
 - 核心重复帧在白色截屏留白（内容 90%，整体缩放 0.85）与非轴对齐黑色背景透视四边形下的 `QCBlindWatermarkRecoverPerspectiveAuto` 自动边框检测与恢复提取。
 - 核心重复帧在 665×1182 真实照片裁剪 466×827 后无原图调用 `QCBlindWatermarkExtractCropAuto`，通过 64 相位与 (B0, row0, col0) 候选头部筛选重建分块序号并恢复完整 96 字节 JSON（搜索上限为原图宽高不超过裁剪图 2 倍）；
 - 无原图裁剪恢复超时 `QCBlindWatermarkExtractCropAutoWithTimeout` 在极小超时下返回 `QCBlindWatermarkRecoveryErrorTimeout`，跳过后续裁剪搜索。

@@ -972,7 +972,8 @@ static CGImageRef QCFullLoadImageFile(NSString *path) {
         CGImageRef embedded = QCWatermarkEmbedImage(photo, payload, &options, &error);
         XCTAssertTrue(embedded != NULL, @"%@", error);
         if (embedded) {
-            NSArray<NSNumber *> *attacks = @[@15.0, @-20.0];
+            // 小角度与超过 ±45° 的大角度（含等价负角度）均应命中全 360° 自动搜索。
+            NSArray<NSNumber *> *attacks = @[@15.0, @-20.0, @60.0, @-120.0];
             for (NSNumber *angleValue in attacks) {
                 double attackAngle = angleValue.doubleValue;
                 CGImageRef attacked = QCBlindWatermarkAttackRotate(embedded, attackAngle, &error);
