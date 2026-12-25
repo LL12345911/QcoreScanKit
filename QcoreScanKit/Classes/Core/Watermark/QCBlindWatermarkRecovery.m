@@ -14,6 +14,8 @@
 #import <math.h>
 #import <stdlib.h>
 #import <string.h>
+#import <limits.h>
+#import <Accelerate/Accelerate.h>
 
 NSErrorDomain const QCBlindWatermarkRecoveryErrorDomain = @"com.qcore.blindwatermark.recovery.error";
 
@@ -370,21 +372,21 @@ static uint8_t *QCBlindRecoveryRenderCropCandidate(const uint8_t *templatePixels
     size_t cropHeight = (size_t)(y2 - y1);
     double scaleX = (double)templateWidth / (double)cropWidth;
     double scaleY = (double)templateHeight / (double)cropHeight;
-    for (size_t y = 0; y < cropHeight; y++) {
-        double fy = ((double)y + 0.5 + offsetY) * scaleY - 0.5;
-        uint8_t *outRow = canvas + ((size_t)y1 + y) * width * 4 + (size_t)x1 * 4;
-        for (size_t x = 0; x < cropWidth; x++) {
-            double fx = ((double)x + 0.5 + offsetX) * scaleX - 0.5;
-            uint8_t *out = outRow + x * 4;
-            if (kernel == 0) {
+    if (kernel == 0) {
+        for (size_t y = 0; y < cropHeight; y++) {
+            double fy = ((double)y + 0.5 + offsetY) * scaleY - 0.5;
+            double v = MIN(MAX(fy, 0.0), (double)(templateHeight - 1));
+            size_t y0 = (size_t)floor(v);
+            size_t ya = MIN(y0 + 1, templateHeight - 1);
+            double wy = v - (double)y0;
+            uint8_t *outRow = canvas + ((size_t)y1 + y) * width * 4 + (size_t)x1 * 4;
+            for (size_t x = 0; x < cropWidth; x++) {
+                double fx = ((double)x + 0.5 + offsetX) * scaleX - 0.5;
                 double u = MIN(MAX(fx, 0.0), (double)(templateWidth - 1));
-                double v = MIN(MAX(fy, 0.0), (double)(templateHeight - 1));
                 size_t x0 = (size_t)floor(u);
-                size_t y0 = (size_t)floor(v);
                 size_t xa = MIN(x0 + 1, templateWidth - 1);
-                size_t ya = MIN(y0 + 1, templateHeight - 1);
                 double wx = u - (double)x0;
-                double wy = v - (double)y0;
+                uint8_t *out = outRow + x * 4;
                 const uint8_t *p00 = templatePixels + (y0 * templateWidth + x0) * 4;
                 const uint8_t *p01 = templatePixels + (y0 * templateWidth + xa) * 4;
                 const uint8_t *p10 = templatePixels + (ya * templateWidth + x0) * 4;
@@ -395,52 +397,123 @@ static uint8_t *QCBlindRecoveryRenderCropCandidate(const uint8_t *templatePixels
                     out[c] = QCBlindRecoveryClampByte(top * (1.0 - wy) + bottom * wy);
                 }
                 out[3] = 255;
+            }
+        }
+        return canvas;
+    }
+    // 双三次 / Lanczos3 的权重只与像素行/列位置有关，先按行、列各预计算一次，
+    // 避免在每个输出像素的 taps² 循环里重复计算 sin / 三次多项式。
+    int lo = (kernel == 1) ? -1 : -2;
+    int taps = (kernel == 1) ? 4 : 6;
+    double *wxTable = (double *)calloc(cropWidth * (size_t)taps, sizeof(double));
+    double *wyTable = (double *)calloc(cropHeight * (size_t)taps, sizeof(double));
+    double *sumWx = (double *)calloc(cropWidth, sizeof(double));
+    double *sumWy = (double *)calloc(cropHeight, sizeof(double));
+    long *centerX = (long *)malloc(cropWidth * sizeof(long));
+    long *centerY = (long *)malloc(cropHeight * sizeof(long));
+    if (!wxTable || !wyTable || !sumWx || !sumWy || !centerX || !centerY) {
+        free(wxTable); free(wyTable); free(sumWx); free(sumWy); free(centerX); free(centerY);
+        free(canvas);
+        return NULL;
+    }
+    for (size_t x = 0; x < cropWidth; x++) {
+        double fx = ((double)x + 0.5 + offsetX) * scaleX - 0.5;
+        if (fx < -0.5 || fx > (double)templateWidth - 0.5) {
+            centerX[x] = LONG_MIN;
+            continue;
+        }
+        long cx = (long)floor(fx);
+        centerX[x] = cx;
+        double sum = 0.0;
+        for (int idx = 0; idx < taps; idx++) {
+            long xx = cx + lo + idx;
+            double weight = 0.0;
+            if (xx >= 0 && xx < (long)templateWidth) {
+                double delta = fx - (double)xx;
+                weight = (kernel == 1)
+                    ? QCBlindRecoveryCubicWeight(delta)
+                    : QCBlindRecoveryLanczosWeight(delta, 3.0);
+            }
+            wxTable[x * (size_t)taps + (size_t)idx] = weight;
+            sum += weight;
+        }
+        sumWx[x] = sum;
+    }
+    for (size_t y = 0; y < cropHeight; y++) {
+        double fy = ((double)y + 0.5 + offsetY) * scaleY - 0.5;
+        if (fy < -0.5 || fy > (double)templateHeight - 0.5) {
+            centerY[y] = LONG_MIN;
+            continue;
+        }
+        long cy = (long)floor(fy);
+        centerY[y] = cy;
+        double sum = 0.0;
+        for (int idx = 0; idx < taps; idx++) {
+            long yy = cy + lo + idx;
+            double weight = 0.0;
+            if (yy >= 0 && yy < (long)templateHeight) {
+                double delta = fy - (double)yy;
+                weight = (kernel == 1)
+                    ? QCBlindRecoveryCubicWeight(delta)
+                    : QCBlindRecoveryLanczosWeight(delta, 3.0);
+            }
+            wyTable[y * (size_t)taps + (size_t)idx] = weight;
+            sum += weight;
+        }
+        sumWy[y] = sum;
+    }
+    for (size_t y = 0; y < cropHeight; y++) {
+        if (centerY[y] == LONG_MIN) {
+            continue;
+        }
+        long cy = centerY[y];
+        const double *wyRow = wyTable + y * (size_t)taps;
+        uint8_t *outRow = canvas + ((size_t)y1 + y) * width * 4 + (size_t)x1 * 4;
+        for (size_t x = 0; x < cropWidth; x++) {
+            if (centerX[x] == LONG_MIN) {
                 continue;
             }
-            if (fx < -0.5 || fy < -0.5 ||
-                fx > (double)templateWidth - 0.5 || fy > (double)templateHeight - 0.5) {
+            double weightSum = sumWx[x] * sumWy[y];
+            if (weightSum <= 1e-9) {
                 continue;
             }
-            long cx = (long)floor(fx);
-            long cy = (long)floor(fy);
-            int lo = (kernel == 1) ? -1 : -2;
-            int hi = (kernel == 1) ? 2 : 3;
+            long cx = centerX[x];
+            const double *wxRow = wxTable + x * (size_t)taps;
             double acc[3] = {0.0, 0.0, 0.0};
-            double weightSum = 0.0;
-            for (int j = lo; j <= hi; j++) {
-                long yy = cy + j;
+            for (int j = 0; j < taps; j++) {
+                double wy = wyRow[j];
+                if (wy == 0.0) {
+                    continue;
+                }
+                long yy = cy + lo + j;
                 if (yy < 0 || yy >= (long)templateHeight) {
                     continue;
                 }
-                double wy = (kernel == 1)
-                    ? QCBlindRecoveryCubicWeight(fy - (double)yy)
-                    : QCBlindRecoveryLanczosWeight(fy - (double)yy, 3.0);
-                for (int i = lo; i <= hi; i++) {
-                    long xx = cx + i;
+                const uint8_t *rowPtr = templatePixels + ((size_t)yy * templateWidth) * 4;
+                for (int i = 0; i < taps; i++) {
+                    double wx = wxRow[i];
+                    if (wx == 0.0) {
+                        continue;
+                    }
+                    long xx = cx + lo + i;
                     if (xx < 0 || xx >= (long)templateWidth) {
                         continue;
                     }
-                    double wx = (kernel == 1)
-                        ? QCBlindRecoveryCubicWeight(fx - (double)xx)
-                        : QCBlindRecoveryLanczosWeight(fx - (double)xx, 3.0);
                     double weight = wx * wy;
-                    if (weight == 0.0) {
-                        continue;
-                    }
-                    const uint8_t *p = templatePixels + ((size_t)yy * templateWidth + (size_t)xx) * 4;
-                    for (int c = 0; c < 3; c++) {
-                        acc[c] += (double)p[c] * weight;
-                    }
-                    weightSum += weight;
+                    const uint8_t *p = rowPtr + (size_t)xx * 4;
+                    acc[0] += (double)p[0] * weight;
+                    acc[1] += (double)p[1] * weight;
+                    acc[2] += (double)p[2] * weight;
                 }
             }
-            for (int c = 0; c < 3; c++) {
-                double value = (weightSum > 1e-9) ? acc[c] / weightSum : 0.0;
-                out[c] = QCBlindRecoveryClampByte(value);
-            }
+            uint8_t *out = outRow + x * 4;
+            out[0] = QCBlindRecoveryClampByte(acc[0] / weightSum);
+            out[1] = QCBlindRecoveryClampByte(acc[1] / weightSum);
+            out[2] = QCBlindRecoveryClampByte(acc[2] / weightSum);
             out[3] = 255;
         }
     }
+    free(wxTable); free(wyTable); free(sumWx); free(sumWy); free(centerX); free(centerY);
     return canvas;
 }
 
@@ -742,9 +815,9 @@ static QCBlindRecoveryPoint QCBlindRecoveryMatchTargetSize(const float *image,
             for (int r = 0; r < rh; r++) {
                 const float *imageRow = image + (size_t)(y + r) * (size_t)imageWidth + (size_t)x;
                 const float *templRow = resized + (size_t)r * (size_t)rw;
-                for (int c = 0; c < rw; c++) {
-                    dot += (double)templRow[c] * (double)imageRow[c];
-                }
+                float rowDot = 0.0f;
+                vDSP_dotpr(templRow, 1, imageRow, 1, &rowDot, (vDSP_Length)rw);
+                dot += (double)rowDot;
             }
             double sum = integral[(size_t)(y + rh) * imageStride + (size_t)(x + rw)]
                        - integral[(size_t)y * imageStride + (size_t)(x + rw)]
@@ -978,7 +1051,7 @@ QCBlindWatermarkCropMatch *QCBlindWatermarkEstimateCropParameters(
                                                                coarseIntegral, coarseIntegralSq,
                                                                templateGray, tw, th,
                                                                scale, coarseFactorX, coarseFactorY,
-                                                               YES, 0, 0, 0, 1);
+                                                               YES, 0, 0, 0, 2);
         if (point.score > best.score) {
             best = point;
             bestScale = scale;
