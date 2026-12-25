@@ -38,8 +38,10 @@
 @property (nonatomic, assign) BOOL extracting;
 /// 当前相册选择器是否用于选图生成水印（NO 表示相册提取）。
 @property (nonatomic, assign) BOOL pickerForGeneration;
-/// 最近一次相册选图生成使用的图片扩展容量上限（字节）；0 表示使用默认 600×600 载体上限。
+/// 最近一次相册选图生成使用的图片扩展容量上限（字节）；0 表示容量不足一帧扩展水印。
 @property (nonatomic, assign) NSUInteger albumCapacityLimit;
+/// 是否已选择相册载体图并计算过容量上限（用于区分“未选择”与“所选图片扩展容量为 0”）。
+@property (nonatomic, assign) BOOL albumCapacityAvailable;
 
 @end
 
@@ -250,7 +252,7 @@
 - (void)qc_updatePayloadCount {
     NSUInteger bytes = [self.payloadTextField.text lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
     BOOL usesBlind = (self.algorithmSegmentedControl.selectedSegmentIndex == 1);
-    BOOL albumCapacity = usesBlind && self.albumCapacityLimit > 0;
+    BOOL albumCapacity = usesBlind && self.albumCapacityAvailable;
     NSUInteger limit = usesBlind
         ? (albumCapacity ? self.albumCapacityLimit : QCWatermarkExtendedMaxPayloadBytes(0, 0))
         : (NSUInteger)QCWatermarkMaxPayloadBytes;
@@ -466,6 +468,7 @@ static NSString *QCWatermarkAlgorithmDisplayName(QCWatermarkAlgorithm algorithm)
     NSString *payload = [self.payloadTextField.text stringByTrimmingCharactersInSet:
                          [NSCharacterSet whitespaceAndNewlineCharacterSet]];
     self.albumCapacityLimit = 0;
+    self.albumCapacityAvailable = NO;
     [self qc_updatePayloadCount];
     NSError *error = nil;
     if (![self qc_validatePayload:payload width:600 height:600 error:&error]) {
@@ -605,6 +608,10 @@ static NSString *QCWatermarkAlgorithmDisplayName(QCWatermarkAlgorithm algorithm)
     }
     int width = (int)CGImageGetWidth(carrier);
     int height = (int)CGImageGetHeight(carrier);
+    // 先按实际图片尺寸刷新容量提示，即使文本超限也能让用户看到该图片真实可嵌入上限。
+    self.albumCapacityLimit = QCWatermarkExtendedMaxPayloadBytes(width, height);
+    self.albumCapacityAvailable = YES;
+    [self qc_updatePayloadCount];
     NSError *error = nil;
     if (![self qc_validatePayload:payload width:width height:height error:&error]) {
         CGImageRelease(carrier);
@@ -641,10 +648,10 @@ static NSString *QCWatermarkAlgorithmDisplayName(QCWatermarkAlgorithm algorithm)
             }
             NSUInteger payloadBytes = [payload lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
             BOOL extended = usesBlind && payloadBytes > (NSUInteger)QCWatermarkMaxPayloadBytes;
-            NSUInteger limit = usesBlind
-                ? QCWatermarkExtendedMaxPayloadBytes(width, height)
-                : (NSUInteger)QCWatermarkMaxPayloadBytes;
-            strongSelf.albumCapacityLimit = usesBlind ? limit : 0;
+            NSUInteger extendedLimit = QCWatermarkExtendedMaxPayloadBytes(width, height);
+            NSUInteger limit = usesBlind ? extendedLimit : (NSUInteger)QCWatermarkMaxPayloadBytes;
+            strongSelf.albumCapacityLimit = extendedLimit;
+            strongSelf.albumCapacityAvailable = YES;
             [strongSelf qc_updatePayloadCount];
             strongSelf.generatedPNGData = nil;
             strongSelf.generatedImage = outputImage;
