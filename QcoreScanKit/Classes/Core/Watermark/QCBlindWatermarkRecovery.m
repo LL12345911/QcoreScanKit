@@ -2882,6 +2882,357 @@ CGImageRef QCBlindWatermarkRecoverPerspectiveAuto(CGImageRef image,
     return NULL;
 }
 
+/// 无原图裁剪恢复的候选搜索槽数：每个余数位置保留最多 4 个完整可见分块，
+/// 其中部分可能因纯色填充无效而需要回退到下一个槽位。
+enum {
+    QCBlindCropAutoMapSlots = 4,
+    QCBlindCropAutoBitCount = 2040,
+    QCBlindCropAutoHeaderBits = 32,
+};
+
+/// 按候选偏移试算 32 个核心帧头部比特的匹配度。
+/// @param context 当前相位的逐块网格上下文。
+/// @param stride 候选原图分块列数 B0。
+/// @param base 候选原图起始分块序号 K = row0 * B0 + col0。
+/// @param mapR 余数位置到分块行号的映射表，长度 2040 * QCBlindCropAutoMapSlots。
+/// @param mapC 余数位置到分块列号的映射表，长度 2040 * QCBlindCropAutoMapSlots。
+/// @param invPerm 核心帧逆置换表（invPerm[perm[i]] = i）。
+/// @param header 32 个核心帧固定头部比特。
+/// @param outMismatch 输出头部不匹配比特数，可为 NULL。
+/// @param outMargin 输出头部软判决边距总和，可为 NULL。
+/// @return 满足头部约束返回 YES，否则返回 NO。
+static BOOL QCBlindCropAutoCheckHeader(QCBlindWatermarkGridContextRef context,
+                                       int stride,
+                                       int base,
+                                       const int *mapR,
+                                       const int *mapC,
+                                       const int *invPerm,
+                                       const uint8_t *header,
+                                       int *outMismatch,
+                                       double *outMargin) {
+    int mismatch = 0;
+    double margin = 0.0;
+    for (int j = 0; j < QCBlindCropAutoHeaderBits; j++) {
+        int target = invPerm[j] - base;
+        target %= QCBlindCropAutoBitCount;
+        if (target < 0) {
+            target += QCBlindCropAutoBitCount;
+        }
+        double value = NAN;
+        for (int slot = 0; slot < QCBlindCropAutoMapSlots; slot++) {
+            int index = target * QCBlindCropAutoMapSlots + slot;
+            int r = mapR[index];
+            int c = mapC[index];
+            if (r < 0) {
+                continue;
+            }
+            double v = QCBlindWatermarkGridContextEvaluateBlock(context, r, c, base + r * stride + c);
+            if (!isnan(v)) {
+                value = v;
+                break;
+            }
+        }
+        if (isnan(value)) {
+            mismatch++;
+        } else {
+            int bit = value > 0.5 ? 1 : 0;
+            if (bit != (int)header[j]) {
+                mismatch++;
+            }
+            margin += header[j] ? (value - 0.5) : (0.5 - value);
+        }
+        // 前 8 bit 仅允许 1 个不匹配，尽早淘汰绝大多数错误候选。
+        if (j == 7 && mismatch > 1) {
+            if (outMismatch) *outMismatch = mismatch;
+            if (outMargin) *outMargin = margin;
+            return NO;
+        }
+        if (mismatch > 2) {
+            if (outMismatch) *outMismatch = mismatch;
+            if (outMargin) *outMargin = margin;
+            return NO;
+        }
+    }
+    if (outMismatch) *outMismatch = mismatch;
+    if (outMargin) *outMargin = margin;
+    // 头部 2 bit 容错以外还要求足够高的软判决边距，错误候选边距通常接近 0。
+    return mismatch <= 2 && margin > 1.5;
+}
+
+/// 在已对齐的填充画布上按重建后的原图分块序号聚合 2040 bit 并尝试核心帧解码。
+/// @param context 当前相位的逐块网格上下文。
+/// @param stride 候选原图分块列数 B0。
+/// @param base 候选原图起始分块序号 K。
+/// @param rowStart 完整可见分块起始行。
+/// @param rowEnd 完整可见分块结束行（不含）。
+/// @param colStart 完整可见分块起始列。
+/// @param colEnd 完整可见分块结束列（不含）。
+/// @param perm 核心帧置乱排列。
+/// @param invPerm 核心帧逆置换表。
+/// @return 解码成功返回水印结果；失败返回 nil。
+static QCWatermarkResult *QCBlindCropAutoDecodeCandidate(QCBlindWatermarkGridContextRef context,
+                                                         int stride,
+                                                         int base,
+                                                         int rowStart,
+                                                         int rowEnd,
+                                                         int colStart,
+                                                         int colEnd,
+                                                         const int *perm,
+                                                         const int *invPerm) {
+    double sums[QCBlindCropAutoBitCount];
+    int counts[QCBlindCropAutoBitCount];
+    memset(sums, 0, sizeof(sums));
+    memset(counts, 0, sizeof(counts));
+    for (int r = rowStart; r < rowEnd; r++) {
+        for (int c = colStart; c < colEnd; c++) {
+            int blockIndex = base + r * stride + c;
+            double value = QCBlindWatermarkGridContextEvaluateBlock(context, r, c, blockIndex);
+            if (isnan(value)) {
+                continue;
+            }
+            int q = blockIndex % QCBlindCropAutoBitCount;
+            if (q < 0) {
+                q += QCBlindCropAutoBitCount;
+            }
+            sums[q] += value;
+            counts[q]++;
+        }
+    }
+    NSMutableArray<NSNumber *> *objects = [NSMutableArray arrayWithCapacity:(NSUInteger)QCBlindCropAutoBitCount];
+    for (int j = 0; j < QCBlindCropAutoBitCount; j++) {
+        int i = invPerm[j];
+        double value = counts[i] > 0 ? sums[i] / (double)counts[i] : 0.5;
+        [objects addObject:@(value)];
+    }
+    return QCWatermarkExtractCoreFromVoteAverages(objects, nil, (NSUInteger)QCBlindCropAutoBitCount, NULL);
+}
+
+/// 在指定对齐相位与搜索倍率内枚举原图分块列数、起始块行/列并尝试恢复无原图裁剪水印。
+/// @param src 裁剪图 RGBA 像素。
+/// @param srcWidth 裁剪图宽度。
+/// @param srcHeight 裁剪图高度。
+/// @param padX 内容左填充像素 (0..7)。
+/// @param padY 内容上填充像素 (0..7)。
+/// @param expansion 原图尺寸相对裁剪图的最大搜索倍数。
+/// @param options 盲水印块提取选项。
+/// @param perm 核心帧置乱排列。
+/// @param invPerm 核心帧逆置换表。
+/// @param header 核心帧固定头部比特。
+/// @return 恢复成功返回水印结果；失败返回 nil。
+static QCWatermarkResult *QCBlindCropAutoSearchPhase(const uint8_t *src,
+                                                     size_t srcWidth,
+                                                     size_t srcHeight,
+                                                     int padX,
+                                                     int padY,
+                                                     double expansion,
+                                                     const QCBlindWatermarkOptions *options,
+                                                     const int *perm,
+                                                     const int *invPerm,
+                                                     const uint8_t *header) {
+    size_t paddedWidth = ((srcWidth + (size_t)padX + 7) / 8) * 8;
+    size_t paddedHeight = ((srcHeight + (size_t)padY + 7) / 8) * 8;
+    int blockCols = (int)(paddedWidth / 8);
+    int blockRows = (int)(paddedHeight / 8);
+    long long totalBlocks = (long long)blockCols * (long long)blockRows;
+    if (totalBlocks < (long long)QCBlindCropAutoBitCount + 1 || totalBlocks > 100000) {
+        return nil;
+    }
+    int colStart = (padX == 0) ? 0 : 1;
+    int colEnd = (int)(((size_t)padX + srcWidth) / 8);
+    int rowStart = (padY == 0) ? 0 : 1;
+    int rowEnd = (int)(((size_t)padY + srcHeight) / 8);
+    colEnd = MIN(colEnd, blockCols);
+    rowEnd = MIN(rowEnd, blockRows);
+    if (colEnd - colStart < 4 || rowEnd - rowStart < 4) {
+        return nil;
+    }
+    uint8_t *canvas = (uint8_t *)calloc(paddedHeight, paddedWidth * 4);
+    if (!canvas) {
+        return nil;
+    }
+    for (size_t i = 0; i < paddedWidth * paddedHeight; i++) {
+        canvas[i * 4 + 3] = 255;
+    }
+    for (size_t y = 0; y < srcHeight; y++) {
+        memcpy(canvas + (((size_t)padY + y) * paddedWidth + (size_t)padX) * 4,
+               src + y * srcWidth * 4,
+               srcWidth * 4);
+    }
+    CGImageRef paddedImage = QCBlindRecoveryCreateImageFromPixels(canvas, paddedWidth, paddedHeight);
+    free(canvas);
+    if (!paddedImage) {
+        return nil;
+    }
+    QCBlindWatermarkGridContextRef context = QCBlindWatermarkGridContextCreate(paddedImage, options, NULL);
+    CGImageRelease(paddedImage);
+    if (!context) {
+        return nil;
+    }
+    int canvasBlockCols = QCBlindWatermarkGridContextBlockCols(context);
+    if (canvasBlockCols != blockCols) {
+        QCBlindWatermarkGridContextFree(context);
+        return nil;
+    }
+    int minB0 = (int)(((srcWidth + (size_t)(srcWidth & 1)) / 8));
+    if (minB0 < 1) {
+        minB0 = 1;
+    }
+    int maxB0 = (int)ceil((double)srcWidth * expansion / 8.0);
+    int maxOrigRows = (int)ceil((double)srcHeight * expansion / 8.0);
+    if (maxB0 < minB0) {
+        maxB0 = minB0;
+    }
+    int *mapR = (int *)malloc(sizeof(int) * QCBlindCropAutoBitCount * QCBlindCropAutoMapSlots);
+    int *mapC = (int *)malloc(sizeof(int) * QCBlindCropAutoBitCount * QCBlindCropAutoMapSlots);
+    if (!mapR || !mapC) {
+        free(mapR);
+        free(mapC);
+        QCBlindWatermarkGridContextFree(context);
+        return nil;
+    }
+    QCWatermarkResult *found = nil;
+    for (int stride = minB0; stride <= maxB0 && !found; stride++) {
+        for (int i = 0; i < QCBlindCropAutoBitCount * QCBlindCropAutoMapSlots; i++) {
+            mapR[i] = -1;
+            mapC[i] = -1;
+        }
+        int cursor[QCBlindCropAutoBitCount];
+        memset(cursor, 0, sizeof(cursor));
+        for (int r = rowStart; r < rowEnd; r++) {
+            for (int c = colStart; c < colEnd; c++) {
+                int q0 = (r * stride + c) % QCBlindCropAutoBitCount;
+                if (q0 < 0) {
+                    q0 += QCBlindCropAutoBitCount;
+                }
+                int slot = cursor[q0];
+                if (slot >= QCBlindCropAutoMapSlots) {
+                    continue;
+                }
+                cursor[q0] = slot + 1;
+                int index = q0 * QCBlindCropAutoMapSlots + slot;
+                mapR[index] = r;
+                mapC[index] = c;
+            }
+        }
+        // 原图分块列数 B0 对应的原图宽度为 8*B0 或 8*B0+1（奇数宽度取整）。
+        int col0Max = (8 * stride + 1 - padX - (int)srcWidth) / 8;
+        if (col0Max < 0) {
+            continue;
+        }
+        if (col0Max > stride) {
+            col0Max = stride;
+        }
+        int row0Max = (8 * maxOrigRows + 1 - padY - (int)srcHeight) / 8;
+        if (row0Max < 0) {
+            continue;
+        }
+        if (row0Max > maxOrigRows) {
+            row0Max = maxOrigRows;
+        }
+        for (int row0 = 0; row0 <= row0Max && !found; row0++) {
+            for (int col0 = 0; col0 <= col0Max && !found; col0++) {
+                int base = row0 * stride + col0;
+                int mismatch = 0;
+                double margin = 0.0;
+                if (!QCBlindCropAutoCheckHeader(context, stride, base, mapR, mapC,
+                                                 invPerm, header, &mismatch, &margin)) {
+                    continue;
+                }
+                found = QCBlindCropAutoDecodeCandidate(context, stride, base,
+                                                       rowStart, rowEnd, colStart, colEnd,
+                                                       perm, invPerm);
+            }
+        }
+    }
+    free(mapR);
+    free(mapC);
+    QCBlindWatermarkGridContextFree(context);
+    return found;
+}
+
+QCWatermarkResult *QCBlindWatermarkExtractCropAuto(CGImageRef image, NSError **error) {
+    if (error) {
+        *error = nil;
+    }
+    if (!image) {
+        if (error) {
+            *error = QCBlindRecoveryMakeError(QCBlindWatermarkRecoveryErrorNilImage,
+                                              @"无原图裁剪恢复失败：输入图像为空。");
+        }
+        return nil;
+    }
+    size_t width = CGImageGetWidth(image);
+    size_t height = CGImageGetHeight(image);
+    if (width == 0 || height == 0) {
+        if (error) {
+            *error = QCBlindRecoveryMakeError(QCBlindWatermarkRecoveryErrorInvalidArgument,
+                                              @"无原图裁剪恢复失败：图像尺寸非法。");
+        }
+        return nil;
+    }
+    // 1. 原图直接提取（已对齐、未裁剪或仅 JPEG/轻度缩放）。
+    QCWatermarkResult *direct = QCWatermarkExtract(image, NULL);
+    if (direct) {
+        return direct;
+    }
+    // 2. 白边/黑边截屏留白或透视边框：无需原图即可自动检测内容边界。
+    NSError *autoError = nil;
+    CGImageRef borderRecovered = QCBlindWatermarkRecoverPerspectiveAuto(image,
+                                                                         CGSizeMake((CGFloat)width, (CGFloat)height),
+                                                                         NULL,
+                                                                         &autoError);
+    if (borderRecovered) {
+        QCWatermarkResult *borderResult = QCWatermarkExtract(borderRecovered, NULL);
+        CGImageRelease(borderRecovered);
+        if (borderResult) {
+            return borderResult;
+        }
+    }
+    // 3. 无边框纯裁剪（未缩放）核心重复帧恢复：
+    //    裁剪会改变原图分块序号 (row0 + r) * B0 + (col0 + c)，从而同时影响每块系数置换与比特下标；
+    //    这里枚举 64 种 8×8 分块相位，并用核心帧固定 32 bit 头部快速筛选 (B0, row0, col0) 候选，
+    //    命中候选后再聚合 2040 bit 软投票做 RS 解码。分阶段扩大原图尺寸搜索倍率。
+    size_t srcWidth = 0;
+    size_t srcHeight = 0;
+    uint8_t *src = QCBlindRecoveryCopyRGBA(image, &srcWidth, &srcHeight, error);
+    if (!src) {
+        return nil;
+    }
+    QCBlindWatermarkOptions options = QCBlindWatermarkOptionsDefault();
+    options.d1 = QCWatermarkCoreBlindStrengthInternal * 1.5;
+    options.d2 = QCWatermarkCoreBlindStrengthInternal * (5.0 / 6.0);
+    options.lumaOnly = YES;
+    options.adaptiveStrength = NO;
+    int perm[QCBlindCropAutoBitCount];
+    int invPerm[QCBlindCropAutoBitCount];
+    uint8_t header[QCBlindCropAutoHeaderBits];
+    QCBlindWatermarkBuildPermutationInternal(1u, perm, QCBlindCropAutoBitCount);
+    for (int i = 0; i < QCBlindCropAutoBitCount; i++) {
+        invPerm[perm[i]] = i;
+    }
+    QCWatermarkGetCoreHeaderBitsInternal(header);
+    QCWatermarkResult *found = nil;
+    const double expansions[] = { 1.5, 2.0 };
+    for (size_t stage = 0; stage < sizeof(expansions) / sizeof(expansions[0]) && !found; stage++) {
+        for (int padY = 0; padY < 8 && !found; padY++) {
+            for (int padX = 0; padX < 8 && !found; padX++) {
+                found = QCBlindCropAutoSearchPhase(src, srcWidth, srcHeight, padX, padY,
+                                                   expansions[stage], &options,
+                                                   perm, invPerm, header);
+            }
+        }
+    }
+    free(src);
+    if (found) {
+        return found;
+    }
+    if (error) {
+        *error = QCBlindRecoveryMakeError(QCBlindWatermarkRecoveryErrorNotMatched,
+                                          @"无原图裁剪恢复失败：未检测到核心重复帧水印（当前自动搜索支持纯裁剪且原图宽高不超过裁剪图 2 倍；若裁剪后又缩放、原图更大或使用旧帧格式，请提供原图调用 EstimateCropParameters / RecoverCrop）。");
+    }
+    return nil;
+}
+
 #pragma mark - QCBlindWatermarkCropMatch
 
 @implementation QCBlindWatermarkCropMatch

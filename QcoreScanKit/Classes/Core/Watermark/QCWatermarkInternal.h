@@ -33,6 +33,10 @@ FOUNDATION_EXPORT QCWatermarkResult *_Nullable QCWatermarkExtractCoreFromVoteAve
     NSUInteger blockCount,
     NSError *_Nullable *_Nullable error);
 
+/// 内部扩展：填充高鲁棒核心重复帧的前 32 个固定头部比特（magic0、magic1、version、载荷长度高字节 0）。
+/// @param outBits 输出 32 字节数组，每字节为 0 或 1，按核心帧比特流原始顺序排列。
+FOUNDATION_EXPORT void QCWatermarkGetCoreHeaderBitsInternal(uint8_t * _Nonnull outBits);
+
 NS_ASSUME_NONNULL_END
 
 #endif /* QCWatermarkInternal_h */

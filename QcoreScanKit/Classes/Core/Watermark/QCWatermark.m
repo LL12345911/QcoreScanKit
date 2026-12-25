@@ -1067,6 +1067,18 @@ static NSString *QCWatermarkParseCoreCandidates(QCBlindWatermarkRawResult *raw) 
 }
 
 const NSUInteger QCWatermarkCoreFrameEncodedBitsInternal = QCWatermarkCoreEncodedBits;
+
+void QCWatermarkGetCoreHeaderBitsInternal(uint8_t outBits[32]) {
+    if (!outBits) {
+        return;
+    }
+    const uint8_t header[4] = { QCWatermarkMagic0, QCWatermarkMagic1, (uint8_t)QCWatermarkCoreVersion, 0u };
+    for (int i = 0; i < 4; i++) {
+        for (int b = 0; b < 8; b++) {
+            outBits[i * 8 + b] = (uint8_t)((header[i] >> (7 - b)) & 1u);
+        }
+    }
+}
 const double QCWatermarkCoreBlindStrengthInternal = 28.0;
 
 /// 用单组软投票均值按多组阈值重建核心帧比特流并解码。

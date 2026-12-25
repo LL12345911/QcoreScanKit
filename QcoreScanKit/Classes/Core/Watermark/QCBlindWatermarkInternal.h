@@ -18,6 +18,74 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, readonly, copy, nullable) NSArray<NSNumber *> *weightedAverages;
 @end
 
+/// 内部扩展：按指定密码生成盲水印比特置乱排列。
+/// @param passwordWatermark 水印比特置乱密码。
+/// @param outPerm 输出数组，长度至少为 bitCount，满足 shuffledBits[i] = originalBits[outPerm[i]]。
+/// @param bitCount 帧比特数。
+FOUNDATION_EXPORT void QCBlindWatermarkBuildPermutationInternal(uint32_t passwordWatermark,
+                                                                int *outPerm,
+                                                                int bitCount);
+
+/// 内部扩展：按指定虚拟分块序号映射提取整图逐块软投票值，用于无原图裁剪恢复。
+///
+/// 图像自身按 8×8 像素分块，第 (bi, bj) 块使用虚拟分块序号
+/// `blockIndexBase + bi * blockIndexStride + bj` 计算逐块系数置换，
+/// 从而把裁剪后错位的分块映射回原图的分块序号。纯色填充块与无效块写入 NAN。
+///
+/// @param image 输入图像。
+/// @param opts 盲水印选项（与嵌入端保持一致的 d1/d2/lumaOnly/adaptiveStrength/passwordImage）。
+/// @param blockIndexStride 虚拟分块序号的行步长（通常为原图分块列数）。
+/// @param blockIndexBase 虚拟分块序号基址（通常为原图起始块列偏移 + 起始块行偏移 × 原图分块列数）。
+/// @param outBlockCols 输出图像自身分块列数，可为 NULL。
+/// @param outBlockRows 输出图像自身分块行数，可为 NULL。
+/// @param error 失败时写入错误对象，可为 NULL。
+/// @return 成功返回 malloc 分配、按行优先排列的逐块投票值数组（长度 blockRows × blockCols，调用方 free）；失败返回 NULL。
+FOUNDATION_EXPORT double * _Nullable QCBlindWatermarkExtractGridValuesInternal(CGImageRef image,
+                                                                              const QCBlindWatermarkOptions *opts,
+                                                                              int blockIndexStride,
+                                                                              int blockIndexBase,
+                                                                              int * _Nullable outBlockCols,
+                                                                              int * _Nullable outBlockRows,
+                                                                              NSError * _Nullable * _Nullable error);
+
+
+/// 内部扩展：逐块网格提取上下文（预计算整图分块 DCT 系数，供候选分块序号快速试算）。
+typedef struct QCBlindWatermarkGridContext *QCBlindWatermarkGridContextRef;
+
+/// 创建逐块网格提取上下文。
+/// @param image 输入图像。
+/// @param opts 盲水印选项（仅支持 lumaOnly = YES 的亮度通道模式）。
+/// @param error 失败时写入错误对象，可为 NULL。
+/// @return 成功返回上下文句柄（调用方调用 QCBlindWatermarkGridContextFree 释放）；失败返回 NULL。
+FOUNDATION_EXPORT QCBlindWatermarkGridContextRef _Nullable QCBlindWatermarkGridContextCreate(CGImageRef image,
+                                                                                             const QCBlindWatermarkOptions *opts,
+                                                                                             NSError * _Nullable * _Nullable error);
+
+/// 获取上下文对应的图像分块列数。
+/// @param context 网格提取上下文。
+/// @return 返回分块列数。
+FOUNDATION_EXPORT int QCBlindWatermarkGridContextBlockCols(QCBlindWatermarkGridContextRef context);
+
+/// 获取上下文对应的图像分块行数。
+/// @param context 网格提取上下文。
+/// @return 返回分块行数。
+FOUNDATION_EXPORT int QCBlindWatermarkGridContextBlockRows(QCBlindWatermarkGridContextRef context);
+
+/// 按指定虚拟分块序号计算单个分块的软投票值。
+/// @param context 网格提取上下文。
+/// @param bi 图像内分块行号。
+/// @param bj 图像内分块列号。
+/// @param virtualBlockIndex 原图分块序号（用于系数置换）。
+/// @return 返回 0..1 软投票值；纯色填充或参数非法返回 NAN。
+FOUNDATION_EXPORT double QCBlindWatermarkGridContextEvaluateBlock(QCBlindWatermarkGridContextRef context,
+                                                                  int bi,
+                                                                  int bj,
+                                                                  int virtualBlockIndex);
+
+/// 释放逐块网格提取上下文。
+/// @param context 上下文句柄，可为 NULL。
+FOUNDATION_EXPORT void QCBlindWatermarkGridContextFree(QCBlindWatermarkGridContextRef _Nullable context);
+
 NS_ASSUME_NONNULL_END
 
 #endif /* QCBlindWatermarkInternal_h */

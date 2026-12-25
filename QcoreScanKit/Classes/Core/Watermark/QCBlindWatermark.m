@@ -15,6 +15,7 @@
 //
 
 #import "QCBlindWatermark.h"
+#import "QCBlindWatermarkInternal.h"
 #import <ImageIO/ImageIO.h>
 #import <math.h>
 #import <stdlib.h>
@@ -2970,3 +2971,258 @@ BOOL QCBlindWatermarkWriteImageToFile(CGImageRef image,
     return ok;
 }
 
+
+
+void QCBlindWatermarkBuildPermutationInternal(uint32_t passwordWatermark, int *outPerm, int bitCount) {
+    if (!outPerm || bitCount <= 0) {
+        return;
+    }
+    QCBlindBuildWatermarkPermutation(passwordWatermark, bitCount, outPerm);
+}
+
+double *QCBlindWatermarkExtractGridValuesInternal(CGImageRef image,
+                                                  const QCBlindWatermarkOptions *opts,
+                                                  int blockIndexStride,
+                                                  int blockIndexBase,
+                                                  int *outBlockCols,
+                                                  int *outBlockRows,
+                                                  NSError **error) {
+    if (error) {
+        *error = nil;
+    }
+    if (!image || blockIndexStride <= 0) {
+        return NULL;
+    }
+    QCBlindWatermarkOptions resolved;
+    if (!QCBlindResolveOptions(opts, &resolved, error)) {
+        return NULL;
+    }
+    size_t width = CGImageGetWidth(image);
+    size_t height = CGImageGetHeight(image);
+    if (!QCBlindImageSizeSupported(width, height)) {
+        if (error) {
+            *error = QCBlindMakeError(QCBlindWatermarkErrorInvalidArgument,
+                                      @"水印图片尺寸非法：宽高需在 1..16384 且总像素不超过 200,000,000。");
+        }
+        return NULL;
+    }
+    size_t paddedWidth = width + (width & 1);
+    size_t paddedHeight = height + (height & 1);
+    size_t blockCols = (paddedWidth / 2) / QCBlindBlockSize;
+    size_t blockRows = (paddedHeight / 2) / QCBlindBlockSize;
+    if (blockCols == 0 || blockRows == 0 ||
+        blockCols > (size_t)INT_MAX || blockRows > (size_t)INT_MAX ||
+        blockRows > (size_t)INT_MAX / blockCols) {
+        return NULL;
+    }
+    double *values = (double *)malloc(sizeof(double) * blockCols * blockRows);
+    if (!values) {
+        return NULL;
+    }
+    for (size_t i = 0; i < blockCols * blockRows; i++) {
+        values[i] = NAN;
+    }
+    QCBlindBandReader reader;
+    if (!QCBlindBandReaderInit(&reader, image, error)) {
+        free(values);
+        return NULL;
+    }
+    int channelCount = resolved.lumaOnly ? 1 : QCBlindChannelCount;
+    for (size_t bi = 0; bi < blockRows; bi++) {
+        size_t y0 = bi * QCBlindBandHeight;
+        const uint8_t *bandPixels = QCBlindBandReaderLoadBand(&reader, y0, NULL);
+        if (!bandPixels) {
+            QCBlindBandReaderRelease(&reader);
+            free(values);
+            if (error) {
+                *error = QCBlindMakeError(QCBlindWatermarkErrorImageRead,
+                                          @"水印图片读取失败：读取图像像素失败。");
+            }
+            return NULL;
+        }
+        for (size_t bj = 0; bj < blockCols; bj++) {
+            size_t x0 = bj * 8;
+            int blockIndex = blockIndexBase + (int)bi * blockIndexStride + (int)bj;
+            double strengthScale = QCBlindAdaptiveStrengthScaleFromBand(bandPixels, width, height, x0, y0, &resolved);
+            double sum = 0.0;
+            int used = 0;
+            for (int channel = 0; channel < channelCount; channel++) {
+                double block[4][4];
+                QCBlindCAFromBandTile(bandPixels, width, height, x0, y0, channel, block);
+                if (QCBlindBlockIsUniformFill(block)) {
+                    continue;
+                }
+                double value = QCBlindExtractBlockValue(block, blockIndex, &resolved, strengthScale);
+                if (value >= 0.0 && value <= 1.0) {
+                    sum += value;
+                    used++;
+                }
+            }
+            if (used > 0) {
+                values[bi * blockCols + bj] = sum / (double)used;
+            }
+        }
+    }
+    QCBlindBandReaderRelease(&reader);
+    if (outBlockCols) {
+        *outBlockCols = (int)blockCols;
+    }
+    if (outBlockRows) {
+        *outBlockRows = (int)blockRows;
+    }
+    return values;
+}
+
+struct QCBlindWatermarkGridContext {
+    int blockCols;
+    int blockRows;
+    QCBlindWatermarkOptions options;
+    double *coefs;      // blockRows * blockCols * 16，按行展开的 4×4 DCT 系数
+    double *scales;     // 每块强度缩放系数
+    uint8_t *valid;     // 每块是否有效
+};
+
+QCBlindWatermarkGridContextRef QCBlindWatermarkGridContextCreate(CGImageRef image,
+                                                                 const QCBlindWatermarkOptions *opts,
+                                                                 NSError **error) {
+    if (error) {
+        *error = nil;
+    }
+    if (!image) {
+        return NULL;
+    }
+    QCBlindWatermarkOptions resolved;
+    if (!QCBlindResolveOptions(opts, &resolved, error)) {
+        return NULL;
+    }
+    if (!resolved.lumaOnly) {
+        return NULL;
+    }
+    size_t width = CGImageGetWidth(image);
+    size_t height = CGImageGetHeight(image);
+    if (!QCBlindImageSizeSupported(width, height)) {
+        return NULL;
+    }
+    size_t paddedWidth = width + (width & 1);
+    size_t paddedHeight = height + (height & 1);
+    size_t blockCols = (paddedWidth / 2) / QCBlindBlockSize;
+    size_t blockRows = (paddedHeight / 2) / QCBlindBlockSize;
+    if (blockCols == 0 || blockRows == 0 ||
+        blockCols > (size_t)INT_MAX || blockRows > (size_t)INT_MAX ||
+        blockRows > (size_t)INT_MAX / blockCols) {
+        return NULL;
+    }
+    QCBlindWatermarkGridContextRef ctx = (QCBlindWatermarkGridContextRef)calloc(1, sizeof(struct QCBlindWatermarkGridContext));
+    if (!ctx) {
+        return NULL;
+    }
+    ctx->blockCols = (int)blockCols;
+    ctx->blockRows = (int)blockRows;
+    ctx->options = resolved;
+    size_t count = blockCols * blockRows;
+    ctx->coefs = (double *)calloc(count * 16, sizeof(double));
+    ctx->scales = (double *)malloc(count * sizeof(double));
+    ctx->valid = (uint8_t *)calloc(count, 1);
+    if (!ctx->coefs || !ctx->scales || !ctx->valid) {
+        QCBlindWatermarkGridContextFree(ctx);
+        return NULL;
+    }
+    QCBlindBandReader reader;
+    if (!QCBlindBandReaderInit(&reader, image, error)) {
+        QCBlindWatermarkGridContextFree(ctx);
+        return NULL;
+    }
+    for (size_t bi = 0; bi < blockRows; bi++) {
+        size_t y0 = bi * QCBlindBandHeight;
+        const uint8_t *bandPixels = QCBlindBandReaderLoadBand(&reader, y0, NULL);
+        if (!bandPixels) {
+            QCBlindBandReaderRelease(&reader);
+            QCBlindWatermarkGridContextFree(ctx);
+            return NULL;
+        }
+        for (size_t bj = 0; bj < blockCols; bj++) {
+            size_t x0 = bj * 8;
+            double block[4][4];
+            QCBlindCAFromBandTile(bandPixels, width, height, x0, y0, 0, block);
+            if (QCBlindBlockIsUniformFill(block)) {
+                continue;
+            }
+            size_t index = bi * blockCols + bj;
+            double coef[4][4];
+            QCBlindDCTForward(block, coef);
+            for (int r = 0; r < 4; r++) {
+                for (int c = 0; c < 4; c++) {
+                    ctx->coefs[index * 16 + (size_t)(r * 4 + c)] = coef[r][c];
+                }
+            }
+            ctx->scales[index] = QCBlindAdaptiveStrengthScaleFromBand(bandPixels, width, height, x0, y0, &resolved);
+            ctx->valid[index] = 1;
+        }
+    }
+    QCBlindBandReaderRelease(&reader);
+    return ctx;
+}
+
+int QCBlindWatermarkGridContextBlockCols(QCBlindWatermarkGridContextRef context) {
+    return context ? context->blockCols : 0;
+}
+
+int QCBlindWatermarkGridContextBlockRows(QCBlindWatermarkGridContextRef context) {
+    return context ? context->blockRows : 0;
+}
+
+double QCBlindWatermarkGridContextEvaluateBlock(QCBlindWatermarkGridContextRef context,
+                                                int bi,
+                                                int bj,
+                                                int virtualBlockIndex) {
+    if (!context || bi < 0 || bj < 0 || bi >= context->blockRows || bj >= context->blockCols) {
+        return NAN;
+    }
+    size_t index = (size_t)bi * (size_t)context->blockCols + (size_t)bj;
+    if (!context->valid[index]) {
+        return NAN;
+    }
+    const double *flat = context->coefs + index * 16;
+    int perm[16];
+    if (!context->options.fastMode) {
+        QCBlindBuildBlockPermutation(context->options.passwordImage, virtualBlockIndex, perm);
+    }
+    double shuffled[4][4];
+    if (context->options.fastMode) {
+        for (int k = 0; k < 16; k++) {
+            shuffled[k / 4][k % 4] = flat[k];
+        }
+    } else {
+        for (int k = 0; k < 16; k++) {
+            shuffled[k / 4][k % 4] = flat[perm[k]];
+        }
+    }
+    double u[4][4];
+    double sigma[4];
+    double v[4][4];
+    QCBlindSVD(shuffled, u, sigma, v);
+    double strengthScale = context->scales[index];
+    double d1 = context->options.d1 * strengthScale;
+    double d2 = context->options.d2 * strengthScale;
+    double value = QCBlindDemodulateSigma(sigma[0], d1);
+    if (!context->options.fastMode && d2 > 0.0) {
+        double second = QCBlindDemodulateSigma(sigma[1], d2);
+        value = (value * 3.0 + second) / 4.0;
+    }
+    if (value < 0.0) {
+        value = 0.0;
+    } else if (value > 1.0) {
+        value = 1.0;
+    }
+    return value;
+}
+
+void QCBlindWatermarkGridContextFree(QCBlindWatermarkGridContextRef context) {
+    if (!context) {
+        return;
+    }
+    free(context->coefs);
+    free(context->scales);
+    free(context->valid);
+    free(context);
+}

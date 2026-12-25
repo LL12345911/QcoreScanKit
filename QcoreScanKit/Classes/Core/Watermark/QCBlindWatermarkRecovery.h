@@ -186,4 +186,20 @@ FOUNDATION_EXPORT CGImageRef _Nullable QCBlindWatermarkRecoverPerspectiveAuto(
     NSError *_Nullable *_Nullable error)
     CF_RETURNS_RETAINED NS_SWIFT_NAME(recoverPerspectiveAuto(image:outputSize:corners:error:));
 
+/// 无原图自动裁剪恢复核心重复帧水印：不需要原始参考图，返回解码后的水印结果。
+/// 依次尝试：原图直接提取 → 自动检测白色/黑色留白或截图边框并恢复提取 →
+/// 对无边框裁剪图按 8×8 分块相位（64 种 padding 偏移）、原图分块列数与起始分块行列候选重建 2040 bit 核心重复帧投票，
+/// 利用固定头部（magic / version / 长度）快速筛选候选后执行 Reed-Solomon 解码。
+/// 适用于高鲁棒核心重复帧（59..120 字节载荷、图片分块数 ≥ 2041）的截屏留白、透视边框与纯裁剪（未缩放）攻击；
+/// 自动搜索原图宽高不超过裁剪图 2 倍的场景（按 1.5×、2.0× 两阶段扩大范围），耗时随搜索范围增长，建议在后台队列调用；
+/// 裁剪后又被任意缩放、原图尺寸超过裁剪图 2 倍，或载荷为旧版固定帧/扩展自由帧时，
+/// 仍建议保留原图并使用 EstimateCropParameters / RecoverCrop。
+/// @param image 经过裁剪、截屏留白或透视变形的图片，不能为 NULL。
+/// @param error 参数非法、图像过大、未检测到有效水印时写入错误对象；成功时可为 NULL。
+/// @return 命中返回水印结果；未命中返回 nil（错误信息写入 error）。
+FOUNDATION_EXPORT QCWatermarkResult *_Nullable QCBlindWatermarkExtractCropAuto(
+    CGImageRef _Nullable image,
+    NSError *_Nullable *_Nullable error)
+    NS_SWIFT_NAME(extractCropAuto(image:error:));
+
 NS_ASSUME_NONNULL_END

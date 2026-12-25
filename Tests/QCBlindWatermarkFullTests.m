@@ -1090,4 +1090,48 @@ static CGImageRef QCFullLoadImageFile(NSString *path) {
     CGImageRelease(base);
 }
 
+
+
+/// 测试无原图自动裁剪恢复：真实照片裁剪后不提供原图尺寸与裁剪矩形，仅凭核心重复帧头部筛选与软投票解码恢复。
+- (void)testCropAutoNoOriginalRecovery {
+    NSString *testDir = [NSString stringWithUTF8String:__FILE__].stringByDeletingLastPathComponent;
+    NSString *photoPath = [[testDir.stringByDeletingLastPathComponent
+        stringByAppendingPathComponent:@"TestImages/Watermark/Photos"]
+        stringByAppendingPathComponent:@"27839C0F-37A9-42AD-B9DA-9E9744C38F2A_1_105_c.jpeg"];
+    CGImageRef photo = QCFullLoadImageFile(photoPath);
+    XCTAssertTrue(photo != NULL, @"无法读取测试照片: %@", photoPath);
+    if (!photo) {
+        return;
+    }
+    NSMutableString *payload = [NSMutableString stringWithString:
+        @"{\"traceId\":\"t1234\",\"uploadTime\":\"2026-12-25T16:08:00+08:00\",\"app\":\"CarolKit\"}"];
+    while ([payload lengthOfBytesUsingEncoding:NSUTF8StringEncoding] < 96) {
+        [payload appendString:@" "];
+    }
+    QCWatermarkOptions options = QCWatermarkOptionsDefault();
+    options.algorithm = QCWatermarkAlgorithmBlindDWT;
+    NSError *error = nil;
+    CGImageRef embedded = QCWatermarkEmbedImage(photo, payload, &options, &error);
+    XCTAssertTrue(embedded != NULL, @"%@", error);
+    if (embedded) {
+        size_t width = CGImageGetWidth(embedded);
+        size_t height = CGImageGetHeight(embedded);
+        CGRect rect = CGRectMake(99.0 / (CGFloat)width,
+                                 177.0 / (CGFloat)height,
+                                 466.0 / (CGFloat)width,
+                                 827.0 / (CGFloat)height);
+        CGImageRef cropped = QCBlindWatermarkAttackCrop(embedded, rect, 1.0, &error);
+        XCTAssertTrue(cropped != NULL, @"%@", error);
+        if (cropped) {
+            error = nil;
+            QCWatermarkResult *result = QCBlindWatermarkExtractCropAuto(cropped, &error);
+            XCTAssertNotNil(result, @"无原图裁剪恢复失败: %@", error);
+            XCTAssertEqualObjects(result.text, payload);
+            CGImageRelease(cropped);
+        }
+        CGImageRelease(embedded);
+    }
+    CGImageRelease(photo);
+}
+
 @end
