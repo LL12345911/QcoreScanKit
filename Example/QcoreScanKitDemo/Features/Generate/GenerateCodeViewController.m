@@ -10,9 +10,10 @@
 #import "QCDemoLayout.h"
 #import "QCDemoGenerateSupport.h"
 #import <Photos/Photos.h>
+#import <PhotosUI/PhotosUI.h>
 #import <QcoreScanKit/QcoreScanKit.h>
 
-@interface GenerateCodeViewController () <UITextViewDelegate>
+@interface GenerateCodeViewController () <UITextViewDelegate, PHPickerViewControllerDelegate>
 
 /// 页面滚动容器，避免键盘弹出或小屏时底部按钮被遮挡。
 @property (nonatomic, strong) UIScrollView *contentScrollView;
@@ -60,6 +61,22 @@
 @property (nonatomic, strong) UILabel *boostLabel;
 /// 自动提升纠错开关。
 @property (nonatomic, strong) UISwitch *boostSwitch;
+/// 花式样式标签。
+@property (nonatomic, strong) UILabel *qrStyleLabel;
+/// 花式样式分段控件：经典 / 图案 / 红底 / 交替 / 青绿 / 红角。
+@property (nonatomic, strong) UISegmentedControl *qrStyleControl;
+/// 当前花式样式说明。
+@property (nonatomic, strong) UILabel *qrStyleHintLabel;
+/// 当前花式样式使用的 Logo 缩略图。
+@property (nonatomic, strong) UIImageView *qrLogoImageView;
+/// 选择相册 Logo 图片按钮。
+@property (nonatomic, strong) UIButton *qrLogoButton;
+/// 当前 Logo 来源说明。
+@property (nonatomic, strong) UILabel *qrLogoNameLabel;
+/// 用户从相册选择的 Logo；为空时使用 Demo 内置默认 Logo。
+@property (nonatomic, strong, nullable) UIImage *selectedLogoImage;
+/// 经典样式下用户选择的纠错等级索引，切换到花式样式时暂存以便恢复。
+@property (nonatomic, assign) NSInteger classicECLevelIndex;
 /// 生成/保存状态提示。
 @property (nonatomic, strong) UILabel *statusLabel;
 /// 生成码图按钮。
@@ -134,9 +151,11 @@
         @"隐藏式数字水印文本（默认抗攻击盲水印，600×600 最多 696 字节；≤58 字节固定帧，>58 字节自动切换扩展自由水印）"
     ];
     self.selectedSymbologyIndex = QCDemoGenerateSymbologyQRCode;
+    self.classicECLevelIndex = 1;
     self.autoFillText = self.symbologyExamples.firstObject ?: @"";
     [self setupUI];
     [self applySymbologySelection];
+    [self applyQRStyleAppearance];
     self.inputTextView.text = self.autoFillText;
     [self updateInputPlaceholder];
     [self updateExampleButtonState];
@@ -160,6 +179,7 @@
     if ([self.traitCollection hasDifferentColorAppearanceComparedToTraitCollection:previousTraitCollection]) {
         [self applySymbologySelection];
         self.previewCardView.layer.borderColor = [[UIColor systemGray4Color] colorWithAlphaComponent:0.35].CGColor;
+        self.qrLogoImageView.layer.borderColor = [[UIColor separatorColor] colorWithAlphaComponent:0.55].CGColor;
     }
 }
 
@@ -198,7 +218,7 @@
 
     // QR 选项卡片仅在选中 QR Code 时显示；其他码类不占用纵向空间。
     if (!self.qrOptionsCardView.hidden) {
-        self.qrOptionsCardView.frame = CGRectMake(left, y, contentWidth, 172.0);
+        self.qrOptionsCardView.frame = CGRectMake(left, y, contentWidth, 318.0);
         CGFloat labelWidth = 76.0;
         CGFloat controlLeft = 14.0 + labelWidth;
         CGFloat controlWidth = MAX(contentWidth - controlLeft - 14.0, 40.0);
@@ -210,6 +230,13 @@
         self.maskControl.frame = CGRectMake(controlLeft, 92.0, controlWidth, 32.0);
         self.boostLabel.frame = CGRectMake(14.0, 132.0, labelWidth, 32.0);
         self.boostSwitch.frame = CGRectMake(controlLeft, 132.0, 51.0, 32.0);
+        self.qrStyleLabel.frame = CGRectMake(14.0, 172.0, labelWidth, 20.0);
+        self.qrStyleControl.frame = CGRectMake(14.0, 194.0, MAX(contentWidth - 28.0, 100.0), 32.0);
+        self.qrStyleHintLabel.frame = CGRectMake(14.0, 232.0, MAX(contentWidth - 28.0, 100.0), 34.0);
+        self.qrLogoImageView.frame = CGRectMake(14.0, 270.0, 36.0, 36.0);
+        self.qrLogoButton.frame = CGRectMake(58.0, 270.0, 112.0, 36.0);
+        CGFloat logoNameLeft = 178.0;
+        self.qrLogoNameLabel.frame = CGRectMake(logoNameLeft, 270.0, MAX(contentWidth - logoNameLeft - 14.0, 40.0), 36.0);
         y = CGRectGetMaxY(self.qrOptionsCardView.frame) + 16.0;
     } else {
         self.qrOptionsCardView.frame = CGRectZero;
@@ -264,6 +291,12 @@
     [self.qrOptionsCardView addSubview:self.maskControl];
     [self.qrOptionsCardView addSubview:self.boostLabel];
     [self.qrOptionsCardView addSubview:self.boostSwitch];
+    [self.qrOptionsCardView addSubview:self.qrStyleLabel];
+    [self.qrOptionsCardView addSubview:self.qrStyleControl];
+    [self.qrOptionsCardView addSubview:self.qrStyleHintLabel];
+    [self.qrOptionsCardView addSubview:self.qrLogoImageView];
+    [self.qrOptionsCardView addSubview:self.qrLogoButton];
+    [self.qrOptionsCardView addSubview:self.qrLogoNameLabel];
     [self.contentScrollView addSubview:self.previewSectionLabel];
     [self.contentScrollView addSubview:self.previewCardView];
     [self.previewCardView addSubview:self.previewImageView];
@@ -618,6 +651,134 @@
     return _boostSwitch;
 }
 
+- (UILabel *)qrStyleLabel {
+    if (!_qrStyleLabel) {
+        _qrStyleLabel = [[UILabel alloc] init];
+        _qrStyleLabel.font = [UIFont systemFontOfSize:13.0];
+        _qrStyleLabel.textColor = [UIColor secondaryLabelColor];
+        _qrStyleLabel.text = @"花式样式";
+    }
+    return _qrStyleLabel;
+}
+
+- (UISegmentedControl *)qrStyleControl {
+    if (!_qrStyleControl) {
+        _qrStyleControl = [[UISegmentedControl alloc] initWithItems:@[@"经典", @"图案", @"红底", @"交替", @"青绿", @"红角"]];
+        _qrStyleControl.selectedSegmentIndex = QCQRImageStyleClassic;
+        _qrStyleControl.accessibilityLabel = @"QR 花式样式";
+        [_qrStyleControl addTarget:self action:@selector(qrStyleChanged:) forControlEvents:UIControlEventValueChanged];
+    }
+    return _qrStyleControl;
+}
+
+- (UILabel *)qrStyleHintLabel {
+    if (!_qrStyleHintLabel) {
+        _qrStyleHintLabel = [[UILabel alloc] init];
+        _qrStyleHintLabel.font = [UIFont systemFontOfSize:11.5];
+        _qrStyleHintLabel.textColor = [UIColor secondaryLabelColor];
+        _qrStyleHintLabel.numberOfLines = 2;
+    }
+    return _qrStyleHintLabel;
+}
+
+- (UIImageView *)qrLogoImageView {
+    if (!_qrLogoImageView) {
+        _qrLogoImageView = [[UIImageView alloc] init];
+        _qrLogoImageView.contentMode = UIViewContentModeScaleAspectFill;
+        _qrLogoImageView.layer.cornerRadius = 8.0;
+        _qrLogoImageView.layer.masksToBounds = YES;
+        _qrLogoImageView.layer.borderWidth = 1.0;
+        _qrLogoImageView.layer.borderColor = [[UIColor separatorColor] colorWithAlphaComponent:0.55].CGColor;
+        _qrLogoImageView.backgroundColor = [UIColor tertiarySystemFillColor];
+        _qrLogoImageView.image = QCDemoGenerateDefaultQRLogoImage();
+        _qrLogoImageView.accessibilityLabel = @"花式二维码 Logo 预览";
+    }
+    return _qrLogoImageView;
+}
+
+- (UIButton *)qrLogoButton {
+    if (!_qrLogoButton) {
+        _qrLogoButton = [UIButton buttonWithType:UIButtonTypeSystem];
+        _qrLogoButton.titleLabel.font = [UIFont systemFontOfSize:13.0 weight:UIFontWeightMedium];
+        [_qrLogoButton setTitle:@"选择 Logo" forState:UIControlStateNormal];
+        _qrLogoButton.backgroundColor = [UIColor secondarySystemFillColor];
+        _qrLogoButton.layer.cornerRadius = 10.0;
+        _qrLogoButton.layer.masksToBounds = YES;
+        _qrLogoButton.accessibilityLabel = @"从相册选择花式二维码 Logo";
+        [_qrLogoButton addTarget:self action:@selector(chooseLogoButtonTapped) forControlEvents:UIControlEventTouchUpInside];
+    }
+    return _qrLogoButton;
+}
+
+- (UILabel *)qrLogoNameLabel {
+    if (!_qrLogoNameLabel) {
+        _qrLogoNameLabel = [[UILabel alloc] init];
+        _qrLogoNameLabel.font = [UIFont systemFontOfSize:12.0];
+        _qrLogoNameLabel.textColor = [UIColor secondaryLabelColor];
+        _qrLogoNameLabel.text = @"默认 Logo";
+        _qrLogoNameLabel.numberOfLines = 2;
+    }
+    return _qrLogoNameLabel;
+}
+
+/// 刷新花式样式说明、Logo 区域状态与纠错等级控件可用性。
+- (void)applyQRStyleAppearance {
+    QCQRImageStyle style = [self selectedQRStyle];
+    NSArray<NSString *> *hints = @[
+        @"经典黑白二维码，保持最高兼容性，无需 Logo。",
+        @"黑色模块替换为 Logo 像素（自动使用 H 级纠错），建议选择深色不透明 Logo。",
+        @"红色模块 + 40% 透明度 Logo 底纹（自动使用 H 级纠错）。",
+        @"黑色模块按像素交替纯黑与 Logo 像素（自动使用 H 级纠错）。",
+        @"青绿色模块 + 中心 20% Logo（自动使用 H 级纠错）。",
+        @"深灰模块 + 三个定位角红色 + 中心 20% Logo（自动使用 H 级纠错）。",
+    ];
+    NSInteger index = (NSInteger)style;
+    if (index >= 0 && index < (NSInteger)hints.count) {
+        self.qrStyleHintLabel.text = hints[(NSUInteger)index];
+    }
+    BOOL needsLogo = (style != QCQRImageStyleClassic);
+    self.qrLogoButton.enabled = needsLogo;
+    self.qrLogoButton.alpha = needsLogo ? 1.0 : 0.45;
+    self.qrLogoImageView.alpha = needsLogo ? 1.0 : 0.35;
+    self.qrLogoNameLabel.text = needsLogo ? (self.selectedLogoImage ? @"相册 Logo" : @"默认 Logo") : @"经典样式无需 Logo";
+    self.qrLogoNameLabel.textColor = needsLogo ? [UIColor secondaryLabelColor] : [UIColor tertiaryLabelColor];
+    if (self.qrLogoButton.enabled) {
+        [self.qrLogoButton setTitle:@"更换 Logo" forState:UIControlStateNormal];
+    } else {
+        [self.qrLogoButton setTitle:@"选择 Logo" forState:UIControlStateNormal];
+    }
+
+    // 样式 2–6 强制 H 级纠错：禁用纠错分段并展示 H，切回经典样式时恢复用户原选择。
+    if (!needsLogo) {
+        self.ecLevelControl.enabled = YES;
+        self.ecLevelControl.alpha = 1.0;
+        self.ecLevelControl.selectedSegmentIndex = self.classicECLevelIndex;
+    } else {
+        if (self.ecLevelControl.enabled) {
+            self.classicECLevelIndex = self.ecLevelControl.selectedSegmentIndex;
+        }
+        self.ecLevelControl.selectedSegmentIndex = 3;
+        self.ecLevelControl.enabled = NO;
+        self.ecLevelControl.alpha = 0.45;
+        self.boostSwitch.enabled = NO;
+        self.boostSwitch.alpha = 0.45;
+    }
+    if (!needsLogo) {
+        self.boostSwitch.enabled = YES;
+        self.boostSwitch.alpha = 1.0;
+    }
+}
+
+/// 当前选中的花式二维码样式。
+/// @return 花式样式枚举；越界时回退经典样式。
+- (QCQRImageStyle)selectedQRStyle {
+    NSInteger index = self.qrStyleControl.selectedSegmentIndex;
+    if (index < QCQRImageStyleClassic || index > QCQRImageStyleCornerAccentWithCenterLogo) {
+        return QCQRImageStyleClassic;
+    }
+    return (QCQRImageStyle)index;
+}
+
 /// 创建分组标题标签。
 /// @param text 标题文本。
 /// @return 返回配置完成的标签。
@@ -695,11 +856,66 @@
 /// 切换 QR 纠错等级、尺寸、掩码或自动提升纠错后，若当前已有预览则按新选项重新生成。
 /// @param sender 选项控件。
 - (void)qrOptionChanged:(UIControl *)sender {
-    (void)sender;
+    if (sender == self.ecLevelControl && self.ecLevelControl.enabled) {
+        self.classicECLevelIndex = self.ecLevelControl.selectedSegmentIndex;
+    }
     if ([self trimmedPayloadText].length == 0) {
         return;
     }
     [self generatePreviewWithScroll:NO];
+}
+
+/// 切换花式二维码样式后刷新样式说明、Logo 与纠错等级可用性，并按新样式重新生成预览。
+/// @param sender 花式样式分段控件。
+- (void)qrStyleChanged:(UISegmentedControl *)sender {
+    (void)sender;
+    [self applyQRStyleAppearance];
+    if ([self trimmedPayloadText].length == 0) {
+        return;
+    }
+    [self generatePreviewWithScroll:NO];
+}
+
+/// 点击“选择 Logo”：弹出系统相册选择器，选中图片后作为样式 2–6 的 Logo 并重新生成预览。
+- (void)chooseLogoButtonTapped {
+    [self dismissKeyboard];
+    PHPickerConfiguration *configuration = [[PHPickerConfiguration alloc] init];
+    configuration.filter = [PHPickerFilter imagesFilter];
+    configuration.selectionLimit = 1;
+    PHPickerViewController *picker = [[PHPickerViewController alloc] initWithConfiguration:configuration];
+    picker.delegate = self;
+    [self presentViewController:picker animated:YES completion:nil];
+}
+
+/// 相册选择完成后加载选中的图片作为花式二维码 Logo。
+/// @param picker 当前相册选择器。
+/// @param results 用户选中的图片结果数组。
+- (void)picker:(PHPickerViewController *)picker didFinishPicking:(NSArray<PHPickerResult *> *)results {
+    [picker dismissViewControllerAnimated:YES completion:nil];
+    PHPickerResult *first = results.firstObject;
+    if (!first) {
+        return;
+    }
+    NSItemProvider *provider = first.itemProvider;
+    if (![provider canLoadObjectOfClass:[UIImage class]]) {
+        return;
+    }
+    __weak typeof(self) weakSelf = self;
+    [provider loadObjectOfClass:[UIImage class] completionHandler:^(__kindof id<NSItemProviderReading> _Nullable object, NSError * _Nullable error) {
+        (void)error;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            __strong typeof(weakSelf) strongSelf = weakSelf;
+            if (!strongSelf || ![object isKindOfClass:[UIImage class]]) {
+                return;
+            }
+            strongSelf.selectedLogoImage = (UIImage *)object;
+            strongSelf.qrLogoImageView.image = strongSelf.selectedLogoImage;
+            [strongSelf applyQRStyleAppearance];
+            if ([strongSelf trimmedPayloadText].length > 0) {
+                [strongSelf generatePreviewWithScroll:NO];
+            }
+        });
+    }];
 }
 
 /// 当前输入与码类默认示例不一致时允许一键恢复，保持一致时置灰避免无意义点击。
@@ -1034,12 +1250,14 @@
 /// @return 生成成功的图片；失败返回 nil。
 - (nullable UIImage *)generateImageWithPayload:(NSString *)payload error:(NSError **)error {
     if (self.selectedSymbologyIndex == QCDemoGenerateSymbologyQRCode) {
-        return QCDemoGenerateQRImageWithPayload(payload,
-                                                [self selectedECLevel],
-                                                [self selectedPixelSize],
-                                                [self selectedMaskPattern],
-                                                [self selectedBoostErrorCorrection],
-                                                error);
+        return QCDemoGenerateStyledQRImageWithPayload(payload,
+                                                      [self selectedECLevel],
+                                                      [self selectedPixelSize],
+                                                      [self selectedMaskPattern],
+                                                      [self selectedBoostErrorCorrection],
+                                                      [self selectedQRStyle],
+                                                      self.selectedLogoImage,
+                                                      error);
     }
     return QCDemoGenerateImageWithPayload(payload,
                                           (QCDemoGenerateSymbology)self.selectedSymbologyIndex,

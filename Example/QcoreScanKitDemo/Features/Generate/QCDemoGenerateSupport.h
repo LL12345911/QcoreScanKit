@@ -70,6 +70,29 @@ FOUNDATION_EXPORT UIImage * _Nullable QCDemoGenerateQRImageWithPayload(NSString 
                                                                         BOOL boostErrorCorrection,
                                                                         NSError * _Nullable * _Nullable error);
 
+/// 按 QR 高级选项与花式样式生成二维码图片（始终使用 QR Code 码类）。
+/// @param payload 待编码文本。
+/// @param ecLevel 纠错等级（经典样式使用；样式 2–6 由库内强制使用 H 级纠错）。
+/// @param pixelSize 图片边长像素。
+/// @param maskPattern 掩码模式（-1 自动，0..7 指定）。
+/// @param boostErrorCorrection 是否在版本不变时自动提升纠错等级（仅经典样式生效）。
+/// @param style 花式样式，取值见 QCQRImageStyle。
+/// @param logoImage 样式 2–6 使用的 Logo 图片；传 nil 时使用内置默认 Logo，经典样式忽略该参数。
+/// @param error 错误输出。
+/// @return 生成成功的图片；失败返回 nil。
+FOUNDATION_EXPORT UIImage * _Nullable QCDemoGenerateStyledQRImageWithPayload(NSString *payload,
+                                                                              QCQRErrorCorrectionLevel ecLevel,
+                                                                              NSInteger pixelSize,
+                                                                              NSInteger maskPattern,
+                                                                              BOOL boostErrorCorrection,
+                                                                              QCQRImageStyle style,
+                                                                              UIImage * _Nullable logoImage,
+                                                                              NSError * _Nullable * _Nullable error);
+
+/// 创建 Demo 花式二维码默认使用的正方形 Logo 图片（不透明深色渐变底 + 白色 Q 标识）。
+/// @return 返回 256×256 的默认 Logo 图片。
+FOUNDATION_EXPORT UIImage *QCDemoGenerateDefaultQRLogoImage(void);
+
 /// 用生成的图片调用对应码类的解码接口。
 /// @param image 生成的码图位图。
 /// @param symbology 生成的码类。
