@@ -26,6 +26,7 @@ let package = Package(
                 .headerSearchPath("Classes/Core/Geom"),
                 .headerSearchPath("Classes/Core/ImageProc"),
                 .headerSearchPath("Classes/Core/Decoder"),
+                .headerSearchPath("Classes/Core/Encoder"),
                 .headerSearchPath("Classes/Core/Detector"),
                 .headerSearchPath("Classes/Core/OneD"),
                 .headerSearchPath("Classes/Core/TwoD"),

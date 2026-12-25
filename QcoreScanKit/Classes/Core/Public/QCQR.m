@@ -9,6 +9,7 @@
 #import "QCGeom.h"
 #import "QCImage.h"
 #import "QCDetector.h"
+#import "../Encoder/QCQREncode.h"
 #import <time.h>
 
 NSErrorDomain const QCoreErrorDomain = @"QCoreErrorDomain";

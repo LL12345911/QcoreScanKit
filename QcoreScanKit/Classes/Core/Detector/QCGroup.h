@@ -2,10 +2,37 @@
 //  QCGroup.h
 //  QCore
 //
-//  定位图案三元组生成与缺失定位图案补全。
+//  定位图案三元组生成与缺失定位图案补全内部声明（实现见 QCGroup.m）。
 //
 
 #import "QCDetectorInternal.h"
+#import "QCFinder.h"
+
+
+/// 将检测到的同心图案分组成合法 QR 定位三元组（BL, TL, TR），按得分降序输出前若干组。
+/// @param patterns 同心定位图案数组（长度至少 n）。
+/// @param n 同心图案数量；少于 3 时无法成组并返回 NULL。
+/// @param maxSets 候选三元组数量上限；大于 0 时生效（内部会按图案规模调整并截断到 400）。
+/// @param relaxed 是否放宽尺寸比、边长比与夹角余弦阈值以容纳畸变/透视场景。
+/// @param outCount 输出参数，接收实际返回的三元组数量（可能为 0）。
+/// @return 返回由 malloc 分配的 QCFinderPatternSet 数组，调用方负责 free；无合法三元组时返回 NULL。
+FOUNDATION_EXPORT QCFinderPatternSet * QCGroupGenerateSets(const QCConcentricPattern *patterns, int n,
+                                                                    int maxSets, BOOL relaxed, int *outCount);
+
+/// 由两个带 7x7 外角的定位图案预测缺失的第三个定位图案，生成补充三元组（最多 8 个）。
+/// @param bm 二值位矩阵，用于校验预测角点的黑白结构。
+/// @param patterns 同心定位图案数组。
+/// @param n 同心图案数量；少于 2 或带外角图案不足 2 个时返回 NULL。
+/// @param outCount 输出参数，接收实际生成的补充三元组数量（可能为 0）。
+/// @return 返回由 malloc 分配的 QCFinderPatternSet 数组，调用方负责 free；无补充结果时返回 NULL。
+FOUNDATION_EXPORT QCFinderPatternSet * QCGroupSynthesizeSets(QCBitMatrix *bm,
+                                                                      const QCConcentricPattern *patterns, int n,
+                                                                      int *outCount);
+
+
+// ---------------------------------------------------------------------------
+// 以下为 header-only 实现（仅由对应入口 .m 文件包含一次，避免重复符号）
+// ---------------------------------------------------------------------------
 
 #pragma mark - 动态数组辅助
 
@@ -16,7 +43,7 @@ typedef struct {
 } QCIntVec;
 
 /// QCIntVecAppend：二维码检测相关计算。
-/// @param v 参数 v，用于控制当前方法的处理逻辑。
+/// @param v 目标整型向量。
 /// @param x 横坐标。
 static inline void QCIntVecAppend(QCIntVec *v, int x) {
     if (v->count >= v->cap) {
@@ -30,7 +57,7 @@ static inline void QCIntVecAppend(QCIntVec *v, int x) {
 }
 
 /// QCIntVecFree：二维码检测相关计算。
-/// @param v 参数 v，用于控制当前方法的处理逻辑。
+/// @param v 待释放的整型向量。
 static inline void QCIntVecFree(QCIntVec *v) {
     free(v->items);
     v->items = NULL;
@@ -45,8 +72,8 @@ typedef struct {
 } QCSetVec;
 
 /// QCSetVecAppend：二维码检测相关计算。
-/// @param v 参数 v，用于控制当前方法的处理逻辑。
-/// @param s 标量系数。
+/// @param v 目标图案集向量。
+/// @param s 目标图案集向量。
 static inline void QCSetVecAppend(QCSetVec *v, QCFinderPatternSet s) {
     if (v->count >= v->cap) {
         int newCap = v->cap == 0 ? 32 : v->cap * 2;
@@ -70,8 +97,8 @@ typedef struct {
 } QCIndexedVec;
 
 /// QCIndexedVecAppend：二维码检测相关计算。
-/// @param v 参数 v，用于控制当前方法的处理逻辑。
-/// @param s 标量系数。
+/// @param v 目标带索引图案集向量。
+/// @param s 目标带索引图案集向量。
 static inline void QCIndexedVecAppend(QCIndexedVec *v, QCIndexedSet s) {
     if (v->count >= v->cap) {
         int newCap = v->cap == 0 ? 64 : v->cap * 2;
@@ -86,8 +113,8 @@ static inline void QCIndexedVecAppend(QCIndexedVec *v, QCIndexedSet s) {
 #pragma mark - 排序
 
 /// QCCompareByWeightedScore：二维码检测相关计算。
-/// @param a 参数 a（几何点、图形或标量输入）。
-/// @param b 参数 b（几何点、图形或标量输入）。
+/// @param a 参与比较的第一个元素指针。
+/// @param b 参与比较的第二个元素指针。
 /// @return 返回计算结果。
 static inline int QCCompareByWeightedScore(const void *a, const void *b) {
     const QCConcentricPattern *pa = (const QCConcentricPattern *)a;
@@ -100,8 +127,8 @@ static inline int QCCompareByWeightedScore(const void *a, const void *b) {
 }
 
 /// QCCompareBySizeThenScore：二维码检测相关计算。
-/// @param a 参数 a（几何点、图形或标量输入）。
-/// @param b 参数 b（几何点、图形或标量输入）。
+/// @param a 参与比较的第一个元素指针。
+/// @param b 参与比较的第二个元素指针。
 /// @return 返回计算结果。
 static inline int QCCompareBySizeThenScore(const void *a, const void *b) {
     const QCConcentricPattern *pa = (const QCConcentricPattern *)a;
@@ -112,8 +139,8 @@ static inline int QCCompareBySizeThenScore(const void *a, const void *b) {
 }
 
 /// QCCompareIndexedSetScore：二维码检测相关计算。
-/// @param a 参数 a（几何点、图形或标量输入）。
-/// @param b 参数 b（几何点、图形或标量输入）。
+/// @param a 参与比较的第一个元素指针。
+/// @param b 参与比较的第二个元素指针。
 /// @return 返回计算结果。
 static inline int QCCompareIndexedSetScore(const void *a, const void *b) {
     const QCIndexedSet *sa = (const QCIndexedSet *)a;
@@ -123,8 +150,8 @@ static inline int QCCompareIndexedSetScore(const void *a, const void *b) {
 }
 
 /// QCCompareSetScore：二维码检测相关计算。
-/// @param a 参数 a（几何点、图形或标量输入）。
-/// @param b 参数 b（几何点、图形或标量输入）。
+/// @param a 参与比较的第一个元素指针。
+/// @param b 参与比较的第二个元素指针。
 /// @return 返回计算结果。
 static inline int QCCompareSetScore(const void *a, const void *b) {
     const QCFinderPatternSet *sa = (const QCFinderPatternSet *)a;
@@ -136,12 +163,12 @@ static inline int QCCompareSetScore(const void *a, const void *b) {
 #pragma mark - 多样候选
 
 /// QCSelectDiverseCandidates：二维码检测相关计算。
-/// @param pi 参数 pi，用于控制当前方法的处理逻辑。
-/// @param sorted 参数 sorted，用于控制当前方法的处理逻辑。
-/// @param cands 参数 cands，用于控制当前方法的处理逻辑。
-/// @param m 参数 m，用于控制当前方法的处理逻辑。
-/// @param topScoreN 参数 topScoreN，用于控制当前方法的处理逻辑。
-/// @param nearestN 参数 nearestN，用于控制当前方法的处理逻辑。
+/// @param pi 枢轴同心图案。
+/// @param sorted 按评分排序后的候选数组。
+/// @param cands 候选索引数组。
+/// @param m 候选数量。
+/// @param topScoreN 按评分选取的候选数量。
+/// @param nearestN 按邻近度选取的候选数量。
 /// @param out 输出结果指针。
 static inline void QCSelectDiverseCandidates(QCConcentricPattern pi, const QCConcentricPattern *sorted,
                                       const int *cands, int m, int topScoreN, int nearestN, QCIntVec *out) {
@@ -191,10 +218,10 @@ static inline void QCSelectDiverseCandidates(QCConcentricPattern pi, const QCCon
 #pragma mark - 三元组评估
 
 /// QCCornerAxisAlignment：二维码检测相关计算。
-/// @param corners 参数 corners，用于控制当前方法的处理逻辑。
-/// @param tr 参数 tr，用于控制当前方法的处理逻辑。
-/// @param bl 参数 bl，用于控制当前方法的处理逻辑。
-/// @param tl 参数 tl，用于控制当前方法的处理逻辑。
+/// @param corners 四个角点数组。
+/// @param tr 右上角点。
+/// @param bl 左下角点。
+/// @param tl 左上角点。
 /// @return 返回计算结果。
 static inline double QCCornerAxisAlignment(const QCPoint corners[4], QCPoint tr, QCPoint bl, QCPoint tl) {
     QCPoint u1 = QCNormalizePoint(QCPointMake(tr.x - tl.x, tr.y - tl.y));
@@ -213,14 +240,14 @@ static inline double QCCornerAxisAlignment(const QCPoint corners[4], QCPoint tr,
 }
 
 /// QCEvaluateTriple：二维码检测相关计算。
-/// @param p0 参数 p0，用于控制当前方法的处理逻辑。
-/// @param p1 参数 p1，用于控制当前方法的处理逻辑。
-/// @param p2 参数 p2，用于控制当前方法的处理逻辑。
-/// @param legRatioMax 参数 legRatioMax，用于控制当前方法的处理逻辑。
-/// @param cosMax 参数 cosMax，用于控制当前方法的处理逻辑。
-/// @param relaxed 参数 relaxed，用于控制当前方法的处理逻辑。
-/// @param denseScene 参数 denseScene，用于控制当前方法的处理逻辑。
-/// @param outSet 输出参数 outSet，用于接收处理结果。
+/// @param p0 第一个同心图案。
+/// @param p1 第二个同心图案。
+/// @param p2 第三个同心图案。
+/// @param legRatioMax 两腰长度比上限。
+/// @param cosMax 夹角余弦上限。
+/// @param relaxed 是否启用放宽条件模式。
+/// @param denseScene 是否高密度码场景。
+/// @param outSet 生成的查找器图案集合输出指针。
 /// @return YES 表示成功或条件成立，NO 表示失败或条件不成立。
 static inline BOOL QCEvaluateTriple(QCConcentricPattern p0, QCConcentricPattern p1, QCConcentricPattern p2,
                              double legRatioMax, double cosMax, BOOL relaxed, BOOL denseScene,
@@ -323,7 +350,7 @@ static inline BOOL QCEvaluateTriple(QCConcentricPattern p0, QCConcentricPattern 
 /// @param patterns 同心图案数组。
 /// @param n 元素数量或迭代次数。
 /// @param maxSets 边界参数 maxSets。
-/// @param relaxed 参数 relaxed，用于控制当前方法的处理逻辑。
+/// @param relaxed 是否启用放宽条件模式。
 /// @param outCount 输出结果数量指针。
 /// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
 QCFinderPatternSet *QCGroupGenerateSets(const QCConcentricPattern *patterns, int n, int maxSets, BOOL relaxed, int *outCount) {
@@ -608,7 +635,7 @@ QCFinderPatternSet *QCGroupGenerateSets(const QCConcentricPattern *patterns, int
 /// QCPointNearImage：二维码检测相关计算。
 /// @param bm 二值位矩阵。
 /// @param p 输入点。
-/// @param margin 参数 margin，用于控制当前方法的处理逻辑。
+/// @param margin 图像边界安全边距。
 /// @return YES 表示成功或条件成立，NO 表示失败或条件不成立。
 static inline BOOL QCPointNearImage(QCBitMatrix *bm, QCPoint p, double margin) {
     return p.x >= -margin && p.y >= -margin && p.x <= (double)bm.width + margin && p.y <= (double)bm.height + margin;
@@ -617,8 +644,8 @@ static inline BOOL QCPointNearImage(QCBitMatrix *bm, QCPoint p, double margin) {
 /// QCHasNearbyPattern：二维码检测相关计算。
 /// @param patterns 同心图案数组。
 /// @param n 元素数量或迭代次数。
-/// @param pt 参数 pt，用于控制当前方法的处理逻辑。
-/// @param radius 参数 radius，用于控制当前方法的处理逻辑。
+/// @param pt 查询点坐标。
+/// @param radius 邻近搜索半径。
 /// @return YES 表示成功或条件成立，NO 表示失败或条件不成立。
 static inline BOOL QCHasNearbyPattern(const QCConcentricPattern *patterns, int n, QCPoint pt, double radius) {
     double rSq = radius * radius;
@@ -631,7 +658,7 @@ static inline BOOL QCHasNearbyPattern(const QCConcentricPattern *patterns, int n
 /// QCScoreCandidateRegion：二维码检测相关计算。
 /// @param bm 二值位矩阵。
 /// @param c 列索引或计数。
-/// @param ms 参数 ms，用于控制当前方法的处理逻辑。
+/// @param ms 模块尺寸（像素）。
 /// @return 返回计算结果。
 static inline double QCScoreCandidateRegion(QCBitMatrix *bm, QCPoint c, double ms) {
     double half = 3.5 * ms;
@@ -772,7 +799,7 @@ QCFinderPatternSet *QCGroupSynthesizeSets(QCBitMatrix *bm, const QCConcentricPat
 /// @param patterns 同心图案数组。
 /// @param count 数量。
 /// @param maxSets 边界参数 maxSets。
-/// @param relaxed 参数 relaxed，用于控制当前方法的处理逻辑。
+/// @param relaxed 是否启用放宽条件模式。
 /// @return 返回结果数组；失败或为空时返回 nil。
 NSArray<NSValue *> *QCGenerateFinderPatternSets(const QCConcentricPattern *patterns, int count, int maxSets, BOOL relaxed) {
     int outCount = 0;

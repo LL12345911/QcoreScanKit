@@ -1,9 +1,10 @@
 //
-//  QCQRCodecInternal.h
-//  QcoreScanKit
+//  QCQREncode.h
+//  QCore
 //
-//  QR 图片编解码内部实现（公开声明见 QCQRCodec.h）。
-//  由 QCDecoder.m 唯一包含一次，避免与公开头声明冲突或产生重复符号。
+//  QR 图片编码内部实现入口：引入公开 API QCQRCodec.h，实现位于 QCQREncode.m。
+//  公开函数 QCQRGenerateOptionsDefault / QCQRDecodeData / QCQRDecodeAllData /
+//  QCQRCreateImage / QCQRGeneratePNGData / QCQRWritePNGDataToFile 的文档见 QCQRCodec.h。
 //
 
 #import "QCQRCodec.h"
@@ -15,6 +16,10 @@
 #import <math.h>
 #import <stdlib.h>
 #import <string.h>
+
+// ---------------------------------------------------------------------------
+// 以下为 header-only 实现（仅由对应入口 .m 文件包含一次，避免重复符号）
+// ---------------------------------------------------------------------------
 
 #pragma mark - 内部类型与常量
 
@@ -97,18 +102,6 @@ static inline int QCQRDataCodewordCount(int version, int ecValue) {
            spec.group2.count * spec.group2.dataCodewords;
 }
 
-/// 判断字符串是否全部由 ASCII 数字组成。
-/// @param text 输入字符串。
-/// @return YES 表示可走 Numeric 模式。
-static inline BOOL QCQRIsNumericText(NSString *text) {
-    if (text.length == 0) { return NO; }
-    for (NSUInteger i = 0; i < text.length; i++) {
-        unichar c = [text characterAtIndex:i];
-        if (c < '0' || c > '9') { return NO; }
-    }
-    return YES;
-}
-
 /// 返回字符在字母数字模式表中的下标；不在表中返回 -1。
 /// @param c UTF-16 字符。
 /// @return 下标 0..44，或 -1。
@@ -118,57 +111,6 @@ static inline int QCQRAlnumIndex(unichar c) {
         if (kQCQRAlnumAlphabet[i] == (char)c) { return i; }
     }
     return -1;
-}
-
-/// 判断字符串是否全部为 QR 字母数字模式字符。
-/// @param text 输入字符串。
-/// @return YES 表示可走 Alphanumeric 模式。
-static inline BOOL QCQRIsAlnumText(NSString *text) {
-    if (text.length == 0) { return NO; }
-    for (NSUInteger i = 0; i < text.length; i++) {
-        if (QCQRAlnumIndex([text characterAtIndex:i]) < 0) { return NO; }
-    }
-    return YES;
-}
-
-/// 判断字符串是否包含非 ASCII 字符（决定 Byte 段是否需要 ECI 26）。
-/// @param text 输入字符串。
-/// @return YES 表示需要写出 ECI 26。
-static inline BOOL QCQRNeedsUTF8ECI(NSString *text) {
-    for (NSUInteger i = 0; i < text.length; i++) {
-        if ([text characterAtIndex:i] > 0x7F) { return YES; }
-    }
-    return NO;
-}
-
-/// 计算某模式下单一数据段的比特长度（含模式指示符、字符计数与 ECI 头）。
-/// @param mode 编码段模式。
-/// @param version QR 版本 1..40。
-/// @param text 输入字符串。
-/// @param byteLength UTF-8 字节数。
-/// @param needsECI 是否写入 ECI 26。
-/// @return 段比特数；字符数超过计数指示符上限时返回 -1。
-static inline int QCQRSegmentBitLength(QCQREncodeMode mode, int version, NSString *text,
-                                int byteLength, BOOL needsECI) {
-    int ccBits = QCQRCharCountBits(mode, version);
-    uint32_t charCount = mode == QCQREncodeModeByte ? (uint32_t)byteLength : (uint32_t)text.length;
-    uint32_t countLimit = (ccBits >= 31) ? UINT32_MAX : (1u << ccBits);
-    if (charCount >= countLimit) { return -1; }
-
-    int bits = 4 + ccBits;
-    if (mode == QCQREncodeModeByte) {
-        if (needsECI) { bits += 12; } // ECI 模式指示符 4 位 + 赋值 26（8 位）
-        bits += byteLength * 8;
-    } else if (mode == QCQREncodeModeNumeric) {
-        int rem = (int)(text.length % 3);
-        bits += (int)(text.length / 3) * 10;
-        if (rem == 2) { bits += 7; }
-        else if (rem == 1) { bits += 4; }
-    } else {
-        int len = (int)text.length;
-        bits += (len / 2) * 11 + (len % 2 ? 6 : 0);
-    }
-    return bits;
 }
 
 #pragma mark - 位缓冲
@@ -215,72 +157,6 @@ static inline BOOL QCQRBitBufferAppend(QCQRBitBuffer *buf, uint32_t value, int b
 }
 
 #pragma mark - 数据段与 Reed-Solomon 编码
-
-/// 写入单个 QR 数据段（Numeric / Alphanumeric / Byte，Byte 非 ASCII 时带 ECI 26）。
-/// @param buf 位缓冲。
-/// @param mode 编码段模式。
-/// @param text 原始字符串。
-/// @param utf8Data 原始字符串的 UTF-8 字节。
-/// @param needsECI 是否使用 ECI 26。
-/// @param version QR 版本。
-/// @return 写入成功返回 YES。
-static inline BOOL QCQRWriteSegment(QCQRBitBuffer *buf, QCQREncodeMode mode, NSString *text,
-                             NSData *utf8Data, BOOL needsECI, int version) {
-    int ccBits = QCQRCharCountBits(mode, version);
-    if (mode == QCQREncodeModeByte) {
-        if (needsECI) {
-            if (!QCQRBitBufferAppend(buf, QCQREncodeModeECI, 4)) { return NO; }
-            if (!QCQRBitBufferAppend(buf, 26, 8)) { return NO; }
-        }
-        if (!QCQRBitBufferAppend(buf, QCQREncodeModeByte, 4)) { return NO; }
-        if (!QCQRBitBufferAppend(buf, (uint32_t)utf8Data.length, ccBits)) { return NO; }
-        const uint8_t *bytes = (const uint8_t *)utf8Data.bytes;
-        for (NSUInteger i = 0; i < utf8Data.length; i++) {
-            if (!QCQRBitBufferAppend(buf, bytes[i], 8)) { return NO; }
-        }
-        return YES;
-    }
-
-    if (!QCQRBitBufferAppend(buf, (uint32_t)mode, 4)) { return NO; }
-    if (!QCQRBitBufferAppend(buf, (uint32_t)text.length, ccBits)) { return NO; }
-
-    if (mode == QCQREncodeModeNumeric) {
-        const char *s = text.UTF8String;
-        int len = (int)strlen(s);
-        int i = 0;
-        while (i + 3 <= len) {
-            uint32_t v = (uint32_t)(s[i] - '0') * 100u +
-                         (uint32_t)(s[i + 1] - '0') * 10u +
-                         (uint32_t)(s[i + 2] - '0');
-            if (!QCQRBitBufferAppend(buf, v, 10)) { return NO; }
-            i += 3;
-        }
-        if (len - i == 2) {
-            uint32_t v = (uint32_t)(s[i] - '0') * 10u + (uint32_t)(s[i + 1] - '0');
-            if (!QCQRBitBufferAppend(buf, v, 7)) { return NO; }
-        } else if (len - i == 1) {
-            if (!QCQRBitBufferAppend(buf, (uint32_t)(s[i] - '0'), 4)) { return NO; }
-        }
-        return YES;
-    }
-
-    // Alphanumeric：成对编码为 11 位，末尾单字符编码为 6 位。
-    int len = (int)text.length;
-    int i = 0;
-    while (i + 2 <= len) {
-        int a = QCQRAlnumIndex([text characterAtIndex:(NSUInteger)i]);
-        int b = QCQRAlnumIndex([text characterAtIndex:(NSUInteger)(i + 1)]);
-        if (a < 0 || b < 0) { return NO; }
-        if (!QCQRBitBufferAppend(buf, (uint32_t)(a * 45 + b), 11)) { return NO; }
-        i += 2;
-    }
-    if (i < len) {
-        int a = QCQRAlnumIndex([text characterAtIndex:(NSUInteger)i]);
-        if (a < 0) { return NO; }
-        if (!QCQRBitBufferAppend(buf, (uint32_t)a, 6)) { return NO; }
-    }
-    return YES;
-}
 
 /// 判断 Unicode 码点是否为数字。
 /// @param cp Unicode 码点。
@@ -723,6 +599,9 @@ static inline bool *QCQRBuildMatrix(const uint8_t *interleaved, int totalCodewor
 
 #pragma mark - 掩码评分
 
+/// 统计最近 7 段游程中满足 1:1:3:1:1 定位图案比例且两侧白边足够的次数。
+/// @param history 最近 7 段游程长度记录，history[0] 为最新一段。
+/// @return 返回匹配的规则 3 罚分次数（0..2）。
 static inline int QCQRFinderPenaltyCountPatterns(const int history[7]) {
     int n = history[1];
     BOOL core = n > 0 && history[2] == n && history[3] == n * 3 &&
@@ -731,6 +610,10 @@ static inline int QCQRFinderPenaltyCountPatterns(const int history[7]) {
            (core && history[6] >= n * 4 && history[0] >= n ? 1 : 0);
 }
 
+/// 将当前游程长度写入游程历史记录并整体后移。
+/// @param currentRunLength 当前连续同色游程长度。
+/// @param history 最近 7 段游程长度记录数组。
+/// @param dim 二维码矩阵边长，用于行首/列首补静区白边。
 static inline void QCQRFinderPenaltyAddHistory(int currentRunLength, int history[7], int dim) {
     if (history[0] == 0) {
         currentRunLength += dim; // 行首/列首补上静区白边。
@@ -741,6 +624,12 @@ static inline void QCQRFinderPenaltyAddHistory(int currentRunLength, int history
     history[0] = currentRunLength;
 }
 
+/// 结束当前扫描线的游程统计并对尾部静区白边补记历史。
+/// @param currentRunColor 当前游程颜色（YES 为黑，NO 为白）。
+/// @param currentRunLength 当前连续同色游程长度。
+/// @param history 最近 7 段游程长度记录数组。
+/// @param dim 二维码矩阵边长，用于行尾/列尾补静区白边。
+/// @return 返回当前行/列的规则 3 罚分次数。
 static inline int QCQRFinderPenaltyTerminateAndCount(BOOL currentRunColor,
                                                       int currentRunLength,
                                                       int history[7], int dim) {

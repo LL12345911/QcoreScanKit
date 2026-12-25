@@ -2,11 +2,16 @@
 //  QCBitstream.h
 //  QCore
 //
-//  QR 数据位流解析：字符集、模式段、ECI、FNC1 与结构化追加。
+//  QR 数据位流解析实现入口：字符集、模式段、ECI、FNC1 与结构化追加。
+//  公开接口 QCDecodeBitstream 声明于 QCDecoder.h，实现位于 QCBitstream.m。
 //
 
-#import "QCDecoder.h"
+#import "QCDecoderInternal.h"
 #import "QCShiftJISTable.h"
+
+// ---------------------------------------------------------------------------
+// 以下为 header-only 实现（仅由对应入口 .m 文件包含一次，避免重复符号）
+// ---------------------------------------------------------------------------
 
 static const int QCModeTerminator = 0x0;
 static const int QCModeNumeric = 0x1;
@@ -36,14 +41,14 @@ typedef struct {
 } QCBitReader;
 
 /// QCBitReaderAvailable：二维码解码相关计算。
-/// @param br 参数 br，用于控制当前方法的处理逻辑。
+/// @param br 右下角点。
 /// @return 返回计算结果。
 static inline int QCBitReaderAvailable(const QCBitReader *br) {
     return br->len * 8 - br->bitPos;
 }
 
 /// QCBitReaderReadBits：二维码解码相关计算。
-/// @param br 参数 br，用于控制当前方法的处理逻辑。
+/// @param br 右下角点。
 /// @param n 元素数量或迭代次数。
 /// @param out 输出结果指针。
 /// @param outError 错误输出指针；失败时写入错误对象。
@@ -134,8 +139,8 @@ static inline void QCAppendRuneUTF8(NSMutableData *dst, uint32_t r) {
 }
 
 /// QCLookupShiftJIS：二维码解码相关计算。
-/// @param b1 参数 b1，用于控制当前方法的处理逻辑。
-/// @param b2 参数 b2，用于控制当前方法的处理逻辑。
+/// @param b1 第二条边起点。
+/// @param b2 第二条边终点。
 /// @return 返回计算结果。
 static inline uint32_t QCLookupShiftJIS(uint8_t b1, uint8_t b2) {
     int row;
@@ -166,7 +171,7 @@ static inline BOOL QCIsValidUTF8(const uint8_t *bytes, int len) {
 }
 
 /// 尝试按 Shift-JIS 解码；成功时把 UTF-8 文本追加到 out，返回 YES。
-/// @param seg 参数 seg，用于控制当前方法的处理逻辑。
+/// @param seg 待解码字节段指针。
 /// @param len 数据长度。
 /// @param out 输出结果指针。
 /// @return YES 表示成功或条件成立，NO 表示失败或条件不成立。
@@ -194,7 +199,7 @@ static inline BOOL QCTryDecodeShiftJIS(const uint8_t *seg, int len, NSMutableDat
 }
 
 /// QCDecodeLatin1Append：二维码解码相关计算。
-/// @param seg 参数 seg，用于控制当前方法的处理逻辑。
+/// @param seg 待解码字节段指针。
 /// @param len 数据长度。
 /// @param out 输出结果指针。
 static inline void QCDecodeLatin1Append(const uint8_t *seg, int len, NSMutableData *out) {
@@ -374,9 +379,9 @@ static inline int QCGuessByteEncoding(const uint8_t *bytes, int len) {
 
 /// 解码字节段并把 UTF-8 文本追加到 out。
 /// 支持 ZXing CharacterSetECI 定义的常见 ECI 字符集，并在无 ECI 时使用 ZXing 字符集启发式。
-/// @param seg 参数 seg，用于控制当前方法的处理逻辑。
+/// @param seg 待解码字节段指针。
 /// @param len 数据长度。
-/// @param eci 参数 eci，用于控制当前方法的处理逻辑。
+/// @param eci 扩展通道解释（ECI）字符集编号。
 /// @param out 输出结果指针。
 /// @param outError 错误输出指针；失败时写入错误对象。
 /// @return YES 表示成功或条件成立，NO 表示失败或条件不成立。
@@ -445,8 +450,8 @@ static inline BOOL QCDecodeByteSegment(const uint8_t *seg, int len, int eci, NSM
 /// @param data 输入数据。
 /// @param length 数据长度。
 /// @param version 二维码版本号（1..40）。
-/// @param outText 输出参数 outText，用于接收处理结果。
-/// @param outRawBytes 输出参数 outRawBytes，用于接收处理结果。
+/// @param outText 解码文本输出指针。
+/// @param outRawBytes 原始字节数据输出指针。
 /// @param outError 错误输出指针；失败时写入错误对象。
 /// @return YES 表示成功或条件成立，NO 表示失败或条件不成立。
 BOOL QCDecodeBitstream(const uint8_t *data, int length, int version,

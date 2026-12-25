@@ -2,10 +2,15 @@
 //  QCFormat.h
 //  QCore
 //
-//  QR 格式信息（15 位 BCH(15,5) + 掩码 0x5412）编解码。
+//  QR 格式信息（15 位 BCH(15,5) + 掩码 0x5412）编解码实现入口。
+//  公开接口声明于 QCDecoder.h，实现位于 QCFormat.m。
 //
 
 #import "QCDecoderInternal.h"
+
+// ---------------------------------------------------------------------------
+// 以下为 header-only 实现（仅由对应入口 .m 文件包含一次，避免重复符号）
+// ---------------------------------------------------------------------------
 
 static const uint16_t QCFormatMask = 0x5412;
 static const uint16_t QCFormatBCHPoly = 0x537;
@@ -54,9 +59,9 @@ const char *QCECLevelName(int ec) {
 }
 
 /// QCDecodeFormatInformation：二维码解码相关计算。
-/// @param bits1 参数 bits1，用于控制当前方法的处理逻辑。
-/// @param bits2 参数 bits2，用于控制当前方法的处理逻辑。
-/// @param outInfo 输出参数 outInfo，用于接收处理结果。
+/// @param bits1 第一份 15 位格式信息比特拷贝。
+/// @param bits2 第二份 15 位格式信息比特拷贝。
+/// @param outInfo 解析出的格式信息输出结构体指针。
 /// @return YES 表示成功或条件成立，NO 表示失败或条件不成立。
 BOOL QCDecodeFormatInformation(uint16_t bits1, uint16_t bits2, QCFormatInfo *outInfo) {
     uint16_t b1 = (uint16_t)(bits1 & 0x7FFF);
@@ -102,10 +107,10 @@ BOOL QCDecodeFormatInformation(uint16_t bits1, uint16_t bits2, QCFormatInfo *out
 }
 
 /// QCCandidateFormats：二维码解码相关计算。
-/// @param bits1 参数 bits1，用于控制当前方法的处理逻辑。
-/// @param bits2 参数 bits2，用于控制当前方法的处理逻辑。
-/// @param limit 参数 limit，用于控制当前方法的处理逻辑。
-/// @param outCandidates 输出参数 outCandidates，用于接收处理结果。
+/// @param bits1 第一份 15 位格式信息比特拷贝。
+/// @param bits2 第二份 15 位格式信息比特拷贝。
+/// @param limit 最多返回的候选格式数量。
+/// @param outCandidates 候选格式输出数组。
 /// @return 返回计算结果。
 int QCCandidateFormats(uint16_t bits1, uint16_t bits2, int limit, QCFormatInfo *outCandidates) {
     uint16_t b1 = (uint16_t)(bits1 & 0x7FFF);

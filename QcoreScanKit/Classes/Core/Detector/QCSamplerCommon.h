@@ -14,9 +14,9 @@
 /// QCSampleModule：二维码检测相关计算。
 /// @param gray 预提取的灰度图像。
 /// @param bm 二值位矩阵。
-/// @param integ 参数 integ，用于控制当前方法的处理逻辑。
-/// @param pt 参数 pt，用于控制当前方法的处理逻辑。
-/// @param outConf 输出参数 outConf，用于接收处理结果。
+/// @param integ 积分图像。
+/// @param pt 待采样点坐标。
+/// @param outConf 模块置信度输出指针。
 /// @return YES 表示成功或条件成立，NO 表示失败或条件不成立。
 static inline BOOL QCSampleModule(QCGrayImage *gray, QCBitMatrix *bm, QCIntegralImage *integ, QCPoint pt, uint8_t *outConf) {
     if (!isfinite(pt.x) || !isfinite(pt.y)) {
@@ -127,9 +127,9 @@ static inline BOOL QCSampleModule(QCGrayImage *gray, QCBitMatrix *bm, QCIntegral
 /// QCSampleBitFast：二维码检测相关计算。
 /// @param gray 预提取的灰度图像。
 /// @param bm 二值位矩阵。
-/// @param integ 参数 integ，用于控制当前方法的处理逻辑。
-/// @param pt 参数 pt，用于控制当前方法的处理逻辑。
-/// @param outBit 输出参数 outBit，用于接收处理结果。
+/// @param integ 积分图像。
+/// @param pt 待采样点坐标。
+/// @param outBit 采样得到的模块比特输出指针。
 /// @return YES 表示成功或条件成立，NO 表示失败或条件不成立。
 static inline BOOL QCSampleBitFast(QCGrayImage *gray, QCBitMatrix *bm, QCIntegralImage *integ, QCPoint pt, BOOL *outBit) {
     if (bm != nil) {
@@ -151,9 +151,9 @@ static inline BOOL QCSampleBitFast(QCGrayImage *gray, QCBitMatrix *bm, QCIntegra
 /// QCQuickValidateGridStats：二维码检测相关计算。
 /// @param gray 预提取的灰度图像。
 /// @param bm 二值位矩阵。
-/// @param integ 参数 integ，用于控制当前方法的处理逻辑。
+/// @param integ 积分图像。
 /// @param dim 二维码模块矩阵边长（模块数）。
-/// @param proj 参数 proj，用于控制当前方法的处理逻辑。
+/// @param proj 模块坐标到图像坐标的投影块。
 /// @return 返回计算结果结构体。
 static inline QCGridValidateStats QCQuickValidateGridStats(QCGrayImage *gray, QCBitMatrix *bm, QCIntegralImage *integ,
                                              int dim, QCProjection proj) {
@@ -273,9 +273,9 @@ static inline QCGridValidateStats QCQuickValidateGridStats(QCGrayImage *gray, QC
 /// QCQuickValidateGrid：二维码检测相关计算。
 /// @param gray 预提取的灰度图像。
 /// @param bm 二值位矩阵。
-/// @param integ 参数 integ，用于控制当前方法的处理逻辑。
+/// @param integ 积分图像。
 /// @param dim 二维码模块矩阵边长（模块数）。
-/// @param proj 参数 proj，用于控制当前方法的处理逻辑。
+/// @param proj 模块坐标到图像坐标的投影块。
 /// @return YES 表示成功或条件成立，NO 表示失败或条件不成立。
 static inline BOOL QCQuickValidateGrid(QCGrayImage *gray, QCBitMatrix *bm, QCIntegralImage *integ, int dim, QCProjection proj) {
     return QCQuickValidateGridStats(gray, bm, integ, dim, proj).valid;
@@ -715,10 +715,10 @@ static inline QCDecodeResult *QCSampleAndDecodeValidatedImpl(QCGrayImage *gray, 
 /// QCSampleAndDecodeValidated：二维码检测相关计算（不启用网格平移，保持 Tier 2-4 延迟稳定）。
 /// @param gray 预提取的灰度图像。
 /// @param bm 二值位矩阵。
-/// @param integ 参数 integ，用于控制当前方法的处理逻辑。
+/// @param integ 积分图像。
 /// @param dim 二维码模块矩阵边长（模块数）。
-/// @param proj 参数 proj，用于控制当前方法的处理逻辑。
-/// @param outQuad 输出参数 outQuad，用于接收处理结果。
+/// @param proj 模块坐标到图像坐标的投影块。
+/// @param outQuad 输出四边形指针。
 /// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
 static inline QCDecodeResult *QCSampleAndDecodeValidated(QCGrayImage *gray, QCBitMatrix *bm, QCIntegralImage *integ,
                                            int dim, QCProjection proj, QCQuad *outQuad) {
@@ -753,11 +753,11 @@ static inline QCDecodeResult *QCSampleAndDecodeWithStatsShifts(QCGrayImage *gray
 /// QCSampleAndDecodeWithStats：二维码检测相关计算。
 /// @param gray 预提取的灰度图像。
 /// @param bm 二值位矩阵。
-/// @param integ 参数 integ，用于控制当前方法的处理逻辑。
+/// @param integ 积分图像。
 /// @param dim 二维码模块矩阵边长（模块数）。
-/// @param proj 参数 proj，用于控制当前方法的处理逻辑。
-/// @param outStats 输出参数 outStats，用于接收处理结果。
-/// @param outQuad 输出参数 outQuad，用于接收处理结果。
+/// @param proj 模块坐标到图像坐标的投影块。
+/// @param outStats 输出网格验证统计。
+/// @param outQuad 输出四边形指针。
 /// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
 static inline QCDecodeResult *QCSampleAndDecodeWithStats(QCGrayImage *gray, QCBitMatrix *bm, QCIntegralImage *integ,
                                            int dim, QCProjection proj, QCGridValidateStats *outStats,
@@ -768,10 +768,10 @@ static inline QCDecodeResult *QCSampleAndDecodeWithStats(QCGrayImage *gray, QCBi
 /// QCSampleAndDecode：二维码检测相关计算。
 /// @param gray 预提取的灰度图像。
 /// @param bm 二值位矩阵。
-/// @param integ 参数 integ，用于控制当前方法的处理逻辑。
+/// @param integ 积分图像。
 /// @param dim 二维码模块矩阵边长（模块数）。
-/// @param proj 参数 proj，用于控制当前方法的处理逻辑。
-/// @param outQuad 输出参数 outQuad，用于接收处理结果。
+/// @param proj 模块坐标到图像坐标的投影块。
+/// @param outQuad 输出四边形指针。
 /// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
 static inline QCDecodeResult *QCSampleAndDecode(QCGrayImage *gray, QCBitMatrix *bm, QCIntegralImage *integ,
                                   int dim, QCProjection proj, QCQuad *outQuad) {
@@ -782,9 +782,9 @@ static inline QCDecodeResult *QCSampleAndDecode(QCGrayImage *gray, QCBitMatrix *
 
 /// QCEstimateModuleSizeAlongRay：二维码检测相关计算。
 /// @param bm 二值位矩阵。
-/// @param a 参数 a（几何点、图形或标量输入）。
-/// @param b 参数 b（几何点、图形或标量输入）。
-/// @param fallbackMS 参数 fallbackMS，用于控制当前方法的处理逻辑。
+/// @param a 射线起点坐标。
+/// @param b 射线终点坐标。
+/// @param fallbackMS 回退模块尺寸。
 /// @return 返回计算结果。
 static inline double QCEstimateModuleSizeAlongRay(QCBitMatrix *bm, QCPoint a, QCPoint b, double fallbackMS) {
     if (bm == nil) { return fallbackMS; }
@@ -806,7 +806,7 @@ static inline double QCEstimateModuleSizeAlongRay(QCBitMatrix *bm, QCPoint a, QC
 }
 
 /// QCSnapDim：二维码检测相关计算。
-/// @param raw 参数 raw，用于控制当前方法的处理逻辑。
+/// @param raw 原始维度估计值。
 /// @return 返回计算结果。
 static inline int QCSnapDim(double raw) {
     int v = (int)round((raw - 17.0) / 4.0);
@@ -817,7 +817,7 @@ static inline int QCSnapDim(double raw) {
 
 /// QCGuessCandidateDims：二维码检测相关计算。
 /// @param bm 二值位矩阵。
-/// @param set 参数 set，用于控制当前方法的处理逻辑。
+/// @param set 查找器图案集合体。
 /// @param outCount 输出结果数量指针。
 /// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
 static inline int *QCGuessCandidateDims(QCBitMatrix *bm, QCFinderPatternSet set, int *outCount) {
@@ -883,10 +883,10 @@ static inline int *QCGuessCandidateDims(QCBitMatrix *bm, QCFinderPatternSet set,
 /// QCReadVersionBits：二维码检测相关计算。
 /// @param gray 预提取的灰度图像。
 /// @param bm 二值位矩阵。
-/// @param integ 参数 integ，用于控制当前方法的处理逻辑。
+/// @param integ 积分图像。
 /// @param dim 二维码模块矩阵边长（模块数）。
 /// @param h 高度。
-/// @param outVersion 输出参数 outVersion，用于接收处理结果。
+/// @param outVersion 解析出的二维码版本号输出指针。
 /// @return YES 表示成功或条件成立，NO 表示失败或条件不成立。
 static inline BOOL QCReadVersionBits(QCGrayImage *gray, QCBitMatrix *bm, QCIntegralImage *integ, int dim, QCTransform h,
                        int *outVersion) {
@@ -913,9 +913,9 @@ static inline BOOL QCReadVersionBits(QCGrayImage *gray, QCBitMatrix *bm, QCInteg
 
 /// QCFinderCornerTransform：二维码检测相关计算。
 /// @param p 输入点。
-/// @param uVec 参数 uVec，用于控制当前方法的处理逻辑。
-/// @param vVec 参数 vVec，用于控制当前方法的处理逻辑。
-/// @param outH 输出参数 outH，用于接收处理结果。
+/// @param uVec 模块 u 轴方向向量。
+/// @param vVec 模块 v 轴方向向量。
+/// @param outH 单应性变换输出矩阵指针。
 /// @return YES 表示成功或条件成立，NO 表示失败或条件不成立。
 static inline BOOL QCFinderCornerTransform(QCConcentricPattern p, QCPoint uVec, QCPoint vVec, QCTransform *outH) {
     if (!p.hasCorners) { return NO; }
@@ -951,9 +951,9 @@ static inline BOOL QCFinderCornerTransform(QCConcentricPattern p, QCPoint uVec, 
 /// QCReadVersionBitsFromFinders：二维码检测相关计算。
 /// @param gray 预提取的灰度图像。
 /// @param bm 二值位矩阵。
-/// @param integ 参数 integ，用于控制当前方法的处理逻辑。
-/// @param set 参数 set，用于控制当前方法的处理逻辑。
-/// @param outVersion 输出参数 outVersion，用于接收处理结果。
+/// @param integ 积分图像。
+/// @param set 查找器图案集合体。
+/// @param outVersion 解析出的二维码版本号输出指针。
 /// @return YES 表示成功或条件成立，NO 表示失败或条件不成立。
 static inline BOOL QCReadVersionBitsFromFinders(QCGrayImage *gray, QCBitMatrix *bm, QCIntegralImage *integ,
                                   QCFinderPatternSet set, int *outVersion) {
@@ -1034,12 +1034,12 @@ static inline BOOL QCReadVersionBitsFromFinders(QCGrayImage *gray, QCBitMatrix *
 
 /// QCMakeFinderTransform：二维码检测相关计算。
 /// @param dim 二维码模块矩阵边长（模块数）。
-/// @param tl 参数 tl，用于控制当前方法的处理逻辑。
-/// @param tr 参数 tr，用于控制当前方法的处理逻辑。
-/// @param br 参数 br，用于控制当前方法的处理逻辑。
-/// @param bl 参数 bl，用于控制当前方法的处理逻辑。
-/// @param brIsOuterCorner 参数 brIsOuterCorner，用于控制当前方法的处理逻辑。
-/// @param outH 输出参数 outH，用于接收处理结果。
+/// @param tl 左上角点。
+/// @param tr 右上角点。
+/// @param br 右下角点。
+/// @param bl 左下角点。
+/// @param brIsOuterCorner 右下角点是否采用查找器外角。
+/// @param outH 单应性变换输出矩阵指针。
 /// @return YES 表示成功或条件成立，NO 表示失败或条件不成立。
 static inline BOOL QCMakeFinderTransform(int dim, QCPoint tl, QCPoint tr, QCPoint br, QCPoint bl, BOOL brIsOuterCorner,
                            QCTransform *outH) {
@@ -1053,11 +1053,11 @@ static inline BOOL QCMakeFinderTransform(int dim, QCPoint tl, QCPoint tr, QCPoin
 
 /// QCMakeAlignTransform：二维码检测相关计算。
 /// @param dim 二维码模块矩阵边长（模块数）。
-/// @param tl 参数 tl，用于控制当前方法的处理逻辑。
-/// @param tr 参数 tr，用于控制当前方法的处理逻辑。
-/// @param brAlign 参数 brAlign，用于控制当前方法的处理逻辑。
-/// @param bl 参数 bl，用于控制当前方法的处理逻辑。
-/// @param outH 输出参数 outH，用于接收处理结果。
+/// @param tl 左上角点。
+/// @param tr 右上角点。
+/// @param brAlign 右下对齐图案中心点。
+/// @param bl 左下角点。
+/// @param outH 单应性变换输出矩阵指针。
 /// @return YES 表示成功或条件成立，NO 表示失败或条件不成立。
 static inline BOOL QCMakeAlignTransform(int dim, QCPoint tl, QCPoint tr, QCPoint brAlign, QCPoint bl, QCTransform *outH) {
     double d = (double)dim;
@@ -1068,13 +1068,13 @@ static inline BOOL QCMakeAlignTransform(int dim, QCPoint tl, QCPoint tr, QCPoint
 }
 
 /// QCInterpolateMissingNode：二维码检测相关计算。
-/// @param centers 参数 centers，用于控制当前方法的处理逻辑。
-/// @param m 参数 m，用于控制当前方法的处理逻辑。
-/// @param apP 参数 apP，用于控制当前方法的处理逻辑。
-/// @param valid 参数 valid，用于控制当前方法的处理逻辑。
+/// @param centers 对齐图案中心坐标数组。
+/// @param m 对齐图案网格节点数量。
+/// @param apP 对齐图案中心点数组。
+/// @param valid 节点有效性标记数组。
 /// @param r 半径或行索引。
 /// @param c 列索引或计数。
-/// @param outPoint 输出参数 outPoint，用于接收处理结果。
+/// @param outPoint 输出点坐标指针。
 /// @return YES 表示成功或条件成立，NO 表示失败或条件不成立。
 static inline BOOL QCInterpolateMissingNode(const int *centers, int m, const QCPoint *apP, const BOOL *valid,
                               int r, int c, QCPoint *outPoint) {
@@ -1117,9 +1117,9 @@ static inline BOOL QCInterpolateMissingNode(const int *centers, int m, const QCP
 #pragma mark - 边界判定与扫描
 
 /// QCIsFinderEdgePoint：二维码检测相关计算。
-/// @param u 参数 u，用于控制当前方法的处理逻辑。
-/// @param v 参数 v，用于控制当前方法的处理逻辑。
-/// @param d 参数 d（几何点、图形或标量输入）。
+/// @param u 模块 u 坐标。
+/// @param v 模块 v 坐标。
+/// @param d 二维码模块维度。
 /// @return YES 表示成功或条件成立，NO 表示失败或条件不成立。
 static inline BOOL QCIsFinderEdgePoint(double u, double v, double d) {
     const double eps = 0.5;
@@ -1140,11 +1140,11 @@ static inline BOOL QCIsFinderEdgePoint(double u, double v, double d) {
 
 /// QCFindOuterEdgeOffset：二维码检测相关计算。
 /// @param bm 二值位矩阵。
-/// @param pNom 参数 pNom，用于控制当前方法的处理逻辑。
-/// @param outDir 输出参数 outDir，用于接收处理结果。
+/// @param pNom 名义边缘点坐标。
+/// @param outDir 外侧单位方向向量输出指针。
 /// @param maxSag 边界参数 maxSag。
-/// @param ms 参数 ms，用于控制当前方法的处理逻辑。
-/// @param outOffset 输出参数 outOffset，用于接收处理结果。
+/// @param ms 模块尺寸（像素）。
+/// @param outOffset 检测到的外缘偏移量输出指针。
 /// @return YES 表示成功或条件成立，NO 表示失败或条件不成立。
 static inline BOOL QCFindOuterEdgeOffset(QCBitMatrix *bm, QCPoint pNom, QCPoint outDir, double maxSag, double ms,
                            double *outOffset) {

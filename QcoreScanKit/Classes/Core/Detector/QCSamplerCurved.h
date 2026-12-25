@@ -2,11 +2,73 @@
 //  QCSamplerCurved.h
 //  QCore
 //
-//  Tier 3 Coons 曲面片曲线边界采样解码。
+//  Tier 3 Coons 曲面片与局部网格 / TPS 采样解码声明（实现见 QCSamplerCurved.m）。
 //
 
 #import "QCSamplerInternal.h"
+#import "QCAlignment.h"
+#import "QCFinder.h"
+#import "QCGroup.h"
 
+
+/// Tier 3 Coons 曲面片采样：以四边边界曲线构造 Coons 曲面片并逆映射采样，适配弯曲/褶皱表面。
+/// @param gray 可选灰度图，用于亚像素与置信度采样；与 bm 至少提供一个非 nil。
+/// @param bm 可选二值位矩阵，用于模块黑白采样；与 gray 至少提供一个非 nil。
+/// @param integ 可选积分图，用于局部阈值判断；可为 NULL。
+/// @param set 定位图案三元组（TL/TR/BL 中心、模块尺寸与得分）。
+/// @param dim 待采样的模块矩阵边长（21..177）。
+/// @param baseH 由前序 Tier 提供的基准平面单应变换。
+/// @param outQuad 可选输出，解码成功时写入图像坐标系下估计的二维码四角。
+/// @return 解码成功返回 QCDecodeResult 对象；未识别或参数无效返回 nil。
+FOUNDATION_EXPORT QCDecodeResult * QCSampleCurvedCoons(QCGrayImage * gray,
+                                                                QCBitMatrix * bm,
+                                                                QCIntegralImage * integ,
+                                                                QCFinderPatternSet set,
+                                                                int dim,
+                                                                QCTransform baseH,
+                                                                QCQuad * outQuad);
+
+/// Tier 3 局部控制网格 + 正则化 TPS 采样：依据对齐残差/曲率证据构造局部网格并做薄板样条逆映射采样。
+/// @param gray 可选灰度图，用于亚像素与置信度采样；与 bm 至少提供一个非 nil。
+/// @param bm 可选二值位矩阵，用于模块黑白采样；与 gray 至少提供一个非 nil。
+/// @param integ 可选积分图，用于局部阈值判断；可为 NULL。
+/// @param set 定位图案三元组（TL/TR/BL 中心、模块尺寸与得分）。
+/// @param dim 待采样的模块矩阵边长（21..177）。
+/// @param baseH 由前序 Tier 提供的基准平面单应变换。
+/// @param brAlign 检测到的右下角对齐图案中心坐标（图像坐标系）。
+/// @param brAlignFound 右下角对齐图案是否可信；为 NO 时仅使用定位图案约束。
+/// @param outQuad 可选输出，解码成功时写入图像坐标系下估计的二维码四角。
+/// @return 解码成功返回 QCDecodeResult 对象；未识别或参数无效返回 nil。
+FOUNDATION_EXPORT QCDecodeResult * QCSampleCurvedLocalTPS(QCGrayImage * gray,
+                                                                   QCBitMatrix * bm,
+                                                                   QCIntegralImage * integ,
+                                                                   QCFinderPatternSet set,
+                                                                   int dim,
+                                                                   QCTransform baseH,
+                                                                   QCPoint brAlign,
+                                                                   BOOL brAlignFound,
+                                                                   QCQuad * outQuad);
+
+
+// ---------------------------------------------------------------------------
+// 以下为 header-only 实现（仅由对应入口 .m 文件包含一次，避免重复符号）
+// ---------------------------------------------------------------------------
+
+/// 沿参考单应给定的外边界追踪弯曲二维码的实际边界采样点。
+/// @param refH 参考单应性变换矩阵。
+/// @param bm 二值位矩阵。
+/// @param d 二维码矩阵维度。
+/// @param avgMS 平均模块尺寸（像素）。
+/// @param maxSag 允许的最大弯曲挠度（像素）。
+/// @param u0 边界起点 u 坐标。
+/// @param v0 边界起点 v 坐标。
+/// @param u1 边界终点 u 坐标。
+/// @param v1 边界终点 v 坐标。
+/// @param nu 外法向 u 方向分量。
+/// @param nv 外法向 v 方向分量。
+/// @param stations 边界采样站点数量。
+/// @param poly 输出边界点数组（长度为 stations）。
+/// @param found 输出各站点是否成功找到边界的标记数组（长度为 stations）。
 static inline void QCTraceOuterBoundary(QCTransform refH, QCBitMatrix *bm, double d, double avgMS, double maxSag,
                                  double u0, double v0, double u1, double v1, double nu, double nv,
                                  int stations, QCPoint *poly, BOOL *found) {
@@ -108,15 +170,15 @@ static inline void QCTraceOuterBoundary(QCTransform refH, QCBitMatrix *bm, doubl
 }
 
 /// QCIntersectCorner：二维码检测相关计算。
-/// @param a1 参数 a1，用于控制当前方法的处理逻辑。
-/// @param a2 参数 a2，用于控制当前方法的处理逻辑。
-/// @param b1 参数 b1，用于控制当前方法的处理逻辑。
-/// @param b2 参数 b2，用于控制当前方法的处理逻辑。
-/// @param nom 参数 nom，用于控制当前方法的处理逻辑。
-/// @param okA1 参数 okA1，用于控制当前方法的处理逻辑。
-/// @param okA2 参数 okA2，用于控制当前方法的处理逻辑。
-/// @param okB1 参数 okB1，用于控制当前方法的处理逻辑。
-/// @param okB2 参数 okB2，用于控制当前方法的处理逻辑。
+/// @param a1 第一条边起点。
+/// @param a2 第一条边终点。
+/// @param b1 第二条边起点。
+/// @param b2 第二条边终点。
+/// @param nom 名义角点。
+/// @param okA1 第一条边起点是否有效。
+/// @param okA2 第一条边终点是否有效。
+/// @param okB1 第二条边起点是否有效。
+/// @param okB2 第二条边终点是否有效。
 /// @param maxSag 边界参数 maxSag。
 /// @return 返回计算结果结构体。
 static inline QCPoint QCIntersectCorner(QCPoint a1, QCPoint a2, QCPoint b1, QCPoint b2, QCPoint nom,
@@ -139,7 +201,7 @@ static inline QCPoint QCIntersectCorner(QCPoint a1, QCPoint a2, QCPoint b1, QCPo
 }
 
 /// QCSmoothPoly：二维码检测相关计算。
-/// @param poly 参数 poly，用于控制当前方法的处理逻辑。
+/// @param poly 输入多边形顶点数组。
 /// @param n 元素数量或迭代次数。
 /// @param out 输出结果指针。
 static inline void QCSmoothPoly(const QCPoint *poly, int n, QCPoint *out) {
@@ -153,11 +215,11 @@ static inline void QCSmoothPoly(const QCPoint *poly, int n, QCPoint *out) {
 /// QCSampleCurvedCoonsWithRef：二维码检测相关计算。
 /// @param gray 预提取的灰度图像。
 /// @param bm 二值位矩阵。
-/// @param integ 参数 integ，用于控制当前方法的处理逻辑。
-/// @param set 参数 set，用于控制当前方法的处理逻辑。
+/// @param integ 积分图像。
+/// @param set 查找器图案集合体。
 /// @param dim 二维码模块矩阵边长（模块数）。
-/// @param baseH 参数 baseH，用于控制当前方法的处理逻辑。
-/// @param outQuad 输出参数 outQuad，用于接收处理结果。
+/// @param baseH 基础单应性变换矩阵。
+/// @param outQuad 输出四边形指针。
 /// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
 static inline QCDecodeResult *QCSampleCurvedCoonsWithRef(QCGrayImage *gray, QCBitMatrix *bm, QCIntegralImage *integ,
                                                   QCFinderPatternSet set, int dim, QCTransform baseH,
@@ -616,6 +678,15 @@ static inline BOOL QCTraceSmoothCurvedBoundary(QCBitMatrix *bm, QCFinderPatternS
     return YES;
 }
 
+/// 基于平滑多边形边界的曲面采样与解码（支持 Coons 及可分离残差兜底）。
+/// @param gray 预提取的灰度图像。
+/// @param bm 二值位矩阵。
+/// @param integ 积分图像。
+/// @param set 查找器图案集合体。
+/// @param dim 二维码矩阵维度。
+/// @param baseH 基础单应性变换矩阵。
+/// @param outQuad 输出四边形指针。
+/// @return 返回解码结果；失败或不存在时返回 nil。
 static inline QCDecodeResult *QCSampleCurvedSmoothPolyWithRef(QCGrayImage *gray, QCBitMatrix *bm, QCIntegralImage *integ,
                                                        QCFinderPatternSet set, int dim, QCTransform baseH,
                                                        QCQuad *outQuad) {
@@ -970,11 +1041,11 @@ QCDecodeResult *QCSampleCurvedLocalTPS(QCGrayImage *gray, QCBitMatrix *bm, QCInt
 /// QCSampleCurvedCoons：二维码检测相关计算。
 /// @param gray 预提取的灰度图像。
 /// @param bm 二值位矩阵。
-/// @param integ 参数 integ，用于控制当前方法的处理逻辑。
-/// @param set 参数 set，用于控制当前方法的处理逻辑。
+/// @param integ 积分图像。
+/// @param set 查找器图案集合体。
 /// @param dim 二维码模块矩阵边长（模块数）。
-/// @param baseH 参数 baseH，用于控制当前方法的处理逻辑。
-/// @param outQuad 输出参数 outQuad，用于接收处理结果。
+/// @param baseH 基础单应性变换矩阵。
+/// @param outQuad 输出四边形指针。
 /// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
 QCDecodeResult *QCSampleCurvedCoons(QCGrayImage *gray, QCBitMatrix *bm, QCIntegralImage *integ,
                                     QCFinderPatternSet set, int dim, QCTransform baseH, QCQuad *outQuad) {

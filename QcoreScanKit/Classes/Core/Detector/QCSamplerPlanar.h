@@ -2,11 +2,38 @@
 //  QCSamplerPlanar.h
 //  QCore
 //
-//  Tier 1 平面单应采样解码。
+//  Tier 1 平面单应采样解码声明（实现见 QCSamplerPlanar.m）。
 //
 
 #import "QCSamplerInternal.h"
+#import "QCAlignment.h"
+#import "QCFinder.h"
+#import "QCGroup.h"
 
+
+/// Tier 1 平面单应采样：由定位图案三元组与可选对齐图案估计单应变换，采样模块矩阵并调用 QCDecodeMatrix 解码。
+/// @param gray 可选灰度图，用于亚像素与置信度采样；与 bm 至少提供一个非 nil。
+/// @param bm 可选二值位矩阵，用于模块黑白采样；与 gray 至少提供一个非 nil。
+/// @param integ 可选积分图，用于采样过程中的局部阈值判断；可为 NULL。
+/// @param set 定位图案三元组（TL/TR/BL 中心、模块尺寸与得分）。
+/// @param outCtx 可选输出，写入本次采样得到的平面上下文（维度、初估单应、右下对齐点与合理性），供 Tier 3/4 复用。
+/// @param outQuad 可选输出，解码成功时写入图像坐标系下估计的二维码四角（TL, TR, BR, BL）。
+/// @return 解码成功返回 QCDecodeResult 对象；未识别或参数无效返回 nil。
+FOUNDATION_EXPORT QCDecodeResult * QCSamplePlanar(QCGrayImage * gray,
+                                                           QCBitMatrix * bm,
+                                                           QCIntegralImage * integ,
+                                                           QCFinderPatternSet set,
+                                                           QCPlanarContext * outCtx,
+                                                           QCQuad * outQuad);
+
+
+// ---------------------------------------------------------------------------
+// 以下为 header-only 实现（仅由对应入口 .m 文件包含一次，避免重复符号）
+// ---------------------------------------------------------------------------
+
+/// 根据二维码维度返回平面采样允许的最大边偏移搜索次数。
+/// @param dim 二维码矩阵维度。
+/// @return 返回最大边偏移预算（高版本码收紧为 2，其余为 4）。
 static inline int QCSamplerPlanarShiftBudget(int dim) {
     return dim > 57 ? 2 : 4;
 }
@@ -34,8 +61,8 @@ typedef struct {
 } QCPlanarState;
 
 /// QCPlanarMarkPlausible：二维码检测相关计算。
-/// @param S 参数 S，用于控制当前方法的处理逻辑。
-/// @param st 参数 st，用于控制当前方法的处理逻辑。
+/// @param S 平面采样状态。
+/// @param st 网格验证统计结果。
 static inline void QCPlanarMarkPlausible(QCPlanarState *S, QCGridValidateStats st) {
     if (st.valid || (st.coreHits >= 2 && (st.rowRatio >= 0.32 || st.colRatio >= 0.32 ||
                                           (st.fmtOK && st.fmtHD <= 2)))) {
@@ -44,9 +71,9 @@ static inline void QCPlanarMarkPlausible(QCPlanarState *S, QCGridValidateStats s
 }
 
 /// QCSamplePlanarTryDim：二维码检测相关计算。
-/// @param S 参数 S，用于控制当前方法的处理逻辑。
+/// @param S 平面采样状态。
 /// @param dim 二维码模块矩阵边长（模块数）。
-/// @param outQuad 输出参数 outQuad，用于接收处理结果。
+/// @param outQuad 输出四边形指针。
 /// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
 static inline QCDecodeResult *QCSamplePlanarTryDim(QCPlanarState *S, int dim, QCQuad *outQuad) {
     if (S->testedDims[dim] || dim < 21 || dim > 177 || (dim - 21) % 4 != 0) {
@@ -327,10 +354,10 @@ static inline QCDecodeResult *QCSamplePlanarTryDim(QCPlanarState *S, int dim, QC
 /// QCSamplePlanar：二维码检测相关计算。
 /// @param gray 预提取的灰度图像。
 /// @param bm 二值位矩阵。
-/// @param integ 参数 integ，用于控制当前方法的处理逻辑。
-/// @param set 参数 set，用于控制当前方法的处理逻辑。
-/// @param outCtx 输出参数 outCtx，用于接收处理结果。
-/// @param outQuad 输出参数 outQuad，用于接收处理结果。
+/// @param integ 积分图像。
+/// @param set 查找器图案集合体。
+/// @param outCtx 平面采样上下文输出指针。
+/// @param outQuad 输出四边形指针。
 /// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
 QCDecodeResult *QCSamplePlanar(QCGrayImage *gray, QCBitMatrix *bm, QCIntegralImage *integ,
                                QCFinderPatternSet set, QCPlanarContext *outCtx, QCQuad *outQuad) {

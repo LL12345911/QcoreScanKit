@@ -2,11 +2,16 @@
 //  QCVersion.h
 //  QCore
 //
-//  QR 版本信息（Golay(18,6)）、对齐图案中心、功能区掩码与码字提取。
+//  QR 版本信息（Golay(18,6)）、对齐图案中心、功能区掩码与码字提取实现入口。
+//  公开接口声明于 QCDecoder.h，实现位于 QCVersion.m。
 //
 
 #import "QCDecoderInternal.h"
 #import <dispatch/dispatch.h>
+
+// ---------------------------------------------------------------------------
+// 以下为 header-only 实现（仅由对应入口 .m 文件包含一次，避免重复符号）
+// ---------------------------------------------------------------------------
 
 static const uint32_t QCVERSION_GOLAY_POLY = 0x1F25;
 
@@ -114,9 +119,9 @@ uint32_t QCVersionGolayCode(int version) {
 }
 
 /// QCDecodeVersionInformation：二维码解码相关计算。
-/// @param bits1 参数 bits1，用于控制当前方法的处理逻辑。
-/// @param bits2 参数 bits2，用于控制当前方法的处理逻辑。
-/// @param outVersion 输出参数 outVersion，用于接收处理结果。
+/// @param bits1 第一份 18 位版本信息比特拷贝。
+/// @param bits2 第二份 18 位版本信息比特拷贝。
+/// @param outVersion 解析出的二维码版本号输出指针。
 /// @return YES 表示成功或条件成立，NO 表示失败或条件不成立。
 BOOL QCDecodeVersionInformation(uint32_t bits1, uint32_t bits2, int *outVersion) {
     QCEnsureVersionGolayCodes();
@@ -303,8 +308,8 @@ const QCVersionLayout *QCGetVersionLayout(int version) {
 
 /// QCBuildFunctionPatternMask：二维码解码相关计算。
 /// @param version 二维码版本号（1..40）。
-/// @param outMask 输出参数 outMask，用于接收处理结果。
-/// @param outDim 输出参数 outDim，用于接收处理结果。
+/// @param outMask 解析出的数据掩码编号输出指针。
+/// @param outDim 二维码矩阵维度输出指针。
 void QCBuildFunctionPatternMask(int version, bool *outMask, int *outDim) {
     const QCVersionLayout *layout = QCGetVersionLayout(version);
     if (layout == NULL) {
@@ -317,12 +322,12 @@ void QCBuildFunctionPatternMask(int version, bool *outMask, int *outDim) {
 
 /// QCExtractRawCodewords：二维码解码相关计算。
 /// @param bits 输入比特流或位数据。
-/// @param conf 参数 conf，用于控制当前方法的处理逻辑。
+/// @param conf 每个模块的置信度数组。
 /// @param version 二维码版本号（1..40）。
-/// @param outCodewords 输出参数 outCodewords，用于接收处理结果。
-/// @param outCwConf 输出参数 outCwConf，用于接收处理结果。
+/// @param outCodewords 提取出的原始码字数组输出指针。
+/// @param outCwConf 码字置信度数组输出指针。
 /// @param outBitPos 每个码字对应的模块坐标输出数组；可为 NULL。
-/// @param outBitCount 输出参数 outBitCount，用于接收处理结果。
+/// @param outBitCount 提取的比特数量输出指针。
 /// @return 返回计算结果。
 int QCExtractRawCodewords(const bool *bits, const uint8_t *conf, int version,
                           uint8_t *outCodewords, uint8_t *outCwConf,

@@ -2,11 +2,69 @@
 //  QCSamplerTiled.h
 //  QCore
 //
-//  Tier 2 分片单应采样解码（使用版本 >= 2 的 NxN 对齐图案中心）。
+//  Tier 2 分片单应采样解码声明（实现见 QCSamplerTiled.m）。
 //
 
 #import "QCSamplerInternal.h"
+#import "QCAlignment.h"
+#import "QCFinder.h"
+#import "QCGroup.h"
 
+
+/// Tier 2 分片单应采样：在基准单应上按模块网格分片校正局部透视/畸变，采样矩阵并解码。
+/// @param gray 可选灰度图，用于亚像素与置信度采样；与 bm 至少提供一个非 nil。
+/// @param bm 可选二值位矩阵，用于模块黑白采样；与 gray 至少提供一个非 nil。
+/// @param integ 可选积分图，用于局部阈值判断；可为 NULL。
+/// @param set 定位图案三元组（TL/TR/BL 中心、模块尺寸与得分）。
+/// @param dim 待采样的模块矩阵边长（21..177）。
+/// @param baseH 由定位图案或前序 Tier 估计出的基准平面单应变换。
+/// @param outQuad 可选输出，解码成功时写入图像坐标系下估计的二维码四角。
+/// @return 解码成功返回 QCDecodeResult 对象；未识别或参数无效返回 nil。
+FOUNDATION_EXPORT QCDecodeResult * QCSampleTiled(QCGrayImage * gray,
+                                                          QCBitMatrix * bm,
+                                                          QCIntegralImage * integ,
+                                                          QCFinderPatternSet set,
+                                                          int dim,
+                                                          QCTransform baseH,
+                                                          QCQuad * outQuad);
+
+/// Tier 2 分片单应采样（已知右下角对齐图案位置）：利用右下对齐点约束变形后按分片采样并解码。
+/// @param gray 可选灰度图，用于亚像素与置信度采样；与 bm 至少提供一个非 nil。
+/// @param bm 可选二值位矩阵，用于模块黑白采样；与 gray 至少提供一个非 nil。
+/// @param integ 可选积分图，用于局部阈值判断；可为 NULL。
+/// @param set 定位图案三元组（TL/TR/BL 中心、模块尺寸与得分）。
+/// @param dim 待采样的模块矩阵边长（21..177）。
+/// @param baseH 基准平面单应变换。
+/// @param brAlign 检测到的右下角对齐图案中心坐标（图像坐标系）。
+/// @param brAlignFound 右下角对齐图案是否可信；为 NO 时忽略 brAlign。
+/// @param outQuad 可选输出，解码成功时写入图像坐标系下估计的二维码四角。
+/// @return 解码成功返回 QCDecodeResult 对象；未识别或参数无效返回 nil。
+FOUNDATION_EXPORT QCDecodeResult * QCSampleTiledWithAlign(QCGrayImage * gray,
+                                                                   QCBitMatrix * bm,
+                                                                   QCIntegralImage * integ,
+                                                                   QCFinderPatternSet set,
+                                                                   int dim,
+                                                                   QCTransform baseH,
+                                                                   QCPoint brAlign,
+                                                                   BOOL brAlignFound,
+                                                                   QCQuad * outQuad);
+
+
+// ---------------------------------------------------------------------------
+// 以下为 header-only 实现（仅由对应入口 .m 文件包含一次，避免重复符号）
+// ---------------------------------------------------------------------------
+
+/// 分块对齐采样内部实现：在定位图案基础上补充对齐图案中心并执行分块采样解码。
+/// @param gray 预提取的灰度图像。
+/// @param bm 二值位矩阵。
+/// @param integ 积分图像。
+/// @param set 查找器图案集合体。
+/// @param dim 二维码矩阵维度。
+/// @param baseH 基础单应性变换矩阵。
+/// @param brAlign 右下对齐图案中心点。
+/// @param brAlignFound 是否成功找到右下对齐图案。
+/// @param outQuad 输出四边形指针。
+/// @return 返回解码结果；失败或不存在时返回 nil。
 static inline QCDecodeResult *QCSampleTiledInternal(QCGrayImage *gray, QCBitMatrix *bm, QCIntegralImage *integ,
                                              QCFinderPatternSet set, int dim, QCTransform baseH,
                                              QCPoint brAlign, BOOL brAlignFound, QCQuad *outQuad) {
@@ -197,11 +255,11 @@ static inline QCDecodeResult *QCSampleTiledInternal(QCGrayImage *gray, QCBitMatr
 /// QCSampleTiled：二维码检测相关计算。
 /// @param gray 预提取的灰度图像。
 /// @param bm 二值位矩阵。
-/// @param integ 参数 integ，用于控制当前方法的处理逻辑。
-/// @param set 参数 set，用于控制当前方法的处理逻辑。
+/// @param integ 积分图像。
+/// @param set 查找器图案集合体。
 /// @param dim 二维码模块矩阵边长（模块数）。
-/// @param baseH 参数 baseH，用于控制当前方法的处理逻辑。
-/// @param outQuad 输出参数 outQuad，用于接收处理结果。
+/// @param baseH 基础单应性变换矩阵。
+/// @param outQuad 输出四边形指针。
 /// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
 QCDecodeResult *QCSampleTiled(QCGrayImage *gray, QCBitMatrix *bm, QCIntegralImage *integ,
                               QCFinderPatternSet set, int dim, QCTransform baseH, QCQuad *outQuad) {
@@ -211,13 +269,13 @@ QCDecodeResult *QCSampleTiled(QCGrayImage *gray, QCBitMatrix *bm, QCIntegralImag
 /// QCSampleTiledWithAlign：二维码检测相关计算。
 /// @param gray 预提取的灰度图像。
 /// @param bm 二值位矩阵。
-/// @param integ 参数 integ，用于控制当前方法的处理逻辑。
-/// @param set 参数 set，用于控制当前方法的处理逻辑。
+/// @param integ 积分图像。
+/// @param set 查找器图案集合体。
 /// @param dim 二维码模块矩阵边长（模块数）。
-/// @param baseH 参数 baseH，用于控制当前方法的处理逻辑。
-/// @param brAlign 参数 brAlign，用于控制当前方法的处理逻辑。
-/// @param brAlignFound 参数 brAlignFound，用于控制当前方法的处理逻辑。
-/// @param outQuad 输出参数 outQuad，用于接收处理结果。
+/// @param baseH 基础单应性变换矩阵。
+/// @param brAlign 右下对齐图案中心点。
+/// @param brAlignFound 是否成功找到右下对齐图案。
+/// @param outQuad 输出四边形指针。
 /// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
 QCDecodeResult *QCSampleTiledWithAlign(QCGrayImage *gray, QCBitMatrix *bm, QCIntegralImage *integ,
                                        QCFinderPatternSet set, int dim, QCTransform baseH, QCPoint brAlign,

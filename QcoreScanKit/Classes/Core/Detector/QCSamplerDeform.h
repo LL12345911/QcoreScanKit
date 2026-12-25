@@ -2,20 +2,63 @@
 //  QCSamplerDeform.h
 //  QCore
 //
-//  Tier 4 参数化形变反演采样解码。
+//  Tier 4 参数化形变与折叠 / 折痕分段反演采样解码声明（实现见 QCSamplerDeform.m）。
 //
 
 #import "QCSamplerInternal.h"
+#import "QCAlignment.h"
+#import "QCFinder.h"
+#import "QCGroup.h"
+
+
+/// Tier 4 参数化形变采样：在基准单应上叠加参数化曲面/透视形变模型，网格搜索后采样并解码。
+/// @param gray 可选灰度图，用于亚像素与置信度采样；与 bm 至少提供一个非 nil。
+/// @param bm 可选二值位矩阵，用于模块黑白采样；与 gray 至少提供一个非 nil。
+/// @param integ 可选积分图，用于局部阈值判断；可为 NULL。
+/// @param set 定位图案三元组（TL/TR/BL 中心、模块尺寸与得分）。
+/// @param dim 待采样的模块矩阵边长（21..177）。
+/// @param baseH 由前序 Tier 提供的基准平面单应变换。
+/// @param brAlignFound 是否存在可信的右下角对齐图案（用于约束形变参数搜索）。
+/// @param outQuad 可选输出，解码成功时写入图像坐标系下估计的二维码四角。
+/// @return 解码成功返回 QCDecodeResult 对象；未识别或参数无效返回 nil。
+FOUNDATION_EXPORT QCDecodeResult * QCSampleParametricDeform(QCGrayImage * gray,
+                                                                     QCBitMatrix * bm,
+                                                                     QCIntegralImage * integ,
+                                                                     QCFinderPatternSet set,
+                                                                     int dim,
+                                                                     QCTransform baseH,
+                                                                     BOOL brAlignFound,
+                                                                     QCQuad * outQuad);
+
+/// Tier 5 折叠 / 折痕分段反演采样：将二维码按折痕划分为多个平面分段，分别反演后拼接采样并解码。
+/// @param gray 可选灰度图，用于亚像素与置信度采样；与 bm 至少提供一个非 nil。
+/// @param bm 可选二值位矩阵，用于模块黑白采样；与 gray 至少提供一个非 nil。
+/// @param integ 可选积分图，用于局部阈值判断；可为 NULL。
+/// @param set 定位图案三元组（TL/TR/BL 中心、模块尺寸与得分）。
+/// @param dim 待采样的模块矩阵边长（21..177）。
+/// @param outQuad 可选输出，解码成功时写入图像坐标系下估计的二维码四角。
+/// @return 解码成功返回 QCDecodeResult 对象；未识别或参数无效返回 nil。
+FOUNDATION_EXPORT QCDecodeResult * QCSampleFoldedPiecewise(QCGrayImage * gray,
+                                                                    QCBitMatrix * bm,
+                                                                    QCIntegralImage * integ,
+                                                                    QCFinderPatternSet set,
+                                                                    int dim,
+                                                                    QCQuad * outQuad);
+
+
+// ---------------------------------------------------------------------------
+// 以下为 header-only 实现（仅由对应入口 .m 文件包含一次，避免重复符号）
+// ---------------------------------------------------------------------------
 
 typedef QCPoint (^QCUnwarpFn)(QCPoint p);
 
 #pragma mark - 反形变维度估计
 
 /// QCEstimateUnwarpedDims：二维码检测相关计算。
-/// @param unwarp 参数 unwarp，用于控制当前方法的处理逻辑。
-/// @param set 参数 set，用于控制当前方法的处理逻辑。
-/// @param fallbackDim 参数 fallbackDim，用于控制当前方法的处理逻辑。
-/// @param outDims 输出参数 outDims，用于接收处理结果。
+/// @param unwarp 反畸变投影函数块。
+/// @param set 查找器图案集合体。
+/// @param fallbackDim 回退矩阵维度。
+/// @param outDims 候选维度数组输出指针。
 /// @param outCount 输出结果数量指针。
 static inline void QCEstimateUnwarpedDims(QCUnwarpFn unwarp, QCFinderPatternSet set, int fallbackDim,
                                    int *outDims, int *outCount) {
@@ -84,12 +127,12 @@ static inline void QCEstimateUnwarpedDims(QCUnwarpFn unwarp, QCFinderPatternSet 
 
 /// QCWaveCollectEdgeDevs：二维码检测相关计算。
 /// @param bm 二值位矩阵。
-/// @param horizontal 参数 horizontal，用于控制当前方法的处理逻辑。
-/// @param baseH 参数 baseH，用于控制当前方法的处理逻辑。
-/// @param ms 参数 ms，用于控制当前方法的处理逻辑。
-/// @param d 参数 d（几何点、图形或标量输入）。
-/// @param coords 参数 coords，用于控制当前方法的处理逻辑。
-/// @param devs 参数 devs，用于控制当前方法的处理逻辑。
+/// @param horizontal 是否沿水平边采集偏差。
+/// @param baseH 基础单应性变换矩阵。
+/// @param ms 模块尺寸（像素）。
+/// @param d 当前模块尺度对应的跨度。
+/// @param coords 边偏差采样位置数组。
+/// @param devs 边偏差值数组。
 /// @return 返回计算结果。
 static inline int QCWaveCollectEdgeDevs(QCBitMatrix *bm, BOOL horizontal, QCTransform baseH, double ms, double d,
                                  double *coords, double *devs) {
@@ -138,13 +181,13 @@ static inline int QCWaveCollectEdgeDevs(QCBitMatrix *bm, BOOL horizontal, QCTran
 }
 
 /// QCFitSinusoid：二维码检测相关计算。
-/// @param coords 参数 coords，用于控制当前方法的处理逻辑。
-/// @param devs 参数 devs，用于控制当前方法的处理逻辑。
-/// @param cnt 参数 cnt，用于控制当前方法的处理逻辑。
-/// @param span 参数 span，用于控制当前方法的处理逻辑。
-/// @param outAmp 输出参数 outAmp，用于接收处理结果。
-/// @param outFreq 输出参数 outFreq，用于接收处理结果。
-/// @param outPhase 输出参数 outPhase，用于接收处理结果。
+/// @param coords 采样位置数组。
+/// @param devs 偏差值数组。
+/// @param cnt 采样点数量。
+/// @param span 拟合区间跨度。
+/// @param outAmp 拟合正弦波振幅输出指针。
+/// @param outFreq 拟合正弦波频率输出指针。
+/// @param outPhase 拟合正弦波相位输出指针。
 static inline void QCFitSinusoid(const double *coords, const double *devs, int cnt, double span,
                           double *outAmp, double *outFreq, double *outPhase) {
     *outAmp = 0; *outFreq = 0; *outPhase = 0;
@@ -218,8 +261,8 @@ static inline void QCFitSinusoid(const double *coords, const double *devs, int c
 /// QCEstimateWaveTransform：二维码检测相关计算。
 /// @param bm 二值位矩阵。
 /// @param dim 二维码模块矩阵边长（模块数）。
-/// @param baseH 参数 baseH，用于控制当前方法的处理逻辑。
-/// @param ms 参数 ms，用于控制当前方法的处理逻辑。
+/// @param baseH 基础单应性变换矩阵。
+/// @param ms 模块尺寸（像素）。
 /// @param outOK 输出参数，用于标记计算是否有效。
 /// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
 static inline QCWaveTransform *QCEstimateWaveTransform(QCBitMatrix *bm, int dim, QCTransform baseH, double ms, BOOL *outOK) {
@@ -254,12 +297,12 @@ typedef struct {
 /// QCSampleParametricDeform：二维码检测相关计算。
 /// @param gray 预提取的灰度图像。
 /// @param bm 二值位矩阵。
-/// @param integ 参数 integ，用于控制当前方法的处理逻辑。
-/// @param set 参数 set，用于控制当前方法的处理逻辑。
+/// @param integ 积分图像。
+/// @param set 查找器图案集合体。
 /// @param dim 二维码模块矩阵边长（模块数）。
-/// @param baseH 参数 baseH，用于控制当前方法的处理逻辑。
-/// @param brAlignFound 参数 brAlignFound，用于控制当前方法的处理逻辑。
-/// @param outQuad 输出参数 outQuad，用于接收处理结果。
+/// @param baseH 基础单应性变换矩阵。
+/// @param brAlignFound 是否成功找到右下对齐图案。
+/// @param outQuad 输出四边形指针。
 /// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
 QCDecodeResult *QCSampleParametricDeform(QCGrayImage *gray, QCBitMatrix *bm, QCIntegralImage *integ,
                                          QCFinderPatternSet set, int dim, QCTransform baseH, BOOL brAlignFound,
@@ -499,6 +542,9 @@ typedef struct {
 } QCFoldGeom;
 
 /// 将观察坐标展开回展开平面（压缩侧法向距离除以 k）。
+/// @param g 折痕几何参数。
+/// @param q 观察图像坐标点。
+/// @return 返回展开平面中的坐标点。
 static inline QCPoint QCFoldUnfoldPoint(const QCFoldGeom *g, QCPoint q) {
     double dx = q.x - g->p0.x;
     double dy = q.y - g->p0.y;
@@ -510,6 +556,9 @@ static inline QCPoint QCFoldUnfoldPoint(const QCFoldGeom *g, QCPoint q) {
 }
 
 /// 将展开平面坐标投影回观察图像（压缩侧法向距离乘以 k）。
+/// @param g 折痕几何参数。
+/// @param q 展开平面坐标点。
+/// @return 返回观察图像中的坐标点。
 static inline QCPoint QCFoldFoldPoint(const QCFoldGeom *g, QCPoint q) {
     double dx = q.x - g->p0.x;
     double dy = q.y - g->p0.y;
@@ -532,6 +581,13 @@ typedef struct {
 } QCFoldCandidate;
 
 /// 由候选参数构造折痕几何。
+/// @param set 查找器图案集合体。
+/// @param family 折痕方向族（0：连接左右边；1：连接上下边）。
+/// @param t1 第一条边上的交点参数（0..1）。
+/// @param t2 第二条边上的交点参数（0..1）。
+/// @param side 被压缩一侧标记。
+/// @param k 压缩侧法向尺度（0 < k < 1）。
+/// @return 返回构造的折痕几何。
 static inline QCFoldGeom QCFoldMakeGeom(QCFinderPatternSet set, int family, double t1, double t2, int side, double k) {
     QCPoint tl = set.tl.center;
     QCPoint tr = set.tr.center;
@@ -561,6 +617,9 @@ static inline QCFoldGeom QCFoldMakeGeom(QCFinderPatternSet set, int family, doub
 }
 
 /// 展开后的定位图案模块尺寸估计（优先使用外角四点，退化为中心十字探针）。
+/// @param g 折痕几何参数。
+/// @param p 同心定位图案。
+/// @return 返回展开后的模块尺寸（像素）。
 static inline double QCFoldUnwarpedModuleSize(const QCFoldGeom *g, QCConcentricPattern p) {
     if (p.hasCorners) {
         QCPoint uc[4];
@@ -577,6 +636,11 @@ static inline double QCFoldUnwarpedModuleSize(const QCFoldGeom *g, QCConcentricP
 }
 
 /// 根据展开后的定位图案间距估计候选维度（返回值最多 3 个）。
+/// @param g 折痕几何参数。
+/// @param set 查找器图案集合体。
+/// @param fallbackDim 回退矩阵维度。
+/// @param outDims 输出候选维度数组（至少可容纳 4 个元素）。
+/// @return 返回写入 outDims 的候选维度数量。
 static inline int QCFoldCandidateDims(const QCFoldGeom *g, QCFinderPatternSet set, int fallbackDim, int *outDims) {
     QCPoint uTL = QCFoldUnfoldPoint(g, set.tl.center);
     QCPoint uTR = QCFoldUnfoldPoint(g, set.tr.center);
@@ -614,6 +678,11 @@ static inline int QCFoldCandidateDims(const QCFoldGeom *g, QCFinderPatternSet se
 }
 
 /// 用折叠模型构造基础单应（模块展开坐标 → 未折叠平面坐标）。
+/// @param g 折痕几何参数。
+/// @param set 查找器图案集合体。
+/// @param dim 二维码矩阵维度。
+/// @param outH 输出单应性变换矩阵指针。
+/// @return 成功返回 YES，失败返回 NO。
 static inline BOOL QCFoldBuildTransform(const QCFoldGeom *g, QCFinderPatternSet set, int dim, QCTransform *outH) {
     QCPoint uTL = QCFoldUnfoldPoint(g, set.tl.center);
     QCPoint uTR = QCFoldUnfoldPoint(g, set.tr.center);
@@ -624,7 +693,14 @@ static inline BOOL QCFoldBuildTransform(const QCFoldGeom *g, QCFinderPatternSet 
 
 /// 采样时序图案与对齐图案，评估候选网格与真实二维码模块网格的一致程度。
 /// 定位图案中心在任意候选中都被锚定，因此只校验内部固定图案：两条时序线 + 对齐图案（最多 8 个）。
+/// @param gray 预提取的灰度图像。
+/// @param bm 二值位矩阵。
+/// @param integ 积分图像。
+/// @param g 折痕几何参数。
+/// @param h 候选单应性变换矩阵。
+/// @param dim 二维码矩阵维度。
 /// @param timingOnly 为 YES 时只采样两条时序线（用于粗搜索，降低候选评估成本）。
+/// @return 返回匹配命中的采样点比例（0..1）。
 static inline double QCFoldScoreTransform(QCGrayImage *gray, QCBitMatrix *bm, QCIntegralImage *integ,
                                    const QCFoldGeom *g, QCTransform h, int dim, BOOL timingOnly) {
     int hits = 0;
@@ -677,6 +753,14 @@ static inline double QCFoldScoreTransform(QCGrayImage *gray, QCBitMatrix *bm, QC
 }
 
 /// 固定维度评估单个折叠候选的得分。
+/// @param g 折痕几何参数。
+/// @param set 查找器图案集合体。
+/// @param gray 预提取的灰度图像。
+/// @param bm 二值位矩阵。
+/// @param integ 积分图像。
+/// @param dim 二维码矩阵维度。
+/// @param timingOnly 是否仅用时序图案粗评分。
+/// @return 返回候选评分（0..1），无法构造变换时返回 0。
 static inline double QCFoldEvaluateFixedDim(const QCFoldGeom *g, QCFinderPatternSet set, QCGrayImage *gray,
                                      QCBitMatrix *bm, QCIntegralImage *integ, int dim, BOOL timingOnly) {
     QCTransform h;
@@ -686,6 +770,15 @@ static inline double QCFoldEvaluateFixedDim(const QCFoldGeom *g, QCFinderPattern
 
 /// 评估单个折叠候选：粗搜索只尝试首选估计维度并只用时序图案评分；
 /// 精修阶段尝试全部候选维度并叠加对齐图案评分。
+/// @param g 折痕几何参数。
+/// @param set 查找器图案集合体。
+/// @param gray 预提取的灰度图像。
+/// @param bm 二值位矩阵。
+/// @param integ 积分图像。
+/// @param fallbackDim 回退矩阵维度。
+/// @param fullScore 是否执行完整评分（包含对齐图案）。
+/// @param outDim 输出最佳候选维度指针（可为 NULL）。
+/// @return 返回最佳候选评分（0..1）。
 static inline double QCFoldEvaluateCandidate(const QCFoldGeom *g, QCFinderPatternSet set, QCGrayImage *gray,
                                       QCBitMatrix *bm, QCIntegralImage *integ, int fallbackDim,
                                       BOOL fullScore, int *outDim) {
@@ -711,6 +804,10 @@ static inline double QCFoldEvaluateCandidate(const QCFoldGeom *g, QCFinderPatter
 }
 
 /// 候选排序插入：保留得分最高的前 maxCount 个。
+/// @param list 候选数组（按得分降序维护）。
+/// @param maxCount 数组最大容量。
+/// @param count 当前候选数量指针，插入后会更新。
+/// @param cand 待插入的候选。
 static inline void QCFoldInsertCandidate(QCFoldCandidate *list, int maxCount, int *count, QCFoldCandidate cand) {
     if (cand.score <= 0.0) { return; }
     int pos = *count;
@@ -735,7 +832,7 @@ static inline void QCFoldInsertCandidate(QCFoldCandidate *list, int maxCount, in
 /// @param integ 积分图，用于局部阈值。
 /// @param set 参数 set，候选定位图案集合。
 /// @param dim 二维码模块矩阵边长（模块数，作为维度估计回退值）。
-/// @param outQuad 输出参数 outQuad，用于接收处理结果。
+/// @param outQuad 输出四边形指针。
 /// @return 返回解码结果；失败或不存在时返回 nil。
 QCDecodeResult *QCSampleFoldedPiecewise(QCGrayImage *gray, QCBitMatrix *bm, QCIntegralImage *integ,
                                         QCFinderPatternSet set, int dim, QCQuad *outQuad) {

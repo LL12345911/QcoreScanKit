@@ -2,10 +2,108 @@
 //  QCFinder.h
 //  QCore
 //
-//  定位图案扫描（1:1:3:1:1 同心圆环）、亚像素中心细化、7x7 外角提取。
+//  定位图案扫描内部声明（实现见 QCFinder.m）。
 //
 
 #import "QCDetectorInternal.h"
+
+
+/// 动态同心图案数组（含去重合并语义）。
+typedef struct {
+    QCConcentricPattern * items; ///< 动态分配的同心图案缓冲区；未分配时为 NULL。
+    int count;                            ///< 当前已存储的图案数量。
+    int cap;                              ///< 缓冲区当前容量（元素个数）。
+} QCPatternBuffer;
+
+/// 初始化动态同心图案缓冲区为空（不分配内存）。
+/// @param buf 待初始化的缓冲区指针。
+FOUNDATION_EXPORT void QCPatternBufferInit(QCPatternBuffer *buf);
+
+/// 释放动态同心图案缓冲区的内存并将所有字段清零。
+/// @param buf 待释放的缓冲区指针。
+FOUNDATION_EXPORT void QCPatternBufferFree(QCPatternBuffer *buf);
+
+/// 按中心距离与尺寸相似度追加同心图案：命中已有图案时按得分加权合并中心/尺寸并保留更高分角点，否则直接追加。
+/// @param buf 目标图案缓冲区。
+/// @param pat 待追加的同心图案（包含中心、尺寸、角点与得分）。
+FOUNDATION_EXPORT void QCPatternBufferAppendDedup(QCPatternBuffer *buf, QCConcentricPattern pat);
+
+/// 限制 5 段游程外层黑段长度：将 counts[0] 与 counts[4] 截断到两侧白环均值上限，用于开放外圈场景的比例匹配。
+/// @param c 长度为 5 的游程数组 [外黑, 白, 中心黑, 白, 外黑]。
+FOUNDATION_EXPORT void QCLimitOuterRuns(int * c);
+
+/// 按 1:1:3:1:1 比例匹配定位图案 5 段游程，tryHarder 时容忍更小尺寸与更大偏差。
+/// @param counts 长度为 5 的游程数组 [外黑, 白, 中心黑, 白, 外黑]。
+/// @param tryHarder 是否启用更宽松的匹配阈值。
+/// @param outScore 可选输出，匹配成功时写入相似度得分（0..1 附近，越大越接近标准比例）。
+/// @return 匹配成功返回 YES，否则返回 NO。
+FOUNDATION_EXPORT BOOL QCMatchFinderRatio(const int * counts, BOOL tryHarder, double * outScore);
+
+/// 判断 5 段游程 [B,W,B,W,B] 是否近似 1:1:3:1:1（tryHarder 时接受更小尺寸）。
+/// @param counts 长度为 5 的游程数组 [外黑, 白, 中心黑, 白, 外黑]。
+/// @param tryHarder 是否启用更宽松的匹配阈值。
+/// @return 匹配成功返回 YES，否则返回 NO。
+FOUNDATION_EXPORT BOOL QCFindPattern(const int * counts, BOOL tryHarder);
+
+/// 从 center 沿 (dx, dy) 方向步进追踪同心定位图案的三层边界（内黑->白环、白环->外黑、外黑->外侧白）。
+/// @param bm 二值位矩阵。
+/// @param center 追踪起点（定位图案中心）。
+/// @param dx 方向单位向量 X 分量。
+/// @param dy 方向单位向量 Y 分量。
+/// @param step 采样步长（像素）。
+/// @param maxDist 最大追踪距离（像素），应约覆盖外圈半径。
+/// @param outR1 可选输出，内黑到白环的边界中点；未找到时为 (-1,-1)。
+/// @param outR2 可选输出，白环到外黑环的边界中点；未找到时为 (-1,-1)。
+/// @param outR3 可选输出，外黑环到外侧白的边界中点；未找到时为 (-1,-1)。
+/// @return 至少找到第一层边界（outR1 有效）时返回 YES，起点越界或非黑返回 NO。
+FOUNDATION_EXPORT BOOL QCTraceConcentricRay(QCBitMatrix *bm, QCPoint center, double dx, double dy,
+                                            double step, double maxDist,
+                                            QCPoint *outR1, QCPoint *outR2, QCPoint *outR3);
+
+/// 以 center 为圆心、moduleSize 为模块尺寸，通过 8 对反向射线细化同心环亚像素中心。
+/// @param bm 二值位矩阵。
+/// @param center 初始中心点坐标。
+/// @param moduleSize 单个模块的估计尺寸（像素）。
+/// @param outCenter 可选输出，成功时写入细化后的中心；失败时写回原始 center。
+/// @return 有效射线权重足够并完成细化返回 YES，否则返回 NO。
+FOUNDATION_EXPORT BOOL QCCenterOfRing(QCBitMatrix * bm, QCPoint center, double moduleSize,
+                                      QCPoint * outCenter);
+
+/// 提取 7x7 定位图案的 4 个顺时针外角（TL, TR, BR, BL），通过 48 条射线拟合外边界并求交。
+/// @param bm 二值位矩阵。
+/// @param center 定位图案中心点坐标。
+/// @param moduleSize 单个模块的估计尺寸（像素）。
+/// @param outCorners 输出四个外角点数组（长度 4，按顺时针顺序写入）；失败时清零。
+/// @return 四个角点均有效返回 YES，否则返回 NO。
+FOUNDATION_EXPORT BOOL QCFindConcentricPatternCorners(QCBitMatrix * bm, QCPoint center, double moduleSize,
+                                                      QCPoint * outCorners);
+
+/// 在 (cx, cy) 附近做水平 / 垂直 / 对角交叉验证并细化亚像素中心，成功时附带 7x7 外角。
+/// @param bm 二值位矩阵。
+/// @param cx 中心横坐标（像素）。
+/// @param cy 中心纵坐标（像素）。
+/// @param estimatedModuleSize 估计模块尺寸（像素）。
+/// @param tryHarder 是否启用更宽松的检测策略。
+/// @param outPattern 可选输出，成功时写入识别到的同心图案（中心、尺寸、角点与得分）。
+/// @return 验证通过并生成图案返回 YES，否则返回 NO。
+FOUNDATION_EXPORT BOOL QCLocateConcentricPattern(QCBitMatrix * bm, double cx, double cy,
+                                                 double estimatedModuleSize, BOOL tryHarder,
+                                                 QCConcentricPattern * outPattern);
+
+/// 在二值矩阵中扫描全部 1:1:3:1:1 定位图案：按行扫描（tryHarder 时追加列扫描），去重合并后按得分/尺寸排序。
+/// @param bm 二值位矩阵。
+/// @param tryHarder 是否启用更宽松的检测策略（包含列扫描与宽松阈值）。
+/// @param allowTiny 是否允许极小尺寸的定位图案。
+/// @param openOuter 是否允许外圈开放（少量外圈黑段按上限截断匹配）。
+/// @param outPatterns 输出参数，成功时写入由 malloc 分配的同心图案数组，调用方负责 free；无结果时为 NULL。
+/// @param outCount 输出参数，接收返回数组中的图案数量。
+FOUNDATION_EXPORT void QCFinderScanPatterns(QCBitMatrix *bm, BOOL tryHarder, BOOL allowTiny, BOOL openOuter,
+                                            QCConcentricPattern * * outPatterns, int *outCount);
+
+
+// ---------------------------------------------------------------------------
+// 以下为 header-only 实现（仅由对应入口 .m 文件包含一次，避免重复符号）
+// ---------------------------------------------------------------------------
 
 #pragma mark - 图案数组
 
@@ -252,8 +350,8 @@ BOOL QCCenterOfRing(QCBitMatrix *bm, QCPoint center, double moduleSize, QCPoint 
 #pragma mark - 外角提取
 
 /// QCCompareInt4：二维码检测相关计算。
-/// @param a 参数 a（几何点、图形或标量输入）。
-/// @param b 参数 b（几何点、图形或标量输入）。
+/// @param a 参与比较的第一个元素指针。
+/// @param b 参与比较的第二个元素指针。
 /// @return 返回计算结果。
 static inline int QCCompareInt4(const void *a, const void *b) {
     int x = *(const int *)a;
@@ -423,12 +521,12 @@ typedef struct {
 
 /// QCCrossCheckAxis：二维码检测相关计算。
 /// @param bm 二值位矩阵。
-/// @param startX 参数 startX，用于控制当前方法的处理逻辑。
-/// @param startY 参数 startY，用于控制当前方法的处理逻辑。
+/// @param startX 十字交叉起始 X 坐标。
+/// @param startY 十字交叉起始 Y 坐标。
 /// @param dx 方向向量 X 分量。
 /// @param dy 方向向量 Y 分量。
-/// @param maxCount 数量参数 maxCount。
-/// @param estTotalOrMS 参数 estTotalOrMS，用于控制当前方法的处理逻辑。
+/// @param maxCount 最大允许数量。
+/// @param estTotalOrMS 估计总模块数或模块尺寸。
 /// @param tryHarder 是否启用更宽松的检测策略。
 /// @param openOuter 是否允许外圈开放。
 /// @return 返回计算结果结构体。
@@ -645,12 +743,12 @@ BOOL QCLocateConcentricPattern(QCBitMatrix *bm, double cx, double cy, double est
 
 /// QCScanLineCheckAndAdd：二维码检测相关计算。
 /// @param bm 二值位矩阵。
-/// @param fixedCoord 参数 fixedCoord，用于控制当前方法的处理逻辑。
-/// @param horizontal 参数 horizontal，用于控制当前方法的处理逻辑。
+/// @param fixedCoord 扫描线固定坐标。
+/// @param horizontal 是否沿水平方向扫描。
 /// @param tryHarder 是否启用更宽松的检测策略。
 /// @param openOuter 是否允许外圈开放。
 /// @param counts 游程长度数组。
-/// @param endPos 参数 endPos，用于控制当前方法的处理逻辑。
+/// @param endPos 扫描线结束位置。
 /// @param out 输出结果指针。
 static inline void QCScanLineCheckAndAdd(QCBitMatrix *bm, int fixedCoord, BOOL horizontal, BOOL tryHarder, BOOL openOuter,
                                   const int counts[5], int endPos, QCPatternBuffer *out) {
@@ -683,8 +781,8 @@ static inline void QCScanLineCheckAndAdd(QCBitMatrix *bm, int fixedCoord, BOOL h
 
 /// QCScanLineForPatterns：二维码检测相关计算。
 /// @param bm 二值位矩阵。
-/// @param fixedCoord 参数 fixedCoord，用于控制当前方法的处理逻辑。
-/// @param horizontal 参数 horizontal，用于控制当前方法的处理逻辑。
+/// @param fixedCoord 扫描线固定坐标。
+/// @param horizontal 是否沿水平方向扫描。
 /// @param tryHarder 是否启用更宽松的检测策略。
 /// @param openOuter 是否允许外圈开放。
 /// @param out 输出结果指针。
@@ -728,8 +826,8 @@ static inline void QCScanLineForPatterns(QCBitMatrix *bm, int fixedCoord, BOOL h
 }
 
 /// QCComparePatternsForScan：二维码检测相关计算。
-/// @param a 参数 a（几何点、图形或标量输入）。
-/// @param b 参数 b（几何点、图形或标量输入）。
+/// @param a 参与比较的第一个元素指针。
+/// @param b 参与比较的第二个元素指针。
 /// @return 返回计算结果。
 static inline int QCComparePatternsForScan(const void *a, const void *b) {
     const QCConcentricPattern *pa = (const QCConcentricPattern *)a;

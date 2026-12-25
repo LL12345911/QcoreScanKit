@@ -2,15 +2,34 @@
 //  QCAlignment.h
 //  QCore
 //
-//  对齐图案定位与定位图案边缘回归直线拟合。
+//  对齐图案定位与定位图案边缘回归拟合内部声明（实现见 QCAlignment.m）。
 //
 
 #import "QCDetectorInternal.h"
+#import "QCFinder.h"
+
+
+/// 在 estimate 周围按螺旋/方形环搜索 5x5 对齐图案并细化亚像素中心（供 QCLocateAlignmentPattern 调用）。
+/// @param bm 二值位矩阵，用于 1:1:1 核心结构校验。
+/// @param gray 可选灰度图，用于亚像素细化；可为 NULL。
+/// @param moduleSize 单个模块的估计尺寸（像素），需大于 0。
+/// @param estimate 对齐图案的初始估计坐标（像素）。
+/// @param searchRadius 搜索半径（像素），需大于 0。
+/// @param outPoint 可选输出，找到时写入细化后的对齐图案中心坐标。
+/// @return 找到可信对齐图案返回 YES，否则返回 NO。
+FOUNDATION_EXPORT BOOL QCLocateAlignmentPatternImpl(QCBitMatrix *bm, QCGrayImage * gray,
+                                                    double moduleSize, QCPoint estimate,
+                                                    double searchRadius, QCPoint *outPoint);
+
+
+// ---------------------------------------------------------------------------
+// 以下为 header-only 实现（仅由对应入口 .m 文件包含一次，避免重复符号）
+// ---------------------------------------------------------------------------
 
 #pragma mark - 最近基本方向
 
 /// QCNearestCardinalDir：二维码检测相关计算。
-/// @param d 参数 d（几何点、图形或标量输入）。
+/// @param d 待归类的方向向量。
 /// @return 返回计算结果结构体。
 static inline QCDirection QCNearestCardinalDir(QCPoint d) {
     if (fabs(d.x) >= fabs(d.y)) {
@@ -23,11 +42,11 @@ static inline QCDirection QCNearestCardinalDir(QCPoint d) {
 
 /// QCCheckAlignment1D：二维码检测相关计算。
 /// @param bm 二值位矩阵。
-/// @param startX 参数 startX，用于控制当前方法的处理逻辑。
-/// @param startY 参数 startY，用于控制当前方法的处理逻辑。
+/// @param startX 起始扫描点 X 坐标。
+/// @param startY 起始扫描点 Y 坐标。
 /// @param dx 方向向量 X 分量。
 /// @param dy 方向向量 Y 分量。
-/// @param ms 参数 ms，用于控制当前方法的处理逻辑。
+/// @param ms 模块尺寸（像素）。
 /// @param outCenter 输出中心点指针。
 /// @param outScore 输出匹配得分指针。
 /// @return YES 表示成功或条件成立，NO 表示失败或条件不成立。
@@ -122,8 +141,8 @@ static inline BOOL QCCheckAlignment1D(QCBitMatrix *bm, int startX, int startY, i
 /// @param bm 二值位矩阵。
 /// @param gray 预提取的灰度图像。
 /// @param center 中心点坐标。
-/// @param ms 参数 ms，用于控制当前方法的处理逻辑。
-/// @param outPoint 输出参数 outPoint，用于接收处理结果。
+/// @param ms 模块尺寸（像素）。
+/// @param outPoint 输出点坐标指针。
 /// @return YES 表示成功或条件成立，NO 表示失败或条件不成立。
 static inline BOOL QCCenterOfAlignmentRing(QCBitMatrix *bm, QCGrayImage *gray, QCPoint center, double ms, QCPoint *outPoint) {
     const int numDirs = 8;
@@ -202,7 +221,7 @@ typedef struct {
 } QCAlignSearchCtx;
 
 /// QCCheckAlignmentCandidate：二维码检测相关计算。
-/// @param ctx 参数 ctx，用于控制当前方法的处理逻辑。
+/// @param ctx 对齐图案搜索上下文。
 /// @param x 横坐标。
 /// @param y 纵坐标。
 static inline void QCCheckAlignmentCandidate(QCAlignSearchCtx *ctx, int x, int y) {
@@ -247,9 +266,9 @@ static inline void QCCheckAlignmentCandidate(QCAlignSearchCtx *ctx, int x, int y
 /// @param bm 二值位矩阵。
 /// @param gray 预提取的灰度图像。
 /// @param moduleSize 模块尺寸（像素）。
-/// @param estimate 参数 estimate，用于控制当前方法的处理逻辑。
-/// @param searchRadius 参数 searchRadius，用于控制当前方法的处理逻辑。
-/// @param outPoint 输出参数 outPoint，用于接收处理结果。
+/// @param estimate 对齐图案估计中心点。
+/// @param searchRadius 搜索半径（像素）。
+/// @param outPoint 输出点坐标指针。
 /// @return YES 表示成功或条件成立，NO 表示失败或条件不成立。
 BOOL QCLocateAlignmentPatternImpl(QCBitMatrix *bm, QCGrayImage *gray, double moduleSize,
                                   QCPoint estimate, double searchRadius, QCPoint *outPoint) {
@@ -302,9 +321,9 @@ BOOL QCLocateAlignmentPatternImpl(QCBitMatrix *bm, QCGrayImage *gray, double mod
 /// @param bm 二值位矩阵。
 /// @param gray 预提取的灰度图像。
 /// @param moduleSize 模块尺寸（像素）。
-/// @param estimate 参数 estimate，用于控制当前方法的处理逻辑。
-/// @param searchRadius 参数 searchRadius，用于控制当前方法的处理逻辑。
-/// @param outPoint 输出参数 outPoint，用于接收处理结果。
+/// @param estimate 对齐图案估计中心点。
+/// @param searchRadius 搜索半径（像素）。
+/// @param outPoint 输出点坐标指针。
 /// @return YES 表示成功或条件成立，NO 表示失败或条件不成立。
 BOOL QCLocateAlignmentPattern(QCBitMatrix *bm, QCGrayImage *gray, double moduleSize, QCPoint estimate,
                               double searchRadius, QCPoint *outPoint) {
@@ -317,7 +336,7 @@ BOOL QCLocateAlignmentPattern(QCBitMatrix *bm, QCGrayImage *gray, double moduleS
 /// @param bm 二值位矩阵。
 /// @param p 输入点。
 /// @param target 目标对象。
-/// @param edge 参数 edge，用于控制当前方法的处理逻辑。
+/// @param edge 边缘编号（用于决定追踪方向）。
 /// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
 QCRegressionLine *QCTraceLine(QCBitMatrix *bm, QCPoint p, QCPoint target, int edge) {
     QCRegressionLine *line = [[QCRegressionLine alloc] init];
@@ -386,10 +405,10 @@ QCRegressionLine *QCTraceLine(QCBitMatrix *bm, QCPoint p, QCPoint target, int ed
 /// QCTraceFinderEdge：二维码检测相关计算。
 /// @param bm 二值位矩阵。
 /// @param center 中心点坐标。
-/// @param tangentDir 参数 tangentDir，用于控制当前方法的处理逻辑。
-/// @param normalDir 参数 normalDir，用于控制当前方法的处理逻辑。
-/// @param ms 参数 ms，用于控制当前方法的处理逻辑。
-/// @param edgeNum 参数 edgeNum，用于控制当前方法的处理逻辑。
+/// @param tangentDir 边缘切线方向向量。
+/// @param normalDir 边缘法线方向向量。
+/// @param ms 模块尺寸（像素）。
+/// @param edgeNum 边缘编号。
 /// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
 QCRegressionLine *QCTraceFinderEdge(QCBitMatrix *bm, QCPoint center, QCPoint tangentDir, QCPoint normalDir,
                                     double ms, int edgeNum) {

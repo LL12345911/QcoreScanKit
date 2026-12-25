@@ -19,8 +19,9 @@ QcoreScanKit/
 │   │   ├── Core/                       # 核心引擎（与扫描 UI 解耦）
 │   │   │   ├── Geom/
 │   │   │   ├── ImageProc/
-│   │   │   ├── Decoder/
-│   │   │   ├── Detector/
+│   │   │   ├── Decoder/                # QR 解码：入口 QCDecoder.m，内部子模块为单文件 header-only .h
+│   │   │   ├── Detector/               # QR 检测：入口 QCDetector.m，内部子模块为单文件 header-only .h
+│   │   │   ├── Encoder/                # QR 编码内部实现（header-only .h，由 QCQR.m 包含）
 │   │   │   ├── OneD/                   # 一维码独立模块（header-only C + QC1D.m）
 │   │   │   ├── TwoD/                   # 二维码独立模块（PDF417 / Data Matrix / Aztec，Vision 识别 + ZXing 风格 Data Matrix 几何校正兜底；QC2DEncode.h 为内部 header-only 生成实现）
 │   │   │   ├── MaxiCode/               # 可选模块：MaxiCode 编解码（默认不参与热路径）
