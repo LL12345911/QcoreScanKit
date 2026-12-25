@@ -1,6 +1,6 @@
 # QcoreScanKit 隐私政策（隐私协议）
 
-**更新日期：2026-12-19**
+**更新日期：2026-12-25**
 **适用范围：QcoreScanKit Objective-C SDK 及其示例工程（QcoreScanKitDemo / QcoreScanKitStandaloneDemo）**
 
 QcoreScanKit 是一款本地运行的二维码检测、解码、生成与扫描页面 SDK。我们重视用户隐私，本 SDK 不收集、不上传、不共享任何用户数据，也不包含广告、统计、追踪或第三方分析 SDK。
@@ -21,10 +21,10 @@ QcoreScanKit 不会收集、传输或存储以下任何信息：
 
 ## 2. 相机权限
 
-- 仅当宿主 App 打开 `QCScannerViewController` 扫描页面并开始扫描时，SDK 才会申请并使用相机权限。
-- 相机采集的画面仅在设备内存中用于实时二维码检测与解码，不会录制、保存或上传到任何服务器。
-- 宿主 App 必须在 `Info.plist` 中配置 `NSCameraUsageDescription`，例如：`用于扫描二维码`。
-- 用户拒绝相机权限后，扫描页会显示权限引导，并保留相册选图入口及“前往设置”按钮。
+- 仅当宿主 App 打开 `QCScannerViewController` 等扫描页面并开始扫描，或用户在水印页面主动点击“拍照提取”时，SDK 才会申请并使用相机权限。
+- 相机采集的画面仅在设备内存中用于二维码检测、解码或隐藏水印提取，不会录制、保存或上传到任何服务器。
+- 宿主 App 必须在 `Info.plist` 中配置 `NSCameraUsageDescription`，例如：`用于扫码识别及水印提取`。
+- 用户拒绝相机权限后，扫描页或水印页会显示权限提示；扫描页保留相册选图入口及“前往设置”按钮，水印页保留相册提取入口。
 
 ## 3. 相册选择
 

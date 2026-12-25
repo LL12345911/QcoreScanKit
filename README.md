@@ -113,7 +113,7 @@ pod 'QcoreScanKit', :path => '../QcoreScanKit', :subspecs => ['Core', 'Scanner']
 # 可选：MaxiCode 编解码与独立扫描页（依赖 Scanner，不影响默认扫码链路）
 pod 'QcoreScanKit/MaxiCode', :path => '../QcoreScanKit'
 
-# 可选：隐藏式数字水印生成/提取与独立页面（依赖 Core 资源包与 UIKit，不影响默认扫码链路）
+# 可选：隐藏式水印生成/提取与独立页面（依赖 Core 资源包、UIKit 与 AVFoundation；拍照提取需宿主配置 NSCameraUsageDescription）
 pod 'QcoreScanKit/Watermark', :path => '../QcoreScanKit'
 
 # 可选：混合扫码页（单页相机 / 相册识别 QR、OneD、TwoD、MaxiCode，相册额外尝试水印）
@@ -241,7 +241,7 @@ Demo 首页演示了：
 - 通过 `UIImage (QCQRCode)` 生成内置示例二维码图片，再调用图片解码 API 识别，验证生成与解码闭环。
 - 提供「自定义生成码图」入口，源码位于 `Example/QcoreScanKitDemo/Features/Generate/GenerateCodeViewController.h/.m`：可选择 QR Code、EAN-13、UPC-A、Code 128、Code 39、ITF、Codabar、PDF417、Data Matrix、Aztec、MaxiCode、水印码共 12 种码类，输入自定义值后预览生成结果，并通过 Photos 框架保存到系统相册（已配置 `NSPhotoLibraryAddUsageDescription`）。码类枚举、QR 参数映射、码图生成与识别验证拆分在 `Features/Generate/QCDemoGenerateSupport.h/.m`。
 - 新增「混合扫码（全部码类）」入口：单页相机识别 QR / 一维码 / PDF417 / Data Matrix / Aztec / MaxiCode，相册选图额外尝试隐藏水印；源码位于 `QcoreScanKit/Classes/Scanner/QCMixedScannerViewController.h/.m`。
-- 新增「可选模块」分组：「MaxiCode 独立扫描」打开独立相机 / 相册扫描页；「水印码（生成 / 提取）」打开独立页面，支持生成 600×600 隐藏水印图、保存到相册及从相册图片提取水印文本。
+- 新增「可选模块」分组：「MaxiCode 独立扫描」打开独立相机 / 相册扫描页；「水印码（生成 / 提取）」打开独立页面，支持生成 600×600 隐藏水印图（载荷上限 58 字节）、保存到相册，以及从相册选图或相机拍照提取水印文本。
 - 通过统一 `resultsHandler` 回调接收识别结果与取消事件，单次扫描结束后按进入方式自动 dismiss 或 pop。
 
 ## 扫描页面使用
@@ -1103,19 +1103,23 @@ scanner.modalPresentationStyle = UIModalPresentationFullScreen;
 
 ### 可选模块：水印码
 
-`Watermark` subspec 采用隐藏式 8×8 DCT 中频系数差分嵌入 256-bit 帧（magic、version、长度、payload、CRC16-CCITT），通过多分块投票与 CRC 校验提取；默认不编译，不影响默认扫码链路。
+`Watermark` subspec 采用隐藏式 8×8 DCT 中频系数差分嵌入（magic、version、长度、payload、CRC16-CCITT），通过多分块投票与 CRC 校验提取；默认不编译，不影响默认扫码链路。
+
+- 载荷不超过 26 个 UTF-8 字节时使用旧版 256-bit 帧（version = 1），保持对既有水印图与 `TestImages/watermark_carrier*.{png,jpg}` 的完全兼容；
+- 载荷为 27–58 个 UTF-8 字节时自动切换为 512-bit 扩容帧（version = 2），容量约提升一倍（中文约 19 字），解码端在同一轮 DCT 扫描中同时累计两套投票并依次校验，旧图与新图均可提取。
 
 ```objc
 #import <QcoreScanKit/QCWatermark.h>
 #import <QcoreScanKit/QCWatermarkViewController.h>
 
-// 1. 生成 600×600 载体图并嵌入水印
+// 1. 生成 600×600 载体图并嵌入水印（示例使用扩容载荷，UTF-8 最多 58 字节）
 QCWatermarkOptions options = QCWatermarkOptionsDefault();
 options.strength = 28.0; // 默认 24，允许 8..64；越大越抗压缩
 NSError *error = nil;
-NSData *png = QCWatermarkGeneratePNGData(@"bridge-inspect-2026", 600, 600, &options, &error);
+NSString *payload = @"bridge-inspect-2026-12-25-上海浦东"; // 约 33 字节，自动使用 512-bit 扩容帧
+NSData *png = QCWatermarkGeneratePNGData(payload, 600, 600, &options, &error);
 NSString *path = [NSTemporaryDirectory() stringByAppendingPathComponent:@"watermark.png"];
-BOOL saved = QCWatermarkWritePNGDataToFile(@"bridge-inspect-2026", path, 600, 600, &options, &error);
+BOOL saved = QCWatermarkWritePNGDataToFile(payload, path, 600, 600, &options, &error);
 
 // 2. 从图片提取（同尺寸最优先，失败自动尝试旋转与缩放回退）
 QCWatermarkResult *result = QCWatermarkExtract(image, &error);
@@ -1126,7 +1130,8 @@ if (result.valid) {
     NSLog(@"未提取到有效水印：%@", error.localizedDescription ?: @"未知原因");
 }
 
-// 3. 独立页面：支持相册提取、输入文本生成、预览与保存到相册
+// 3. 独立页面：支持相册提取、拍照提取、输入文本生成、预览与保存到相册
+//    拍照提取使用系统相机拍摄原始分辨率照片，宿主需在 Info.plist 配置 NSCameraUsageDescription。
 QCWatermarkViewController *wmPage = [[QCWatermarkViewController alloc] init];
 wmPage.completion = ^(QCWatermarkResult * _Nullable extracted) {
     if (extracted.valid) {
@@ -1136,11 +1141,11 @@ wmPage.completion = ^(QCWatermarkResult * _Nullable extracted) {
 [self presentViewController:wmPage animated:YES completion:nil];
 ```
 
-- 默认载荷上限 26 个 UTF-8 字节，载体最小 128×128；支持 PNG 及 JPEG（实测质量 0.7 以上）。
+- 载荷上限 58 个 UTF-8 字节（`QCWatermarkMaxPayloadBytes`，约 19 个汉字）；不超过 26 字节沿用旧版 256-bit 帧（`QCWatermarkLegacyMaxPayloadBytes`，最小载体 128×128 / 256 个 8×8 分块），27–58 字节使用 512-bit 扩容帧（最小载体 192×192 / 512 个 8×8 分块）。支持 PNG 及 JPEG（实测质量 0.7 以上）。
 - 水印提取优先按原尺寸对齐提取；失败时自动尝试 90° / 180° / 270° 四分旋转回退，以及 0.5x ~ 2.0x 常用等比缩放（经 8×8 分块重采样后做四方向尝试）回退；独立页面提取在后台队列执行，不阻塞主线程。
 - 性能参考（Apple Silicon macOS，Release 编译）：600×600 载体原尺寸提取约 9ms；90°~270° 旋转回退约 12~25ms；缩放回退约 90~135ms。
 - 当前限制：大幅裁剪导致分块相位错位、强透视、弯曲或二次压缩严重失真的图片仍可能提取失败。
-- 独立页面：`QCWatermarkViewController`，支持相册选图提取、输入文本生成、预览与保存到相册。
+- 独立页面：`QCWatermarkViewController`，支持相册选图提取、相机拍照提取（系统相机拍摄原图后走 `QCWatermarkExtract`，适合实时扫码难以覆盖的高分辨率静态图）、输入文本生成、预览与保存到相册；页面现在会链接 `AVFoundation` 做相机权限引导，宿主需配置 `NSCameraUsageDescription`。
 - 测试图位于 `TestImages/watermark_carrier.png` 与 `TestImages/watermark_carrier_jpeg80.jpg`。
 
 ## 资源与图片说明

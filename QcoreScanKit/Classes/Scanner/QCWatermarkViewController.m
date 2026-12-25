@@ -2,13 +2,16 @@
 //  QCWatermarkViewController.m
 //  QcoreScanKit
 //
-//  独立隐藏水印页面实现：相册选图提取 / 输入文本生成 600×600 水印图 / 保存到相册。
+//  独立隐藏水印页面实现：相册选图 / 相机拍照提取 / 输入文本生成 600×600 水印图 / 保存到相册。
 //
 
 #import "QCWatermarkViewController.h"
 #import <PhotosUI/PhotosUI.h>
+#import <AVFoundation/AVFoundation.h>
 
-@interface QCWatermarkViewController () <PHPickerViewControllerDelegate>
+@interface QCWatermarkViewController () <PHPickerViewControllerDelegate,
+                                          UIImagePickerControllerDelegate,
+                                          UINavigationControllerDelegate>
 
 @property (nonatomic, strong) UILabel *titleLabel;
 @property (nonatomic, strong) UILabel *hintLabel;
@@ -17,6 +20,7 @@
 @property (nonatomic, strong) UILabel *placeholderLabel;
 @property (nonatomic, strong) UITextField *payloadTextField;
 @property (nonatomic, strong) UIButton *extractButton;
+@property (nonatomic, strong) UIButton *cameraButton;
 @property (nonatomic, strong) UIButton *generateButton;
 @property (nonatomic, strong) UIButton *saveButton;
 @property (nonatomic, strong) UIButton *backButton;
@@ -56,7 +60,7 @@
 /// 初始化默认文案与状态。
 - (void)qc_commonInit {
     _titleText = @"水印码";
-    _hintText = @"选择带隐藏水印的原图提取，或输入文本生成 600×600 水印图";
+    _hintText = @"相册选图或拍照提取隐藏水印，或输入文本生成 600×600 水印图";
     _defaultPayload = @"QcoreScanKit-2026";
     _showsBackButton = YES;
 }
@@ -74,6 +78,7 @@
     [self.previewContainer addSubview:self.placeholderLabel];
     [self.view addSubview:self.payloadTextField];
     [self.view addSubview:self.extractButton];
+    [self.view addSubview:self.cameraButton];
     [self.view addSubview:self.generateButton];
     [self.view addSubview:self.saveButton];
     [self qc_setSaveButtonEnabled:NO];
@@ -112,7 +117,10 @@
     CGFloat gap = 12.0;
     CGFloat buttonWidth = MAX(0.0, (contentWidth - gap) * 0.5);
     self.extractButton.frame = CGRectMake(left, y, buttonWidth, 48.0);
-    self.generateButton.frame = CGRectMake(left + buttonWidth + gap, y, buttonWidth, 48.0);
+    self.cameraButton.frame = CGRectMake(left + buttonWidth + gap, y, buttonWidth, 48.0);
+    y += 58.0;
+
+    self.generateButton.frame = CGRectMake(left, y, contentWidth, 48.0);
     y += 58.0;
 
     self.saveButton.frame = CGRectMake(left, y, contentWidth, 44.0);
@@ -206,6 +214,51 @@
     [self presentViewController:picker animated:YES completion:nil];
 }
 
+/// 弹出系统相机拍摄静态照片，用于提取高分辨率原图中的隐藏水印。
+- (void)qc_presentCameraPicker {
+    UIImagePickerController *picker = [[UIImagePickerController alloc] init];
+    picker.sourceType = UIImagePickerControllerSourceTypeCamera;
+    picker.cameraCaptureMode = UIImagePickerControllerCameraCaptureModePhoto;
+    picker.allowsEditing = NO;
+    picker.delegate = self;
+    [self presentViewController:picker animated:YES completion:nil];
+}
+
+/// 点击“拍照提取”：校验设备相机与权限后进入系统拍照界面。
+/// 未授权时在结果区提示，首次使用会触发系统相机权限弹窗。
+- (void)qc_openCameraCapture {
+    [self.view endEditing:YES];
+    if (![UIImagePickerController isSourceTypeAvailable:UIImagePickerControllerSourceTypeCamera]) {
+        self.resultTextView.text = @"当前设备不支持相机拍照提取，请使用相册提取。";
+        return;
+    }
+    AVAuthorizationStatus status = [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeVideo];
+    if (status == AVAuthorizationStatusDenied || status == AVAuthorizationStatusRestricted) {
+        self.resultTextView.text = @"相机权限未开启，请在系统设置中允许访问相机后重试。";
+        return;
+    }
+    if (status == AVAuthorizationStatusNotDetermined) {
+        self.resultTextView.text = @"正在请求相机权限...";
+        __weak typeof(self) weakSelf = self;
+        [AVCaptureDevice requestAccessForMediaType:AVMediaTypeVideo
+                                 completionHandler:^(BOOL granted) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                __strong typeof(weakSelf) strongSelf = weakSelf;
+                if (!strongSelf) {
+                    return;
+                }
+                if (!granted) {
+                    strongSelf.resultTextView.text = @"未获得相机权限，无法拍照提取。";
+                    return;
+                }
+                [strongSelf qc_presentCameraPicker];
+            });
+        }];
+        return;
+    }
+    [self qc_presentCameraPicker];
+}
+
 /// 根据输入文本生成带隐藏水印的载体图并显示预览。
 - (void)qc_generateWatermarkImage {
     [self.view endEditing:YES];
@@ -233,9 +286,11 @@
     self.generatedImage = image;
     [self qc_showPreviewImage:image];
     [self qc_setSaveButtonEnabled:YES];
+    NSUInteger payloadBytes = [payload lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
     self.resultTextView.text = [NSString stringWithFormat:
-                                @"已生成 600×600 水印图\n隐藏文本：%@\n数据大小：%.1f KB\n可点击“相册提取”选择保存后的原图验证提取。",
-                                payload, (double)pngData.length / 1024.0];
+                                @"已生成 600×600 水印图\n隐藏文本：%@（%lu/%d 字节）\n数据大小：%.1f KB\n可点击“相册提取”或“拍照提取”验证提取。",
+                                payload, (unsigned long)payloadBytes, (int)QCWatermarkMaxPayloadBytes,
+                                (double)pngData.length / 1024.0];
 }
 
 /// 将生成的水印图保存到系统相册。
@@ -265,36 +320,51 @@
     self.resultTextView.text = @"已保存到相册。选择该原图（不要缩放或裁剪）即可提取隐藏水印。";
 }
 
-/// 执行水印提取并更新界面。
-/// @param cgImage 待提取的图片；失败时为空。
-/// @param loadError 图片读取错误。
-- (void)qc_extractFromCGImage:(nullable CGImageRef)cgImage loadError:(nullable NSError *)loadError {
-    if (!cgImage) {
-        NSString *message = [NSString stringWithFormat:@"读取图片失败：%@",
-                             loadError.localizedDescription ?: @"未知错误"];
-        self.resultTextView.text = message;
+/// 在后台队列提取图片水印并回调主线程更新界面。
+/// @param image 待提取图片；为 nil 时显示 loadError。
+/// @param loadError 图片读取错误；可为 nil。
+- (void)qc_beginExtractWithImage:(nullable UIImage *)image loadError:(nullable NSError *)loadError {
+    if (!image) {
+        self.resultTextView.text = [NSString stringWithFormat:@"读取图片失败：%@",
+                                    loadError.localizedDescription ?: @"未知错误"];
         if (self.completion) {
             self.completion(nil);
         }
         return;
     }
-    NSError *error = nil;
-    QCWatermarkResult *result = QCWatermarkExtract(cgImage, &error);
-    CGImageRelease(cgImage);
-    if (!result) {
-        self.resultTextView.text = [NSString stringWithFormat:@"提取失败：%@",
-                                    error.localizedDescription ?: @"未检测到有效水印。"];
-        if (self.completion) {
-            self.completion(nil);
+    [self qc_showPreviewImage:image];
+    self.resultTextView.text = @"正在提取隐藏水印...";
+    CGImageRef cgImage = [self qc_createCGImageWithOrientation:image];
+    __weak typeof(self) weakSelf = self;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSError *decodeError = nil;
+        QCWatermarkResult *extracted = nil;
+        if (cgImage) {
+            extracted = QCWatermarkExtract(cgImage, &decodeError);
+            CGImageRelease(cgImage);
         }
-        return;
-    }
-    self.resultTextView.text = [NSString stringWithFormat:
-                                @"提取成功\n水印文本：%@\n置信度：%.2f\n参与分块：%lu",
-                                result.text, result.confidence, (unsigned long)result.blockCount];
-    if (self.completion) {
-        self.completion(result);
-    }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            __strong typeof(weakSelf) strongSelf = weakSelf;
+            if (!strongSelf) {
+                return;
+            }
+            if (!extracted) {
+                strongSelf.resultTextView.text = [NSString stringWithFormat:@"提取失败：%@",
+                                                  decodeError.localizedDescription ?: @"未检测到有效水印。"];
+                if (strongSelf.completion) {
+                    strongSelf.completion(nil);
+                }
+                return;
+            }
+            strongSelf.resultTextView.text = [NSString stringWithFormat:
+                                              @"提取成功\n水印文本：%@\n置信度：%.2f\n参与分块：%lu",
+                                              extracted.text, extracted.confidence,
+                                              (unsigned long)extracted.blockCount];
+            if (strongSelf.completion) {
+                strongSelf.completion(extracted);
+            }
+        });
+    });
 }
 
 #pragma mark - PHPickerViewControllerDelegate
@@ -323,48 +393,33 @@
             if (!strongSelf) {
                 return;
             }
-            if (!image) {
-                [strongSelf qc_extractFromCGImage:NULL loadError:error];
-                return;
-            }
-            [strongSelf qc_showPreviewImage:image];
-            CGImageRef cgImage = [strongSelf qc_createCGImageWithOrientation:image];
-            dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-                NSError *decodeError = nil;
-                QCWatermarkResult *extracted = nil;
-                if (cgImage) {
-                    extracted = QCWatermarkExtract(cgImage, &decodeError);
-                }
-                dispatch_async(dispatch_get_main_queue(), ^{
-                    __strong typeof(weakSelf) finalSelf = weakSelf;
-                    if (!finalSelf) {
-                        if (cgImage) {
-                            CGImageRelease(cgImage);
-                        }
-                        return;
-                    }
-                    if (cgImage) {
-                        CGImageRelease(cgImage);
-                    }
-                    if (!extracted) {
-                        finalSelf.resultTextView.text = [NSString stringWithFormat:@"提取失败：%@",
-                                                         decodeError.localizedDescription ?: @"未检测到有效水印。"];
-                        if (finalSelf.completion) {
-                            finalSelf.completion(nil);
-                        }
-                        return;
-                    }
-                    finalSelf.resultTextView.text = [NSString stringWithFormat:
-                                                     @"提取成功\n水印文本：%@\n置信度：%.2f\n参与分块：%lu",
-                                                     extracted.text, extracted.confidence,
-                                                     (unsigned long)extracted.blockCount];
-                    if (finalSelf.completion) {
-                        finalSelf.completion(extracted);
-                    }
-                });
-            });
+            [strongSelf qc_beginExtractWithImage:image loadError:error];
         });
     }];
+}
+
+#pragma mark - UIImagePickerControllerDelegate
+
+/// 相机拍照完成回调：取原始分辨率照片进入隐藏水印提取。
+/// @param picker 相机选择器。
+/// @param info 媒体信息字典。
+- (void)imagePickerController:(UIImagePickerController *)picker
+didFinishPickingMediaWithInfo:(NSDictionary<UIImagePickerControllerInfoKey, id> *)info {
+    UIImage *image = info[UIImagePickerControllerOriginalImage];
+    __weak typeof(self) weakSelf = self;
+    [picker dismissViewControllerAnimated:YES completion:^{
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (!strongSelf) {
+            return;
+        }
+        [strongSelf qc_beginExtractWithImage:image loadError:nil];
+    }];
+}
+
+/// 相机拍照取消回调。
+/// @param picker 相机选择器。
+- (void)imagePickerControllerDidCancel:(UIImagePickerController *)picker {
+    [picker dismissViewControllerAnimated:YES completion:nil];
 }
 
 #pragma mark - Lazy Load
@@ -463,7 +518,7 @@
         _payloadTextField.layer.masksToBounds = YES;
         _payloadTextField.font = [UIFont systemFontOfSize:15.0];
         _payloadTextField.textColor = [UIColor labelColor];
-        _payloadTextField.placeholder = @"输入水印文本（UTF-8 不超过 26 字节）";
+        _payloadTextField.placeholder = @"输入水印文本（UTF-8 不超过 58 字节，中文约 19 字）";
         _payloadTextField.text = self.defaultPayload;
         _payloadTextField.clearButtonMode = UITextFieldViewModeWhileEditing;
         _payloadTextField.returnKeyType = UIReturnKeyDone;
@@ -483,6 +538,16 @@
         [_extractButton addTarget:self action:@selector(qc_openAlbumPicker) forControlEvents:UIControlEventTouchUpInside];
     }
     return _extractButton;
+}
+
+/// 拍照提取按钮，按需创建并绑定相机拍照提取事件。
+/// @return 拍照提取按钮。
+- (UIButton *)cameraButton {
+    if (!_cameraButton) {
+        _cameraButton = [self qc_makeButtonWithTitle:@"拍照提取" primary:YES];
+        [_cameraButton addTarget:self action:@selector(qc_openCameraCapture) forControlEvents:UIControlEventTouchUpInside];
+    }
+    return _cameraButton;
 }
 
 /// 生成水印图按钮，按需创建并绑定生成事件。

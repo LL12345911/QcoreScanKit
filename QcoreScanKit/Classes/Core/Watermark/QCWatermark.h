@@ -28,8 +28,9 @@ typedef NS_ENUM(NSInteger, QCWatermarkErrorCode) {
 
 /// 水印容量与默认载体尺寸。
 typedef NS_ENUM(NSInteger, QCWatermarkLimits) {
-    QCWatermarkMaxPayloadBytes = 26,       ///< 水印文本 UTF-8 最大字节数。
+    QCWatermarkMaxPayloadBytes = 58,       ///< 水印文本 UTF-8 最大字节数（27..58 字节使用 512-bit 扩容帧，约 19 个汉字）。
     QCWatermarkDefaultCarrierSize = 600,   ///< 默认载体图片边长（像素）。
+    QCWatermarkLegacyMaxPayloadBytes = 26, ///< 旧版 256-bit 帧的兼容载荷上限；不超过 26 字节时沿用旧版帧，保证旧图可继续提取。
 };
 
 /// 水印嵌入选项。
@@ -67,7 +68,8 @@ FOUNDATION_EXPORT QCWatermarkOptions QCWatermarkOptionsDefault(void);
 #pragma mark - 嵌入 / 生成 API
 
 /// 向已有图片嵌入隐藏水印，返回同尺寸新图片。
-/// 图像最小尺寸为 128×128 像素（至少 256 个 8×8 分块）。
+/// 载荷不超过 26 个 UTF-8 字节时使用 256-bit 帧，最小尺寸 128×128 像素（至少 256 个 8×8 分块）；
+/// 载荷为 27..58 个 UTF-8 字节时使用 512-bit 扩容帧，最小尺寸 192×192 像素（至少 512 个 8×8 分块）。
 /// @param image 输入图像，不能为 NULL。
 /// @param payload 水印文本，不能为空，UTF-8 编码不超过 QCWatermarkMaxPayloadBytes 字节。
 /// @param opts 嵌入选项；传 NULL 使用默认强度 24。
@@ -80,9 +82,10 @@ FOUNDATION_EXPORT CGImageRef _Nullable QCWatermarkEmbedImage(CGImageRef _Nullabl
     CF_RETURNS_RETAINED NS_SWIFT_NAME(embed(image:payload:options:error:));
 
 /// 生成一张带隐藏水印的默认视觉载体图片。
-/// @param payload 水印文本，不能为空，UTF-8 编码不超过 QCWatermarkMaxPayloadBytes 字节。
+/// @param payload 水印文本，不能为空，UTF-8 编码不超过 QCWatermarkMaxPayloadBytes 字节；
+/// 不超过 26 字节使用 256-bit 帧，27..58 字节使用 512-bit 扩容帧。
 /// @param width 输出图片宽度（像素），默认 600，至少 128。
-/// @param height 输出图片高度（像素），默认 600，至少 128；width*height 需容纳至少 256 个 8×8 分块。
+/// @param height 输出图片高度（像素），默认 600，至少 128；width*height 需容纳至少 256 个 8×8 分块（扩容帧需至少 512 个）。
 /// @param opts 嵌入选项；传 NULL 使用默认强度。
 /// @param error 失败时写入错误对象；成功时可传 NULL。
 /// @return 返回新 CGImageRef（调用方负责 CGImageRelease）；失败返回 NULL。
@@ -127,6 +130,7 @@ FOUNDATION_EXPORT BOOL QCWatermarkWritePNGDataToFile(NSString *payload,
 #pragma mark - 提取 API
 
 /// 从同尺寸图片中提取隐藏水印。
+/// 同时兼容旧版 256-bit 帧（载荷 ≤26 字节）与扩容 512-bit 帧（载荷 27..58 字节）。
 /// 对 PNG 与高质量 JPEG 再压缩有较好容忍度；图片被重缩放、旋转、裁剪或强透视后不在保证范围内。
 /// @param image 输入图像，不能为 NULL。
 /// @param error 未检测到有效水印或参数非法时写入错误对象；成功时可传 NULL。

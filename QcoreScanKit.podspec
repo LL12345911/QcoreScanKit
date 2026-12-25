@@ -101,7 +101,7 @@ QcoreScanKit 提供从 Go qcore 等价迁移的二维码检测/解码核心（ge
       'QcoreScanKit/Classes/Core/Watermark/QCWatermark.h',
       'QcoreScanKit/Classes/Scanner/QCWatermarkViewController.h'
     ]
-    watermark.frameworks = 'Foundation', 'CoreGraphics', 'ImageIO', 'UIKit', 'PhotosUI'
+    watermark.frameworks = 'Foundation', 'CoreGraphics', 'ImageIO', 'UIKit', 'PhotosUI', 'AVFoundation'
   end
 
   s.subspec 'Scanner' do |scanner|

@@ -142,7 +142,8 @@ static CGImageRef QCWatermarkTestTransform(CGImageRef image, int quarterTurns, d
 - (void)testDefaultOptionsAndLimits {
     QCWatermarkOptions options = QCWatermarkOptionsDefault();
     XCTAssertEqualWithAccuracy(options.strength, 24.0, 1e-9);
-    XCTAssertEqual(QCWatermarkMaxPayloadBytes, 26);
+    XCTAssertEqual(QCWatermarkMaxPayloadBytes, 58);
+    XCTAssertEqual(QCWatermarkLegacyMaxPayloadBytes, 26);
     XCTAssertEqual(QCWatermarkDefaultCarrierSize, 600);
     XCTAssertEqualObjects(QCWatermarkErrorDomain, @"com.qcore.watermark.error");
 }
@@ -177,6 +178,81 @@ static CGImageRef QCWatermarkTestTransform(CGImageRef image, int quarterTurns, d
     CGImageRef image = QCWatermarkTestImageFromData(pngData);
     XCTAssertEqual(CGImageGetWidth(image), (size_t)600);
     XCTAssertEqual(CGImageGetHeight(image), (size_t)600);
+    QCWatermarkResult *result = QCWatermarkExtract(image, &error);
+    XCTAssertNotNil(result, @"%@", error);
+    XCTAssertEqualObjects(result.text, payload);
+    CGImageRelease(image);
+}
+
+- (void)testExpandedPayloadMaxLength {
+    NSString *payload = @"1234567890123456789012345678901234567890123456789012345678"; // 58 UTF-8 字节
+    XCTAssertEqual([payload lengthOfBytesUsingEncoding:NSUTF8StringEncoding], (NSUInteger)58);
+    NSError *error = nil;
+    NSData *pngData = QCWatermarkGeneratePNGData(payload, 0, 0, NULL, &error);
+    XCTAssertNotNil(pngData, @"%@", error);
+    CGImageRef image = QCWatermarkTestImageFromData(pngData);
+    XCTAssertTrue(image != NULL);
+    QCWatermarkResult *result = QCWatermarkExtract(image, &error);
+    XCTAssertNotNil(result, @"扩容载荷提取失败：%@", error);
+    XCTAssertEqualObjects(result.text, payload);
+    CGImageRelease(image);
+}
+
+- (void)testExpandedPayloadChineseAndJPEGRoundTrip {
+    NSString *payload = @"桥管巡检记录-2026年12月-上海浦东新区"; // 约 45 字节，走 512-bit 扩容帧
+    XCTAssertGreaterThan([payload lengthOfBytesUsingEncoding:NSUTF8StringEncoding], (NSUInteger)26);
+    NSError *error = nil;
+    NSData *pngData = QCWatermarkGeneratePNGData(payload, 0, 0, NULL, &error);
+    XCTAssertNotNil(pngData, @"%@", error);
+    CGImageRef image = QCWatermarkTestImageFromData(pngData);
+    XCTAssertTrue(image != NULL);
+    NSData *jpegData = QCWatermarkTestJPEGData(image, 0.8);
+    CGImageRelease(image);
+    XCTAssertNotNil(jpegData);
+    CGImageRef jpegImage = QCWatermarkTestImageFromData(jpegData);
+    XCTAssertTrue(jpegImage != NULL);
+    QCWatermarkResult *result = QCWatermarkExtract(jpegImage, &error);
+    XCTAssertNotNil(result, @"扩容载荷 JPEG 提取失败：%@", error);
+    XCTAssertEqualObjects(result.text, payload);
+    CGImageRelease(jpegImage);
+}
+
+- (void)testExpandedPayloadRotationAndScaleFallback {
+    NSString *payload = @"桥管巡检记录-2026年12月-上海浦东新区";
+    NSError *error = nil;
+    NSData *pngData = QCWatermarkGeneratePNGData(payload, 0, 0, NULL, &error);
+    XCTAssertNotNil(pngData, @"%@", error);
+    CGImageRef base = QCWatermarkTestImageFromData(pngData);
+    XCTAssertTrue(base != NULL);
+    CGImageRef rotated = QCWatermarkTestTransform(base, 1, 1.0);
+    XCTAssertTrue(rotated != NULL);
+    QCWatermarkResult *rotatedResult = QCWatermarkExtract(rotated, &error);
+    XCTAssertNotNil(rotatedResult, @"扩容载荷 90° 旋转提取失败：%@", error);
+    XCTAssertEqualObjects(rotatedResult.text, payload);
+    CGImageRelease(rotated);
+    CGImageRef scaled = QCWatermarkTestTransform(base, 0, 0.75);
+    XCTAssertTrue(scaled != NULL);
+    error = nil;
+    QCWatermarkResult *scaledResult = QCWatermarkExtract(scaled, &error);
+    XCTAssertNotNil(scaledResult, @"扩容载荷 0.75x 缩放提取失败：%@", error);
+    XCTAssertEqualObjects(scaledResult.text, payload);
+    CGImageRelease(scaled);
+    CGImageRelease(base);
+}
+
+- (void)testExpandedPayloadRequiresEnoughBlocks {
+    NSString *payload = @"expanded-payload-needs-512-blocks-123456"; // 42 字节，走 512-bit 帧
+    XCTAssertGreaterThan([payload lengthOfBytesUsingEncoding:NSUTF8StringEncoding], (NSUInteger)26);
+    NSError *error = nil;
+    // 200×160 仅 500 个 8×8 分块，容纳不了 512-bit 扩容帧。
+    XCTAssertNil(QCWatermarkGeneratePNGData(payload, 200, 160, NULL, &error));
+    XCTAssertEqual(error.code, QCWatermarkErrorImageTooSmall);
+    error = nil;
+    // 192×192 共 576 个分块，刚好满足扩容帧要求。
+    NSData *pngData = QCWatermarkGeneratePNGData(payload, 192, 192, NULL, &error);
+    XCTAssertNotNil(pngData, @"%@", error);
+    CGImageRef image = QCWatermarkTestImageFromData(pngData);
+    XCTAssertTrue(image != NULL);
     QCWatermarkResult *result = QCWatermarkExtract(image, &error);
     XCTAssertNotNil(result, @"%@", error);
     XCTAssertEqualObjects(result.text, payload);
@@ -235,7 +311,10 @@ static CGImageRef QCWatermarkTestTransform(CGImageRef image, int quarterTurns, d
     XCTAssertNil(QCWatermarkGeneratePNGData(@"", 0, 0, NULL, &error));
     XCTAssertEqual(error.code, QCWatermarkErrorInvalidPayload);
     error = nil;
-    XCTAssertNil(QCWatermarkGeneratePNGData(@"一二三四五六七八九", 0, 0, NULL, &error));
+    XCTAssertNil(QCWatermarkGeneratePNGData(@"一二三四五六七八九十甲乙丙丁戊己庚辛壬癸", 0, 0, NULL, &error));
+    XCTAssertEqual(error.code, QCWatermarkErrorInvalidPayload);
+    error = nil;
+    XCTAssertNil(QCWatermarkGeneratePNGData(@"payload-payload-payload-payload-payload-payload-payload-1234567890", 0, 0, NULL, &error));
     XCTAssertEqual(error.code, QCWatermarkErrorInvalidPayload);
     error = nil;
     XCTAssertNil(QCWatermarkGeneratePNGData(@"payload", 64, 64, NULL, &error));

@@ -15,16 +15,23 @@ NSErrorDomain const QCWatermarkErrorDomain = @"com.qcore.watermark.error";
 
 enum {
     QCWatermarkBlockSize = 8,
-    QCWatermarkFrameBits = 256,
-    QCWatermarkFrameBytes = 32,
+    // 旧版兼容帧（version = 1）：256 bit，payload 最多 26 字节。
+    QCWatermarkLegacyFrameBits = 256,
+    QCWatermarkLegacyFrameBytes = 32,
+    QCWatermarkLegacyPayloadBytes = 26,
+    QCWatermarkLegacyCRCIndex = 30,
+    // 扩容帧（version = 2）：512 bit，payload 最多 58 字节。
+    QCWatermarkFrameBits = 512,
+    QCWatermarkFrameBytes = 64,
+    QCWatermarkPayloadBytes = 58,
+    QCWatermarkCRCIndex = 62,
     QCWatermarkHeaderBytes = 4,
-    QCWatermarkPayloadBytes = 26,
-    QCWatermarkCRCIndex = 30,
 };
 
 static const uint8_t QCWatermarkMagic0 = 0x51;
 static const uint8_t QCWatermarkMagic1 = 0x57;
-static const uint8_t QCWatermarkVersion = 1;
+static const uint8_t QCWatermarkVersionLegacy = 1;
+static const uint8_t QCWatermarkVersion = 2;
 
 /// 8×8 正交 DCT 基矩阵，初始化后只读。
 static double gQCWatermarkBasis[8][8];
@@ -74,11 +81,12 @@ static uint16_t QCWatermarkCRC16(const uint8_t *bytes, int length) {
     return crc;
 }
 
-/// 将帧字节拆成 256 个比特（大端位序）。
-/// @param frame 32 字节帧。
-/// @param bits 输出 256 比特数组。
-static void QCWatermarkFrameToBits(const uint8_t frame[QCWatermarkFrameBytes], uint8_t *bits) {
-    for (int i = 0; i < QCWatermarkFrameBytes; i++) {
+/// 将帧字节拆成比特数组（大端位序）。
+/// @param frame 帧字节。
+/// @param frameBytes 帧字节数（32 或 64）。
+/// @param bits 输出比特数组，长度需不少于 frameBytes * 8。
+static void QCWatermarkFrameToBits(const uint8_t *frame, int frameBytes, uint8_t *bits) {
+    for (int i = 0; i < frameBytes; i++) {
         for (int b = 0; b < 8; b++) {
             bits[i * 8 + b] = (uint8_t)((frame[i] >> (7 - b)) & 1);
         }
@@ -105,13 +113,17 @@ static BOOL QCWatermarkResolveOptions(const QCWatermarkOptions *opts,
     return YES;
 }
 
-/// 校验水印文本并生成 32 字节帧。
+/// 校验水印文本并生成水印帧。
+/// payload 不超过 26 个 UTF-8 字节时沿用旧版 256-bit 帧（version = 1），
+/// 27..58 字节时使用扩容 512-bit 帧（version = 2）；解码端两种帧均兼容。
 /// @param payload 水印文本。
-/// @param outFrame 输出帧。
+/// @param outFrame 输出帧缓冲区（至少 QCWatermarkFrameBytes 字节）。
+/// @param outFrameBits 输出本帧使用的比特数（256 或 512）；可为 NULL。
 /// @param error 错误输出。
 /// @return 成功返回 YES。
 static BOOL QCWatermarkBuildFrame(NSString *payload,
                                   uint8_t outFrame[QCWatermarkFrameBytes],
+                                  int *outFrameBits,
                                   NSError **error) {
     if (![payload isKindOfClass:[NSString class]] || payload.length == 0) {
         if (error) {
@@ -129,33 +141,55 @@ static BOOL QCWatermarkBuildFrame(NSString *payload,
         }
         return NO;
     }
+    BOOL legacy = data.length <= QCWatermarkLegacyPayloadBytes;
+    int frameBytes = legacy ? QCWatermarkLegacyFrameBytes : QCWatermarkFrameBytes;
+    int frameBits = legacy ? QCWatermarkLegacyFrameBits : QCWatermarkFrameBits;
+    int crcIndex = frameBytes - 2;
     memset(outFrame, 0, QCWatermarkFrameBytes);
     outFrame[0] = QCWatermarkMagic0;
     outFrame[1] = QCWatermarkMagic1;
-    outFrame[2] = QCWatermarkVersion;
+    outFrame[2] = legacy ? QCWatermarkVersionLegacy : QCWatermarkVersion;
     outFrame[3] = (uint8_t)data.length;
     memcpy(outFrame + QCWatermarkHeaderBytes, data.bytes, data.length);
-    uint16_t crc = QCWatermarkCRC16(outFrame, QCWatermarkCRCIndex);
-    outFrame[QCWatermarkCRCIndex] = (uint8_t)(crc >> 8);
-    outFrame[QCWatermarkCRCIndex + 1] = (uint8_t)(crc & 0xff);
+    uint16_t crc = QCWatermarkCRC16(outFrame, crcIndex);
+    outFrame[crcIndex] = (uint8_t)(crc >> 8);
+    outFrame[crcIndex + 1] = (uint8_t)(crc & 0xff);
+    if (outFrameBits) {
+        *outFrameBits = frameBits;
+    }
     return YES;
 }
 
-/// 解析 32 字节帧并校验。
-/// @param frame 候选帧。
+/// 解析水印帧并校验 magic、version、长度与 CRC。
+/// @param frame 候选帧字节。
+/// @param frameBytes 帧字节数（32 对应 version 1，64 对应 version 2）。
 /// @return 校验通过返回文本；失败返回 nil。
-static NSString *QCWatermarkParseFrame(const uint8_t frame[QCWatermarkFrameBytes]) {
-    if (frame[0] != QCWatermarkMagic0 || frame[1] != QCWatermarkMagic1 ||
-        frame[2] != QCWatermarkVersion) {
+static NSString *QCWatermarkParseFrame(const uint8_t *frame, int frameBytes) {
+    uint8_t expectedVersion = 0;
+    int maxPayload = 0;
+    int crcIndex = 0;
+    if (frameBytes == QCWatermarkLegacyFrameBytes) {
+        expectedVersion = QCWatermarkVersionLegacy;
+        maxPayload = QCWatermarkLegacyPayloadBytes;
+        crcIndex = QCWatermarkLegacyCRCIndex;
+    } else if (frameBytes == QCWatermarkFrameBytes) {
+        expectedVersion = QCWatermarkVersion;
+        maxPayload = QCWatermarkPayloadBytes;
+        crcIndex = QCWatermarkCRCIndex;
+    } else {
+        return nil;
+    }
+    if (!frame || frame[0] != QCWatermarkMagic0 || frame[1] != QCWatermarkMagic1 ||
+        frame[2] != expectedVersion) {
         return nil;
     }
     int length = frame[3];
-    if (length <= 0 || length > QCWatermarkPayloadBytes) {
+    if (length <= 0 || length > maxPayload) {
         return nil;
     }
-    uint16_t expected = (uint16_t)(((uint16_t)frame[QCWatermarkCRCIndex] << 8) |
-                                   (uint16_t)frame[QCWatermarkCRCIndex + 1]);
-    uint16_t actual = QCWatermarkCRC16(frame, QCWatermarkCRCIndex);
+    uint16_t expected = (uint16_t)(((uint16_t)frame[crcIndex] << 8) |
+                                   (uint16_t)frame[crcIndex + 1]);
+    uint16_t actual = QCWatermarkCRC16(frame, crcIndex);
     if (expected != actual) {
         return nil;
     }
@@ -241,12 +275,13 @@ static CGImageRef QCWatermarkCreateImageFromPixels(uint8_t *pixels,
     return image;
 }
 
-/// 校验图像尺寸至少可容纳 256 个 8×8 分块。
+/// 校验图像尺寸可容纳指定数量的 8×8 分块。
 /// @param width 宽度。
 /// @param height 高度。
+/// @param requiredBits 当前水印帧所需分块数（256 或 512）。
 /// @param error 错误输出。
 /// @return 可用返回 YES。
-static BOOL QCWatermarkValidateSize(size_t width, size_t height, NSError **error) {
+static BOOL QCWatermarkValidateSize(size_t width, size_t height, int requiredBits, NSError **error) {
     if (width == 0 || height == 0) {
         if (error) {
             *error = QCWatermarkMakeError(QCWatermarkErrorInvalidArgument, @"水印处理失败：图像尺寸不能为 0。");
@@ -255,10 +290,15 @@ static BOOL QCWatermarkValidateSize(size_t width, size_t height, NSError **error
     }
     size_t cols = width / QCWatermarkBlockSize;
     size_t rows = height / QCWatermarkBlockSize;
-    if (cols * rows < (size_t)QCWatermarkFrameBits) {
+    if (cols * rows < (size_t)requiredBits) {
         if (error) {
-            *error = QCWatermarkMakeError(QCWatermarkErrorImageTooSmall,
-                                          @"水印处理失败：图片至少需要 128×128 像素（256 个 8×8 分块）。");
+            if (requiredBits > QCWatermarkLegacyFrameBits) {
+                *error = QCWatermarkMakeError(QCWatermarkErrorImageTooSmall,
+                                              @"水印处理失败：扩容水印（27..58 字节）至少需要 192×192 像素（512 个 8×8 分块）。");
+            } else {
+                *error = QCWatermarkMakeError(QCWatermarkErrorImageTooSmall,
+                                              @"水印处理失败：图片至少需要 128×128 像素（256 个 8×8 分块）。");
+            }
         }
         return NO;
     }
@@ -400,7 +440,8 @@ CGImageRef QCWatermarkEmbedImage(CGImageRef image,
         return NULL;
     }
     uint8_t frame[QCWatermarkFrameBytes];
-    if (!QCWatermarkBuildFrame(payload, frame, error)) {
+    int frameBits = QCWatermarkFrameBits;
+    if (!QCWatermarkBuildFrame(payload, frame, &frameBits, error)) {
         return NULL;
     }
     double strength = 24.0;
@@ -409,7 +450,7 @@ CGImageRef QCWatermarkEmbedImage(CGImageRef image,
     }
     size_t width = CGImageGetWidth(image);
     size_t height = CGImageGetHeight(image);
-    if (!QCWatermarkValidateSize(width, height, error)) {
+    if (!QCWatermarkValidateSize(width, height, frameBits, error)) {
         return NULL;
     }
     uint8_t *pixels = QCWatermarkCopyRGBAPixels(image, width, height, error);
@@ -417,7 +458,8 @@ CGImageRef QCWatermarkEmbedImage(CGImageRef image,
         return NULL;
     }
     uint8_t bits[QCWatermarkFrameBits];
-    QCWatermarkFrameToBits(frame, bits);
+    memset(bits, 0, sizeof(bits));
+    QCWatermarkFrameToBits(frame, frameBits / 8, bits);
 
     int cols = (int)(width / QCWatermarkBlockSize);
     int rows = (int)(height / QCWatermarkBlockSize);
@@ -427,7 +469,7 @@ CGImageRef QCWatermarkEmbedImage(CGImageRef image,
     for (long long blockIndex = 0; blockIndex < totalBlocks; blockIndex++) {
         int col = (int)(blockIndex % cols);
         int row = (int)(blockIndex / cols);
-        int bitIndex = (int)(blockIndex % QCWatermarkFrameBits);
+        int bitIndex = (int)(blockIndex % frameBits);
         int bit = bits[bitIndex];
 
         double block[8][8];
@@ -482,7 +524,8 @@ CGImageRef QCWatermarkCreateCarrierImage(NSString *payload,
         *error = nil;
     }
     uint8_t frame[QCWatermarkFrameBytes];
-    if (!QCWatermarkBuildFrame(payload, frame, error)) {
+    int frameBits = QCWatermarkFrameBits;
+    if (!QCWatermarkBuildFrame(payload, frame, &frameBits, error)) {
         return NULL;
     }
     (void)frame;
@@ -500,7 +543,7 @@ CGImageRef QCWatermarkCreateCarrierImage(NSString *payload,
         }
         return NULL;
     }
-    if (!QCWatermarkValidateSize((size_t)resolvedWidth, (size_t)resolvedHeight, error)) {
+    if (!QCWatermarkValidateSize((size_t)resolvedWidth, (size_t)resolvedHeight, frameBits, error)) {
         return NULL;
     }
 
@@ -678,7 +721,57 @@ BOOL QCWatermarkWritePNGDataToFile(NSString *payload,
     return YES;
 }
 
+/// 将同一帧的比特投票结果还原为候选帧并校验，返回解码文本。
+/// @param votesOne 各比特判定为 1 的分块数。
+/// @param votesTotal 各比特参与投票的分块总数。
+/// @param frameBits 帧比特数（256 对应旧版兼容帧，512 对应扩容帧）。
+/// @param outConfidence 输出该候选帧各比特平均投票置信度；失败时写入 0。
+/// @return 校验通过返回文本；失败返回 nil。
+static NSString *QCWatermarkDecodeVotes(const NSUInteger *votesOne,
+                                        const NSUInteger *votesTotal,
+                                        int frameBits,
+                                        double *outConfidence) {
+    if (outConfidence) {
+        *outConfidence = 0.0;
+    }
+    uint8_t rawBits[QCWatermarkFrameBits];
+    double confidenceSum = 0.0;
+    NSUInteger countedBits = 0;
+    for (int i = 0; i < frameBits; i++) {
+        NSUInteger total = votesTotal[i];
+        NSUInteger one = votesOne[i];
+        rawBits[i] = (total > 0 && one * 2 > total) ? 1 : 0;
+        if (total > 0) {
+            NSUInteger majority = one * 2 > total ? one : total - one;
+            confidenceSum += (double)majority / (double)total;
+            countedBits++;
+        }
+    }
+    double confidence = countedBits > 0 ? confidenceSum / (double)countedBits : 0.0;
+    int frameBytes = frameBits / 8;
+    for (int invert = 0; invert < 2; invert++) {
+        uint8_t frame[QCWatermarkFrameBytes];
+        memset(frame, 0, sizeof(frame));
+        for (int i = 0; i < frameBits; i++) {
+            int bit = rawBits[i] ^ invert;
+            if (bit) {
+                frame[i / 8] |= (uint8_t)(1 << (7 - (i % 8)));
+            }
+        }
+        NSString *text = QCWatermarkParseFrame(frame, frameBytes);
+        if (text) {
+            if (outConfidence) {
+                *outConfidence = confidence;
+            }
+            return text;
+        }
+    }
+    return nil;
+}
+
 /// 从 RGBA 像素中提取水印帧并校验，返回解码文本。
+/// 一次 DCT 扫描同时累计旧版 256-bit 与扩容 512-bit 两套投票，优先尝试旧版帧，
+/// 失败后再尝试扩容帧，从而兼容既有水印图与 27..58 字节长文本水印图。
 /// @param pixels RGBA8 像素缓冲区。
 /// @param width 宽度。
 /// @param height 高度。
@@ -696,18 +789,22 @@ static NSString *QCWatermarkDecodePixels(const uint8_t *pixels,
     int cols = (int)(width / QCWatermarkBlockSize);
     int rows = (int)(height / QCWatermarkBlockSize);
     long long totalBlocks = (long long)cols * rows;
-    if (cols <= 0 || rows <= 0 || totalBlocks < QCWatermarkFrameBits) {
+    if (cols <= 0 || rows <= 0 || totalBlocks < QCWatermarkLegacyFrameBits) {
         return nil;
     }
-    NSUInteger votesOne[QCWatermarkFrameBits];
-    NSUInteger votesTotal[QCWatermarkFrameBits];
-    memset(votesOne, 0, sizeof(votesOne));
-    memset(votesTotal, 0, sizeof(votesTotal));
+    NSUInteger legacyVotesOne[QCWatermarkLegacyFrameBits];
+    NSUInteger legacyVotesTotal[QCWatermarkLegacyFrameBits];
+    NSUInteger fullVotesOne[QCWatermarkFrameBits];
+    NSUInteger fullVotesTotal[QCWatermarkFrameBits];
+    memset(legacyVotesOne, 0, sizeof(legacyVotesOne));
+    memset(legacyVotesTotal, 0, sizeof(legacyVotesTotal));
+    memset(fullVotesOne, 0, sizeof(fullVotesOne));
+    memset(fullVotesTotal, 0, sizeof(fullVotesTotal));
+    BOOL canDecodeFull = totalBlocks >= QCWatermarkFrameBits;
     QCWatermarkInitBasis();
     for (long long blockIndex = 0; blockIndex < totalBlocks; blockIndex++) {
         int col = (int)(blockIndex % cols);
         int row = (int)(blockIndex / cols);
-        int bitIndex = (int)(blockIndex % QCWatermarkFrameBits);
         double block[8][8];
         for (int y = 0; y < 8; y++) {
             const uint8_t *rowPtr = pixels + ((size_t)(row * 8 + y) * width + (size_t)(col * 8)) * 4;
@@ -718,45 +815,39 @@ static NSString *QCWatermarkDecodePixels(const uint8_t *pixels,
         double coef[8][8];
         QCWatermarkDCT(block, coef);
         double diff = coef[2][3] - coef[3][2];
-        if (diff > 0.0) {
-            votesOne[bitIndex]++;
+        BOOL isOne = diff > 0.0;
+        int legacyIndex = (int)(blockIndex % QCWatermarkLegacyFrameBits);
+        if (isOne) {
+            legacyVotesOne[legacyIndex]++;
         }
-        votesTotal[bitIndex]++;
-    }
-    uint8_t rawBits[QCWatermarkFrameBits];
-    double confidenceSum = 0.0;
-    NSUInteger countedBits = 0;
-    for (int i = 0; i < QCWatermarkFrameBits; i++) {
-        NSUInteger total = votesTotal[i];
-        NSUInteger one = votesOne[i];
-        rawBits[i] = (total > 0 && one * 2 > total) ? 1 : 0;
-        if (total > 0) {
-            NSUInteger majority = one * 2 > total ? one : total - one;
-            confidenceSum += (double)majority / (double)total;
-            countedBits++;
+        legacyVotesTotal[legacyIndex]++;
+        if (canDecodeFull) {
+            int fullIndex = (int)(blockIndex % QCWatermarkFrameBits);
+            if (isOne) {
+                fullVotesOne[fullIndex]++;
+            }
+            fullVotesTotal[fullIndex]++;
         }
-    }
-    if (outConfidence) {
-        *outConfidence = countedBits > 0 ? confidenceSum / (double)countedBits : 0.0;
     }
     if (outBlocks) {
         *outBlocks = (NSUInteger)totalBlocks;
     }
-    for (int invert = 0; invert < 2; invert++) {
-        uint8_t frame[QCWatermarkFrameBytes];
-        memset(frame, 0, sizeof(frame));
-        for (int i = 0; i < QCWatermarkFrameBits; i++) {
-            int bit = rawBits[i] ^ invert;
-            if (bit) {
-                frame[i / 8] |= (uint8_t)(1 << (7 - (i % 8)));
-            }
-        }
-        NSString *text = QCWatermarkParseFrame(frame);
-        if (text) {
-            return text;
-        }
+    double confidence = 0.0;
+    NSString *text = QCWatermarkDecodeVotes(legacyVotesOne, legacyVotesTotal,
+                                            QCWatermarkLegacyFrameBits, &confidence);
+    if (!text && canDecodeFull) {
+        text = QCWatermarkDecodeVotes(fullVotesOne, fullVotesTotal, QCWatermarkFrameBits, &confidence);
     }
-    return nil;
+    if (!text) {
+        if (outConfidence) {
+            *outConfidence = 0.0;
+        }
+        return nil;
+    }
+    if (outConfidence) {
+        *outConfidence = confidence;
+    }
+    return text;
 }
 
 /// 按 90° 倍数旋转 RGBA8 像素缓冲区。
@@ -899,7 +990,7 @@ QCWatermarkResult *QCWatermarkExtract(CGImageRef image, NSError **error) {
     }
     size_t width = CGImageGetWidth(image);
     size_t height = CGImageGetHeight(image);
-    if (!QCWatermarkValidateSize(width, height, error)) {
+    if (!QCWatermarkValidateSize(width, height, QCWatermarkLegacyFrameBits, error)) {
         return nil;
     }
     uint8_t *pixels = QCWatermarkCopyRGBAPixels(image, width, height, error);
