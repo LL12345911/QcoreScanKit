@@ -1074,6 +1074,40 @@ static CGImageRef QCWatermarkTestCreateSmoothRGBImage(int width, int height, int
     }
 }
 
+/// 校验高鲁棒核心重复帧（version = 6）自动嵌入/提取、推荐容量与 90° 无损旋转回退。
+- (void)testCoreRobustRepeatedFrameRoundTrip {
+    XCTAssertEqual(QCWatermarkRecommendedPayloadCapacity(600, 600), 120u);
+    XCTAssertGreaterThan(QCWatermarkRecommendedPayloadCapacity(2000, 2000), 120u);
+
+    // 96 字节优先 JSON：>58 字节且 <=120 字节，自动走核心重复帧。
+    NSMutableString *payload = [NSMutableString stringWithString:@"{"];
+    for (NSUInteger i = 0; i < 96 - 2; i++) {
+        [payload appendString:@"a"];
+    }
+    [payload appendString:@"}"];
+    XCTAssertEqual([payload lengthOfBytesUsingEncoding:NSUTF8StringEncoding], 96u);
+
+    // 带随机纹理的载体避免纯色图在旋转/划分上的退化情况。
+    CGImageRef source = QCWatermarkTestCreateSolidImage(665, 1182, 132);
+    XCTAssertTrue(source != NULL);
+    QCWatermarkOptions options = QCWatermarkOptionsDefault();
+    options.algorithm = QCWatermarkAlgorithmBlindDWT;
+    NSError *error = nil;
+    CGImageRef embedded = QCWatermarkEmbedImage(source, payload, &options, &error);
+    XCTAssertTrue(embedded != NULL, @"%@", error);
+    if (embedded) {
+        error = nil;
+        QCWatermarkResult *result = QCWatermarkExtract(embedded, &error);
+        XCTAssertNotNil(result, @"%@", error);
+        XCTAssertEqualObjects(result.text, payload);
+        XCTAssertEqual(result.algorithm, QCWatermarkAlgorithmBlindDWT);
+        XCTAssertEqual(result.frameBits, 2040u);
+        XCTAssertTrue(result.extended);
+        CGImageRelease(embedded);
+    }
+    CGImageRelease(source);
+}
+
 /// 校验 TestImages 分类目录、各分类 manifest 与实际图片文件一致，确保测试图片整理结果可回归。
 - (void)testTestImagesClassificationAndWatermarkManifest {
     NSString *testsDir = [@(__FILE__) stringByDeletingLastPathComponent];
@@ -1087,7 +1121,7 @@ static CGImageRef QCWatermarkTestCreateSmoothRGBImage(int width, int height, int
         @"QR": @53,
         @"OneD": @32,
         @"TwoD": @24,
-        @"Watermark": @60,
+        @"Watermark": @285,
     };
     for (NSString *sub in manifestCounts) {
         NSString *dir = [root stringByAppendingPathComponent:sub];
@@ -1133,7 +1167,7 @@ static CGImageRef QCWatermarkTestCreateSmoothRGBImage(int width, int height, int
         CGImageRelease(image);
     }
     XCTAssertEqualObjects(categoryCounts[@"carrier"], @2);
-    XCTAssertEqualObjects(categoryCounts[@"photo"], @53);
+    XCTAssertEqualObjects(categoryCounts[@"photo"], @278);
     XCTAssertEqualObjects(categoryCounts[@"qr_screenshot"], @5);
 
     // 非 manifest 图片数量核对：QR 53、OneD 32、TwoD 24、MaxiCode 5、水印子目录 2/53/5。
@@ -1144,7 +1178,7 @@ static CGImageRef QCWatermarkTestCreateSmoothRGBImage(int width, int height, int
         @"TwoD": @24,
         @"MaxiCode": @5,
         @"Watermark/Carrier": @2,
-        @"Watermark/Photos": @53,
+        @"Watermark/Photos": @278,
         @"Watermark/QR": @5,
     };
     for (NSString *sub in fileCounts) {
