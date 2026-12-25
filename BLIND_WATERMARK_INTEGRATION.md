@@ -45,8 +45,8 @@
 - `QCWatermarkOptions` 新增 `algorithm` 字段：
   - `QCWatermarkAlgorithmDCTDifferential = 0`：原有 8×8 DCT 中频系数差分算法（默认，旧行为/旧测试不变）。
   - `QCWatermarkAlgorithmBlindDWT = 1`：framed 抗攻击盲水印；`strength` 映射为 `d1 = strength * 1.5`、`d2 = strength * 5/6`，其余使用默认密码与 `fastMode = NO`。
-- `QCWatermarkExtract` 先执行原有标准 DCT 提取（含旋转/缩放回退）；全部失败后按 0°/90°/180°/270° 尝试 `QCBlindWatermarkExtract`，仍失败且图片不超过约 420 万像素时按图片分块数推导 `wm_shape = block_num - 1`，尝试扩展自由水印（version = 3 帧）提取；结果通过 `extended` 字段区分固定帧与扩展模式。
-- 抗攻击盲水印超过 58 字节时自动使用扩展自由水印：通过 `QCBlindWatermarkEmbedBits` 在 4×4 DWT 分块容量（严格 `wm_size < block_num`）内嵌入 7 字节头 + payload + CRC16；容量由 `QCWatermarkExtendedMaxPayloadBytes(width, height)` 计算，600×600 为 696 字节、1080×1920 为 4042 字节、2000×2000 为 7805 字节。生成页使用中性灰调空白载体 `QCBlindWatermarkCreateBlankCarrierImage` 降低大容量嵌入截断；扩展模式提取要求保持原图尺寸。
+- `QCWatermarkExtract` 先执行原有标准 DCT 提取（常规尺寸含旋转/缩放回退；超过 1600 万像素时改为逐条带读取完成原尺寸对齐提取）；全部失败后尝试抗攻击盲水印固定帧提取（64,000,000 像素以内按 0°/90°/180°/270° 四方向尝试），仍失败时按图片分块数推导 `wm_shape = block_num - 1`，尝试扩展自由水印（version = 3/4 帧）提取，超过约 420 万像素时仅尝试原方向与当前抗重编码强度；结果通过 `extended` 字段区分固定帧与扩展模式。
+- 抗攻击盲水印超过 58 字节时自动使用扩展自由水印：通过 `QCBlindWatermarkEmbedBits` 在 4×4 DWT 分块容量（严格 `wm_size < block_num`）内嵌入 7 字节头 + payload + CRC16；容量由 `QCWatermarkExtendedMaxPayloadBytes(width, height)` 计算，600×600 为 600 字节、1080×1920 为 3530 字节、2000×2000 为 6813 字节，支持单边最大 16384、总像素不超过 200,000,000 的载体并最多返回 65535 字节。生成页使用中性灰调空白载体 `QCBlindWatermarkCreateBlankCarrierImage` 降低大容量嵌入截断；扩展模式提取要求保持原图尺寸。盲水印嵌入/提取已改为逐条带（每次 8 行 RGBA）读取与逐 8×8 瓦片处理，不再构建整图 RGBA 拷贝与 3 个整图 float YUV 平面，支持单边 16384、总像素 2 亿以内的超大图（Demo 相册生成对超过约 4800 万像素的照片仍会等比缩小以控制耗时）。
 - `QCBlindWatermark` 的自由水印、攻击、恢复属于独立 API，不改变 `QCWatermark` 与扫码链路行为；需要 framed 自动兼容时继续使用 `QCWatermark`。
 - `QCWatermarkViewController` 保持“标准 DCT / 抗攻击盲水印”分段控件与 `defaultAlgorithm` 属性，页面默认选中抗攻击盲水印；提取结果展示 `QCWatermarkResult.algorithm` 与 `frameBits`，提取期间禁用重复操作按钮；Demo「自定义生成码图」的水印码同先生成抗攻击盲水印。自由水印与攻击/恢复仍为库 API 与 CLI 能力。
 

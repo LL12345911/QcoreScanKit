@@ -85,7 +85,8 @@ FOUNDATION_EXPORT QCBlindWatermarkOptions QCBlindWatermarkOptionsDefault(void);
 /// 向已有图片嵌入抗攻击盲水印，返回同尺寸新图片。
 /// 载荷不超过 26 个 UTF-8 字节时使用 256-bit 帧，最小尺寸 128×128 像素（至少 256 个 4×4 DWT 分块）；
 /// 载荷为 27..58 个 UTF-8 字节时使用 512-bit 扩容帧，最小尺寸约 184×184 像素（至少 512 个 4×4 DWT 分块）。
-/// @param image 输入图像，不能为 NULL；透明区域按白底合成。
+/// 支持单边最大 16384 像素、总像素不超过 200,000,000 的输入图片，采用逐条带读取与逐 8×8 瓦片处理以控制大图内存占用。
+/// @param image 输入图像，不能为 NULL；透明区域按白底合成；支持单边最大 16384 像素、总像素不超过 200,000,000。
 /// @param payload 水印文本，不能为空，UTF-8 编码不超过 QCBlindWatermarkMaxPayloadBytes 字节。
 /// @param opts 嵌入选项；传 NULL 使用 QCBlindWatermarkOptionsDefault。
 /// @param error 失败时写入错误对象；成功时可传 NULL。
@@ -111,8 +112,8 @@ FOUNDATION_EXPORT CGImageRef _Nullable QCBlindWatermarkEmbedImageData(CGImageRef
 
 /// 生成一张带抗攻击盲水印的默认视觉载体图片。
 /// @param payload 水印文本，不能为空，UTF-8 编码不超过 QCBlindWatermarkMaxPayloadBytes 字节。
-/// @param width 输出图片宽度（像素），传 0 使用默认 600；取值范围 1..4096。
-/// @param height 输出图片高度（像素），传 0 使用默认 600；取值范围 1..4096。
+/// @param width 输出图片宽度（像素），传 0 使用默认 600；取值范围 1..16384 且总像素不超过 200,000,000。
+/// @param height 输出图片高度（像素），传 0 使用默认 600；取值范围 1..16384 且总像素不超过 200,000,000。
 /// @param opts 嵌入选项；传 NULL 使用默认选项。
 /// @param error 失败时写入错误对象；成功时可传 NULL。
 /// @return 返回新 CGImageRef（调用方负责 CGImageRelease）；失败返回 NULL。
@@ -124,8 +125,8 @@ FOUNDATION_EXPORT CGImageRef _Nullable QCBlindWatermarkCreateCarrierImage(NSStri
     CF_RETURNS_RETAINED NS_SWIFT_NAME(makeCarrierImage(payload:width:height:options:error:));
 
 /// 生成不含水印的默认视觉载体图片（用于宿主自行调用 QCBlindWatermarkEmbedBits 嵌入自由水印）。
-/// @param width 输出图片宽度（像素），传 0 使用默认 600；取值范围 1..4096。
-/// @param height 输出图片高度（像素），传 0 使用默认 600；取值范围 1..4096。
+/// @param width 输出图片宽度（像素），传 0 使用默认 600；取值范围 1..16384 且总像素不超过 200,000,000。
+/// @param height 输出图片高度（像素），传 0 使用默认 600；取值范围 1..16384 且总像素不超过 200,000,000。
 /// @param error 失败时写入错误对象；成功时可传 NULL。
 /// @return 返回新 CGImageRef（调用方负责 CGImageRelease）；失败返回 NULL。
 FOUNDATION_EXPORT CGImageRef _Nullable QCBlindWatermarkCreateBlankCarrierImage(int width,
@@ -168,7 +169,8 @@ FOUNDATION_EXPORT BOOL QCBlindWatermarkWritePNGDataToFile(NSString *payload,
 
 /// 从图片中提取抗攻击盲水印。
 /// 自动兼容 256-bit 兼容帧与 512-bit 扩容帧；对 JPEG 再压缩、椒盐噪声、局部遮挡以及亮度、旋转、缩放还原后的图片具有较好容忍度；大幅裁剪、强透视或未还原的几何变形仍可能失败。
-/// @param image 输入图像，不能为 NULL。
+/// 支持单边最大 16384 像素、总像素不超过 200,000,000 的输入图片，逐条带读取扫描分块，不分配整图 YUV 平面。
+/// @param image 输入图像，不能为 NULL；支持单边最大 16384 像素、总像素不超过 200,000,000。
 /// @param opts 提取选项，必须与嵌入时一致；传 NULL 使用 QCBlindWatermarkOptionsDefault。
 /// @param error 未检测到有效水印或参数非法时写入错误对象；成功时可传 NULL。
 /// @return 提取成功返回结果对象；失败返回 nil。

@@ -23,8 +23,8 @@ NSErrorDomain const QCBlindWatermarkRecoveryErrorDomain = @"com.qcore.blindwater
 
 /// 恢复模块允许的最大单边尺寸与总像素数。
 enum {
-    QCBlindRecoveryMaxSide = 8192,
-    QCBlindRecoveryMaxPixels = 64000000,
+    QCBlindRecoveryMaxSide = 16384,
+    QCBlindRecoveryMaxPixels = 200000000,
     QCBlindRecoveryCoarseSide = 128,
     QCBlindRecoveryMediumSide = 240,
     QCBlindRecoveryCoarseMaxScales = 80,
@@ -52,7 +52,7 @@ static BOOL QCBlindRecoveryValidateSize(size_t width, size_t height, NSError **e
         width * height > (size_t)QCBlindRecoveryMaxPixels) {
         if (error) {
             *error = QCBlindRecoveryMakeError(QCBlindWatermarkRecoveryErrorImageTooSmall,
-                                              @"裁剪恢复失败：图像宽高需在 1..8192 且总像素不超过 64,000,000。");
+                                              @"裁剪恢复失败：图像宽高需在 1..16384 且总像素不超过 200,000,000。");
         }
         return NO;
     }
@@ -903,7 +903,7 @@ CGImageRef QCBlindWatermarkRecoverCrop(CGImageRef templateImage,
         (size_t)originalSize.width * (size_t)originalSize.height > (size_t)QCBlindRecoveryMaxPixels) {
         if (error) {
             *error = QCBlindRecoveryMakeError(QCBlindWatermarkRecoveryErrorInvalidArgument,
-                                              @"裁剪恢复失败：原始尺寸需在 1..8192 且总像素不超过 64,000,000。");
+                                              @"裁剪恢复失败：原始尺寸需在 1..16384 且总像素不超过 200,000,000。");
         }
         return NULL;
     }

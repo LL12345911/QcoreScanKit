@@ -63,9 +63,11 @@ FOUNDATION_EXPORT QCWatermarkOptions QCWatermarkOptionsDefault(void);
 /// 可嵌入比特数 = 分块数 - 1；扩展帧（version = 4）包含 7 字节帧头（magic 2 + version 1 + 长度 2 + CRC16 2）与
 /// Reed-Solomon（223 字节数据 + 32 字节校验，每块可纠 16 字节错误）纠错开销，其余为载荷。
 /// 例如 600×600 为 5625 个分块、最多 600 字节（约 200 个汉字）；1080×1920 最多 3530 字节；2000×2000 最多 6813 字节。
+/// 支持宽高均不超过 16384、总像素不超过 200,000,000 的载体（覆盖 4800 万像素照片及 2 亿像素以内超大图）；
+/// 因扩展帧 payload 长度字段为 16 位，返回值最多为 65535 字节，与嵌入时的实际可编码上限一致。
 /// @param width 载体宽度（像素），传 0 使用默认 600。
 /// @param height 载体高度（像素），传 0 使用默认 600。
-/// @return 返回最大载荷字节数；尺寸非法或容量不足 8 字节时返回 0。
+/// @return 返回最大载荷字节数；尺寸非法、超出支持范围或容量不足 8 字节时返回 0。
 FOUNDATION_EXPORT NSUInteger QCWatermarkExtendedMaxPayloadBytes(int width, int height);
 
 /// 单个图片水印提取结果。
@@ -104,9 +106,9 @@ FOUNDATION_EXPORT NSUInteger QCWatermarkExtendedMaxPayloadBytes(int width, int h
 /// 载荷不超过 26 个 UTF-8 字节时使用 256-bit 帧，最小尺寸 128×128 像素（至少 256 个分块）；
 /// 载荷为 27..58 个 UTF-8 字节时使用 512-bit 扩容帧，最小尺寸 192×192 像素（标准 DCT 算法，至少 512 个 8×8 分块；
 /// 抗攻击盲水印算法约 184×184 像素，至少 512 个 4×4 DWT 分块）。
-/// @param image 输入图像，不能为 NULL。
+/// @param image 输入图像，不能为 NULL；抗攻击盲水印支持单边最大 16384 像素、总像素不超过 200,000,000。
 /// @param payload 水印文本，不能为空；标准 DCT 最多 QCWatermarkMaxPayloadBytes（58）字节，
-/// 抗攻击盲水印超过 58 字节时自动使用扩展自由水印，上限由 QCWatermarkExtendedMaxPayloadBytes(width, height) 决定。
+/// 抗攻击盲水印超过 58 字节时自动使用扩展自由水印，上限由 QCWatermarkExtendedMaxPayloadBytes(width, height) 决定（宽高需在 1..16384 且总像素不超过 200,000,000）。
 /// @param opts 嵌入选项；传 NULL 使用默认强度 24 与标准 DCT 算法，传 algorithm = QCWatermarkAlgorithmBlindDWT 启用抗攻击盲水印。
 /// @param error 失败时写入错误对象；成功时可传 NULL。
 /// @return 返回嵌入水印后的新 CGImageRef（调用方负责 CGImageRelease）；失败返回 NULL。
@@ -166,7 +168,8 @@ FOUNDATION_EXPORT BOOL QCWatermarkWritePNGDataToFile(NSString *payload,
 
 /// 从图片中提取隐藏水印。
 /// 同时兼容旧版 256-bit 帧（载荷 ≤26 字节）与扩容 512-bit 帧（载荷 27..58 字节），
-/// 并自动兼容标准 DCT 水印与抗攻击盲水印（先尝试标准解码，再回退到盲水印提取）。
+/// 并自动兼容标准 DCT 水印与抗攻击盲水印（先尝试标准 DCT 解码，再回退到盲水印/扩展自由水印提取；超过 1600 万像素的大图标准 DCT 改用逐条带读取完成原尺寸对齐提取，避免一次性分配整图 RGBA 缓冲）。
+/// 抗攻击盲水印与扩展自由水印支持单边最大 16384 像素、总像素不超过 200,000,000 的图片；固定帧盲水印在 64,000,000 像素以内保留四方向旋转回退，扩展自由水印在超过约 420 万像素时仅尝试原方向。
 /// 标准 DCT 水印对 PNG 与高质量 JPEG 再压缩有较好容忍度，图片被重缩放、旋转、裁剪后由盲水印兜底；
 /// 抗攻击盲水印可容忍 JPEG、噪声、局部遮挡与亮度/旋转/缩放还原，但大幅裁剪、强透视或未还原的几何变形仍可能失败。
 /// @param image 输入图像，不能为 NULL。

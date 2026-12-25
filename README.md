@@ -1111,9 +1111,9 @@ scanner.modalPresentationStyle = UIModalPresentationFullScreen;
 容量与帧格式：
 
 - 标准 DCT 水印与抗攻击盲水印固定帧：载荷不超过 26 个 UTF-8 字节时使用旧版 256-bit 帧（version = 1），保持对既有水印图与 `TestImages/watermark_carrier*.{png,jpg}` 的完全兼容；27–58 字节自动切换 512-bit 扩容帧（version = 2，中文约 19 字）。
-- 抗攻击盲水印扩展自由水印（version = 4）：载荷超过 58 字节时自动启用，按 blind_watermark 自由水印容量严格对齐 `wm_size < block_num`，可嵌入比特数 = 单通道 4×4 分块数 − 1；帧结构为 7 字节扩展帧头（magic 2 + version 1 + 长度 2 + CRC16 2）+ payload，再按 Reed-Solomon(255, 223) 分块追加 32 字节校验（每 223 字节数据可纠正最多 16 个字节错误），并固定使用抗重编码强度（strength = 56），保证相册生成后经 HEIC/JPEG 有损保存仍能提取恢复；旧版 version = 3 无纠错帧继续兼容解析。容量随载体尺寸增大（已计入 RS 校验开销）：600×600 最多 **600 字节**（约 200 个汉字，较 58 字节提升约 10 倍）、1080×1920 最多 **3530 字节**、2000×2000 最多 **6813 字节**；可用 `QCWatermarkExtendedMaxPayloadBytes(width, height)` 计算。标准 DCT 仍保持 58 字节上限并给出明确提示。
-- 扩展自由水印生成时使用中性灰调载体以减少大容量嵌入的像素截断；提取端按图片自身分块数推导 `wm_shape = block_num − 1`，支持 0°/90°/180°/270° 旋转回退，需保持原图尺寸（缩放/裁剪会改变分块容量）；`QCWatermarkExtract` 对超过约 420 万像素的图片跳过扩展回退以控制失败耗时。
-- 提取端 `QCWatermarkExtract` 依次尝试标准 DCT（原尺寸→旋转→等比缩放）、抗攻击盲水印固定帧（四分旋转）、扩展自由水印（四分旋转）回退，宿主无需判断生成算法；结果对象提供 `algorithm`（命中算法）、`frameBits`（固定帧 256/512；扩展模式为有效帧比特数）与 `extended` 字段，`jsonDictionary` 同步输出 `algorithm`、`frame_bits`、`extended`。
+- 抗攻击盲水印扩展自由水印（version = 4）：载荷超过 58 字节时自动启用，按 blind_watermark 自由水印容量严格对齐 `wm_size < block_num`，可嵌入比特数 = 单通道 4×4 分块数 − 1；帧结构为 7 字节扩展帧头（magic 2 + version 1 + 长度 2 + CRC16 2）+ payload，再按 Reed-Solomon(255, 223) 分块追加 32 字节校验（每 223 字节数据可纠正最多 16 个字节错误），并固定使用抗重编码强度（strength = 56），保证相册生成后经 HEIC/JPEG 有损保存仍能提取恢复；旧版 version = 3 无纠错帧继续兼容解析。容量随载体尺寸增大（已计入 RS 校验开销）：600×600 最多 **600 字节**（约 200 个汉字，较 58 字节提升约 10 倍）、1080×1920 最多 **3530 字节**、2000×2000 最多 **6813 字节**；支持单边最大 16384、总像素不超过 200,000,000 的载体（如 8000×6000 的 4800 万像素照片），受 16 位长度字段限制最多 **65535 字节**；可用 `QCWatermarkExtendedMaxPayloadBytes(width, height)` 计算。标准 DCT 仍保持 58 字节上限并给出明确提示。
+- 扩展自由水印生成时使用中性灰调载体以减少大容量嵌入的像素截断；提取端按图片自身分块数推导 `wm_shape = block_num − 1`，支持 0°/90°/180°/270° 旋转回退，需保持原图尺寸（缩放/裁剪会改变分块容量）；`QCWatermarkExtract` 支持单边最大 16384、总像素不超过 200,000,000 的图片扩展提取，对超过约 420 万像素的图片仅尝试原方向与当前抗重编码强度以控制失败耗时；抗攻击盲水印与扩展自由水印的嵌入/提取均采用逐条带（每次 8 行 RGBA）读取与逐 8×8 瓦片处理，不再分配整图 YUV 平面，大尺寸照片仅保留结果图与少量条带缓冲（例如 10800 万像素照片实测峰值内存约为结果图 4 字节/像素 + 输入解码内存）。
+- 提取端 `QCWatermarkExtract` 保持“标准 DCT 优先，再回退盲水印”的顺序：常规尺寸标准 DCT 含原尺寸→四分旋转→等比缩放；超过 1600 万像素时标准 DCT 改用逐条带读取完成原尺寸对齐提取（与原分块预算下跳过旋转/缩放的行为一致，且不分配整图 RGBA 缓冲），未命中后再回退抗攻击盲水印固定帧（64,000,000 像素以内尝试四分旋转）与扩展自由水印（超过约 420 万像素仅尝试原方向与当前抗重编码强度），宿主无需判断生成算法；结果对象提供 `algorithm`（命中算法）、`frameBits`（固定帧 256/512；扩展模式为有效帧比特数）与 `extended` 字段，`jsonDictionary` 同步输出 `algorithm`、`frame_bits`、`extended`。
 
 #### 标准接口与页面示例（自动兼容标准 DCT / 抗攻击盲水印提取）
 
@@ -1367,7 +1367,7 @@ qore watermark --extract --pwd 1234 --wm_shape 111 recovered.png
 qore watermark --help
 ```
 
-- 固定帧载荷上限 58 个 UTF-8 字节（`QCWatermarkMaxPayloadBytes` / `QCBlindWatermarkMaxPayloadBytes`，约 19 个汉字）；不超过 26 字节沿用旧版 256-bit 帧（最小载体：标准 128×128、盲水印 128×128），27–58 字节使用 512-bit 扩容帧（最小载体：标准 192×192、盲水印约 184×184）。抗攻击盲水印超过 58 字节自动启用扩展自由水印（`QCWatermarkExtendedMaxPayloadBytes`），version = 4 带 Reed-Solomon 纠错并固定抗重编码强度，支持 HEIC/JPEG 有损重编码后提取；600×600 最多 600 字节、1080×1920 最多 3530 字节、2000×2000 最多 6813 字节；扩展模式需保持原图尺寸提取，不支持缩放后的固定分块容量推导。
+- 固定帧载荷上限 58 个 UTF-8 字节（`QCWatermarkMaxPayloadBytes` / `QCBlindWatermarkMaxPayloadBytes`，约 19 个汉字）；不超过 26 字节沿用旧版 256-bit 帧（最小载体：标准 128×128、盲水印 128×128），27–58 字节使用 512-bit 扩容帧（最小载体：标准 192×192、盲水印约 184×184）。抗攻击盲水印超过 58 字节自动启用扩展自由水印（`QCWatermarkExtendedMaxPayloadBytes`），version = 4 带 Reed-Solomon 纠错并固定抗重编码强度，支持 HEIC/JPEG 有损重编码后提取；600×600 最多 600 字节、1080×1920 最多 3530 字节、2000×2000 最多 6813 字节，支持单边最大 16384、总像素不超过 200,000,000 的载体（覆盖 4800 万像素、1 亿及 2 亿像素以内超大图），最多 65535 字节；扩展模式需保持原图尺寸提取，不支持缩放后的固定分块容量推导。
 - 标准 DCT 水印对 PNG 与 JPEG（实测质量 0.7 以上）稳定；提取时自动尝试 90° 倍数旋转与 0.5x ~ 2.0x 常用等比缩放（8×8 分块）回退。
 - 抗攻击盲水印对 JPEG 质量 0.85、5% 椒盐噪声、约 10% 中心遮挡、亮度 ×0.9 后再还原、90° 旋转还原、0.75x 缩放还原均可提取；支持 `fastMode`、自定义 `passwordImage` / `passwordWatermark` 与 `d1` / `d2` 强度调节。
 - framed 盲水印带 magic + CRC，密码错误时提取端会返回 `NotDetected`；自由水印（str / bit / img）与原版一致没有 CRC，密码错误或未嵌入水印时会返回无意义的比特 / 文本，宿主应结合置信度或业务校验判断。
@@ -1375,7 +1375,7 @@ qore watermark --help
 - 裁剪恢复采用抗锯齿多分辨率粗/中/原分辨率三级搜索，模板大于原图（裁剪后放大）时同样可通过 `scale < 1` 匹配；大图裁剪恢复耗时与图像面积和搜索档位相关，建议在后台队列调用。裁剪区域超出图片或纹理过于单一时可能估计偏差或返回未匹配。
 - 性能参考（Apple Silicon macOS，Debug 单测环境）：600×600 盲水印嵌入并提取合计约 55ms（提取约 25–35ms）；标准 DCT 原尺寸提取约 9ms；555×555 图片裁剪恢复（默认 200 档）约 1 秒。
 - 未迁移 `pool.py` 的多进程 / 线程池调度（当前 C 实现为单线程、无全局状态）；透明图按白底合成后处理，输出 alpha 固定为 255；随机置换使用自有确定性 splitmix64 实现，与 Python blind_watermark 生成的图片不保证位级互通。
-- 独立页面：`QCWatermarkViewController`，顶部标题与返回按钮固定在页面上方不随内容滚动，支持相册选图提取、相机拍照提取（系统相机拍摄原图后走 `QCWatermarkExtract`，适合实时扫码难以覆盖的高分辨率静态图）、算法分段切换（`标准 DCT` / `抗攻击盲水印`，默认抗攻击盲水印）、输入文本生成默认 600×600 载体图、**相册选图生成**（从相册选择任意图片，将水印直接嵌入并输出同尺寸图片；后台队列处理，嵌入完成后可保存到相册）、预览与保存到相册；输入框下方实时显示 UTF-8 字节计数与当前算法上限提示（标准 DCT 58 字节；抗攻击盲水印默认 600×600 扩展容量 600 字节，相册选图生成后按实际图片尺寸刷新容量并显示图片容量提示，超限标红并给出实际字节数），提取/生成期间禁用重复操作按钮；超过约 400 万像素的相册图片会自动等比缩小（避免扩展水印提取耗时过长），结果区会明确提示输出尺寸；提取结果展示命中算法、帧比特、置信度与参与分块；页面会链接 `AVFoundation` 做相机权限引导，宿主需配置 `NSCameraUsageDescription`。
+- 独立页面：`QCWatermarkViewController`，顶部标题与返回按钮固定在页面上方不随内容滚动，支持相册选图提取、相机拍照提取（系统相机拍摄原图后走 `QCWatermarkExtract`，适合实时扫码难以覆盖的高分辨率静态图）、算法分段切换（`标准 DCT` / `抗攻击盲水印`，默认抗攻击盲水印）、输入文本生成默认 600×600 载体图、**相册选图生成**（从相册选择任意图片，将水印直接嵌入并输出同尺寸图片；后台队列处理，嵌入完成后可保存到相册）、预览与保存到相册；输入框下方实时显示 UTF-8 字节计数与当前算法上限提示（标准 DCT 58 字节；抗攻击盲水印默认 600×600 扩展容量 600 字节，相册选图生成后按实际图片尺寸刷新容量并显示图片容量提示，超限标红并给出实际字节数），提取/生成期间禁用重复操作按钮；超过约 4800 万像素的相册图片会自动等比缩小（避免超大照片提取扩展水印耗时过长），结果区会明确提示输出尺寸；提取结果展示命中算法、帧比特、置信度与参与分块；页面会链接 `AVFoundation` 做相机权限引导，宿主需配置 `NSCameraUsageDescription`。
 - 测试图位于 `TestImages/watermark_carrier.png` 与 `TestImages/watermark_carrier_jpeg80.jpg`。
 
 ## 资源与图片说明
@@ -1483,7 +1483,7 @@ BOOL saved = QC1DWritePNGDataToFile(@"Hello-128!", QC1DBarcodeTypeCode128, path,
 ```
 
 - 输入规则：EAN-13 支持 12 位自动补校验位或 13 位校验通过；UPC-A 支持 11 位自动补校验位或 12 位校验通过；Code 128 仅 ASCII `0x20..0x7E`，长度 1..160；Code 39 自动转大写，长度 1..100；ITF 支持偶数位数字 4..120，13 位自动补 ITF-14 校验位；Codabar 支持 `0-9-$:/.+`，可自带成对 A–D 起止符，未指定时自动补 `A...A`。
-- 选项范围：`quietZone` 0..64、`moduleWidth` 1..16、`height` 1..1024；输出边长最大 16384 像素。
+- 选项范围：`quietZone` 0..64、`moduleWidth` 1..16、`height` 1..1024；输出边长最大 8192 像素。
 - 错误码：文本规则不符为 `QC1DErrorEncodeInvalidText`，超长为 `QC1DErrorEncodeTooLong`，选项/码制非法为 `QC1DErrorInvalidArgument`，PNG 写入失败为 `QC1DErrorImageWrite`。
 
 生成后回读校验与保存到相册：
@@ -1564,7 +1564,7 @@ BOOL saved = QC2DWritePNGDataToFile(@"HELLO AZTEC", QC2DBarcodeTypeAztec, path, 
 
 - Data Matrix 内置 ECC 200 编码器支持 10×10 到 52×52 全部标准正方形符号（数据容量 3..204 码字，52×52 使用双 Reed-Solomon 块交错）；非 ASCII 文本自动写入 ECI 26，生成图片可被现有 TwoD 解码链路回读。
 - PDF417 / Aztec 使用 `CIPDF417BarcodeGenerator` / `CIAztecCodeGenerator`，输出按整数倍最近邻放大并补白色静区。
-- 选项范围：`scale` 1..32、`quietZone` 0..64；输出边长最大 16384 像素。
+- 选项范围：`scale` 1..32、`quietZone` 0..64；输出边长最大 8192 像素。
 - 错误码：文本为空/非法为 `QC2DErrorEncodeInvalidText`，超出容量为 `QC2DErrorEncodeTooLong`，选项/码制非法为 `QC2DErrorInvalidArgument`，系统生成器不可用为 `QC2DErrorUnavailable`，PNG/文件写入失败为 `QC2DErrorImageWrite`。
 - 解码结果文本对未声明 ECI 的 UTF-8 载荷（常见于 PDF417 / Aztec）会做一次安全归一化：若 Vision 按 Latin-1 返回的字节可还原为合法 UTF-8，则恢复为原始中文文本。
 

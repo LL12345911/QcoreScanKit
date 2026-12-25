@@ -36,6 +36,9 @@ enum {
     QCWatermarkExtendedMaxPayloadBytesLimit = 65535,
     QCWatermarkExtendedParityBytes = 32,
     QCWatermarkExtendedMaxBlockDataBytes = 255 - QCWatermarkExtendedParityBytes,
+    // 与盲水印攻击模拟、裁剪恢复模块保持一致：允许单边最大 16384、总像素不超过 2 亿（覆盖 4800 万像素照片）。
+    QCWatermarkBlindImageMaxSide = 16384,
+    QCWatermarkBlindImageMaxPixels = 200000000,
 };
 
 static const uint8_t QCWatermarkMagic0 = 0x51;
@@ -299,6 +302,119 @@ static uint8_t *QCWatermarkCopyRGBAPixels(CGImageRef image,
     return pixels;
 }
 
+/// 条带读取时一次处理的像素行数（与标准 DCT 单个 8×8 分块的行高一致）。
+static const size_t QCWatermarkBandHeight = 8;
+
+/// 标准 DCT 提取用的 CGImage 像素条带读取器：一次只保留 8 行 RGBA8 像素，避免超大图一次性分配整图缓冲区。
+typedef struct {
+    CGImageRef image;
+    size_t width;
+    size_t height;
+    size_t bytesPerRow;
+    uint8_t *pixels;
+    CGContextRef context;
+    CGColorSpaceRef colorSpace;
+} QCWatermarkBandReader;
+
+/// 初始化逐条带 RGBA8 像素读取器；透明区域按白底合成。
+/// @param reader 接收初始化结果的读取器，不能为 NULL。
+/// @param image 输入图像，不能为 NULL。
+/// @param error 失败时写入错误对象，可为 NULL。
+/// @return 成功返回 YES；尺寸非法或内存分配失败返回 NO。
+static BOOL QCWatermarkBandReaderInit(QCWatermarkBandReader *reader,
+                                      CGImageRef image,
+                                      NSError **error) {
+    memset(reader, 0, sizeof(*reader));
+    size_t width = CGImageGetWidth(image);
+    size_t height = CGImageGetHeight(image);
+    if (width == 0 || height == 0 || width > SIZE_MAX / 4u || height > SIZE_MAX / (width * 4u)) {
+        if (error) {
+            *error = QCWatermarkMakeError(QCWatermarkErrorInvalidArgument, @"水印处理失败：图像尺寸非法。");
+        }
+        return NO;
+    }
+    reader->image = image;
+    reader->width = width;
+    reader->height = height;
+    reader->bytesPerRow = width * 4u;
+    reader->pixels = (uint8_t *)calloc(QCWatermarkBandHeight, reader->bytesPerRow);
+    if (!reader->pixels) {
+        if (error) {
+            *error = QCWatermarkMakeError(QCWatermarkErrorImageRead, @"水印处理失败：内存分配失败。");
+        }
+        return NO;
+    }
+    reader->colorSpace = CGColorSpaceCreateDeviceRGB();
+    if (!reader->colorSpace) {
+        free(reader->pixels);
+        reader->pixels = NULL;
+        if (error) {
+            *error = QCWatermarkMakeError(QCWatermarkErrorImageRead, @"水印处理失败：无法创建 RGB 颜色空间。");
+        }
+        return NO;
+    }
+    reader->context = CGBitmapContextCreate(reader->pixels,
+                                            width,
+                                            QCWatermarkBandHeight,
+                                            8,
+                                            reader->bytesPerRow,
+                                            reader->colorSpace,
+                                            ((CGBitmapInfo)kCGImageAlphaPremultipliedLast |
+                                             kCGBitmapByteOrder32Big));
+    if (!reader->context) {
+        free(reader->pixels);
+        reader->pixels = NULL;
+        CGColorSpaceRelease(reader->colorSpace);
+        reader->colorSpace = NULL;
+        if (error) {
+            *error = QCWatermarkMakeError(QCWatermarkErrorImageRead, @"水印处理失败：无法创建 RGB 位图上下文。");
+        }
+        return NO;
+    }
+    CGContextSetInterpolationQuality(reader->context, kCGInterpolationNone);
+    return YES;
+}
+
+/// 释放条带读取器持有的位图上下文与行缓冲。
+/// @param reader 已初始化的读取器，可为 NULL。
+static void QCWatermarkBandReaderRelease(QCWatermarkBandReader *reader) {
+    if (!reader) {
+        return;
+    }
+    if (reader->context) {
+        CGContextRelease(reader->context);
+        reader->context = NULL;
+    }
+    if (reader->pixels) {
+        free(reader->pixels);
+        reader->pixels = NULL;
+    }
+    if (reader->colorSpace) {
+        CGColorSpaceRelease(reader->colorSpace);
+        reader->colorSpace = NULL;
+    }
+}
+
+/// 读取从 y0 行开始的 8 行 RGBA8 像素；调用方需保证 y0 + 8 <= height。
+/// @param reader 已初始化的读取器，不能为 NULL。
+/// @param y0 起始行号（从 0 开始，按图片存储顺序从上到下）。
+/// @return 返回读取器内部行缓冲首地址；y0 越界时返回 NULL。
+static const uint8_t *QCWatermarkBandReaderLoadBand(QCWatermarkBandReader *reader,
+                                                    size_t y0) {
+    if (!reader || y0 >= reader->height) {
+        return NULL;
+    }
+    CGContextRef context = reader->context;
+    CGContextSetRGBFillColor(context, 1.0, 1.0, 1.0, 1.0);
+    CGContextFillRect(context, CGRectMake(0.0, 0.0, (CGFloat)reader->width, (CGFloat)QCWatermarkBandHeight));
+    // 位图内存第 0 行对应图片顶部第 y0 行：把整张图片向上平移，使 y0 行落到条带缓冲的首行。
+    CGFloat drawY = (CGFloat)y0 + (CGFloat)QCWatermarkBandHeight - (CGFloat)reader->height;
+    CGContextDrawImage(context,
+                       CGRectMake(0.0, drawY, (CGFloat)reader->width, (CGFloat)reader->height),
+                       reader->image);
+    return reader->pixels;
+}
+
 /// 由 RGBA8 缓冲区创建 CGImage。
 /// @param pixels RGBA 像素。
 /// @param width 宽度。
@@ -487,6 +603,17 @@ static inline uint8_t QCWatermarkClampPixel(double value) {
 
 @end
 
+/// 校验抗攻击盲水印图像尺寸是否在支持范围内。
+/// @param width 图像宽度（像素）。
+/// @param height 图像高度（像素）。
+/// @return 宽高均大于 0、单边不超过 16384 且总像素不超过 200,000,000 时返回 YES。
+static BOOL QCWatermarkBlindImageSizeSupported(size_t width, size_t height) {
+    return width > 0 && height > 0 &&
+           width <= (size_t)QCWatermarkBlindImageMaxSide &&
+           height <= (size_t)QCWatermarkBlindImageMaxSide &&
+           width * height <= (size_t)QCWatermarkBlindImageMaxPixels;
+}
+
 /// 计算抗攻击盲水印单通道 4×4 DWT 分块数（与 QCBlindWatermark 内部实现一致，宽高各自补齐偶数后除以 8 取整再相乘）。
 /// @param width 图像宽度（像素）。
 /// @param height 图像高度（像素）。
@@ -540,7 +667,8 @@ static NSUInteger QCWatermarkExtendedEncodedBlockCount(NSUInteger capacityBytes)
 NSUInteger QCWatermarkExtendedMaxPayloadBytes(int width, int height) {
     int resolvedWidth = (width == 0) ? QCWatermarkDefaultCarrierSize : width;
     int resolvedHeight = (height == 0) ? QCWatermarkDefaultCarrierSize : height;
-    if (resolvedWidth <= 0 || resolvedHeight <= 0 || resolvedWidth > 4096 || resolvedHeight > 4096) {
+    if (resolvedWidth <= 0 || resolvedHeight <= 0 ||
+        !QCWatermarkBlindImageSizeSupported((size_t)resolvedWidth, (size_t)resolvedHeight)) {
         return 0;
     }
     NSUInteger capacityBits = QCWatermarkExtendedCapacityBits(resolvedWidth, resolvedHeight);
@@ -553,7 +681,9 @@ NSUInteger QCWatermarkExtendedMaxPayloadBytes(int width, int height) {
     if (dataBytes <= (NSUInteger)QCWatermarkExtendedHeaderBytes) {
         return 0;
     }
-    return dataBytes - (NSUInteger)QCWatermarkExtendedHeaderBytes;
+    NSUInteger maxPayloadBytes = dataBytes - (NSUInteger)QCWatermarkExtendedHeaderBytes;
+    // 扩展帧 payload 长度字段为 16 位，容量上限与 QCWatermarkBuildExtendedBits 的实际可编码上限保持一致。
+    return MIN(maxPayloadBytes, (NSUInteger)QCWatermarkExtendedMaxPayloadBytesLimit);
 }
 
 /// 将 UTF-8 载荷封装为带 Reed-Solomon 纠错的扩展自由水印帧，并展开为长度 capacityBits 的 0/1 比特数组（尾部补 0）。
@@ -576,9 +706,10 @@ static BOOL QCWatermarkBuildExtendedBits(NSData *payloadData,
     NSUInteger blocks = QCWatermarkExtendedEncodedBlockCount(fullBytes);
     NSUInteger dataBytes = blocks > 0
         ? fullBytes - blocks * (NSUInteger)QCWatermarkExtendedParityBytes : 0;
-    NSUInteger maxPayloadBytes = dataBytes > (NSUInteger)QCWatermarkExtendedHeaderBytes
+    NSUInteger capacityPayloadBytes = dataBytes > (NSUInteger)QCWatermarkExtendedHeaderBytes
         ? dataBytes - (NSUInteger)QCWatermarkExtendedHeaderBytes : 0;
-    if (length == 0 || length > (NSUInteger)QCWatermarkExtendedMaxPayloadBytesLimit || length > maxPayloadBytes) {
+    NSUInteger maxPayloadBytes = MIN(capacityPayloadBytes, (NSUInteger)QCWatermarkExtendedMaxPayloadBytesLimit);
+    if (length == 0 || length > maxPayloadBytes) {
         if (error) {
             *error = QCWatermarkMakeError(QCWatermarkErrorInvalidPayload,
                                           [NSString stringWithFormat:
@@ -648,10 +779,11 @@ static CGImageRef QCWatermarkCreateExtendedCarrier(NSData *payloadData,
                                                    NSError **error) {
     int resolvedWidth = (width == 0) ? QCWatermarkDefaultCarrierSize : width;
     int resolvedHeight = (height == 0) ? QCWatermarkDefaultCarrierSize : height;
-    if (resolvedWidth <= 0 || resolvedHeight <= 0 || resolvedWidth > 4096 || resolvedHeight > 4096) {
+    if (resolvedWidth <= 0 || resolvedHeight <= 0 ||
+        !QCWatermarkBlindImageSizeSupported((size_t)resolvedWidth, (size_t)resolvedHeight)) {
         if (error) {
             *error = QCWatermarkMakeError(QCWatermarkErrorInvalidArgument,
-                                          @"水印生成失败：尺寸需在 1..4096。");
+                                          @"水印生成失败：尺寸需在 1..16384 且总像素不超过 200,000,000。");
         }
         return NULL;
     }
@@ -1146,6 +1278,36 @@ static NSString *QCWatermarkDecodeVotes(const NSUInteger *votesOne,
     return nil;
 }
 
+/// 将单个 8×8 分块的差分投票累计到旧版 256-bit 与扩容 512-bit 两套候选帧。
+/// @param diff 中频系数差分（0 个方向为负，1 个方向为正）。
+/// @param blockIndex 分块序号（行优先）。
+/// @param canDecodeFull 图像分块数是否足以参与 512-bit 扩容帧投票。
+/// @param legacyOne 旧版 256-bit 每比特投 1 的计数数组，长度 256。
+/// @param legacyTotal 旧版 256-bit 每比特总票数数组，长度 256。
+/// @param fullOne 扩容 512-bit 每比特投 1 的计数数组，长度 512；canDecodeFull 为 NO 时忽略。
+/// @param fullTotal 扩容 512-bit 每比特总票数数组，长度 512；canDecodeFull 为 NO 时忽略。
+static inline void QCWatermarkAccumulateBlockVote(double diff,
+                                                  long long blockIndex,
+                                                  BOOL canDecodeFull,
+                                                  NSUInteger *legacyOne,
+                                                  NSUInteger *legacyTotal,
+                                                  NSUInteger *fullOne,
+                                                  NSUInteger *fullTotal) {
+    BOOL isOne = diff > 0.0;
+    int legacyIndex = (int)(blockIndex % QCWatermarkLegacyFrameBits);
+    if (isOne) {
+        legacyOne[legacyIndex]++;
+    }
+    legacyTotal[legacyIndex]++;
+    if (canDecodeFull) {
+        int fullIndex = (int)(blockIndex % QCWatermarkFrameBits);
+        if (isOne) {
+            fullOne[fullIndex]++;
+        }
+        fullTotal[fullIndex]++;
+    }
+}
+
 /// 从 RGBA 像素中提取水印帧并校验，返回解码文本。
 /// 一次 DCT 扫描同时累计旧版 256-bit 与扩容 512-bit 两套投票，优先尝试旧版帧，
 /// 失败后再尝试扩容帧，从而兼容既有水印图与 27..58 字节长文本水印图。
@@ -1192,20 +1354,101 @@ static NSString *QCWatermarkDecodePixels(const uint8_t *pixels,
         double coef[8][8];
         QCWatermarkDCT(block, coef);
         double diff = coef[2][3] - coef[3][2];
-        BOOL isOne = diff > 0.0;
-        int legacyIndex = (int)(blockIndex % QCWatermarkLegacyFrameBits);
-        if (isOne) {
-            legacyVotesOne[legacyIndex]++;
+        QCWatermarkAccumulateBlockVote(diff, blockIndex, canDecodeFull,
+                                       legacyVotesOne, legacyVotesTotal,
+                                       fullVotesOne, fullVotesTotal);
+    }
+    if (outBlocks) {
+        *outBlocks = (NSUInteger)totalBlocks;
+    }
+    double confidence = 0.0;
+    NSString *text = QCWatermarkDecodeVotes(legacyVotesOne, legacyVotesTotal,
+                                            QCWatermarkLegacyFrameBits, &confidence);
+    if (!text && canDecodeFull) {
+        text = QCWatermarkDecodeVotes(fullVotesOne, fullVotesTotal, QCWatermarkFrameBits, &confidence);
+    }
+    if (!text) {
+        if (outConfidence) {
+            *outConfidence = 0.0;
         }
-        legacyVotesTotal[legacyIndex]++;
-        if (canDecodeFull) {
-            int fullIndex = (int)(blockIndex % QCWatermarkFrameBits);
-            if (isOne) {
-                fullVotesOne[fullIndex]++;
+        return nil;
+    }
+    if (outConfidence) {
+        *outConfidence = confidence;
+    }
+    return text;
+}
+
+/// 逐条带读取 CGImage 提取标准 DCT 水印帧并校验，返回解码文本。
+/// 与 QCWatermarkDecodePixels 使用相同的分块顺序、DCT 差分判决与 256/512 双帧投票逻辑，
+/// 仅额外支持原尺寸对齐提取（超大图下旋转/缩放回退会超出分块预算而自动跳过）。
+/// @param image 输入图像，不能为 NULL。
+/// @param width 图像宽度。
+/// @param height 图像高度。
+/// @param outConfidence 输出去重后平均置信度；失败时写入 0。
+/// @param outBlocks 输出参与投票的 8×8 分块总数。
+/// @return 有效水印文本；未检测到或读取失败返回 nil。
+static NSString *QCWatermarkDecodeBanded(CGImageRef image,
+                                         size_t width,
+                                         size_t height,
+                                         double *outConfidence,
+                                         NSUInteger *outBlocks) {
+    if (!image || width < QCWatermarkBlockSize || height < QCWatermarkBlockSize) {
+        return nil;
+    }
+    int cols = (int)(width / QCWatermarkBlockSize);
+    int rows = (int)(height / QCWatermarkBlockSize);
+    long long totalBlocks = (long long)cols * rows;
+    if (cols <= 0 || rows <= 0 || totalBlocks < QCWatermarkLegacyFrameBits) {
+        return nil;
+    }
+    NSUInteger legacyVotesOne[QCWatermarkLegacyFrameBits];
+    NSUInteger legacyVotesTotal[QCWatermarkLegacyFrameBits];
+    NSUInteger fullVotesOne[QCWatermarkFrameBits];
+    NSUInteger fullVotesTotal[QCWatermarkFrameBits];
+    memset(legacyVotesOne, 0, sizeof(legacyVotesOne));
+    memset(legacyVotesTotal, 0, sizeof(legacyVotesTotal));
+    memset(fullVotesOne, 0, sizeof(fullVotesOne));
+    memset(fullVotesTotal, 0, sizeof(fullVotesTotal));
+    BOOL canDecodeFull = totalBlocks >= QCWatermarkFrameBits;
+    QCWatermarkBandReader reader;
+    if (!QCWatermarkBandReaderInit(&reader, image, NULL)) {
+        if (outConfidence) {
+            *outConfidence = 0.0;
+        }
+        return nil;
+    }
+    QCWatermarkInitBasis();
+    for (int row = 0; row < rows; row++) {
+        size_t y0 = (size_t)row * QCWatermarkBlockSize;
+        const uint8_t *band = QCWatermarkBandReaderLoadBand(&reader, y0);
+        if (!band) {
+            QCWatermarkBandReaderRelease(&reader);
+            if (outConfidence) {
+                *outConfidence = 0.0;
             }
-            fullVotesTotal[fullIndex]++;
+            return nil;
+        }
+        for (int col = 0; col < cols; col++) {
+            size_t x0 = (size_t)col * QCWatermarkBlockSize;
+            double block[8][8];
+            for (size_t y = 0; y < 8; y++) {
+                const uint8_t *rowPtr = band + (y * width + x0) * 4u;
+                for (size_t x = 0; x < 8; x++) {
+                    block[y][x] = QCWatermarkLuminance(rowPtr[x * 4u],
+                                                       rowPtr[x * 4u + 1u],
+                                                       rowPtr[x * 4u + 2u]);
+                }
+            }
+            double coef[8][8];
+            QCWatermarkDCT(block, coef);
+            long long blockIndex = (long long)row * cols + col;
+            QCWatermarkAccumulateBlockVote(coef[2][3] - coef[3][2], blockIndex, canDecodeFull,
+                                           legacyVotesOne, legacyVotesTotal,
+                                           fullVotesOne, fullVotesTotal);
         }
     }
+    QCWatermarkBandReaderRelease(&reader);
     if (outBlocks) {
         *outBlocks = (NSUInteger)totalBlocks;
     }
@@ -1424,7 +1667,7 @@ static NSString *QCWatermarkParseExtendedV4Bits(NSData *bitData,
         return nil;
     }
     NSUInteger dataBytes = fullBytes - blocks * (NSUInteger)QCWatermarkExtendedParityBytes;
-    if (dataBytes <= (NSUInteger)QCWatermarkExtendedHeaderBytes || fullBytes > 65535u) {
+    if (dataBytes <= (NSUInteger)QCWatermarkExtendedHeaderBytes) {
         return nil;
     }
     const uint8_t *bits = (const uint8_t *)bitData.bytes;
@@ -1552,28 +1795,30 @@ static NSString *QCWatermarkParseExtendedBits(NSData *bitData,
 /// 提取扩展自由水印（载荷超过 58 字节的抗攻击盲水印）。
 /// 依次尝试原图与 0°/90°/180°/270° 旋转，按图片自身分块数推导 wm_shape = block_num - 1 后解析扩展帧；
 /// 优先使用 version = 4 的抗重编码强度 + RS 纠错，未命中时回退默认强度兼容旧版 version = 3 帧。
-/// 为控制失败回退耗时，超过约 420 万像素的图片跳过扩展尝试（可正常提取固定帧与标准 DCT）。
+/// 为控制失败回退耗时，超过约 420 万像素的图片仅尝试原方向与当前抗重编码强度，不再尝试多方向旋转与旧版强度回退。
 /// @param image 输入图像。
 /// @return 提取成功返回结果对象；未命中返回 nil。
 static QCWatermarkResult *QCWatermarkExtractExtended(CGImageRef image) {
     size_t width = CGImageGetWidth(image);
     size_t height = CGImageGetHeight(image);
-    if (width == 0 || height == 0 || (double)width * (double)height > 4200000.0) {
+    if (!QCWatermarkBlindImageSizeSupported(width, height)) {
         return nil;
     }
+    BOOL largeImage = (double)width * (double)height > 4200000.0;
+    int maxTurns = largeImage ? 1 : 4;
     NSUInteger capacityBits = QCWatermarkExtendedCapacityBits((int)width, (int)height);
     if (capacityBits < (NSUInteger)QCWatermarkExtendedHeaderBytes * 8u + 8u) {
         return nil;
     }
     QCBlindWatermarkOptions strongOptions = QCWatermarkMakeBlindOptions(QCWatermarkExtendedBlindStrength);
     QCBlindWatermarkOptions legacyOptions = QCBlindWatermarkOptionsDefault();
-    for (int turns = 0; turns < 4; turns++) {
+    for (int turns = 0; turns < maxTurns; turns++) {
         CGImageRef candidate = (turns == 0) ? CGImageRetain(image) : QCWatermarkCreateRotatedImage(image, turns);
         if (!candidate) {
             continue;
         }
         QCBlindWatermarkRawResult *raw = QCBlindWatermarkExtractRawResult(candidate, capacityBits, &strongOptions, NULL);
-        if (!raw) {
+        if (!raw && !largeImage) {
             raw = QCBlindWatermarkExtractRawResult(candidate, capacityBits, &legacyOptions, NULL);
         }
         if (raw) {
@@ -1588,8 +1833,8 @@ static QCWatermarkResult *QCWatermarkExtractExtended(CGImageRef image) {
                                                     frameBits:requiredBits
                                                      extended:YES];
             }
-            // 抗重编码强度未命中时，兼容旧版默认强度（version = 3）生成的图片。
-            if (strongOptions.d1 != legacyOptions.d1 || strongOptions.d2 != legacyOptions.d2) {
+            // 抗重编码强度未命中时，兼容旧版默认强度（version = 3）生成的图片；超大图片跳过旧版强度回退以控制耗时。
+            if (!largeImage && (strongOptions.d1 != legacyOptions.d1 || strongOptions.d2 != legacyOptions.d2)) {
                 QCBlindWatermarkRawResult *legacyRaw = QCBlindWatermarkExtractRawResult(candidate, capacityBits, &legacyOptions, NULL);
                 if (legacyRaw) {
                     NSUInteger legacyRequiredBits = 0;
@@ -1611,6 +1856,65 @@ static QCWatermarkResult *QCWatermarkExtractExtended(CGImageRef image) {
     return nil;
 }
 
+/// 将抗攻击盲水印固定帧提取结果包装为统一的 QCWatermarkResult。
+/// @param blindResult 已校验通过的盲水印固定帧结果，不能为 nil。
+/// @return 返回统一结果对象。
+static QCWatermarkResult *QCWatermarkResultFromBlindResult(QCBlindWatermarkResult *blindResult) {
+    return [[QCWatermarkResult alloc] initWithText:blindResult.text
+                                        confidence:blindResult.confidence
+                                        blockCount:blindResult.blockCount
+                                        algorithm:QCWatermarkAlgorithmBlindDWT
+                                        frameBits:blindResult.frameBits
+                                         extended:NO];
+}
+
+/// 尝试按抗攻击盲水印（固定帧）与扩展自由水印顺序提取，供常规回退与大图路径复用。
+/// 不超过约 420 万像素时保持原顺序：固定帧四方向旋转回退后再尝试扩展自由水印；
+/// 更大的图片改为固定帧原方向 → 扩展自由水印原方向 → 固定帧四方向旋转回退（最多支持到 64,000,000 像素），
+/// 避免未旋转的扩展水印大图先做三次昂贵的整图旋转，同时保留既有大图旋转固定帧的提取能力。
+/// @param image 输入图像，不能为 NULL。
+/// @return 命中返回结果对象；未命中返回 nil。
+static QCWatermarkResult *QCWatermarkExtractBlindFallback(CGImageRef image) {
+    double pixelCount = (double)CGImageGetWidth(image) * (double)CGImageGetHeight(image);
+    QCBlindWatermarkOptions blindOptions = QCBlindWatermarkOptionsDefault();
+    QCBlindWatermarkResult *blindResult = QCBlindWatermarkExtract(image, &blindOptions, NULL);
+    if (blindResult.valid) {
+        return QCWatermarkResultFromBlindResult(blindResult);
+    }
+    if (pixelCount <= 4200000.0) {
+        for (int turns = 1; turns < 4 && !blindResult.valid; turns++) {
+            CGImageRef rotated = QCWatermarkCreateRotatedImage(image, turns);
+            if (!rotated) {
+                continue;
+            }
+            blindResult = QCBlindWatermarkExtract(rotated, &blindOptions, NULL);
+            CGImageRelease(rotated);
+        }
+        if (blindResult.valid) {
+            return QCWatermarkResultFromBlindResult(blindResult);
+        }
+        return QCWatermarkExtractExtended(image);
+    }
+    QCWatermarkResult *extendedResult = QCWatermarkExtractExtended(image);
+    if (extendedResult) {
+        return extendedResult;
+    }
+    if (pixelCount <= 64000000.0) {
+        for (int turns = 1; turns < 4 && !blindResult.valid; turns++) {
+            CGImageRef rotated = QCWatermarkCreateRotatedImage(image, turns);
+            if (!rotated) {
+                continue;
+            }
+            blindResult = QCBlindWatermarkExtract(rotated, &blindOptions, NULL);
+            CGImageRelease(rotated);
+        }
+        if (blindResult.valid) {
+            return QCWatermarkResultFromBlindResult(blindResult);
+        }
+    }
+    return nil;
+}
+
 QCWatermarkResult *QCWatermarkExtract(CGImageRef image, NSError **error) {
     if (error) {
         *error = nil;
@@ -1624,6 +1928,39 @@ QCWatermarkResult *QCWatermarkExtract(CGImageRef image, NSError **error) {
     size_t width = CGImageGetWidth(image);
     size_t height = CGImageGetHeight(image);
     if (!QCWatermarkValidateSize(width, height, QCWatermarkLegacyFrameBits, error)) {
+        return nil;
+    }
+    // 超过 1600 万像素后，原标准 DCT 路径的旋转/缩放回退已因 350,000 分块预算自动跳过，
+    // 此处改为逐条带读取完成原尺寸对齐提取，保持“标准 DCT 优先”的既有顺序并避免整图 RGBA 拷贝；
+    // 标准 DCT 未命中后再走逐条带盲水印/扩展自由水印回退。
+    double pixelCount = (double)width * (double)height;
+    if (pixelCount > 16000000.0) {
+        double bandConfidence = 0.0;
+        NSUInteger bandBlocks = 0;
+        NSString *bandText = QCWatermarkDecodeBanded(image, width, height, &bandConfidence, &bandBlocks);
+        if (bandText) {
+            NSUInteger bandPayloadBytes = [bandText lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
+            NSUInteger bandFrameBits = (bandPayloadBytes <= (NSUInteger)QCWatermarkLegacyMaxPayloadBytes)
+                ? (NSUInteger)QCWatermarkLegacyFrameBits
+                : (NSUInteger)QCWatermarkFrameBits;
+            return [[QCWatermarkResult alloc] initWithText:bandText
+                                                confidence:bandConfidence
+                                                blockCount:bandBlocks
+                                                algorithm:QCWatermarkAlgorithmDCTDifferential
+                                                frameBits:bandFrameBits
+                                                 extended:NO];
+        }
+        QCWatermarkResult *blindOrExtended = QCWatermarkExtractBlindFallback(image);
+        if (blindOrExtended) {
+            return blindOrExtended;
+        }
+        if (error) {
+            BOOL beyondBlindSize = width > 16384u || height > 16384u || pixelCount > 200000000.0;
+            *error = QCWatermarkMakeError(QCWatermarkErrorNotDetected,
+                                          beyondBlindSize
+                                              ? @"水印提取失败：未检测到标准 DCT 水印，或图片尺寸超过抗攻击盲水印支持范围（单边 16384、总像素 2 亿）。"
+                                              : @"水印提取失败：未检测到有效水印，或图片已被大幅裁剪、透视变形。");
+        }
         return nil;
     }
     uint8_t *pixels = QCWatermarkCopyRGBAPixels(image, width, height, error);
@@ -1701,30 +2038,10 @@ QCWatermarkResult *QCWatermarkExtract(CGImageRef image, NSError **error) {
     }
     free(pixels);
     if (!foundText) {
-        // 4) 抗攻击盲水印回退：自动识别由 QCWatermarkAlgorithmBlindDWT 生成的载体图，
-        //    并按 0°/90°/180°/270° 四个方向尝试，覆盖旋转后的盲水印图。
-        QCBlindWatermarkOptions blindOptions = QCBlindWatermarkOptionsDefault();
-        QCBlindWatermarkResult *blindResult = QCBlindWatermarkExtract(image, &blindOptions, NULL);
-        for (int turns = 1; turns < 4 && !blindResult.valid; turns++) {
-            CGImageRef rotated = QCWatermarkCreateRotatedImage(image, turns);
-            if (!rotated) {
-                continue;
-            }
-            blindResult = QCBlindWatermarkExtract(rotated, &blindOptions, NULL);
-            CGImageRelease(rotated);
-        }
-        if (blindResult.valid) {
-            return [[QCWatermarkResult alloc] initWithText:blindResult.text
-                                                confidence:blindResult.confidence
-                                                blockCount:blindResult.blockCount
-                                                algorithm:QCWatermarkAlgorithmBlindDWT
-                                                frameBits:blindResult.frameBits
-                                                extended:NO];
-        }
-        // 5) 扩展自由水印回退：载荷超过 58 字节的抗攻击盲水印（按载体分块容量嵌入，需保持原图尺寸）。
-        QCWatermarkResult *extendedResult = QCWatermarkExtractExtended(image);
-        if (extendedResult) {
-            return extendedResult;
+        // 4) 抗攻击盲水印/扩展自由水印回退。
+        QCWatermarkResult *blindOrExtended = QCWatermarkExtractBlindFallback(image);
+        if (blindOrExtended) {
+            return blindOrExtended;
         }
         if (error) {
             *error = QCWatermarkMakeError(QCWatermarkErrorNotDetected,

@@ -540,7 +540,7 @@ static NSString *QCWatermarkAlgorithmDisplayName(QCWatermarkAlgorithm algorithm)
     self.resultTextView.text = @"已保存到相册。可使用“相册提取”或“拍照提取”验证提取（抗攻击盲水印支持缩放、旋转、压缩、遮挡等干扰）。";
 }
 
-/// 按 UIImage 当前方向创建用于嵌入水印的载体 CGImage；像素数超过约 400 万时等比缩小，避免提取扩展水印耗时过长。
+/// 按 UIImage 当前方向创建用于嵌入水印的载体 CGImage；像素数超过约 4800 万或单边超过 16384 时等比缩小，避免超大照片提取扩展水印耗时过长或超出载体支持范围。
 /// @param image 相册选择的原始图片。
 /// @param didDownscale 输出是否发生等比缩小；可为 NULL。
 /// @return 返回可用于嵌入水印的 CGImageRef（调用方负责 CGImageRelease）；失败返回 NULL。
@@ -553,13 +553,26 @@ static NSString *QCWatermarkAlgorithmDisplayName(QCWatermarkAlgorithm algorithm)
     if (!normalized) {
         return NULL;
     }
-    const unsigned long long maxPixels = 4000000ULL;
+    const unsigned long long maxPixels = 48000000ULL;
+    const unsigned long long maxSide = 16384ULL;
     size_t width = CGImageGetWidth(normalized);
     size_t height = CGImageGetHeight(normalized);
-    if ((unsigned long long)width * (unsigned long long)height <= maxPixels || width == 0 || height == 0) {
+    if (width == 0 || height == 0) {
         return normalized;
     }
-    double scale = sqrt((double)maxPixels / ((double)width * (double)height));
+    BOOL withinPixels = (unsigned long long)width * (unsigned long long)height <= maxPixels;
+    BOOL withinSide = width <= maxSide && height <= maxSide;
+    if (withinPixels && withinSide) {
+        return normalized;
+    }
+    double scale = withinPixels ? 1.0 : sqrt((double)maxPixels / ((double)width * (double)height));
+    // 同时限制单边不超过 16384，避免超宽全景图未超像素上限但单边超限，导致容量被误判为 0。
+    if ((double)width * scale > 16384.0) {
+        scale = 16384.0 / (double)width;
+    }
+    if ((double)height * scale > 16384.0) {
+        scale = 16384.0 / (double)height;
+    }
     size_t targetWidth = MAX((size_t)128, (size_t)floor((double)width * scale));
     size_t targetHeight = MAX((size_t)128, (size_t)floor((double)height * scale));
     while ((unsigned long long)targetWidth * (unsigned long long)targetHeight > maxPixels && targetHeight > 128) {
@@ -661,7 +674,7 @@ static NSString *QCWatermarkAlgorithmDisplayName(QCWatermarkAlgorithm algorithm)
                 ? (extended ? @"抗攻击盲水印·扩展自由水印" : QCWatermarkAlgorithmDisplayName(options.algorithm))
                 : QCWatermarkAlgorithmDisplayName(options.algorithm);
             NSString *resizeNote = didDownscale
-                ? [NSString stringWithFormat:@"原图超过约 400 万像素，已等比缩放为 %d×%d 以保证提取速度与成功率。\n", width, height]
+                ? [NSString stringWithFormat:@"原图超过约 4800 万像素或单边超过 16384 像素，已等比缩放为 %d×%d 以保证提取速度与成功率。\n", width, height]
                 : @"";
             NSString *robustNote = usesBlind
                 ? (extended ? @"扩展自由水印容量随图片尺寸增大，适合原尺寸图片提取；请保留原图尺寸并避免大幅缩放。"

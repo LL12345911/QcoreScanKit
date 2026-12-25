@@ -10,6 +10,7 @@
 #import <ImageIO/ImageIO.h>
 #import <string.h>
 #import "QCWatermark.h"
+#import "QCBlindWatermark.h"
 
 /// 校验 PNG 文件头。
 /// @param data PNG 数据。
@@ -87,10 +88,9 @@ static CGImageRef QCWatermarkTestCreateSolidImage(int width, int height, uint8_t
         return NULL;
     }
     memset(pixels, gray, (size_t)width * (size_t)height);
-    CGDataProviderRef provider = CGDataProviderCreateWithData(NULL,
-                                                               pixels,
-                                                               (size_t)width * (size_t)height,
-                                                               NULL);
+    NSData *data = [NSData dataWithBytes:pixels length:(NSUInteger)width * (NSUInteger)height];
+    free(pixels);
+    CGDataProviderRef provider = CGDataProviderCreateWithCFData((__bridge CFDataRef)data);
     CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceGray();
     CGImageRef image = CGImageCreate((size_t)width,
                                      (size_t)height,
@@ -105,7 +105,6 @@ static CGImageRef QCWatermarkTestCreateSolidImage(int width, int height, uint8_t
                                      kCGRenderingIntentDefault);
     CGColorSpaceRelease(colorSpace);
     CGDataProviderRelease(provider);
-    free(pixels);
     return image;
 }
 
@@ -467,6 +466,159 @@ static CGImageRef QCWatermarkTestTransform(CGImageRef image, int quarterTurns, d
     XCTAssertNil(QCWatermarkGeneratePNGData(tooLong, 0, 0, &dct, &error));
     XCTAssertEqual(error.code, QCWatermarkErrorInvalidPayload);
     XCTAssertTrue([error.localizedDescription containsString:@"标准 DCT 最多 58 字节"]);
+}
+
+- (void)testExtendedBlindWideImageOver4096RoundTrip {
+    // 扩展模式与盲水印攻击/恢复模块保持一致：单边最大 16384、总像素不超过 200,000,000（2 亿像素）。
+    XCTAssertEqual(QCWatermarkExtendedMaxPayloadBytes(5000, 400), (NSUInteger)3387);
+    XCTAssertEqual(QCWatermarkExtendedMaxPayloadBytes(8000, 6000), (NSUInteger)65535);
+    XCTAssertEqual(QCWatermarkExtendedMaxPayloadBytes(8064, 6048), (NSUInteger)65535);
+    XCTAssertEqual(QCWatermarkExtendedMaxPayloadBytes(8192, 7812), (NSUInteger)65535);
+    XCTAssertEqual(QCWatermarkExtendedMaxPayloadBytes(12000, 9000), (NSUInteger)65535);
+    XCTAssertEqual(QCWatermarkExtendedMaxPayloadBytes(16384, 12207), (NSUInteger)65535);
+    XCTAssertEqual(QCWatermarkExtendedMaxPayloadBytes(16384, 12208), (NSUInteger)0);
+    XCTAssertEqual(QCWatermarkExtendedMaxPayloadBytes(16385, 100), (NSUInteger)0);
+    XCTAssertEqual(QCWatermarkExtendedMaxPayloadBytes(100, 16385), (NSUInteger)0);
+    XCTAssertEqual(QCWatermarkExtendedMaxPayloadBytes(9000, 9000), (NSUInteger)65535);
+
+    // 宽 4200 超过旧 4096 上限，验证扩展嵌入与提取链路实际可用。
+    XCTAssertEqual(QCWatermarkExtendedMaxPayloadBytes(4200, 100), (NSUInteger)652);
+    NSString *payload = [@"" stringByPaddingToLength:120 withString:@"Wide-2026-" startingAtIndex:0];
+    CGImageRef source = QCWatermarkTestCreateSolidImage(4200, 100, 140);
+    XCTAssertTrue(source != NULL);
+    QCWatermarkOptions options = QCWatermarkOptionsDefault();
+    options.algorithm = QCWatermarkAlgorithmBlindDWT;
+    NSError *error = nil;
+    CGImageRef embedded = QCWatermarkEmbedImage(source, payload, &options, &error);
+    XCTAssertTrue(embedded != NULL, @"%@", error);
+    if (embedded) {
+        XCTAssertEqual(CGImageGetWidth(embedded), (size_t)4200);
+        XCTAssertEqual(CGImageGetHeight(embedded), (size_t)100);
+        error = nil;
+        QCWatermarkResult *result = QCWatermarkExtract(embedded, &error);
+        XCTAssertNotNil(result, @"%@", error);
+        XCTAssertEqualObjects(result.text, payload);
+        XCTAssertEqual(result.algorithm, QCWatermarkAlgorithmBlindDWT);
+        XCTAssertTrue(result.extended);
+        XCTAssertEqual(result.blockCount, 525u * 12u * 3u);
+        CGImageRelease(embedded);
+    }
+    CGImageRelease(source);
+
+    // 宽 9000、高 101（奇数高度）超过旧 8192 单边上限，同时覆盖条带读取的奇数/尾部边界。
+    XCTAssertEqual(QCWatermarkExtendedMaxPayloadBytes(9000, 101), (NSUInteger)1456);
+    CGImageRef wideSource = QCWatermarkTestCreateSolidImage(9000, 101, 150);
+    XCTAssertTrue(wideSource != NULL);
+    error = nil;
+    CGImageRef wideEmbedded = QCWatermarkEmbedImage(wideSource, payload, &options, &error);
+    XCTAssertTrue(wideEmbedded != NULL, @"%@", error);
+    if (wideEmbedded) {
+        XCTAssertEqual(CGImageGetWidth(wideEmbedded), (size_t)9000);
+        XCTAssertEqual(CGImageGetHeight(wideEmbedded), (size_t)101);
+        error = nil;
+        QCWatermarkResult *wideResult = QCWatermarkExtract(wideEmbedded, &error);
+        XCTAssertNotNil(wideResult, @"%@", error);
+        XCTAssertEqualObjects(wideResult.text, payload);
+        XCTAssertEqual(wideResult.algorithm, QCWatermarkAlgorithmBlindDWT);
+        XCTAssertTrue(wideResult.extended);
+        XCTAssertEqual(wideResult.blockCount, 1125u * 12u * 3u);
+        CGImageRelease(wideEmbedded);
+    }
+    // 固定帧（512-bit 抗攻击盲水印）同样支持超过旧 8192 单边上限的图片。
+    QCBlindWatermarkOptions blindOptions = QCBlindWatermarkOptionsDefault();
+    error = nil;
+    CGImageRef fixedEmbedded = QCBlindWatermarkEmbedImage(wideSource, @"wide-fixed-2026", &blindOptions, &error);
+    XCTAssertTrue(fixedEmbedded != NULL, @"%@", error);
+    if (fixedEmbedded) {
+        error = nil;
+        QCBlindWatermarkResult *fixedResult = QCBlindWatermarkExtract(fixedEmbedded, &blindOptions, &error);
+        XCTAssertNotNil(fixedResult, @"%@", error);
+        XCTAssertEqualObjects(fixedResult.text, @"wide-fixed-2026");
+        CGImageRelease(fixedEmbedded);
+    }
+    CGImageRelease(wideSource);
+}
+
+- (void)testExtendedBlindLargeCapacityOver65535RoundTrip {
+    // 7000×6000（4200 万像素）的单通道分块数超过 524,280，扩展帧字节数超过旧解析器的 65535 上限；
+    // 验证大容量载体可正常嵌入与提取，且载荷长度受 16 位长度字段限制最多 65535 字节。
+    XCTAssertEqual(QCWatermarkExtendedMaxPayloadBytes(6000, 6000), (NSUInteger)61473);
+    XCTAssertEqual(QCWatermarkExtendedMaxPayloadBytes(7000, 6000), (NSUInteger)65535);
+
+    CGImageRef source = QCWatermarkTestCreateSolidImage(7000, 6000, 150);
+    XCTAssertTrue(source != NULL);
+    QCWatermarkOptions options = QCWatermarkOptionsDefault();
+    options.algorithm = QCWatermarkAlgorithmBlindDWT;
+    NSError *error = nil;
+
+    NSString *tooLong = [@"" stringByPaddingToLength:65536 withString:@"A" startingAtIndex:0];
+    CGImageRef rejected = QCWatermarkEmbedImage(source, tooLong, &options, &error);
+    XCTAssertTrue(rejected == NULL, @"超过 65535 字节的载荷应被拒绝");
+    XCTAssertNotNil(error);
+
+    NSString *payload = [@"" stringByPaddingToLength:65535 withString:@"A" startingAtIndex:0];
+    error = nil;
+    CGImageRef embedded = QCWatermarkEmbedImage(source, payload, &options, &error);
+    XCTAssertTrue(embedded != NULL, @"%@", error);
+    if (embedded) {
+        XCTAssertEqual(CGImageGetWidth(embedded), (size_t)7000);
+        XCTAssertEqual(CGImageGetHeight(embedded), (size_t)6000);
+        error = nil;
+        QCWatermarkResult *result = QCWatermarkExtract(embedded, &error);
+        XCTAssertNotNil(result, @"%@", error);
+        XCTAssertEqual(result.text.length, payload.length);
+        XCTAssertTrue([result.text isEqualToString:payload]);
+        XCTAssertTrue(result.extended);
+        XCTAssertEqual(result.algorithm, QCWatermarkAlgorithmBlindDWT);
+        CGImageRelease(embedded);
+    }
+    CGImageRelease(source);
+}
+
+- (void)testBlindFixedLargeRotatedExtraction {
+    // 超过约 420 万像素的固定帧盲水印图旋转 90° 后仍应通过四方向旋转回退提取（保持既有 64MP 内能力）。
+    CGImageRef source = QCWatermarkTestCreateSolidImage(2500, 2000, 140);
+    XCTAssertTrue(source != NULL);
+    QCBlindWatermarkOptions blindOptions = QCBlindWatermarkOptionsDefault();
+    NSString *payload = @"rot-large-2026";
+    NSError *error = nil;
+    CGImageRef embedded = QCBlindWatermarkEmbedImage(source, payload, &blindOptions, &error);
+    XCTAssertTrue(embedded != NULL, @"%@", error);
+    if (embedded) {
+        CGImageRef rotated = QCWatermarkTestTransform(embedded, 1, 1.0);
+        XCTAssertTrue(rotated != NULL);
+        error = nil;
+        QCWatermarkResult *result = QCWatermarkExtract(rotated, &error);
+        XCTAssertNotNil(result, @"%@", error);
+        XCTAssertEqualObjects(result.text, payload);
+        XCTAssertEqual(result.algorithm, QCWatermarkAlgorithmBlindDWT);
+        XCTAssertFalse(result.extended);
+        CGImageRelease(rotated);
+        CGImageRelease(embedded);
+    }
+    CGImageRelease(source);
+}
+
+- (void)testStandardDCTLargeBandedExtract {
+    // 超过 1600 万像素时应通过逐条带标准 DCT 原尺寸对齐提取，避免整图 RGBA 缓冲区且不丢失标准 DCT 能力。
+    CGImageRef source = QCWatermarkTestCreateSolidImage(4200, 4000, 130);
+    XCTAssertTrue(source != NULL);
+    QCWatermarkOptions options = QCWatermarkOptionsDefault();
+    NSString *payload = @"std-large-2026";
+    NSError *error = nil;
+    CGImageRef embedded = QCWatermarkEmbedImage(source, payload, &options, &error);
+    XCTAssertTrue(embedded != NULL, @"%@", error);
+    if (embedded) {
+        error = nil;
+        QCWatermarkResult *result = QCWatermarkExtract(embedded, &error);
+        XCTAssertNotNil(result, @"%@", error);
+        XCTAssertEqualObjects(result.text, payload);
+        XCTAssertEqual(result.algorithm, QCWatermarkAlgorithmDCTDifferential);
+        XCTAssertFalse(result.extended);
+        XCTAssertEqual(result.blockCount, 525u * 500u);
+        CGImageRelease(embedded);
+    }
+    CGImageRelease(source);
 }
 
 - (void)testExtendedBlindHEICRoundTrip {

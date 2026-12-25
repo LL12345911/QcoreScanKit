@@ -16,8 +16,8 @@ NSErrorDomain const QCBlindWatermarkAttackErrorDomain = @"com.qcore.blindwaterma
 
 /// 攻击工具允许的最大单边尺寸与总像素数。
 enum {
-    QCBlindAttackMaxSide = 8192,
-    QCBlindAttackMaxPixels = 64000000,
+    QCBlindAttackMaxSide = 16384,
+    QCBlindAttackMaxPixels = 200000000,
 };
 
 #pragma mark - 错误与基础工具
@@ -42,7 +42,7 @@ static BOOL QCBlindAttackValidateSize(size_t width, size_t height, NSError **err
         width * height > (size_t)QCBlindAttackMaxPixels) {
         if (error) {
             *error = QCBlindAttackMakeError(QCBlindWatermarkAttackErrorImageTooSmall,
-                                            @"攻击模拟失败：图像宽高需在 1..8192 且总像素不超过 64,000,000。");
+                                            @"攻击模拟失败：图像宽高需在 1..16384 且总像素不超过 200,000,000。");
         }
         return NO;
     }
@@ -371,7 +371,7 @@ static CGImageRef QCBlindAttackCropAndScale(const uint8_t *src,
         if (!isfinite(fw) || !isfinite(fh) || fw > (double)QCBlindAttackMaxSide || fh > (double)QCBlindAttackMaxSide) {
             if (error) {
                 *error = QCBlindAttackMakeError(QCBlindWatermarkAttackErrorInvalidArgument,
-                                                @"缩放攻击失败：输出尺寸需在 1..8192。");
+                                                @"缩放攻击失败：输出尺寸需在 1..16384。");
             }
         } else {
             size_t dstWidth = (size_t)MAX(1.0, floor(fw + 0.5));
@@ -502,7 +502,7 @@ CGImageRef QCBlindWatermarkAttackResize(CGImageRef image,
         (size_t)width * (size_t)height > (size_t)QCBlindAttackMaxPixels) {
         if (error) {
             *error = QCBlindAttackMakeError(QCBlindWatermarkAttackErrorInvalidArgument,
-                                            @"缩放攻击失败：输出宽高需在 1..8192 且总像素不超过 64,000,000。");
+                                            @"缩放攻击失败：输出宽高需在 1..16384 且总像素不超过 200,000,000。");
         }
         return NULL;
     }
@@ -919,7 +919,7 @@ CGImageRef QCBlindWatermarkAttackPadToSize(CGImageRef image,
         (size_t)width * (size_t)height > (size_t)QCBlindAttackMaxPixels) {
         if (error) {
             *error = QCBlindAttackMakeError(QCBlindWatermarkAttackErrorInvalidArgument,
-                                            @"反裁剪攻击失败：目标宽高需在 1..8192 且总像素不超过 64,000,000。");
+                                            @"反裁剪攻击失败：目标宽高需在 1..16384 且总像素不超过 200,000,000。");
         }
         return NULL;
     }
@@ -976,7 +976,7 @@ CGImageRef QCBlindWatermarkAttackTileToSize(CGImageRef image,
         (size_t)width * (size_t)height > (size_t)QCBlindAttackMaxPixels) {
         if (error) {
             *error = QCBlindAttackMakeError(QCBlindWatermarkAttackErrorInvalidArgument,
-                                            @"反裁剪攻击失败：目标宽高需在 1..8192 且总像素不超过 64,000,000。");
+                                            @"反裁剪攻击失败：目标宽高需在 1..16384 且总像素不超过 200,000,000。");
         }
         return NULL;
     }
