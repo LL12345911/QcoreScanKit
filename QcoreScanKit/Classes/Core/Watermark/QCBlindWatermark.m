@@ -462,6 +462,81 @@ static void QCBlindSVD(const double input[4][4],
     memcpy(outU, u, sizeof(u));
 }
 
+/// 仅计算 4×4 矩阵的前两个奇异值，算法与 QCBlindSVD 的单边 Jacobi 完全一致但不维护 V/U。
+/// 用于盲水印解调热路径（头部筛选与逐块投票）减少约一半浮点运算，同时保持奇异值逐位一致。
+/// @param input 输入 4×4 矩阵。
+/// @param outSigma 输出长度 4 的奇异值数组，前两个为最大与次大奇异值。
+static void QCBlindSingularValues4x4(const double input[4][4],
+                                     double outSigma[4]) {
+    double b[4][4];
+    for (int r = 0; r < 4; r++) {
+        for (int c = 0; c < 4; c++) {
+            b[r][c] = input[r][c];
+        }
+    }
+
+    for (int sweep = 0; sweep < QCBlindJacobiMaxSweeps; sweep++) {
+        double off = 0.0;
+        for (int p = 0; p < 4; p++) {
+            for (int q = p + 1; q < 4; q++) {
+                double colP[4];
+                double colQ[4];
+                for (int r = 0; r < 4; r++) {
+                    colP[r] = b[r][p];
+                    colQ[r] = b[r][q];
+                }
+                double alpha = QCBlindDot4(colP, colP);
+                double beta = QCBlindDot4(colQ, colQ);
+                double gamma = QCBlindDot4(colP, colQ);
+                double denom = sqrt(alpha * beta);
+                if (denom <= 1e-18) {
+                    continue;
+                }
+                double ratio = fabs(gamma) / denom;
+                off += ratio * ratio;
+                if (ratio <= 1e-15) {
+                    continue;
+                }
+                double zeta = (beta - alpha) / (2.0 * gamma);
+                double t = (zeta >= 0.0 ? 1.0 : -1.0) / (fabs(zeta) + sqrt(1.0 + zeta * zeta));
+                double c = 1.0 / sqrt(1.0 + t * t);
+                double s = c * t;
+                for (int r = 0; r < 4; r++) {
+                    double bp = b[r][p];
+                    double bq = b[r][q];
+                    b[r][p] = c * bp - s * bq;
+                    b[r][q] = s * bp + c * bq;
+                }
+            }
+        }
+        if (off <= 1e-24) {
+            break;
+        }
+    }
+
+    double norms[4];
+    for (int j = 0; j < 4; j++) {
+        double col[4];
+        for (int r = 0; r < 4; r++) {
+            col[r] = b[r][j];
+        }
+        norms[j] = QCBlindNorm4(col);
+    }
+    int order[4] = {0, 1, 2, 3};
+    for (int i = 0; i < 4; i++) {
+        for (int j = i + 1; j < 4; j++) {
+            if (norms[order[j]] > norms[order[i]]) {
+                int tmp = order[i];
+                order[i] = order[j];
+                order[j] = tmp;
+            }
+        }
+    }
+    for (int k = 0; k < 4; k++) {
+        outSigma[k] = norms[order[k]];
+    }
+}
+
 /// 确定性 64 位整数哈希（splitmix64 变体），用于生成跨进程稳定的置换。
 /// @param x 输入整数值。
 /// @return 返回混合后的 64 位值。
@@ -3206,10 +3281,8 @@ double QCBlindWatermarkGridContextEvaluateBlock(QCBlindWatermarkGridContextRef c
             shuffled[k / 4][k % 4] = flat[perm[k]];
         }
     }
-    double u[4][4];
     double sigma[4];
-    double v[4][4];
-    QCBlindSVD(shuffled, u, sigma, v);
+    QCBlindSingularValues4x4(shuffled, sigma);
     double strengthScale = context->scales[index];
     double d1 = context->options.d1 * strengthScale;
     double d2 = context->options.d2 * strengthScale;

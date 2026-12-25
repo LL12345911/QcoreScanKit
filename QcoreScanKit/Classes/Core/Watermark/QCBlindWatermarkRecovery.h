@@ -26,6 +26,7 @@ typedef NS_ENUM(NSInteger, QCBlindWatermarkRecoveryErrorCode) {
     QCBlindWatermarkRecoveryErrorImageRead = 4,       ///< 像素读取或内存分配失败。
     QCBlindWatermarkRecoveryErrorImageWrite = 5,      ///< 输出图像创建失败。
     QCBlindWatermarkRecoveryErrorNotMatched = 6,      ///< 未找到有效匹配位置。
+    QCBlindWatermarkRecoveryErrorTimeout = 7,         ///< 恢复操作超过指定超时时间。
 };
 
 /// 裁剪参数估计选项（对应 recover.estimate_crop_parameters 的 scale / search_num）。
@@ -201,5 +202,19 @@ FOUNDATION_EXPORT QCWatermarkResult *_Nullable QCBlindWatermarkExtractCropAuto(
     CGImageRef _Nullable image,
     NSError *_Nullable *_Nullable error)
     NS_SWIFT_NAME(extractCropAuto(image:error:));
+
+/// 带超时的无原图自动裁剪恢复核心重复帧水印。
+/// 与 QCBlindWatermarkExtractCropAuto 执行同一套恢复流程（直接提取 → 自动透视/边框 → 64 相位无原图裁剪搜索），
+/// 但允许调用方限制搜索耗时；会在直接提取/边框检测等阶段边界以及分块相位、候选循环中检查超时并尽快停止，
+/// 不会强行中断正在执行的一次性图像提取或边框检测。
+/// @param image 经过裁剪、截屏留白或透视变形的图片，不能为 NULL。
+/// @param timeoutSeconds 最大耗时秒数；小于等于 0 表示不限制，行为与 QCBlindWatermarkExtractCropAuto 一致。
+/// @param error 参数非法、图像过大、未检测到有效水印或超时写入错误对象；成功时可为 NULL。
+/// @return 命中返回水印结果；未命中或超时返回 nil（错误信息写入 error，超时错误码为 QCBlindWatermarkRecoveryErrorTimeout）。
+FOUNDATION_EXPORT QCWatermarkResult *_Nullable QCBlindWatermarkExtractCropAutoWithTimeout(
+    CGImageRef _Nullable image,
+    NSTimeInterval timeoutSeconds,
+    NSError *_Nullable *_Nullable error)
+    NS_SWIFT_NAME(extractCropAuto(image:timeoutSeconds:error:));
 
 NS_ASSUME_NONNULL_END

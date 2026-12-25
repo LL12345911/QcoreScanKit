@@ -1134,4 +1134,50 @@ static CGImageRef QCFullLoadImageFile(NSString *path) {
     CGImageRelease(photo);
 }
 
+/// 测试无原图自动裁剪恢复超时：极小超时应尽快返回超时错误，而不是继续完成完整搜索。
+- (void)testCropAutoTimeout {
+    NSString *testDir = [NSString stringWithUTF8String:__FILE__].stringByDeletingLastPathComponent;
+    NSString *photoPath = [[testDir.stringByDeletingLastPathComponent
+        stringByAppendingPathComponent:@"TestImages/Watermark/Photos"]
+        stringByAppendingPathComponent:@"27839C0F-37A9-42AD-B9DA-9E9744C38F2A_1_105_c.jpeg"];
+    CGImageRef photo = QCFullLoadImageFile(photoPath);
+    XCTAssertTrue(photo != NULL, @"无法读取测试照片: %@", photoPath);
+    if (!photo) {
+        return;
+    }
+    NSMutableString *payload = [NSMutableString stringWithString:
+        @"{\"traceId\":\"t1234\",\"uploadTime\":\"2026-12-25T16:08:00+08:00\",\"app\":\"CarolKit\"}"];
+    while ([payload lengthOfBytesUsingEncoding:NSUTF8StringEncoding] < 96) {
+        [payload appendString:@" "];
+    }
+    QCWatermarkOptions options = QCWatermarkOptionsDefault();
+    options.algorithm = QCWatermarkAlgorithmBlindDWT;
+    NSError *error = nil;
+    CGImageRef embedded = QCWatermarkEmbedImage(photo, payload, &options, &error);
+    XCTAssertTrue(embedded != NULL, @"%@", error);
+    if (embedded) {
+        size_t width = CGImageGetWidth(embedded);
+        size_t height = CGImageGetHeight(embedded);
+        CGRect rect = CGRectMake(99.0 / (CGFloat)width,
+                                 177.0 / (CGFloat)height,
+                                 466.0 / (CGFloat)width,
+                                 827.0 / (CGFloat)height);
+        CGImageRef cropped = QCBlindWatermarkAttackCrop(embedded, rect, 1.0, &error);
+        XCTAssertTrue(cropped != NULL, @"%@", error);
+        if (cropped) {
+            error = nil;
+            NSDate *start = [NSDate date];
+            QCWatermarkResult *result = QCBlindWatermarkExtractCropAutoWithTimeout(cropped, 0.000001, &error);
+            NSTimeInterval elapsed = -[start timeIntervalSinceNow];
+            XCTAssertNil(result, @"极小超时不应成功恢复");
+            XCTAssertEqualObjects(error.domain, QCBlindWatermarkRecoveryErrorDomain);
+            XCTAssertEqual(error.code, QCBlindWatermarkRecoveryErrorTimeout);
+            XCTAssertLessThan(elapsed, 5.0, @"超时后应尽快返回，实际耗时 %.2fs", elapsed);
+            CGImageRelease(cropped);
+        }
+        CGImageRelease(embedded);
+    }
+    CGImageRelease(photo);
+}
+
 @end
