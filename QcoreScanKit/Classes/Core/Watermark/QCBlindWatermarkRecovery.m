@@ -2448,7 +2448,7 @@ static BOOL QCBlindRecoveryDetectContentQuadFromCorners(const uint8_t *src,
 /// 判断检测到的四边形是否近似轴对齐矩形（适用于截屏留白裁剪融合路径）。
 /// @param quad 四角坐标。
 /// @param outRect 输出轴对齐外接矩形。
-/// @return 四条边偏离水平/垂直不超过约 1.5° 且矩形有效时返回 YES。
+/// @return 四条边偏离水平/垂直不超过 0.5° 且矩形有效时返回 YES。
 static BOOL QCBlindRecoveryQuadIsAxisAligned(QCBlindWatermarkQuad quad, CGRect *outRect) {
     double xTL = quad.topLeft.x, yTL = quad.topLeft.y;
     double xTR = quad.topRight.x, yTR = quad.topRight.y;
