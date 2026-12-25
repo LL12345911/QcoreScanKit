@@ -37,6 +37,11 @@ FOUNDATION_EXPORT QCQRErrorCorrectionLevel QCDemoGenerateQRErrorCorrectionLevelA
 /// @return 图片边长像素。
 FOUNDATION_EXPORT NSInteger QCDemoGenerateQRPixelSizeAtIndex(NSInteger index);
 
+/// QR 掩码分段控件索引对应的掩码模式。
+/// @param index 分段索引 0=自动（-1），1–8 对应掩码 0–7；越界按自动处理。
+/// @return 掩码模式。
+FOUNDATION_EXPORT NSInteger QCDemoGenerateQRMaskPatternAtIndex(NSInteger index);
+
 /// 按码类生成码图。
 /// @param payload 待编码文本。
 /// @param symbology 码类。
@@ -49,6 +54,21 @@ FOUNDATION_EXPORT UIImage * _Nullable QCDemoGenerateImageWithPayload(NSString *p
                                                                       QCQRErrorCorrectionLevel ecLevel,
                                                                       NSInteger pixelSize,
                                                                       NSError * _Nullable * _Nullable error);
+
+/// 按 QR 高级选项生成二维码图片（始终使用 QR Code 码类）。
+/// @param payload 待编码文本。
+/// @param ecLevel 纠错等级。
+/// @param pixelSize 图片边长像素。
+/// @param maskPattern 掩码模式（-1 自动，0..7 指定）。
+/// @param boostErrorCorrection 是否在版本不变时自动提升纠错等级。
+/// @param error 错误输出。
+/// @return 生成成功的图片；失败返回 nil。
+FOUNDATION_EXPORT UIImage * _Nullable QCDemoGenerateQRImageWithPayload(NSString *payload,
+                                                                        QCQRErrorCorrectionLevel ecLevel,
+                                                                        NSInteger pixelSize,
+                                                                        NSInteger maskPattern,
+                                                                        BOOL boostErrorCorrection,
+                                                                        NSError * _Nullable * _Nullable error);
 
 /// 用生成的图片调用对应码类的解码接口。
 /// @param image 生成的码图位图。

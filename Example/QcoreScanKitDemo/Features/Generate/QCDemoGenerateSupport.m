@@ -32,6 +32,13 @@ NSInteger QCDemoGenerateQRPixelSizeAtIndex(NSInteger index) {
     return kQCDemoQRPixelSizes[index];
 }
 
+NSInteger QCDemoGenerateQRMaskPatternAtIndex(NSInteger index) {
+    if (index <= 0 || index > 8) {
+        return -1;
+    }
+    return index - 1;
+}
+
 /// 用生成的图片调用对应码类的解码接口。
 /// @param image 生成的码图位图。
 /// @param symbology 生成的码类。
@@ -111,6 +118,29 @@ BOOL QCDemoDecodedMatchesPayload(NSString * _Nullable decoded, NSString *payload
     return [decoded containsString:payload];
 }
 
+/// 按 QR 高级选项生成二维码图片。
+/// @param payload 待编码文本。
+/// @param ecLevel 纠错等级。
+/// @param pixelSize 图片边长像素。
+/// @param maskPattern 掩码模式（-1 自动，0..7 指定）。
+/// @param boostErrorCorrection 是否自动提升纠错等级。
+/// @param error 错误输出。
+/// @return 生成成功的图片；失败返回 nil。
+UIImage * _Nullable QCDemoGenerateQRImageWithPayload(NSString *payload,
+                                                      QCQRErrorCorrectionLevel ecLevel,
+                                                      NSInteger pixelSize,
+                                                      NSInteger maskPattern,
+                                                      BOOL boostErrorCorrection,
+                                                      NSError * _Nullable * _Nullable error) {
+    QCQRGenerateOptions options = QCQRGenerateOptionsDefault();
+    options.errorCorrectionLevel = ecLevel;
+    options.pixelSize = (int)pixelSize;
+    options.quietZone = 4;
+    options.maskPattern = (int)maskPattern;
+    options.boostErrorCorrection = boostErrorCorrection;
+    return [UIImage qc_imageWithQRText:payload options:&options error:error];
+}
+
 /// 按码类调用对应的图片生成 API。
 /// @param payload 待编码文本。
 /// @param symbology 码类。
@@ -124,11 +154,7 @@ UIImage * _Nullable QCDemoGenerateImageWithPayload(NSString *payload,
                                                     NSInteger pixelSize,
                                                     NSError * _Nullable * _Nullable error) {
     if (symbology == QCDemoGenerateSymbologyQRCode) {
-        QCQRGenerateOptions options = QCQRGenerateOptionsDefault();
-        options.errorCorrectionLevel = ecLevel;
-        options.pixelSize = (int)pixelSize;
-        options.quietZone = 4;
-        return [UIImage qc_imageWithQRText:payload options:&options error:error];
+        return QCDemoGenerateQRImageWithPayload(payload, ecLevel, pixelSize, -1, NO, error);
     }
     if (symbology >= QCDemoGenerateSymbologyEAN13 && symbology <= QCDemoGenerateSymbologyCodabar) {
         QC1DBarcodeType type = QC1DBarcodeTypeEAN13;

@@ -83,32 +83,34 @@ static inline int QC1DScanGrayAt(const uint8_t *gray, int width, int height, int
     return gray[(size_t)iy * (size_t)bytesPerRow + (size_t)ix];
 }
 
-/// 从一条扫描线提取条空宽度序列。
+/// 计算单条扫描线的 Otsu 阈值。
 /// @param line 扫描线灰度样本。
 /// @param length 样本数量。
-/// @param widths 输出各段宽度。
-/// @param starts 输出各段起始样本索引。
-/// @param isBlack 输出各段是否为黑条。
-/// @param maxRuns 数组容量。
-/// @return 成功返回段数；对比度不足或段数超限返回 0。
-static inline int QC1DScanExtractRuns(const uint8_t *line, int length,
-                                      int *widths, int *starts, uint8_t *isBlack,
-                                      int maxRuns) {
-    if (!line || length < 16 || maxRuns < 2) {
-        return 0;
+/// @return 有效阈值（0..255）；对比度不足或输入非法返回 -1。
+static inline int QC1DScanOtsuThresholdRange(const uint8_t *line, int length,
+                                             int begin, int end) {
+    if (!line || length < 16) {
+        return -1;
     }
+    if (begin < 0) begin = 0;
+    if (end > length) end = length;
+    if (end - begin < 16) {
+        begin = 0;
+        end = length;
+    }
+    int count = end - begin;
     int hist[256];
     memset(hist, 0, sizeof(hist));
     int minV = 255;
     int maxV = 0;
-    for (int i = 0; i < length; i++) {
+    for (int i = begin; i < end; i++) {
         int v = line[i];
         hist[v]++;
         if (v < minV) minV = v;
         if (v > maxV) maxV = v;
     }
     if (maxV - minV < 24) {
-        return 0;
+        return -1;
     }
 
     // Otsu 阈值：对每行自适应，兼容轻微光照不均。
@@ -125,7 +127,7 @@ static inline int QC1DScanExtractRuns(const uint8_t *line, int length,
         if (weightBackground == 0) {
             continue;
         }
-        long weightForeground = (long)length - weightBackground;
+        long weightForeground = (long)count - weightBackground;
         if (weightForeground == 0) {
             break;
         }
@@ -138,6 +140,35 @@ static inline int QC1DScanExtractRuns(const uint8_t *line, int length,
             bestVariance = variance;
             bestThreshold = t;
         }
+    }
+    return bestThreshold;
+}
+
+/// 计算单条扫描线的 Otsu 阈值。
+/// @param line 扫描线灰度样本。
+/// @param length 样本数量。
+/// @return 有效阈值（0..255）；对比度不足或输入非法返回 -1。
+static inline int QC1DScanOtsuThreshold(const uint8_t *line, int length) {
+    return QC1DScanOtsuThresholdRange(line, length, 0, length);
+}
+
+/// 从一条扫描线提取条空宽度序列。
+/// @param line 扫描线灰度样本。
+/// @param length 样本数量。
+/// @param widths 输出各段宽度。
+/// @param starts 输出各段起始样本索引。
+/// @param isBlack 输出各段是否为黑条。
+/// @param maxRuns 数组容量。
+/// @return 成功返回段数；对比度不足或段数超限返回 0。
+static inline int QC1DScanExtractRuns(const uint8_t *line, int length,
+                                      int *widths, int *starts, uint8_t *isBlack,
+                                      int maxRuns) {
+    if (!line || length < 16 || maxRuns < 2) {
+        return 0;
+    }
+    int bestThreshold = QC1DScanOtsuThreshold(line, length);
+    if (bestThreshold < 0) {
+        return 0;
     }
 
     int runCount = 0;
@@ -161,6 +192,115 @@ static inline int QC1DScanExtractRuns(const uint8_t *line, int length,
         }
     }
     return runCount;
+}
+
+/// 从扫描线提取亚像素精度的条空序列，输出宽度按 1/16 像素定点缩放。
+/// 细模块条码（约 1~1.5 像素/模块）经整数阈值后会丢失 0.3~0.5 像素的宽度差，
+/// 这里用阈值交叉点线性插值得到小数边界，供 Code128 兜底匹配使用。
+/// @param line 扫描线灰度样本。
+/// @param length 样本数量。
+/// @param widths16 输出各段宽度（1/16 像素）。
+/// @param widths 输出四舍五入后的整像素宽度，用于几何与静区判定。
+/// @param starts 输出各段起始样本索引。
+/// @param isBlack 输出各段是否为黑条。
+/// @param maxRuns 数组容量。
+/// @return 成功返回段数；对比度不足或段数超限返回 0。
+static inline int QC1DScanExtractSubpixelRunsThreshold(const uint8_t *line, int length,
+                                                       int threshold, int *widths16,
+                                                       int *widths, int *starts,
+                                                       uint8_t *isBlack, int maxRuns) {
+    if (!line || length < 16 || maxRuns < 2 || threshold < 0) {
+        return 0;
+    }
+    int runCount = 0;
+    double previousCross = 0.0;
+    bool hasPrevious = false;
+    bool runIsBlack = false;
+    int runStart = 0;
+    for (int i = 0; i < length - 1; i++) {
+        int a = line[i];
+        int b = line[i + 1];
+        bool aBlack = a <= threshold;
+        bool bBlack = b <= threshold;
+        if (aBlack == bBlack) {
+            continue;
+        }
+        double fraction = (double)(threshold - a) / (double)(b - a);
+        double cross = (double)i + fraction;
+        if (!hasPrevious) {
+            previousCross = cross;
+            runStart = (int)lrint(cross);
+            runIsBlack = bBlack;
+            hasPrevious = true;
+            continue;
+        }
+        double width = cross - previousCross;
+        if (width <= 0.0) {
+            continue;
+        }
+        if (runCount >= maxRuns) {
+            return 0;
+        }
+        int w16 = (int)lrint(width * 16.0);
+        if (w16 < 1) {
+            w16 = 1;
+        }
+        int w = (int)lrint(width);
+        if (w < 1) {
+            w = 1;
+        }
+        widths16[runCount] = w16;
+        widths[runCount] = w;
+        starts[runCount] = runStart;
+        isBlack[runCount] = runIsBlack ? 1 : 0;
+        runCount++;
+        runStart = (int)lrint(cross);
+        previousCross = cross;
+        runIsBlack = bBlack;
+    }
+    // 末尾段延伸到整行末端，保证静区统计与几何跨度完整。
+    if (hasPrevious && runCount < maxRuns) {
+        double width = (double)length - previousCross;
+        if (width > 0.0) {
+            int w16 = (int)lrint(width * 16.0);
+            if (w16 < 1) {
+                w16 = 1;
+            }
+            int w = (int)lrint(width);
+            if (w < 1) {
+                w = 1;
+            }
+            widths16[runCount] = w16;
+            widths[runCount] = w;
+            starts[runCount] = runStart;
+            isBlack[runCount] = runIsBlack ? 1 : 0;
+            runCount++;
+        }
+    }
+    return runCount;
+}
+
+/// 使用 Otsu 阈值提取亚像素条空宽度。
+/// @param line 扫描线灰度样本。
+/// @param length 样本数量。
+/// @param widths16 输出 1/16 像素定点宽度。
+/// @param widths 输出整像素宽度。
+/// @param starts 输出各段起始样本索引。
+/// @param isBlack 输出黑白标志。
+/// @param maxRuns 输出容量。
+/// @return 返回段数；失败返回 0。
+static inline int QC1DScanExtractSubpixelRuns(const uint8_t *line, int length,
+                                              int *widths16, int *widths, int *starts,
+                                              uint8_t *isBlack, int maxRuns) {
+    if (!line || length < 16 || maxRuns < 2) {
+        return 0;
+    }
+    int threshold = QC1DScanOtsuThreshold(line, length);
+    if (threshold < 0) {
+        return 0;
+    }
+    return QC1DScanExtractSubpixelRunsThreshold(line, length, threshold, widths16, widths,
+                                                starts, isBlack, maxRuns);
 }
 
 /// 判断候选黑条前是否有足够宽的白色静区，避免在条码内部逐条尝试。
@@ -194,6 +334,93 @@ static inline bool QC1DScanHasQuietZone(const int *widths, const uint8_t *isBlac
         return false;
     }
     return widths[index - 1] >= minWidth * 2;
+}
+
+/// Code128 亚像素兜底使用更严格的静区要求：至少 5 倍最窄条空，
+/// 避免从条码内部某个巧合匹配起始符的位置误切出短码或伪码。
+/// @param widths 条空宽度。
+/// @param isBlack 黑白标志。
+/// @param runCount 段数。
+/// @param index 候选黑条段索引。
+/// @return 静区足够宽或位于行首返回 true。
+static inline bool QC1DScanHasQuietZoneMultiple(const int *widths, const uint8_t *isBlack,
+                                                int runCount, int index, int multiple) {
+    if (index < 0 || index >= runCount || !isBlack[index]) {
+        return false;
+    }
+    if (index == 0) {
+        return true;
+    }
+    if (isBlack[index - 1] || widths[index - 1] <= 0) {
+        return false;
+    }
+    int minWidth = 0x7fffffff;
+    int limit = index + 6;
+    if (limit > runCount) {
+        limit = runCount;
+    }
+    for (int i = index; i < limit; i++) {
+        if (widths[i] > 0 && widths[i] < minWidth) {
+            minWidth = widths[i];
+        }
+    }
+    if (minWidth == 0x7fffffff) {
+        return false;
+    }
+    return widths[index - 1] >= minWidth * multiple;
+}
+
+static inline bool QC1DScanHasStrongQuietZone(const int *widths, const uint8_t *isBlack,
+                                              int runCount, int index) {
+    return QC1DScanHasQuietZoneMultiple(widths, isBlack, runCount, index, 5);
+}
+
+/// 亚像素兜底结果的字符可靠性检查：低分辨率下条空宽度抖动容易把符号解成标点或空格，
+/// 仅接受常见业务码值字符集，避免返回乱码结果；常规主链路不受此限制。
+/// @param text Code128 解码文本。
+/// @return 字符集可靠返回 true。
+static inline bool QC1DScanFallbackTextReliable(const char *text) {
+    if (!text) {
+        return false;
+    }
+    int length = 0;
+    for (int i = 0; text[i] != '\0'; i++) {
+        unsigned char ch = (unsigned char)text[i];
+        bool ok = (ch >= '0' && ch <= '9') ||
+                  (ch >= 'A' && ch <= 'Z') ||
+                  (ch >= 'a' && ch <= 'z') ||
+                  ch == '-' || ch == '.' || ch == '_' || ch == '/' || ch == '+';
+        if (!ok) {
+            return false;
+        }
+        length++;
+    }
+    return length >= 6 && length <= 32;
+}
+
+/// 校验结束符之后是否仍有足够宽的白色静区，过滤文本行中的伪 Code128 匹配。
+/// @param widths 条空宽度。
+/// @param isBlack 黑白标志。
+/// @param runCount 段数。
+/// @param index 候选起始黑条段索引。
+/// @param symbolCount 解码得到的符号数（含起始符与校验符）。
+/// @param modulePx 估算模块宽度（像素）。
+/// @return 结束符后存在白色静区返回 true。
+static inline bool QC1DScanHasRightQuietZone(const int *widths, const uint8_t *isBlack,
+                                             int runCount, int index, int symbolCount,
+                                             double modulePx) {
+    if (!widths || !isBlack || symbolCount < 3 || index < 0) {
+        return false;
+    }
+    int next = index + symbolCount * 6 + 7;
+    if (next >= runCount || isBlack[next]) {
+        return false;
+    }
+    int required = (int)ceil(modulePx * 6.0);
+    if (required < 8) {
+        required = 8;
+    }
+    return widths[next] >= required;
 }
 
 /// 估算从起始黑条开始的密集码区样本范围。
@@ -647,6 +874,52 @@ static inline bool QC1DScanDecodeAtIndex(const int *widths, int runCount, int in
     return true;
 }
 
+/// 在亚像素条空序列中尝试解码 Code128。
+/// @param widths16 1/16 像素定点宽度。
+/// @param widths 整像素宽度，用于静区判断。
+/// @param isBlack 黑白标志。
+/// @param runCount 段数。
+/// @param expectedText 期望文本；为空时返回首个成功结果。
+/// @param outText 输出文本缓冲；可为 NULL。
+/// @param outCapacity 输出缓冲容量。
+/// @param outIndex 输出命中起始段索引；可为 NULL。
+/// @return 找到有效 Code128 返回 true。
+static inline bool QC1DScanFindCode128Subpixel(const int *widths16, const int *widths,
+                                               const uint8_t *isBlack, int runCount,
+                                               const char *expectedText,
+                                               char *outText, int outCapacity, int *outIndex) {
+    if (!widths16 || !widths || !isBlack || runCount < 19) {
+        return false;
+    }
+    char text[QC1D_SCAN_MAX_TEXT];
+    for (int index = 0; index < runCount; index++) {
+        if (!isBlack[index] ||
+            !QC1DScanHasStrongQuietZone(widths, isBlack, runCount, index)) {
+            continue;
+        }
+        if (runCount - index < 19) {
+            break;
+        }
+        text[0] = '\0';
+        if (!QC1DDecodeCode128RunsLenient(widths16 + index, runCount - index, text,
+                                          (int)sizeof(text))) {
+            continue;
+        }
+        if (expectedText && expectedText[0] != '\0' && strcmp(text, expectedText) != 0) {
+            continue;
+        }
+        if (outText && outCapacity > 0) {
+            strncpy(outText, text, (size_t)outCapacity - 1);
+            outText[outCapacity - 1] = '\0';
+        }
+        if (outIndex) {
+            *outIndex = index;
+        }
+        return true;
+    }
+    return false;
+}
+
 /// 沿候选自身的朝向做平行线复核：真条码在垂直方向多条平行扫描线上会稳定解出同一文本，
 /// 斜线穿过其他图形产生的偶然误检在偏移后文本会变化，从而被过滤。
 /// @param candidate 候选结果（已计算四角几何）。
@@ -895,7 +1168,7 @@ static inline bool QC1DScanVerifyCandidate(const QC1DScanResult *candidate,
             // 在平行线上按静区闸门尝试所有候选起点：像素级弯曲/桶形畸变会让各行的
             // 起始位置产生数像素到数十像素偏移，固定单点复核会漏掉正确起点。
             for (int index = 0; index < runCount && !confirmed; index++) {
-                if (!isBlack[index] || !QC1DScanHasQuietZone(widths, isBlack, runCount, index)) {
+                if (!isBlack[index] || !QC1DScanHasStrongQuietZone(widths, isBlack, runCount, index)) {
                     continue;
                 }
                 char text[QC1D_SCAN_MAX_TEXT];
@@ -906,6 +1179,24 @@ static inline bool QC1DScanVerifyCandidate(const QC1DScanResult *candidate,
                 }
                 if (type == candidate->type && strcmp(text, candidate->text) == 0) {
                     confirmed = true;
+                }
+            }
+            // 细模块 Code128 的整数条空会丢宽度，复核也使用亚像素条空再确认一次。
+            if (!confirmed && candidate->type == QC1D_SCAN_TYPE_CODE128) {
+                int baseThreshold = QC1DScanOtsuThreshold(source, lineLength);
+                static const int factors[3] = {55, 70, 100};
+                int widths16[QC1D_SCAN_MAX_RUNS];
+                for (int f = 0; f < 3 && !confirmed && baseThreshold >= 0; f++) {
+                    int thr = baseThreshold * factors[f] / 100;
+                    int subCount = QC1DScanExtractSubpixelRunsThreshold(source, lineLength, thr,
+                                                                        widths16, widths, starts,
+                                                                        isBlack,
+                                                                        QC1D_SCAN_MAX_RUNS);
+                    if (subCount >= 19 &&
+                        QC1DScanFindCode128Subpixel(widths16, widths, isBlack, subCount,
+                                                    candidate->text, NULL, 0, NULL)) {
+                        confirmed = true;
+                    }
                 }
             }
         }
@@ -1033,7 +1324,7 @@ static inline bool QC1DScanDecodeRuns(const int *widths, const int *starts,
                                       int width, int height, const uint8_t *gray,
                                       int bytesPerRow, QC1DScanCandidateState *state) {
     for (int index = 0; index < runCount; index++) {
-        if (!isBlack[index] || !QC1DScanHasQuietZone(widths, isBlack, runCount, index)) {
+        if (!isBlack[index] || !QC1DScanHasStrongQuietZone(widths, isBlack, runCount, index)) {
             continue;
         }
         char text[QC1D_SCAN_MAX_TEXT];
@@ -1148,6 +1439,661 @@ static inline bool QC1DScanDecodeExtractedRuns(const int *widths, const int *sta
     return QC1DScanDecodeRuns(revWidths, revStarts, revIsBlack, runCount, mask, maxResults, out,
                               revOriginX, revOriginY, -dx, -dy, width, height, gray, bytesPerRow,
                               state);
+}
+
+/// 从亚像素条空序列中解码 Code128 候选并走统一的候选确认/复核流程。
+/// @param widths16 1/16 像素定点宽度。
+/// @param widths 整像素宽度。
+/// @param starts 各段起始样本索引。
+/// @param isBlack 黑白标志。
+/// @param runCount 段数。
+/// @param originX 扫描线起点画面 x。
+/// @param originY 扫描线起点画面 y。
+/// @param dx 扫描方向 x。
+/// @param dy 扫描方向 y。
+/// @param maxResults 最大结果数。
+/// @param out 结果集合。
+/// @param width 图像宽度。
+/// @param height 图像高度。
+/// @param gray 灰度缓冲。
+/// @param bytesPerRow 行跨度。
+/// @param state 候选确认状态。
+/// @return 已达到 maxResults 返回 true。
+static inline bool QC1DScanDecodeSubpixelRuns(const int *widths16, const int *widths,
+                                              const int *starts, const uint8_t *isBlack,
+                                              int runCount, double originX, double originY,
+                                              double dx, double dy, int maxResults,
+                                              QC1DScanResults *out, int width, int height,
+                                              const uint8_t *gray, int bytesPerRow,
+                                              const uint8_t *sourceLine, int sourceLength,
+                                              QC1DScanCandidateState *state) {
+    char text[QC1D_SCAN_MAX_TEXT];
+    QC1DScanResult best;
+    bool haveBest = false;
+    double bestScore = 1e9;
+    int bestIndex = -1;
+    for (int index = 0; index < runCount; index++) {
+        if (!isBlack[index] ||
+            !QC1DScanHasStrongQuietZone(widths, isBlack, runCount, index)) {
+            continue;
+        }
+        if (runCount - index < 19) {
+            break;
+        }
+        text[0] = '\0';
+        double score = 1e9;
+        int candSymbolCount = 0;
+        if (!QC1DDecodeCode128RunsLenientPixelFull(widths16 + index, runCount - index,
+                                                   sourceLine, sourceLength,
+                                                   (double)starts[index],
+                                                   text, (int)sizeof(text), &score,
+                                                   NULL, &candSymbolCount)) {
+            continue;
+        }
+        if (strlen(text) < 6 || !QC1DScanTextIsPlausible(text, QC1D_SCAN_TYPE_CODE128) ||
+            !QC1DScanFallbackTextReliable(text)) {
+            continue;
+        }
+        if (score > 75.0 || score >= bestScore || candSymbolCount < 3) {
+            continue;
+        }
+        // 与兜底一致：校验结束符右侧静区并按候选自身条空估算模块宽度，
+        // 过滤标签文字行/斜线穿过图形产生的伪 Code128。
+        double modulePx = 1.0;
+        int spanRuns = candSymbolCount * 6 + 7;
+        if (index + spanRuns <= runCount) {
+            int sumWidth16 = 0;
+            for (int ri = 0; ri < spanRuns; ri++) {
+                sumWidth16 += widths16[index + ri];
+            }
+            modulePx = ((double)sumWidth16 / 16.0) /
+                       (11.0 * (double)candSymbolCount + 13.0);
+            if (modulePx < 0.45 || modulePx > 3.0) {
+                continue;
+            }
+        }
+        if (!QC1DScanHasRightQuietZone(widths, isBlack, runCount, index,
+                                       candSymbolCount, modulePx)) {
+            continue;
+        }
+        if (score >= bestScore) {
+            continue;
+        }
+        QC1DScanResult candidate;
+        memset(&candidate, 0, sizeof(candidate));
+        candidate.type = QC1D_SCAN_TYPE_CODE128;
+        strncpy(candidate.text, text, sizeof(candidate.text) - 1);
+        candidate.text[sizeof(candidate.text) - 1] = '\0';
+        QC1DScanComputeGeometry(widths, starts, isBlack, runCount, index,
+                                originX, originY, dx, dy, width, height, gray, bytesPerRow,
+                                &candidate);
+        best = candidate;
+        bestScore = score;
+        bestIndex = index;
+        haveBest = true;
+    }
+    if (!haveBest || bestIndex < 0) {
+        return false;
+    }
+    if (state && QC1DScanRejectCacheContains(&state->rejects, &best)) {
+        return false;
+    }
+    QC1DScanPendingEntry *pending = NULL;
+    if (state) {
+        pending = QC1DScanPendingFind(state, &best);
+        if (pending) {
+            if (pending->verified) {
+                return false;
+            }
+        } else {
+            QC1DScanPendingAdd(state, &best);
+            return false;
+        }
+    }
+    // 亚像素候选已在相邻扫描线上重复出现同一码值，并经过校验位与字符合理性检查；
+    // 其来源行本身是模糊/低对比度图像，再做平行线像素采样容易因阈值偏移误拒，故直接采纳。
+    if (state && pending) {
+        pending->verified = 1;
+    }
+    QC1DScanAppendCandidate(out, &best, maxResults);
+    return out->count >= maxResults;
+}
+
+/// 快速判断扫描线是否存在足够对比度，跳过纯白/纯黑等无信息行。
+/// @param line 扫描线灰度样本。
+/// @param length 样本数量。
+/// @return 存在可用对比度返回 true。
+static inline bool QC1DScanLineHasContrast(const uint8_t *line, int length) {
+    if (!line || length < 16) {
+        return false;
+    }
+    int minValue = 255;
+    int maxValue = 0;
+    for (int i = 0; i < length; i++) {
+        int v = line[i];
+        if (v < minValue) minValue = v;
+        if (v > maxValue) maxValue = v;
+    }
+    return maxValue - minValue >= 50;
+}
+
+/// 使用指定阈值对单条扫描线做亚像素 Code128 正向与反向解码。
+/// @param line 扫描线灰度样本。
+/// @param lineLength 样本数量。
+/// @param threshold 二值化阈值。
+/// @param originX 扫描线起点画面 x。
+/// @param originY 扫描线起点画面 y。
+/// @param dx 扫描方向 x。
+/// @param dy 扫描方向 y。
+/// @param maxResults 最大结果数。
+/// @param out 结果集合。
+/// @param width 图像宽度。
+/// @param height 图像高度。
+/// @param gray 灰度缓冲。
+/// @param bytesPerRow 行跨度。
+/// @param state 候选确认状态。
+/// @return 已达到 maxResults 返回 true。
+static inline bool QC1DScanDecodeSubpixelLineWithThreshold(const uint8_t *line, int lineLength,
+                                                           int threshold, double originX,
+                                                           double originY, double dx, double dy,
+                                                           int maxResults, QC1DScanResults *out,
+                                                           int width, int height,
+                                                           const uint8_t *gray, int bytesPerRow,
+                                                           QC1DScanCandidateState *state) {
+    int widths16[QC1D_SCAN_MAX_RUNS];
+    int widths[QC1D_SCAN_MAX_RUNS];
+    int starts[QC1D_SCAN_MAX_RUNS];
+    uint8_t isBlack[QC1D_SCAN_MAX_RUNS];
+    int runCount = QC1DScanExtractSubpixelRunsThreshold(line, lineLength, threshold, widths16,
+                                                        widths, starts, isBlack,
+                                                        QC1D_SCAN_MAX_RUNS);
+    if (runCount < 19) {
+        return false;
+    }
+    // 反向扫描由常规多角度扫描覆盖，这里仅做正向，避免反向误匹配产生伪候选。
+    return QC1DScanDecodeSubpixelRuns(widths16, widths, starts, isBlack, runCount,
+                                      originX, originY, dx, dy, maxResults, out,
+                                      width, height, gray, bytesPerRow, line, lineLength,
+                                      state);
+}
+
+static inline bool QC1DScanDecodeSubpixelLine(const uint8_t *line, int lineLength,
+                                              double originX, double originY,
+                                              double dx, double dy, int maxResults,
+                                              QC1DScanResults *out, int width, int height,
+                                              const uint8_t *gray, int bytesPerRow,
+                                              QC1DScanCandidateState *state) {
+    int widths16[QC1D_SCAN_MAX_RUNS];
+    int widths[QC1D_SCAN_MAX_RUNS];
+    int starts[QC1D_SCAN_MAX_RUNS];
+    uint8_t isBlack[QC1D_SCAN_MAX_RUNS];
+    int runCount = QC1DScanExtractSubpixelRuns(line, lineLength, widths16, widths, starts,
+                                               isBlack, QC1D_SCAN_MAX_RUNS);
+    if (runCount < 19) {
+        return false;
+    }
+    if (QC1DScanDecodeSubpixelRuns(widths16, widths, starts, isBlack, runCount,
+                                   originX, originY, dx, dy, maxResults, out,
+                                   width, height, gray, bytesPerRow, NULL, 0, state)) {
+        return true;
+    }
+    int revWidths16[QC1D_SCAN_MAX_RUNS];
+    int revWidths[QC1D_SCAN_MAX_RUNS];
+    int revStarts[QC1D_SCAN_MAX_RUNS];
+    uint8_t revIsBlack[QC1D_SCAN_MAX_RUNS];
+    for (int i = 0; i < runCount; i++) {
+        int j = runCount - 1 - i;
+        revWidths16[i] = widths16[j];
+        revWidths[i] = widths[j];
+        revStarts[i] = lineLength - starts[j] - widths[j];
+        if (revStarts[i] < 0) {
+            revStarts[i] = 0;
+        }
+        revIsBlack[i] = isBlack[j];
+    }
+    double revOriginX = originX + dx * (double)(lineLength - 1);
+    double revOriginY = originY + dy * (double)(lineLength - 1);
+    return QC1DScanDecodeSubpixelRuns(revWidths16, revWidths, revStarts, revIsBlack,
+                                      runCount, revOriginX, revOriginY, -dx, -dy,
+                                      maxResults, out, width, height, gray, bytesPerRow,
+                                      NULL, 0, state);
+}
+
+/// 常规扫描失败后的 Code128 亚像素兜底：仅在已有链路完全未命中时执行，
+/// 不改变正常扫码命中路径的耗时。优先水平扫描，再扫垂直方向。
+/// @param gray 灰度缓冲。
+/// @param width 图像宽度。
+/// @param height 图像高度。
+/// @param bytesPerRow 行跨度。
+/// @param maxResults 最大结果数。
+/// @param timeBudgetMs 总时间预算（毫秒）；<=0 不限制。
+/// @param startTime 总扫描开始时间。
+/// @param out 结果集合。
+/// @return 找到结果返回 true。
+static inline bool QC1DScanCode128SubpixelFallback(const uint8_t *gray, int width, int height,
+                                                   int bytesPerRow, int maxResults,
+                                                   double timeBudgetMs, double startTime,
+                                                   QC1DScanResults *out) {
+    int maxDimension = width > height ? width : height;
+    uint8_t *line = (uint8_t *)malloc((size_t)maxDimension);
+    if (!line) {
+        return false;
+    }
+    QC1DScanCandidateState state;
+    memset(&state, 0, sizeof(state));
+    int step = maxDimension / 420;
+    if (step < 2) step = 2;
+    if (step > 4) step = 4;
+    bool finished = false;
+    // 细模块 Code128 先按行密度定位条码带：条码行的水平边缘密度远高于普通文本行。
+    // 在条码带内取多条采样线共同评分候选码字，避免单行模糊噪声选中校验碰撞的错误码。
+    if (width >= 32 && height >= 8) {
+        int densityWidth = width < 160 ? width : 160;
+        int *density = (int *)calloc((size_t)height, sizeof(int));
+        int *prefix = (int *)malloc((size_t)(width + 1) * sizeof(int));
+        if (density && prefix) {
+            for (int y = 0; y < height; y++) {
+                const uint8_t *row = gray + (size_t)y * (size_t)bytesPerRow;
+                prefix[0] = 0;
+                for (int x = 0; x + 1 < width; x++) {
+                    int diff = (int)row[x + 1] - (int)row[x];
+                    if (diff < 0) diff = -diff;
+                    prefix[x + 1] = prefix[x] + (diff > 40 ? 1 : 0);
+                }
+                prefix[width] = prefix[width - 1];
+                int maxCount = 0;
+                int span = densityWidth - 1;
+                if (span < 1) span = 1;
+                for (int x = 0; x + span <= width - 1; x++) {
+                    int c = prefix[x + span] - prefix[x];
+                    if (c > maxCount) maxCount = c;
+                }
+                density[y] = maxCount;
+            }
+            int maxBands = 4;
+            int bands[4][2];
+            int bandCount = 0;
+            int y = 0;
+            while (y < height && bandCount < maxBands) {
+                if (density[y] < 70) {
+                    y++;
+                    continue;
+                }
+                int y0 = y;
+                int last = y;
+                while (y + 1 < height && (density[y + 1] >= 70 || y + 1 - last <= 2)) {
+                    if (density[y + 1] >= 70) {
+                        last = y + 1;
+                    }
+                    y++;
+                }
+                int y1 = last;
+                y = last + 1;
+                if (y1 - y0 + 1 >= 12) {
+                    bands[bandCount][0] = y0;
+                    bands[bandCount][1] = y1;
+                    bandCount++;
+                }
+            }
+            static const double sampleFractions[5] = {0.25, 0.375, 0.5, 0.625, 0.75};
+            for (int b = 0; b < bandCount && !finished && out->count < maxResults; b++) {
+                int y0 = bands[b][0];
+                int y1 = bands[b][1];
+                int bandHeight = y1 - y0 + 1;
+                // 用条码带内各列的水平边缘出现次数定位条码左右边界：
+                // 条码竖条贯穿整条带，列边缘频次高；聚类取跨度最大的连续列簇，
+                // 不依赖整行 Otsu 阈值，因此背景留白和邻近文字不会改变几何估计。
+                double bandStartX = 0.0;
+                double bandEndX = 0.0;
+                {
+                    int *colEdges = (int *)calloc((size_t)width, sizeof(int));
+                    if (colEdges) {
+                        for (int yy = y0; yy <= y1; yy++) {
+                            const uint8_t *row = gray + (size_t)yy * (size_t)bytesPerRow;
+                            for (int x = 0; x + 1 < width; x++) {
+                                int diff = (int)row[x + 1] - (int)row[x];
+                                if (diff < 0) diff = -diff;
+                                if (diff > 30) { colEdges[x]++; }
+                            }
+                        }
+                        int minCount = bandHeight / 4;
+                        if (minCount < 1) minCount = 1;
+                        int groupFirst = -1;
+                        int groupLast = -1;
+                        int bestFirst = -1;
+                        int bestLast = -1;
+                        int bestSpan = 0;
+                        for (int x = 0; x < width; x++) {
+                            if (colEdges[x] >= minCount) {
+                                if (groupFirst < 0) {
+                                    groupFirst = x;
+                                    groupLast = x;
+                                } else if (x - groupLast <= 12) {
+                                    groupLast = x;
+                                } else {
+                                    int span = groupLast - groupFirst + 1;
+                                    if (span > bestSpan) {
+                                        bestSpan = span;
+                                        bestFirst = groupFirst;
+                                        bestLast = groupLast;
+                                    }
+                                    groupFirst = x;
+                                    groupLast = x;
+                                }
+                            }
+                        }
+                        if (groupFirst >= 0) {
+                            int span = groupLast - groupFirst + 1;
+                            if (span > bestSpan) {
+                                bestSpan = span;
+                                bestFirst = groupFirst;
+                                bestLast = groupLast;
+                            }
+                        }
+                        if (bestFirst >= 0 && bestSpan >= 19) {
+                            bandStartX = (double)bestFirst;
+                            bandEndX = (double)bestLast + 1.0;
+                        }
+                        free(colEdges);
+                    }
+                }
+                int localLo = 0;
+                int localHi = width;
+                if (bandEndX > bandStartX + 16.0) {
+                    localLo = (int)floor(bandStartX) - 16;
+                    localHi = (int)ceil(bandEndX) + 16;
+                    if (localLo < 0) localLo = 0;
+                    if (localHi > width) localHi = width;
+                }
+                const uint8_t *sampleLines[5];
+                int sampleCount = 0;
+                for (int si = 0; si < 5; si++) {
+                    int sy = y0 + (int)lrint(sampleFractions[si] * (double)(bandHeight - 1));
+                    if (sy < 0) sy = 0;
+                    if (sy >= height) sy = height - 1;
+                    sampleLines[sampleCount++] = gray + (size_t)sy * (size_t)bytesPerRow;
+                }
+                bool haveBest = false;
+                double bestScore = 1e9;
+                QC1DScanResult bestResult;
+                memset(&bestResult, 0, sizeof(bestResult));
+                for (int si = 0; si < sampleCount && !finished; si++) {
+                    if (timeBudgetMs > 0.0 && QC1DScanNowMs() - startTime > timeBudgetMs) {
+                        finished = true;
+                        break;
+                    }
+                    const uint8_t *sample = sampleLines[si];
+                    int sy = (int)((sample - gray) / bytesPerRow);
+                    memcpy(line, sample, (size_t)width);
+                    if (!QC1DScanLineHasContrast(line, width)) {
+                        continue;
+                    }
+                    int baseThreshold = QC1DScanOtsuThresholdRange(line, width,
+                                                                   localLo, localHi);
+                    if (baseThreshold < 0) {
+                        continue;
+                    }
+                    static const int rawFactors[3] = {55, 70, 100};
+                    for (int f = 0; f < 3 && !finished; f++) {
+                        int thr = baseThreshold * rawFactors[f] / 100;
+                        int trigWidths16[QC1D_SCAN_MAX_RUNS];
+                        int trigWidths[QC1D_SCAN_MAX_RUNS];
+                        int trigStarts[QC1D_SCAN_MAX_RUNS];
+                        uint8_t trigIsBlack[QC1D_SCAN_MAX_RUNS];
+                        int runCount = QC1DScanExtractSubpixelRunsThreshold(line, width, thr,
+                                                                           trigWidths16,
+                                                                           trigWidths,
+                                                                           trigStarts,
+                                                                           trigIsBlack,
+                                                                           QC1D_SCAN_MAX_RUNS);
+                        if (runCount < 19) {
+                            continue;
+                        }
+                        for (int index = 0; index < runCount; index++) {
+                            if (!trigIsBlack[index] ||
+                                !QC1DScanHasQuietZoneMultiple(trigWidths, trigIsBlack,
+                                                              runCount, index, 8)) {
+                                continue;
+                            }
+                            if (runCount - index < 19) {
+                                break;
+                            }
+                            char text[QC1D_SCAN_MAX_TEXT];
+                            double score = 1e9;
+                            int candSymbols[64];
+                            int candSymbolCount = 0;
+                            double candStartX = (double)trigStarts[index];
+                            if (!QC1DDecodeCode128RunsLenientPixelLinesFull(
+                                    trigWidths16 + index, runCount - index, sampleLines,
+                                    sampleCount, width, candStartX, bandEndX, text,
+                                    (int)sizeof(text), &score, candSymbols,
+                                    &candSymbolCount)) {
+                                continue;
+                            }
+                            if (strlen(text) < 6 ||
+                                !QC1DScanTextIsPlausible(text, QC1D_SCAN_TYPE_CODE128) ||
+                                !QC1DScanFallbackTextReliable(text)) {
+                                continue;
+                            }
+                            double modulePx = 1.0;
+                            if (bandEndX > bandStartX + 8.0 && candSymbolCount >= 3) {
+                                modulePx = (bandEndX - bandStartX) /
+                                           (11.0 * (double)candSymbolCount + 13.0);
+                                if (modulePx < 0.45 || modulePx > 3.0) {
+                                    continue;
+                                }
+                            }
+                            if (!QC1DScanHasRightQuietZone(trigWidths, trigIsBlack, runCount,
+                                                           index, candSymbolCount, modulePx)) {
+                                continue;
+                            }
+                            if (score > 75.0) {
+                                continue;
+                            }
+                            if (score < bestScore) {
+                                bestScore = score;
+                                memset(&bestResult, 0, sizeof(bestResult));
+                                bestResult.type = QC1D_SCAN_TYPE_CODE128;
+                                strncpy(bestResult.text, text, sizeof(bestResult.text) - 1);
+                                bestResult.text[sizeof(bestResult.text) - 1] = '\0';
+                                QC1DScanComputeGeometry(trigWidths, trigStarts, trigIsBlack,
+                                                        runCount, index, 0.0, (double)sy,
+                                                        1.0, 0.0, width, height, gray,
+                                                        bytesPerRow, &bestResult);
+                                haveBest = true;
+                            }
+                        }
+                    }
+                }
+                if (!finished) {
+                    // 极密模块（约 1 像素/模块）在原始灰线上会丢失大量条空跳变；
+                    // 对采样线做 [-1, 3, -1] 锐化后再做同样的亚像素匹配。
+                    // 极密模块（约 1 像素/模块）在原始灰线上会丢失大量条空跳变；
+                    // 对条码带偏上方的几条扫描线做 [-1, 3, -1] 锐化后再做同样的亚像素匹配。
+                    static const double sharpFractions[4] = {0.08, 0.12, 0.16, 0.20};
+                    const int sharpCount = 5;
+                    uint8_t *sharpBuf = (uint8_t *)malloc((size_t)sharpCount * (size_t)width);
+                    if (sharpBuf) {
+                        const uint8_t *sharpLines[5];
+                        int sharpRow[5];
+                        int actualSharpCount = 0;
+                        for (int si = 0; si < sharpCount; si++) {
+                            int sy = y0 + (int)lrint(sharpFractions[si] *
+                                                    (double)(bandHeight - 1));
+                            if (sy < y0) sy = y0;
+                            if (sy > y1) sy = y1;
+                            bool duplicate = false;
+                            for (int prev = 0; prev < actualSharpCount; prev++) {
+                                if (sharpRow[prev] == sy) {
+                                    duplicate = true;
+                                    break;
+                                }
+                            }
+                            if (duplicate) {
+                                continue;
+                            }
+                            uint8_t *dst = sharpBuf + (size_t)actualSharpCount * (size_t)width;
+                            const uint8_t *src = gray + (size_t)sy * (size_t)bytesPerRow;
+                            for (int x = 0; x < width; x++) {
+                                int l = x > 0 ? src[x - 1] : src[x];
+                                int c = src[x];
+                                int r = x + 1 < width ? src[x + 1] : src[x];
+                                int v = 3 * c - l - r;
+                                if (v < 0) v = 0;
+                                if (v > 255) v = 255;
+                                dst[x] = (uint8_t)v;
+                            }
+                            sharpLines[actualSharpCount] = dst;
+                            sharpRow[actualSharpCount] = sy;
+                            actualSharpCount++;
+                        }
+                        // 条码带纵向多行均值线：条空竖直贯穿条码带，均值可压低噪声与压缩伪影，
+                        // 在低分辨率相机帧上恢复被单行噪声破坏的条空宽度。
+                        if (actualSharpCount < sharpCount && bandHeight > 1) {
+                            uint8_t *dst = sharpBuf + (size_t)actualSharpCount * (size_t)width;
+                            uint8_t *meanBuf = (uint8_t *)malloc((size_t)width);
+                            if (meanBuf) {
+                                for (int x = 0; x < width; x++) {
+                                    int sum = 0;
+                                    for (int yy = y0; yy <= y1; yy++) {
+                                        sum += gray[(size_t)yy * (size_t)bytesPerRow + (size_t)x];
+                                    }
+                                    meanBuf[x] = (uint8_t)(sum / bandHeight);
+                                }
+                                for (int x = 0; x < width; x++) {
+                                    int l = x > 0 ? meanBuf[x - 1] : meanBuf[x];
+                                    int c = meanBuf[x];
+                                    int r = x + 1 < width ? meanBuf[x + 1] : meanBuf[x];
+                                    int v = 3 * c - l - r;
+                                    if (v < 0) v = 0;
+                                    if (v > 255) v = 255;
+                                    dst[x] = (uint8_t)v;
+                                }
+                                free(meanBuf);
+                                sharpLines[actualSharpCount] = dst;
+                                sharpRow[actualSharpCount] = (y0 + y1) / 2;
+                                actualSharpCount++;
+                            }
+                        }
+                        bool sharpBest = false;
+                        double sharpScore = 1e9;
+                        QC1DScanResult sharpResult;
+                        memset(&sharpResult, 0, sizeof(sharpResult));
+                        const uint8_t *sharpEval[5];
+                        int sharpEvalCount = 0;
+                        for (int si = 0; si < actualSharpCount; si++) {
+                            sharpEval[sharpEvalCount++] = sharpLines[si];
+                        }
+                        if (sharpEvalCount == 0) {
+                            free(sharpBuf);
+                            sharpBuf = NULL;
+                        }
+                        for (int si = 0; si < sharpEvalCount && !finished; si++) {
+                            if (timeBudgetMs > 0.0 &&
+                                QC1DScanNowMs() - startTime > timeBudgetMs) {
+                                finished = true;
+                                break;
+                            }
+                            memcpy(line, sharpEval[si], (size_t)width);
+                            if (!QC1DScanLineHasContrast(line, width)) {
+                                continue;
+                            }
+                            int baseThreshold = QC1DScanOtsuThresholdRange(line, width,
+                                                                           localLo, localHi);
+                            if (baseThreshold < 0) {
+                                continue;
+                            }
+                            static const int sharpFactors[4] = {65, 75, 85, 95};
+                            for (int f = 0; f < 4 && !finished; f++) {
+                                int thr = baseThreshold * sharpFactors[f] / 100;
+                                int trigWidths16[QC1D_SCAN_MAX_RUNS];
+                                int trigWidths[QC1D_SCAN_MAX_RUNS];
+                                int trigStarts[QC1D_SCAN_MAX_RUNS];
+                                uint8_t trigIsBlack[QC1D_SCAN_MAX_RUNS];
+                                int runCount = QC1DScanExtractSubpixelRunsThreshold(
+                                    line, width, thr, trigWidths16, trigWidths,
+                                    trigStarts, trigIsBlack, QC1D_SCAN_MAX_RUNS);
+                                if (runCount < 19) {
+                                    continue;
+                                }
+                                for (int index = 0; index < runCount; index++) {
+                                    if (!trigIsBlack[index] ||
+                                        !QC1DScanHasQuietZoneMultiple(
+                                            trigWidths, trigIsBlack, runCount, index, 8)) {
+                                        continue;
+                                    }
+                                    if (runCount - index < 19) {
+                                        break;
+                                    }
+                                    char text[QC1D_SCAN_MAX_TEXT];
+                                    double score = 1e9;
+                                    int candSymbols[64];
+                                    int candSymbolCount = 0;
+                                    if (!QC1DDecodeCode128RunsLenientPixelLinesFull(
+                                            trigWidths16 + index, runCount - index,
+                                            sharpEval, sharpEvalCount, width,
+                                            (double)trigStarts[index], bandEndX, text,
+                                            (int)sizeof(text), &score, candSymbols,
+                                            &candSymbolCount)) {
+                                        continue;
+                                    }
+                                    if (strlen(text) < 6 ||
+                                        !QC1DScanTextIsPlausible(text,
+                                                                 QC1D_SCAN_TYPE_CODE128) ||
+                                        !QC1DScanFallbackTextReliable(text)) {
+                                        continue;
+                                    }
+                                    double modulePx = 1.0;
+                                    if (bandEndX > bandStartX + 8.0 &&
+                                        candSymbolCount >= 3) {
+                                        modulePx = (bandEndX - bandStartX) /
+                                                   (11.0 * (double)candSymbolCount + 13.0);
+                                        if (modulePx < 0.45 || modulePx > 3.0) {
+                                            continue;
+                                        }
+                                    }
+                                    if (!QC1DScanHasRightQuietZone(trigWidths, trigIsBlack,
+                                                                   runCount, index,
+                                                                   candSymbolCount, modulePx)) {
+                                        continue;
+                                    }
+                                    if (score < sharpScore) {
+                                        sharpScore = score;
+                                        memset(&sharpResult, 0, sizeof(sharpResult));
+                                        sharpResult.type = QC1D_SCAN_TYPE_CODE128;
+                                        strncpy(sharpResult.text, text,
+                                                sizeof(sharpResult.text) - 1);
+                                        sharpResult.text[sizeof(sharpResult.text) - 1] = '\0';
+                                        int sy = y0 + (int)lrint(
+                                            sampleFractions[si] * (double)(bandHeight - 1));
+                                        QC1DScanComputeGeometry(
+                                            trigWidths, trigStarts, trigIsBlack, runCount,
+                                            index, 0.0, (double)sy, 1.0, 0.0, width, height,
+                                            gray, bytesPerRow, &sharpResult);
+                                        sharpBest = true;
+                                    }
+                                }
+                            }
+                        }
+                        if (sharpBest && sharpScore <= 72.0 &&
+                            (!haveBest || sharpScore <= bestScore + 12.0)) {
+                            bestResult = sharpResult;
+                            haveBest = true;
+                            bestScore = sharpScore;
+                        }
+                        free(sharpBuf);
+                    }
+                }
+                if (haveBest) {
+                    QC1DScanAppendCandidate(out, &bestResult, maxResults);
+                }
+            }
+        }
+        free(density);
+        free(prefix);
+    }
+    free(line);
+    return out->count > 0;
 }
 
 /// 对扫描线做局部均值与标准差对比度归一化，抑制强光照梯度并保留条空边缘。
@@ -1296,6 +2242,42 @@ static inline int QC1DScanGray(const uint8_t *gray, int width, int height, int b
     double cx = (double)width * 0.5;
     double cy = (double)height * 0.5;
     bool finished = false;
+    // 实时帧先尝试 Code128 稠密条码兜底：只在存在高密度条码带时才会进入
+    // 亚像素/锐化计算，普通码值仍走下方常规多角度扫描；单结果实时扫描命中后立即返回。
+    double mainBudgetMs = timeBudgetMs;
+    if ((mask & 4u) != 0) {
+        QC1DScanCode128SubpixelFallback(gray, width, height, bytesPerRow, maxResults,
+                                        timeBudgetMs, startTime, out);
+        if (out->count == 0 && width > 0 && height > 0) {
+            uint8_t *rotated = (uint8_t *)malloc((size_t)width * (size_t)height);
+            if (rotated) {
+                for (int dir = 0; dir < 2 && out->count == 0; dir++) {
+                    if (timeBudgetMs > 0.0 &&
+                        QC1DScanNowMs() - startTime > timeBudgetMs) {
+                        break;
+                    }
+                    int rw = height;
+                    int rh = width;
+                    for (int y = 0; y < height; y++) {
+                        const uint8_t *src = gray + (size_t)y * (size_t)bytesPerRow;
+                        for (int x = 0; x < width; x++) {
+                            int rx = dir == 0 ? (height - 1 - y) : y;
+                            int ry = dir == 0 ? x : (width - 1 - x);
+                            rotated[(size_t)ry * (size_t)rw + (size_t)rx] = src[x];
+                        }
+                    }
+                    QC1DScanCode128SubpixelFallback(rotated, rw, rh, rw, maxResults,
+                                                    timeBudgetMs, startTime, out);
+                }
+                free(rotated);
+            }
+        }
+        if (out->count > 0 && maxResults <= 1) {
+            free(line);
+            free(scratch);
+            return out->count;
+        }
+    }
     QC1DScanCandidateState state;
     memset(&state, 0, sizeof(state));
     // 优先水平（0°）与垂直（90°），先 10° 粗扫再 5° 细扫；反向解码覆盖 180° 旋转，
@@ -1310,7 +2292,7 @@ static inline int QC1DScanGray(const uint8_t *gray, int width, int height, int b
         double nx = -dy;
         double ny = dx;
         for (double offset = -halfDiagonal; offset <= halfDiagonal; offset += lineStep) {
-            if (timeBudgetMs > 0.0 && QC1DScanNowMs() - startTime > timeBudgetMs) {
+            if (timeBudgetMs > 0.0 && QC1DScanNowMs() - startTime > mainBudgetMs) {
                 finished = true;
                 break;
             }

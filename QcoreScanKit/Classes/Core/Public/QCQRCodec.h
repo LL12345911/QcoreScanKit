@@ -35,6 +35,14 @@ typedef struct {
     /// 目标输出边长（像素），默认 300；实际输出为正方形，允许范围 1..8192。
     /// 每模块按整数像素放大，内容居中于白色画布；若边长小于模块总数则按每模块 1 像素输出。
     int pixelSize;
+    /// 自动选择版本时的最小版本 1..40；0 表示 1（默认）。仅在 version == 0 时生效。
+    int minVersion;
+    /// 自动选择版本时的最大版本 1..40；0 表示 40（默认）。仅在 version == 0 时生效。
+    int maxVersion;
+    /// 掩码模式：-1 表示自动评估全部 8 种掩码并选择罚分最低者（默认）；0..7 表示强制使用指定掩码。
+    int maskPattern;
+    /// 是否在版本不变的前提下自动提升纠错等级（L→M→Q→H 逐级尝试），默认 NO。
+    BOOL boostErrorCorrection;
 } QCQRGenerateOptions;
 
 /// 默认生成选项：纠错等级 M、版本自动、静区 4 模块、输出边长 300 像素。
@@ -70,8 +78,10 @@ FOUNDATION_EXPORT NSArray<QCQRResult *> *_Nullable QCQRDecodeAllData(NSData *dat
 #pragma mark - 码图生成 API
 
 /// 根据文本生成 QR Code 位图。
-/// 自动选择 Numeric / Alphanumeric / Byte 模式；非 ASCII 文本使用 UTF-8 字节段并写入 ECI 26。
-/// 自动选择最小可容纳版本与 8 种掩码中的最优掩码；当前唯一支持的码制为 QR Code。
+/// 自动做 Numeric / Alphanumeric / Byte 混合分段优化（支持纯数字 / 字母数字段与普通字节段混排）；
+/// 非 ASCII 文本使用 UTF-8 字节段并写入 ECI 26。
+/// 自动选择最小可容纳版本与 8 种掩码中的最优掩码；可选版本范围、手动掩码与纠错等级自动提升。
+/// 当前唯一支持的码制为 QR Code。
 /// @param text 待编码文本，不能为 nil 或空字符串。
 /// @param opts 生成选项；可为 NULL 使用默认选项。
 /// @param error 失败时写入错误对象：空文本/非法参数为 QCoreErrorInvalidArgument，超出容量为 QCoreErrorEncodeTooLong。

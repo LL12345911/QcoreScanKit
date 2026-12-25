@@ -50,8 +50,16 @@
 @property (nonatomic, strong) UISegmentedControl *ecLevelControl;
 /// 图片尺寸标签。
 @property (nonatomic, strong) UILabel *pixelSizeLabel;
-/// 图片尺寸分段控件：300 / 600 / 1000 像素。
+/// 图片尺寸分段控件：300 / 600 / 1000 / 1500 / 2000 像素。
 @property (nonatomic, strong) UISegmentedControl *pixelSizeControl;
+/// 掩码标签。
+@property (nonatomic, strong) UILabel *maskLabel;
+/// 掩码分段控件：自动 / 0–7。
+@property (nonatomic, strong) UISegmentedControl *maskControl;
+/// 自动提升纠错标签。
+@property (nonatomic, strong) UILabel *boostLabel;
+/// 自动提升纠错开关。
+@property (nonatomic, strong) UISwitch *boostSwitch;
 /// 生成/保存状态提示。
 @property (nonatomic, strong) UILabel *statusLabel;
 /// 生成码图按钮。
@@ -112,7 +120,7 @@
         @"bridge-inspect-2026"
     ];
     self.symbologyHints = @[
-        @"任意文本 / URL，自动选择版本，可设置纠错等级与图片尺寸",
+        @"任意文本 / URL，自动混合分段与版本，可设置纠错等级、掩码与尺寸",
         @"12 位数字自动补校验位，或 13 位校验通过",
         @"11 位数字自动补校验位，或 12 位校验通过",
         @"ASCII 字符 1–160 位（0x20–0x7E）",
@@ -190,7 +198,7 @@
 
     // QR 选项卡片仅在选中 QR Code 时显示；其他码类不占用纵向空间。
     if (!self.qrOptionsCardView.hidden) {
-        self.qrOptionsCardView.frame = CGRectMake(left, y, contentWidth, 96.0);
+        self.qrOptionsCardView.frame = CGRectMake(left, y, contentWidth, 172.0);
         CGFloat labelWidth = 76.0;
         CGFloat controlLeft = 14.0 + labelWidth;
         CGFloat controlWidth = MAX(contentWidth - controlLeft - 14.0, 40.0);
@@ -198,6 +206,10 @@
         self.ecLevelControl.frame = CGRectMake(controlLeft, 12.0, controlWidth, 32.0);
         self.pixelSizeLabel.frame = CGRectMake(14.0, 52.0, labelWidth, 32.0);
         self.pixelSizeControl.frame = CGRectMake(controlLeft, 52.0, controlWidth, 32.0);
+        self.maskLabel.frame = CGRectMake(14.0, 92.0, labelWidth, 32.0);
+        self.maskControl.frame = CGRectMake(controlLeft, 92.0, controlWidth, 32.0);
+        self.boostLabel.frame = CGRectMake(14.0, 132.0, labelWidth, 32.0);
+        self.boostSwitch.frame = CGRectMake(controlLeft, 132.0, 51.0, 32.0);
         y = CGRectGetMaxY(self.qrOptionsCardView.frame) + 16.0;
     } else {
         self.qrOptionsCardView.frame = CGRectZero;
@@ -248,6 +260,10 @@
     [self.qrOptionsCardView addSubview:self.ecLevelControl];
     [self.qrOptionsCardView addSubview:self.pixelSizeLabel];
     [self.qrOptionsCardView addSubview:self.pixelSizeControl];
+    [self.qrOptionsCardView addSubview:self.maskLabel];
+    [self.qrOptionsCardView addSubview:self.maskControl];
+    [self.qrOptionsCardView addSubview:self.boostLabel];
+    [self.qrOptionsCardView addSubview:self.boostSwitch];
     [self.contentScrollView addSubview:self.previewSectionLabel];
     [self.contentScrollView addSubview:self.previewCardView];
     [self.previewCardView addSubview:self.previewImageView];
@@ -562,6 +578,46 @@
     return _verifyLabel;
 }
 
+- (UILabel *)maskLabel {
+    if (!_maskLabel) {
+        _maskLabel = [[UILabel alloc] init];
+        _maskLabel.font = [UIFont systemFontOfSize:13.0];
+        _maskLabel.textColor = [UIColor secondaryLabelColor];
+        _maskLabel.text = @"掩码模式";
+    }
+    return _maskLabel;
+}
+
+- (UISegmentedControl *)maskControl {
+    if (!_maskControl) {
+        _maskControl = [[UISegmentedControl alloc] initWithItems:@[@"自动", @"0", @"1", @"2", @"3", @"4", @"5", @"6", @"7"]];
+        _maskControl.selectedSegmentIndex = 0;
+        _maskControl.accessibilityLabel = @"QR 掩码模式";
+        [_maskControl addTarget:self action:@selector(qrOptionChanged:) forControlEvents:UIControlEventValueChanged];
+    }
+    return _maskControl;
+}
+
+- (UILabel *)boostLabel {
+    if (!_boostLabel) {
+        _boostLabel = [[UILabel alloc] init];
+        _boostLabel.font = [UIFont systemFontOfSize:13.0];
+        _boostLabel.textColor = [UIColor secondaryLabelColor];
+        _boostLabel.text = @"自动提升纠错";
+    }
+    return _boostLabel;
+}
+
+- (UISwitch *)boostSwitch {
+    if (!_boostSwitch) {
+        _boostSwitch = [[UISwitch alloc] init];
+        _boostSwitch.on = YES;
+        _boostSwitch.accessibilityLabel = @"QR 自动提升纠错等级";
+        [_boostSwitch addTarget:self action:@selector(qrOptionChanged:) forControlEvents:UIControlEventValueChanged];
+    }
+    return _boostSwitch;
+}
+
 /// 创建分组标题标签。
 /// @param text 标题文本。
 /// @return 返回配置完成的标签。
@@ -624,9 +680,21 @@
     return QCDemoGenerateQRPixelSizeAtIndex(index);
 }
 
-/// 切换 QR 纠错等级或尺寸后，若当前已有预览则按新选项重新生成。
-/// @param sender 分段控件。
-- (void)qrOptionChanged:(UISegmentedControl *)sender {
+/// 当前选中的 QR 掩码模式。
+/// @return -1 表示自动，0..7 表示指定掩码。
+- (NSInteger)selectedMaskPattern {
+    return QCDemoGenerateQRMaskPatternAtIndex(self.maskControl.selectedSegmentIndex);
+}
+
+/// 当前是否开启自动提升纠错等级。
+/// @return 开启返回 YES。
+- (BOOL)selectedBoostErrorCorrection {
+    return self.boostSwitch.isOn;
+}
+
+/// 切换 QR 纠错等级、尺寸、掩码或自动提升纠错后，若当前已有预览则按新选项重新生成。
+/// @param sender 选项控件。
+- (void)qrOptionChanged:(UIControl *)sender {
     (void)sender;
     if ([self trimmedPayloadText].length == 0) {
         return;
@@ -965,6 +1033,14 @@
 /// @param error 错误输出。
 /// @return 生成成功的图片；失败返回 nil。
 - (nullable UIImage *)generateImageWithPayload:(NSString *)payload error:(NSError **)error {
+    if (self.selectedSymbologyIndex == QCDemoGenerateSymbologyQRCode) {
+        return QCDemoGenerateQRImageWithPayload(payload,
+                                                [self selectedECLevel],
+                                                [self selectedPixelSize],
+                                                [self selectedMaskPattern],
+                                                [self selectedBoostErrorCorrection],
+                                                error);
+    }
     return QCDemoGenerateImageWithPayload(payload,
                                           (QCDemoGenerateSymbology)self.selectedSymbologyIndex,
                                           [self selectedECLevel],

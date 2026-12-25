@@ -93,7 +93,7 @@ typedef void (^QC1DScannerResultsHandler)(NSArray<QC1DResult *> * _Nullable resu
 /// 取景框四角与扫描线强调色。
 @property (nonatomic, strong) UIColor *accentColor;
 
-/// 相机采集会话预设，默认 AVCaptureSessionPreset1280x720；设备不支持时回退 High。
+/// 相机采集会话预设，默认 AVCaptureSessionPreset1920x1080；设备不支持时回退 High。
 @property (nonatomic, copy) NSString *captureSessionPreset;
 
 /// 相机目标采集帧率上限，默认 30；小于等于 0 表示设备默认帧率。

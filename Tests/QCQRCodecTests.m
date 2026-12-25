@@ -237,4 +237,94 @@
     XCTAssertEqual(error.code, QCoreErrorEncodeTooLong);
 }
 
+
+- (void)testMixedModeSegmentsReduceVersion {
+    NSMutableString *text = [NSMutableString stringWithString:@"abc"];
+    while (text.length < 103) {
+        [text appendString:@"7"];
+    }
+    QCQRGenerateOptions opts = QCQRGenerateOptionsDefault();
+    opts.errorCorrectionLevel = QCQRErrorCorrectionLevelM;
+    opts.pixelSize = 480;
+    QCQRResult *result = [self roundTripText:text options:&opts];
+    XCTAssertNotNil(result);
+    XCTAssertEqualObjects(result.text, text);
+    // 纯 Byte 模式需要 v5；混合分段后 Byte("abc") + Numeric(100 digits) 可装入 v4。
+    XCTAssertLessThanOrEqual(result.version, 4, @"mixed segments should reduce version");
+}
+
+- (void)testBoostErrorCorrectionKeepsVersion {
+    QCQRGenerateOptions opts = QCQRGenerateOptionsDefault();
+    opts.version = 5;
+    opts.errorCorrectionLevel = QCQRErrorCorrectionLevelL;
+    opts.boostErrorCorrection = YES;
+    opts.pixelSize = 400;
+    QCQRResult *result = [self roundTripText:@"BOOST-ECL-2026" options:&opts];
+    XCTAssertNotNil(result);
+    XCTAssertEqualObjects(result.text, @"BOOST-ECL-2026");
+    XCTAssertEqual(result.version, 5);
+    XCTAssertTrue([result.ecLevel isEqualToString:@"H"] || [result.ecLevel isEqualToString:@"Q"],
+                  @"expected boosted EC level, got %@", result.ecLevel);
+}
+
+- (void)testManualMaskPatternsRoundTrip {
+    NSString *text = @"MANUAL-MASK-0-7-https://example.com/a?b=1";
+    for (int mask = 0; mask < 8; mask++) {
+        QCQRGenerateOptions opts = QCQRGenerateOptionsDefault();
+        opts.pixelSize = 360;
+        opts.maskPattern = mask;
+        QCQRResult *result = [self roundTripText:text options:&opts];
+        XCTAssertNotNil(result, @"mask=%d", mask);
+        XCTAssertEqualObjects(result.text, text, @"mask=%d", mask);
+    }
+    QCQRGenerateOptions bad = QCQRGenerateOptionsDefault();
+    bad.maskPattern = 8;
+    NSError *error = nil;
+    CGImageRef image = QCQRCreateImage(text, &bad, &error);
+    XCTAssertTrue(image == NULL);
+    if (image) { CGImageRelease(image); }
+    XCTAssertEqual(error.code, QCoreErrorInvalidArgument);
+}
+
+- (void)testVersionRangeSelection {
+    QCQRGenerateOptions opts = QCQRGenerateOptionsDefault();
+    opts.minVersion = 6;
+    opts.pixelSize = 400;
+    QCQRResult *result = [self roundTripText:@"MIN-VERSION" options:&opts];
+    XCTAssertNotNil(result);
+    XCTAssertEqual(result.version, 6);
+
+    opts = QCQRGenerateOptionsDefault();
+    opts.maxVersion = 3;
+    opts.pixelSize = 320;
+    result = [self roundTripText:@"MAX-VERSION" options:&opts];
+    XCTAssertNotNil(result);
+    XCTAssertLessThanOrEqual(result.version, 3);
+
+    opts = QCQRGenerateOptionsDefault();
+    opts.minVersion = 8;
+    opts.maxVersion = 4;
+    NSError *error = nil;
+    CGImageRef image = QCQRCreateImage(@"x", &opts, &error);
+    XCTAssertTrue(image == NULL);
+    if (image) { CGImageRelease(image); }
+    XCTAssertEqual(error.code, QCoreErrorInvalidArgument);
+}
+
+- (void)testMixedModeEmojiAndLongMixedText {
+    NSArray<NSString *> *texts = @[
+        @"订单12345678901234567890/ABC-999999999999/😀😃😄",
+        @"12345678901234567890混合文本ABC-12345678901234567890",
+        @"日本語のテキストと12345678901234567890とABCXYZ-9876543210",
+    ];
+    for (NSString *text in texts) {
+        QCQRGenerateOptions opts = QCQRGenerateOptionsDefault();
+        opts.errorCorrectionLevel = QCQRErrorCorrectionLevelQ;
+        opts.pixelSize = 640;
+        QCQRResult *result = [self roundTripText:text options:&opts];
+        XCTAssertNotNil(result, @"text=%@", text);
+        XCTAssertEqualObjects(result.text, text, @"text=%@", text);
+    }
+}
+
 @end

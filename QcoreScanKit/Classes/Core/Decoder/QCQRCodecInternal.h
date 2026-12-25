@@ -33,6 +33,15 @@ typedef struct {
     int byteCapacity;
 } QCQRBitBuffer;
 
+/// 混合分段优化后的单个数据段。
+typedef struct {
+    QCQREncodeMode mode;
+    int startIndex;
+    int count;
+    int byteStart;
+    int byteLength;
+} QCQRSegment;
+
 /// 二维码字母数字模式字符表（45 个字符，顺序不可变）。
 static const char *const kQCQRAlnumAlphabet = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ $%*+-./:";
 
@@ -273,6 +282,213 @@ static inline BOOL QCQRWriteSegment(QCQRBitBuffer *buf, QCQREncodeMode mode, NSS
     return YES;
 }
 
+/// 判断 Unicode 码点是否为数字。
+/// @param cp Unicode 码点。
+/// @return 是 0..9 返回 YES。
+static inline BOOL QCQRCodePointIsDigit(int cp) {
+    return cp >= '0' && cp <= '9';
+}
+
+/// 返回 Unicode 码点在字母数字模式表中的下标；不适用于表外字符。
+/// @param cp Unicode 码点。
+/// @return 下标 0..44，或 -1。
+static inline int QCQRCodePointAlnumIndex(int cp) {
+    if (cp < 0 || cp > 127) { return -1; }
+    return QCQRAlnumIndex((unichar)cp);
+}
+
+/// 对文本做 Numeric / Alphanumeric / Byte 最优混合分段。
+/// 采用与 Nayuki QrSegmentAdvanced 相同的逆向动态规划，最小化给定版本字符计数位宽下的总比特数。
+/// @param codePoints Unicode 码点数组。
+/// @param utf8Lengths 每个码点对应的 UTF-8 字节数。
+/// @param byteOffsets 每个码点在 UTF-8 数据中的起始偏移（长度 codePointCount + 1）。
+/// @param codePointCount 码点数量。
+/// @param version QR 版本 1..40。
+/// @param outSegments 输出分配的分段数组（调用方 free）。
+/// @param outSegmentCount 输出分段数量。
+/// @return 成功返回 YES；内存不足返回 NO。
+static inline BOOL QCQRBuildOptimalSegments(const int *codePoints, const int *utf8Lengths,
+                                            const int *byteOffsets, int codePointCount,
+                                            int version, QCQRSegment **outSegments,
+                                            int *outSegmentCount) {
+    if (!codePoints || !utf8Lengths || !byteOffsets || !outSegments || !outSegmentCount ||
+        codePointCount <= 0) {
+        return NO;
+    }
+    *outSegments = NULL;
+    *outSegmentCount = 0;
+
+    // 模式顺序：0=Byte，1=Alphanumeric，2=Numeric。
+    int headCosts[3] = {
+        (4 + QCQRCharCountBits(QCQREncodeModeByte, version)) * 6,
+        (4 + QCQRCharCountBits(QCQREncodeModeAlphanumeric, version)) * 6,
+        (4 + QCQRCharCountBits(QCQREncodeModeNumeric, version)) * 6,
+    };
+    uint8_t *charModes = (uint8_t *)malloc((size_t)codePointCount * 3u);
+    QCQRSegment *segments = (QCQRSegment *)malloc((size_t)codePointCount * sizeof(QCQRSegment));
+    if (!charModes || !segments) {
+        free(charModes);
+        free(segments);
+        return NO;
+    }
+
+    int rightCosts[3] = {headCosts[0], headCosts[1], headCosts[2]};
+    for (int i = codePointCount - 1; i >= 0; i--) {
+        const int cp = codePoints[i];
+        int leftCosts[3] = {INT_MAX, INT_MAX, INT_MAX};
+        for (int rightMode = 0; rightMode < 3; rightMode++) {
+            int baseCost = rightCosts[rightMode];
+            if (rightMode == 0) {
+                baseCost += utf8Lengths[i] * 8 * 6;
+            } else if (rightMode == 1) {
+                if (QCQRCodePointAlnumIndex(cp) < 0) { continue; }
+                baseCost += 33; // 5.5 bit/字符，按 1/6 bit 定点。
+            } else {
+                if (!QCQRCodePointIsDigit(cp)) { continue; }
+                baseCost += 20; // 3.33 bit/数字，按 1/6 bit 定点。
+            }
+            for (int leftMode = 0; leftMode < 3; leftMode++) {
+                int cost = baseCost;
+                if (leftMode != rightMode) {
+                    cost = (cost + 5) / 6 * 6 + headCosts[leftMode];
+                }
+                if (cost < leftCosts[leftMode]) {
+                    leftCosts[leftMode] = cost;
+                    charModes[i * 3 + leftMode] = (uint8_t)rightMode;
+                }
+            }
+        }
+        rightCosts[0] = leftCosts[0];
+        rightCosts[1] = leftCosts[1];
+        rightCosts[2] = leftCosts[2];
+    }
+
+    int prevMode = 0;
+    for (int m = 1; m < 3; m++) {
+        if (rightCosts[m] < rightCosts[prevMode]) { prevMode = m; }
+    }
+
+    int segmentCount = 0;
+    int runStart = 0;
+    for (int i = 1; ; i++) {
+        int curMode = -1;
+        if (i < codePointCount) {
+            curMode = (int)charModes[i * 3 + prevMode];
+        }
+        if (i >= codePointCount || curMode != prevMode) {
+            QCQRSegment seg;
+            memset(&seg, 0, sizeof(seg));
+            seg.mode = prevMode == 0 ? QCQREncodeModeByte
+                      : (prevMode == 1 ? QCQREncodeModeAlphanumeric : QCQREncodeModeNumeric);
+            seg.startIndex = runStart;
+            seg.count = i - runStart;
+            seg.byteStart = byteOffsets[runStart];
+            seg.byteLength = byteOffsets[i] - byteOffsets[runStart];
+            segments[segmentCount++] = seg;
+            if (i >= codePointCount) { break; }
+            prevMode = curMode;
+            runStart = i;
+        }
+    }
+    free(charModes);
+    *outSegments = segments;
+    *outSegmentCount = segmentCount;
+    return YES;
+}
+
+/// 计算混合分段在指定版本下的总比特数（含可选的 ECI 26 头）。
+/// @param segments 分段数组。
+/// @param segmentCount 分段数量。
+/// @param version QR 版本 1..40。
+/// @param needsECI 是否在数据段前写入 ECI 26。
+/// @return 总比特数。
+static inline int QCQRSegmentsBitLength(const QCQRSegment *segments, int segmentCount,
+                                        int version, BOOL needsECI) {
+    int bits = needsECI ? 12 : 0;
+    for (int i = 0; i < segmentCount; i++) {
+        const QCQRSegment *seg = &segments[i];
+        int ccBits = QCQRCharCountBits(seg->mode, version);
+        bits += 4 + ccBits;
+        if (seg->mode == QCQREncodeModeByte) {
+            bits += seg->byteLength * 8;
+        } else if (seg->mode == QCQREncodeModeNumeric) {
+            bits += (seg->count / 3) * 10;
+            int rem = seg->count % 3;
+            if (rem == 2) { bits += 7; }
+            else if (rem == 1) { bits += 4; }
+        } else {
+            bits += (seg->count / 2) * 11 + (seg->count % 2 ? 6 : 0);
+        }
+    }
+    return bits;
+}
+
+/// 将混合分段写入位缓冲。
+/// @param buf 目标位缓冲。
+/// @param segments 分段数组。
+/// @param segmentCount 分段数量。
+/// @param codePoints Unicode 码点数组。
+/// @param utf8Bytes UTF-8 字节数组。
+/// @param version QR 版本。
+/// @param needsECI 是否写入 ECI 26。
+/// @return 写入成功返回 YES。
+static inline BOOL QCQRWriteOptimalSegments(QCQRBitBuffer *buf, const QCQRSegment *segments,
+                                            int segmentCount, const int *codePoints,
+                                            const uint8_t *utf8Bytes, int version,
+                                            BOOL needsECI) {
+    if (needsECI) {
+        if (!QCQRBitBufferAppend(buf, QCQREncodeModeECI, 4)) { return NO; }
+        if (!QCQRBitBufferAppend(buf, 26, 8)) { return NO; }
+    }
+    for (int i = 0; i < segmentCount; i++) {
+        const QCQRSegment *seg = &segments[i];
+        int ccBits = QCQRCharCountBits(seg->mode, version);
+        if (!QCQRBitBufferAppend(buf, (uint32_t)seg->mode, 4)) { return NO; }
+        uint32_t countValue = seg->mode == QCQREncodeModeByte
+                                  ? (uint32_t)seg->byteLength
+                                  : (uint32_t)seg->count;
+        if (!QCQRBitBufferAppend(buf, countValue, ccBits)) { return NO; }
+        if (seg->mode == QCQREncodeModeByte) {
+            for (int j = 0; j < seg->byteLength; j++) {
+                if (!QCQRBitBufferAppend(buf, utf8Bytes[seg->byteStart + j], 8)) { return NO; }
+            }
+        } else if (seg->mode == QCQREncodeModeNumeric) {
+            int j = 0;
+            while (j + 3 <= seg->count) {
+                uint32_t v = (uint32_t)(codePoints[seg->startIndex + j] - '0') * 100u +
+                             (uint32_t)(codePoints[seg->startIndex + j + 1] - '0') * 10u +
+                             (uint32_t)(codePoints[seg->startIndex + j + 2] - '0');
+                if (!QCQRBitBufferAppend(buf, v, 10)) { return NO; }
+                j += 3;
+            }
+            int rem = seg->count - j;
+            if (rem == 2) {
+                uint32_t v = (uint32_t)(codePoints[seg->startIndex + j] - '0') * 10u +
+                             (uint32_t)(codePoints[seg->startIndex + j + 1] - '0');
+                if (!QCQRBitBufferAppend(buf, v, 7)) { return NO; }
+            } else if (rem == 1) {
+                if (!QCQRBitBufferAppend(buf,
+                        (uint32_t)(codePoints[seg->startIndex + j] - '0'), 4)) { return NO; }
+            }
+        } else {
+            int j = 0;
+            while (j + 2 <= seg->count) {
+                int a = QCQRCodePointAlnumIndex(codePoints[seg->startIndex + j]);
+                int b = QCQRCodePointAlnumIndex(codePoints[seg->startIndex + j + 1]);
+                if (a < 0 || b < 0) { return NO; }
+                if (!QCQRBitBufferAppend(buf, (uint32_t)(a * 45 + b), 11)) { return NO; }
+                j += 2;
+            }
+            if (j < seg->count) {
+                int a = QCQRCodePointAlnumIndex(codePoints[seg->startIndex + j]);
+                if (a < 0) { return NO; }
+                if (!QCQRBitBufferAppend(buf, (uint32_t)a, 6)) { return NO; }
+            }
+        }
+    }
+    return YES;
+}
+
 /// 计算一组的 Reed-Solomon 纠错码字（GF(256)，生成多项式 ∏(x - α^i)）。
 /// @param data 数据码字指针。
 /// @param length 数据码字数量。
@@ -507,35 +723,78 @@ static inline bool *QCQRBuildMatrix(const uint8_t *interleaved, int totalCodewor
 
 #pragma mark - 掩码评分
 
+static inline int QCQRFinderPenaltyCountPatterns(const int history[7]) {
+    int n = history[1];
+    BOOL core = n > 0 && history[2] == n && history[3] == n * 3 &&
+                history[4] == n && history[5] == n;
+    return (core && history[0] >= n * 4 && history[6] >= n ? 1 : 0) +
+           (core && history[6] >= n * 4 && history[0] >= n ? 1 : 0);
+}
+
+static inline void QCQRFinderPenaltyAddHistory(int currentRunLength, int history[7], int dim) {
+    if (history[0] == 0) {
+        currentRunLength += dim; // 行首/列首补上静区白边。
+    }
+    for (int i = 6; i >= 1; i--) {
+        history[i] = history[i - 1];
+    }
+    history[0] = currentRunLength;
+}
+
+static inline int QCQRFinderPenaltyTerminateAndCount(BOOL currentRunColor,
+                                                      int currentRunLength,
+                                                      int history[7], int dim) {
+    if (currentRunColor) {
+        QCQRFinderPenaltyAddHistory(currentRunLength, history, dim);
+        currentRunLength = 0;
+    }
+    currentRunLength += dim; // 行尾/列尾补上静区白边。
+    QCQRFinderPenaltyAddHistory(currentRunLength, history, dim);
+    return QCQRFinderPenaltyCountPatterns(history);
+}
+
+/// 计算单行或单列的规则 1 与规则 3 罚分（参考 Nayuki 的 finder-like 图案检测）。
+/// @param mat 行优先模块矩阵。
+/// @param dim 矩阵边长。
+/// @param horizontal YES 计算行，NO 计算列。
+/// @param index 行号或列号。
+/// @return 罚分。
+static inline int QCQRMatrixLinePenalty(const bool *mat, int dim, BOOL horizontal, int index) {
+    int penalty = 0;
+    BOOL runColor = NO;
+    int runLength = 0;
+    int history[7] = {0, 0, 0, 0, 0, 0, 0};
+    for (int k = 0; k < dim; k++) {
+        BOOL color = horizontal ? mat[index * dim + k] : mat[k * dim + index];
+        if (color == runColor) {
+            runLength++;
+            if (runLength == 5) { penalty += 3; }
+            else if (runLength > 5) { penalty += 1; }
+        } else {
+            QCQRFinderPenaltyAddHistory(runLength, history, dim);
+            if (!runColor) {
+                penalty += QCQRFinderPenaltyCountPatterns(history) * 40;
+            }
+            runColor = color;
+            runLength = 1;
+        }
+    }
+    penalty += QCQRFinderPenaltyTerminateAndCount(runColor, runLength, history, dim) * 40;
+    return penalty;
+}
+
 /// 按 ISO/IEC 18004 四条规则计算矩阵掩码罚分，分值越低越优。
+/// 规则 3 使用完整 run-history 判断 1:1:3:1:1 定位图案相似片段（更精确）。
 /// @param mat 行优先模块矩阵（true = 黑）。
 /// @param dim 矩阵边长。
 /// @return 罚分总和。
 static inline int QCQRMatrixPenalty(const bool *mat, int dim) {
     int penalty = 0;
-
-    // 规则 1：行/列中连续同色长度 >= 5，罚分 3 + (长度 - 5)。
     for (int r = 0; r < dim; r++) {
-        int run = 1;
-        for (int c = 1; c < dim; c++) {
-            if (mat[r * dim + c] == mat[r * dim + c - 1]) { run++; }
-            else {
-                if (run >= 5) { penalty += 3 + (run - 5); }
-                run = 1;
-            }
-        }
-        if (run >= 5) { penalty += 3 + (run - 5); }
+        penalty += QCQRMatrixLinePenalty(mat, dim, YES, r);
     }
     for (int c = 0; c < dim; c++) {
-        int run = 1;
-        for (int r = 1; r < dim; r++) {
-            if (mat[r * dim + c] == mat[(r - 1) * dim + c]) { run++; }
-            else {
-                if (run >= 5) { penalty += 3 + (run - 5); }
-                run = 1;
-            }
-        }
-        if (run >= 5) { penalty += 3 + (run - 5); }
+        penalty += QCQRMatrixLinePenalty(mat, dim, NO, c);
     }
 
     // 规则 2：2x2 同色块每块罚 3 分。
@@ -550,41 +809,15 @@ static inline int QCQRMatrixPenalty(const bool *mat, int dim) {
         }
     }
 
-    // 规则 3：出现 1011101 且一侧带 4 个浅色模块，每种方向罚 40 分。
-    static const uint8_t kPat[2][11] = {
-        {1, 0, 1, 1, 1, 0, 1, 0, 0, 0, 0},
-        {0, 0, 0, 0, 1, 0, 1, 1, 1, 0, 1},
-    };
-    for (int r = 0; r < dim; r++) {
-        for (int c = 0; c + 11 <= dim; c++) {
-            for (int p = 0; p < 2; p++) {
-                BOOL match = YES;
-                for (int k = 0; k < 11; k++) {
-                    if ((mat[r * dim + c + k] ? 1 : 0) != kPat[p][k]) { match = NO; break; }
-                }
-                if (match) { penalty += 40; }
-            }
-        }
-    }
-    for (int c = 0; c < dim; c++) {
-        for (int r = 0; r + 11 <= dim; r++) {
-            for (int p = 0; p < 2; p++) {
-                BOOL match = YES;
-                for (int k = 0; k < 11; k++) {
-                    if ((mat[(r + k) * dim + c] ? 1 : 0) != kPat[p][k]) { match = NO; break; }
-                }
-                if (match) { penalty += 40; }
-            }
-        }
-    }
-
-    // 规则 4：黑色模块占比偏离 50% 每 5% 罚 10 分。
+    // 规则 4：黑色模块占比偏离 50%，每偏离 5% 罚 10 分。
     int dark = 0;
     for (int i = 0; i < dim * dim; i++) {
         if (mat[i]) { dark++; }
     }
-    int percent = dark * 100 / (dim * dim);
-    penalty += (abs(percent - 50) / 5) * 10;
+    int total = dim * dim;
+    int k = (int)((abs(dark * 20 - total * 10) + total - 1) / total) - 1;
+    if (k < 0) { k = 0; }
+    penalty += k * 10;
     return penalty;
 }
 
@@ -673,6 +906,10 @@ QCQRGenerateOptions QCQRGenerateOptionsDefault(void) {
         .version = 0,
         .quietZone = 4,
         .pixelSize = 300,
+        .minVersion = 0,
+        .maxVersion = 0,
+        .maskPattern = -1,
+        .boostErrorCorrection = NO,
     };
     return o;
 }
@@ -865,6 +1102,36 @@ CGImageRef QCQRCreateImage(NSString *text, const QCQRGenerateOptions *opts, NSEr
         }
         return NULL;
     }
+    int firstVersion = 1;
+    int lastVersion = 40;
+    if (options.version > 0) {
+        firstVersion = options.version;
+        lastVersion = options.version;
+    } else {
+        if (options.minVersion < 0 || options.minVersion > 40 ||
+            options.maxVersion < 0 || options.maxVersion > 40) {
+            if (error) {
+                *error = QCQRCodecError(QCoreErrorInvalidArgument,
+                                        @"qore: minVersion and maxVersion must be 0 or 1..40");
+            }
+            return NULL;
+        }
+        firstVersion = options.minVersion > 0 ? options.minVersion : 1;
+        lastVersion = options.maxVersion > 0 ? options.maxVersion : 40;
+        if (firstVersion > lastVersion) {
+            if (error) {
+                *error = QCQRCodecError(QCoreErrorInvalidArgument,
+                                        @"qore: minVersion must not exceed maxVersion");
+            }
+            return NULL;
+        }
+    }
+    if (options.maskPattern < -1 || options.maskPattern > 7) {
+        if (error) {
+            *error = QCQRCodecError(QCoreErrorInvalidArgument, @"qore: maskPattern must be -1 or 0..7");
+        }
+        return NULL;
+    }
     if (options.quietZone < 0 || options.quietZone > 64) {
         if (error) {
             *error = QCQRCodecError(QCoreErrorInvalidArgument, @"qore: quietZone must be 0..64");
@@ -886,47 +1153,148 @@ CGImageRef QCQRCreateImage(NSString *text, const QCQRGenerateOptions *opts, NSEr
         return NULL;
     }
 
-    QCQREncodeMode mode = QCQREncodeModeByte;
-    if (QCQRIsNumericText(text)) {
-        mode = QCQREncodeModeNumeric;
-    } else if (QCQRIsAlnumText(text)) {
-        mode = QCQREncodeModeAlphanumeric;
-    }
-    BOOL needsECI = (mode == QCQREncodeModeByte && QCQRNeedsUTF8ECI(text));
-
-    // 选择版本：0 为自动选择最小可容纳版本；固定版本则直接校验容量。
-    int firstVersion = options.version > 0 ? options.version : 1;
-    int lastVersion = options.version > 0 ? options.version : 40;
-    int chosenVersion = 0;
-    int segmentBits = 0;
-    for (int v = firstVersion; v <= lastVersion; v++) {
-        int bits = QCQRSegmentBitLength(mode, v, text, (int)utf8Data.length, needsECI);
-        if (bits < 0) { continue; }
-        int capacityBits = QCQRDataCodewordCount(v, ecValue) * 8;
-        if (bits <= capacityBits) {
-            chosenVersion = v;
-            segmentBits = bits;
-            break;
+    // 将 NSString 拆为 Unicode 码点，并预计算每个码点的 UTF-8 字节长度与偏移。
+    int utf16Length = (int)text.length;
+    int *codePoints = (int *)malloc((size_t)(utf16Length + 1) * sizeof(int));
+    int *utf8Lengths = (int *)malloc((size_t)(utf16Length + 1) * sizeof(int));
+    int *byteOffsets = (int *)malloc((size_t)(utf16Length + 2) * sizeof(int));
+    if (!codePoints || !utf8Lengths || !byteOffsets) {
+        free(codePoints);
+        free(utf8Lengths);
+        free(byteOffsets);
+        if (error) {
+            *error = QCQRCodecError(QCoreErrorImageWrite, @"qore: out of memory");
         }
+        return NULL;
     }
-    if (chosenVersion == 0) {
+    int codePointCount = 0;
+    int byteOffset = 0;
+    BOOL needsECI = NO;
+    for (int i = 0; i < utf16Length; i++) {
+        unichar ch = [text characterAtIndex:(NSUInteger)i];
+        int cp = (int)ch;
+        if (ch >= 0xD800 && ch <= 0xDBFF && i + 1 < utf16Length) {
+            unichar low = [text characterAtIndex:(NSUInteger)(i + 1)];
+            if (low >= 0xDC00 && low <= 0xDFFF) {
+                cp = 0x10000 + (((int)ch - 0xD800) << 10) + ((int)low - 0xDC00);
+                i++;
+            }
+        }
+        int bytes = cp < 0x80 ? 1 : (cp < 0x800 ? 2 : (cp < 0x10000 ? 3 : 4));
+        if (cp > 0x7F) { needsECI = YES; }
+        codePoints[codePointCount] = cp;
+        utf8Lengths[codePointCount] = bytes;
+        byteOffsets[codePointCount] = byteOffset;
+        byteOffset += bytes;
+        codePointCount++;
+    }
+    byteOffsets[codePointCount] = byteOffset;
+
+    if (byteOffset != (int)utf8Data.length) {
+        free(codePoints);
+        free(utf8Lengths);
+        free(byteOffsets);
+        if (error) {
+            *error = QCQRCodecError(QCoreErrorInvalidArgument, @"qore: text is not valid UTF-8");
+        }
+        return NULL;
+    }
+    if (codePointCount > 7089) {
+        free(codePoints);
+        free(utf8Lengths);
+        free(byteOffsets);
         if (error) {
             *error = QCQRCodecError(QCoreErrorEncodeTooLong, @"qore: text exceeds QR version capacity");
         }
         return NULL;
     }
-    (void)segmentBits;
+
+    // 按版本桶做最优混合分段：字符计数位宽在 version 1..9 / 10..26 / 27..40 三档内一致。
+    QCQRSegment *chosenSegments = NULL;
+    int chosenSegmentCount = 0;
+    int chosenVersion = 0;
+    int chosenBits = 0;
+    QCQRSegment *cachedSegments = NULL;
+    int cachedSegmentCount = 0;
+    int cachedBucket = -1;
+    BOOL segmentBuildFailed = NO;
+    for (int v = firstVersion; v <= lastVersion; v++) {
+        int bucket = v <= 9 ? 0 : (v <= 26 ? 1 : 2);
+        if (bucket != cachedBucket) {
+            free(cachedSegments);
+            cachedSegments = NULL;
+            cachedSegmentCount = 0;
+            if (!QCQRBuildOptimalSegments(codePoints, utf8Lengths, byteOffsets,
+                                          codePointCount, v, &cachedSegments,
+                                          &cachedSegmentCount)) {
+                segmentBuildFailed = YES;
+                break;
+            }
+            cachedBucket = bucket;
+        }
+        int bits = QCQRSegmentsBitLength(cachedSegments, cachedSegmentCount, v, needsECI);
+        int capacityBits = QCQRDataCodewordCount(v, ecValue) * 8;
+        if (bits <= capacityBits) {
+            chosenVersion = v;
+            chosenBits = bits;
+            chosenSegments = cachedSegments;
+            chosenSegmentCount = cachedSegmentCount;
+            cachedSegments = NULL;
+            break;
+        }
+    }
+    free(cachedSegments);
+    if (chosenVersion == 0) {
+        free(codePoints);
+        free(utf8Lengths);
+        free(byteOffsets);
+        if (error) {
+            *error = QCQRCodecError(segmentBuildFailed ? QCoreErrorImageWrite : QCoreErrorEncodeTooLong,
+                                    segmentBuildFailed ? @"qore: out of memory"
+                                                       : @"qore: text exceeds QR version capacity");
+        }
+        return NULL;
+    }
+
+    // 可选纠错等级自动提升：版本不变的前提下尽量提升到更高纠错等级。
+    if (options.boostErrorCorrection) {
+        static const int levels[4] = {
+            QCECLevelL, QCECLevelM, QCECLevelQ, QCECLevelH
+        };
+        int rank = 0;
+        for (int i = 0; i < 4; i++) {
+            if (levels[i] == ecValue) { rank = i; break; }
+        }
+        for (int i = rank + 1; i < 4; i++) {
+            int bits = QCQRSegmentsBitLength(chosenSegments, chosenSegmentCount,
+                                             chosenVersion, needsECI);
+            if (chosenBits > bits) { chosenBits = bits; }
+            if (chosenBits <= QCQRDataCodewordCount(chosenVersion, levels[i]) * 8) {
+                ecValue = levels[i];
+            }
+        }
+    }
 
     int totalDataCodewords = QCQRDataCodewordCount(chosenVersion, ecValue);
     int capacityBits = totalDataCodewords * 8;
     QCQRBitBuffer bitBuf;
     if (!QCQRBitBufferInit(&bitBuf, totalDataCodewords)) {
+        free(chosenSegments);
+        free(codePoints);
+        free(utf8Lengths);
+        free(byteOffsets);
         if (error) { *error = QCQRCodecError(QCoreErrorImageWrite, @"qore: out of memory"); }
         return NULL;
     }
 
-    // 写入数据段、4 位终止符、字节对齐零位。
-    BOOL ok = QCQRWriteSegment(&bitBuf, mode, text, utf8Data, needsECI, chosenVersion);
+    // 写入混合数据段、4 位终止符、字节对齐零位。
+    BOOL ok = QCQRWriteOptimalSegments(&bitBuf, chosenSegments, chosenSegmentCount,
+                                       codePoints, (const uint8_t *)utf8Data.bytes,
+                                       chosenVersion, needsECI);
+    free(chosenSegments);
+    free(codePoints);
+    free(utf8Lengths);
+    free(byteOffsets);
     if (ok) {
         int remaining = capacityBits - bitBuf.bitLength;
         int terminator = remaining > 4 ? 4 : remaining;
@@ -968,11 +1336,13 @@ CGImageRef QCQRCreateImage(NSString *text, const QCQRGenerateOptions *opts, NSEr
         return NULL;
     }
 
-    // 枚举 8 种掩码，取罚分最低者。
+    // 自动模式枚举 8 种掩码取罚分最低者；手动模式只构建指定掩码。
     bool *bestMatrix = NULL;
     int bestPenalty = INT_MAX;
     int dim = QCDimensionForVersion(chosenVersion);
-    for (int mask = 0; mask < 8; mask++) {
+    int maskStart = options.maskPattern >= 0 ? options.maskPattern : 0;
+    int maskEnd = options.maskPattern >= 0 ? options.maskPattern : 7;
+    for (int mask = maskStart; mask <= maskEnd; mask++) {
         bool *candidate = QCQRBuildMatrix(interleaved, totalCodewords, chosenVersion, ecValue, mask);
         if (!candidate) { continue; }
         int penalty = QCQRMatrixPenalty(candidate, dim);

@@ -133,7 +133,7 @@ static const NSUInteger QCMixedSecondaryCycleCount = 5;
     _scanAreaHorizontalInset = 24.0;
     _scanAreaHeight = 300.0;
     _accentColor = [UIColor colorWithRed:0.20 green:0.78 blue:0.55 alpha:1.0];
-    _captureSessionPreset = AVCaptureSessionPreset1280x720;
+    _captureSessionPreset = AVCaptureSessionPreset1920x1080;
     _preferredFramesPerSecond = 30;
     _sessionQueue = dispatch_queue_create("com.qcore.mixed.scanner.session", DISPATCH_QUEUE_SERIAL);
     _videoQueue = dispatch_queue_create("com.qcore.mixed.scanner.video", DISPATCH_QUEUE_SERIAL);
@@ -343,6 +343,8 @@ static const NSUInteger QCMixedSecondaryCycleCount = 5;
         self.videoOutput = output;
     }
     [self.captureSession commitConfiguration];
+    // 数据输出连接与预览保持同为竖屏方向，避免帧缓冲中的条码被旋转 90°。
+    [self applyPortraitVideoOrientationToConnection:[self.videoOutput connectionWithMediaType:AVMediaTypeVideo]];
 
     if (self.preferredFramesPerSecond > 0) {
         [self qc_applyFrameRateLocked:device];

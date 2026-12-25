@@ -333,7 +333,7 @@ scanner.modalPresentationStyle = UIModalPresentationFullScreen;
     scanner.liveScanMode = QCScannerLiveScanModeAuto;
     scanner.liveFrameTimeBudget = 0.15;
     scanner.albumDecodeTimeBudget = 15.0;
-    scanner.captureSessionPreset = AVCaptureSessionPreset1280x720;
+    scanner.captureSessionPreset = AVCaptureSessionPreset1920x1080;
     scanner.preferredFramesPerSecond = 30;
     scanner.modalPresentationStyle = UIModalPresentationFullScreen;
 
@@ -1366,6 +1366,12 @@ opts.errorCorrectionLevel = QCQRErrorCorrectionLevelH;
 opts.version = 0;          // 0 = 自动选择最小版本；1..40 可强制指定
 opts.quietZone = 4;        // 四周白色静区模块数
 opts.pixelSize = 512;      // 目标输出边长（像素）
+
+// 进阶选项：版本范围、手动掩码、版本不变时自动提升纠错等级
+opts.minVersion = 0;              // 自动选版本时的最小版本，0 = 1
+opts.maxVersion = 0;              // 自动选版本时的最大版本，0 = 40
+opts.maskPattern = -1;            // -1 = 自动评估 8 种掩码；0..7 = 强制指定掩码
+opts.boostErrorCorrection = YES;  // 不增大版本的前提下尽量提升 L→M→Q→H
 CGImageRef customImage = QCQRCreateImage(@"订单 20261218", &opts, &error);
 
 // 直接生成 PNG 数据，便于保存或上传
@@ -1408,6 +1414,11 @@ if (qrImage != nil) {
 ```
 
 - 图片大小通过 `QCQRGenerateOptions.pixelSize` 设置，输出为正方形 `pixelSize × pixelSize` 像素（最大 8192）。
+- QR 编码器的混合分段动态规划、掩码惩罚评分与纠错等级提升策略参考 Project Nayuki QR Code generator（MIT License）。
+- 自动做 Numeric / Alphanumeric / Byte 最优混合分段，例如长数字串或数字+字母数字串会按段切换模式以减小版本；非 ASCII 文本统一使用 UTF-8 Byte 段并在开头写入 ECI 26。
+- 掩码选择使用完整的 ISO/IEC 18004 惩罚规则与 1:1:3:1:1 定位图案相似片段检测；可通过 `maskPattern` 强制指定 0..7。
+- `version` > 0 时强制指定版本；`version == 0` 时可通过 `minVersion` / `maxVersion` 限制自动选版本的范围。
+- `boostErrorCorrection = YES` 时，若当前版本仍能容纳更高纠错等级的数据，会自动提升到最高可行等级（L→M→Q→H），不改变版本与尺寸。
 - 模块使用整数像素倍率放大并居中于白色画布，避免缩放发虚；当 `pixelSize` 小于 QR 模块总数时按每模块 1 像素输出，实际边长可能大于设定值。
 - 保存图片接口：`QCQRWritePNGDataToFile` 可直接从文本生成并写入文件；`-[UIImage qc_writePNGToFile:error:]` 可将已生成的 `UIImage` 写入文件。
 - 文本不能为空；超出 QR 版本 40 容量时返回 `QCoreErrorEncodeTooLong`。
