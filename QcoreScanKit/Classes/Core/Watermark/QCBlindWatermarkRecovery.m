@@ -447,26 +447,22 @@ static void QCBlindRecoveryScaledTemplateSize(int templateWidth,
 /// @param margin 局部搜索半径（工作图像像素）。
 /// @param stride 搜索步长。
 /// @return 返回最佳匹配点；无有效位置时 score = -2。
-static QCBlindRecoveryPoint QCBlindRecoveryMatchScale(const float *image,
-                                                      int imageWidth,
-                                                      int imageHeight,
-                                                      const double *integral,
-                                                      const double *integralSq,
-                                                      const float *templ,
-                                                      int templateWidth,
-                                                      int templateHeight,
-                                                      double scale,
-                                                      double factorX,
-                                                      double factorY,
-                                                      BOOL fullSearch,
-                                                      int centerX,
-                                                      int centerY,
-                                                      int margin,
-                                                      int stride) {
+static QCBlindRecoveryPoint QCBlindRecoveryMatchTargetSize(const float *image,
+                                                           int imageWidth,
+                                                           int imageHeight,
+                                                           const double *integral,
+                                                           const double *integralSq,
+                                                           const float *templ,
+                                                           int templateWidth,
+                                                           int templateHeight,
+                                                           int rw,
+                                                           int rh,
+                                                           BOOL fullSearch,
+                                                           int centerX,
+                                                           int centerY,
+                                                           int margin,
+                                                           int stride) {
     QCBlindRecoveryPoint result = {-2.0, 0, 0};
-    int rw = 0;
-    int rh = 0;
-    QCBlindRecoveryScaledTemplateSize(templateWidth, templateHeight, scale, factorX, factorY, &rw, &rh);
     if (rw <= 0 || rh <= 0 || rw > imageWidth || rh > imageHeight) {
         return result;
     }
@@ -552,6 +548,48 @@ static QCBlindRecoveryPoint QCBlindRecoveryMatchScale(const float *image,
     result.x = bestX;
     result.y = bestY;
     return result;
+}
+
+/// 按模板等比例缩放倍数匹配局部区域，内部转发到显式目标尺寸匹配实现。
+/// @param image 工作图像。
+/// @param imageWidth 工作图像宽度。
+/// @param imageHeight 工作图像高度。
+/// @param integral 工作图像灰度积分图。
+/// @param integralSq 工作图像灰度平方积分图。
+/// @param templ 模板灰度图。
+/// @param templateWidth 模板宽度。
+/// @param templateHeight 模板高度。
+/// @param scale 模板相对原图的缩放倍数。
+/// @param factorX 工作图像相对原图的横向比例。
+/// @param factorY 工作图像相对原图的纵向比例。
+/// @param fullSearch YES 表示全图搜索，NO 表示局部搜索。
+/// @param centerX 局部搜索中心 x。
+/// @param centerY 局部搜索中心 y。
+/// @param margin 局部搜索半径。
+/// @param stride 搜索步长。
+/// @return 返回最佳匹配点；无有效位置时 score = -2。
+static QCBlindRecoveryPoint QCBlindRecoveryMatchScale(const float *image,
+                                                      int imageWidth,
+                                                      int imageHeight,
+                                                      const double *integral,
+                                                      const double *integralSq,
+                                                      const float *templ,
+                                                      int templateWidth,
+                                                      int templateHeight,
+                                                      double scale,
+                                                      double factorX,
+                                                      double factorY,
+                                                      BOOL fullSearch,
+                                                      int centerX,
+                                                      int centerY,
+                                                      int margin,
+                                                      int stride) {
+    int rw = 0;
+    int rh = 0;
+    QCBlindRecoveryScaledTemplateSize(templateWidth, templateHeight, scale, factorX, factorY, &rw, &rh);
+    return QCBlindRecoveryMatchTargetSize(image, imageWidth, imageHeight, integral, integralSq,
+                                          templ, templateWidth, templateHeight, rw, rh,
+                                          fullSearch, centerX, centerY, margin, stride);
 }
 
 /// 构造某分辨率下的灰度工作图与积分图。
@@ -857,6 +895,65 @@ QCBlindWatermarkCropMatch *QCBlindWatermarkEstimateCropParameters(
         fullBest.x = predFullX;
         fullBest.y = predFullY;
     }
+    // 第四级：按模板宽高的整数像素变化做亚像素比例精修，并重新搜索 ±2 像素位置。
+    // 粗/中/细搜索的二分缩放间隔可能跨过真实整数倍（例如 0.7 倍裁剪后还原为约 1.43，或未缩放裁剪时 1.0），
+    // 1 像素的位置或尺寸误差就会破坏 4×4 DWT 分块相位，导致裁剪恢复后水印无法提取。
+    if (fullBest.score > -1.5) {
+        double fineStep = 1.0 / (double)MAX(tw, th);
+        QCBlindRecoveryPoint fineBest = fullBest;
+        double fineBestScale = fullBestScale;
+        for (int k = -3; k <= 3; k++) {
+            double scale = fullBestScale + (double)k * fineStep;
+            if (scale < 0.01 || scale > 100.0) {
+                continue;
+            }
+            QCBlindRecoveryPoint point = QCBlindRecoveryMatchScale(originalGray, width, height,
+                                                                   fullIntegral, fullIntegralSq,
+                                                                   templateGray, tw, th,
+                                                                   scale, 1.0, 1.0,
+                                                                   NO, fullBest.x, fullBest.y, 2, 1);
+            if (point.score > fineBest.score) {
+                fineBest = point;
+                fineBestScale = scale;
+            }
+        }
+        if (fineBest.score > fullBest.score) {
+            fullBest = fineBest;
+            fullBestScale = fineBestScale;
+        }
+    }
+    // 第五级：独立精修目标宽高 ±2 像素。缩放攻击后的取整会让宽高比例与单倍 scale 略不一致
+    // （例如 466×827 缩到 280×496 后再还原），单 scale 只能同时取整一个比例，偏差 1–2 像素就会破坏分块相位。
+    int bestRw = MAX(1, (int)llround((double)tw * fullBestScale));
+    int bestRh = MAX(1, (int)llround((double)th * fullBestScale));
+    if (fullBest.score > -1.5) {
+        int baseRw = bestRw;
+        int baseRh = bestRh;
+        QCBlindRecoveryPoint exactBest = fullBest;
+        for (int dh = -2; dh <= 2; dh++) {
+            for (int dw = -2; dw <= 2; dw++) {
+                int rw = baseRw + dw;
+                int rh = baseRh + dh;
+                if (rw <= 0 || rh <= 0 || rw > width || rh > height) {
+                    continue;
+                }
+                QCBlindRecoveryPoint point = QCBlindRecoveryMatchTargetSize(originalGray, width, height,
+                                                                            fullIntegral, fullIntegralSq,
+                                                                            templateGray, tw, th,
+                                                                            rw, rh,
+                                                                            NO, fullBest.x, fullBest.y, 1, 1);
+                if (point.score > exactBest.score) {
+                    exactBest = point;
+                    bestRw = rw;
+                    bestRh = rh;
+                }
+            }
+        }
+        if (exactBest.score > fullBest.score) {
+            fullBest = exactBest;
+            fullBestScale = 0.5 * ((double)bestRw / (double)tw + (double)bestRh / (double)th);
+        }
+    }
     free(fullIntegral);
     free(fullIntegralSq);
     free(originalGray);
@@ -864,8 +961,8 @@ QCBlindWatermarkCropMatch *QCBlindWatermarkEstimateCropParameters(
 
     int x1 = MAX(0, MIN(width - 1, fullBest.x));
     int y1 = MAX(0, MIN(height - 1, fullBest.y));
-    int cropWidth = MAX(1, (int)llround((double)tw * fullBestScale));
-    int cropHeight = MAX(1, (int)llround((double)th * fullBestScale));
+    int cropWidth = MAX(1, bestRw);
+    int cropHeight = MAX(1, bestRh);
     int x2 = MIN(width, x1 + cropWidth);
     int y2 = MIN(height, y1 + cropHeight);
     if (x2 <= x1 || y2 <= y1) {
