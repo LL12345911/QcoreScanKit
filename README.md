@@ -332,6 +332,8 @@ scanner.modalPresentationStyle = UIModalPresentationFullScreen;
     scanner.qrOptions.effort = QCDetectorEffortBalanced;
     scanner.liveScanMode = QCScannerLiveScanModeAuto;
     scanner.liveFrameTimeBudget = 0.15;
+    scanner.albumMultiCodeEnabled = YES; // 相册多码识别开关，默认 NO；仅返回首个有效结果，设为 YES 开启多码
+    scanner.albumMaxResults = 8;         // 相册最多返回数量（1–16），默认 8
     scanner.albumDecodeTimeBudget = 15.0;
     scanner.captureSessionPreset = AVCaptureSessionPreset1920x1080;
     scanner.preferredFramesPerSecond = 30;
@@ -626,7 +628,9 @@ scanner.resultsHandler = ^(NSArray<QCQRResult *> * _Nullable results, QCScanResu
 - `preferredFramesPerSecond`：相机目标帧率上限，默认 `30`；设为 `<= 0` 使用设备默认帧率。
 - `adaptiveFrameSkippingEnabled`：上一帧处理耗时超过预算一定比例时自动跳过后续帧，默认 `YES`。
 - `thermalThrottlingEnabled`：设备发热时自动限制预算并避免继续尝试 `Deep`，危急状态固定 `Fast` 并跳过 ROI 复用，默认 `YES`；仅影响 `Auto` / `Fast`，`Fixed` 模式保持原配置。
-- `albumDecodeTimeBudget`：相册选图识别的单次时间上限（秒），默认 `15.0`；小于等于 `0` 表示不限制。相册路径先对缩放图/原图执行一次短预算 `Fast` 多码预检（默认不超过 500ms），普通照片可快速返回全部可解码结果；预检未识别再使用 `Deep` 档完整恢复链路（最长边超过 2048 像素的图片先识别缩小后的版本，未识别再用原图；Deep 尝试各自受该上限约束）；超过上限后停止识别并提示「识别超时，请尝试更清晰的图片」，保证任何图片都有确定的结束时间。
+- `albumMultiCodeEnabled`：相册选图识别是否启用多码模式，默认 `NO`。默认只返回首个有效二维码，减少多码搜索与结果整理耗时；设为 `YES` 后返回多个有效结果并受 `albumMaxResults` 限制；实时相机帧不受影响。
+- `albumMaxResults`：相册选图识别最多返回的二维码数量，默认 `8`，范围 `1–16`；仅 `albumMultiCodeEnabled = YES` 时生效。最终上限同时兼容 `qrOptions.maxResults` 的更大值（最高 16），避免已有配置失效；去重后超过上限的结果会被截断。
+- `albumDecodeTimeBudget`：相册选图识别的单次时间上限（秒），默认 `15.0`；小于等于 `0` 表示不限制。相册路径先对缩放图/原图执行一次短预算 `Fast` 多码/单码预检（默认不超过 500ms），普通照片可快速返回全部可解码结果；预检未识别再使用 `Deep` 档完整恢复链路（最长边超过 2048 像素的图片先识别缩小后的版本，未识别再用原图；Deep 尝试各自受该上限约束）；超过上限后停止识别并提示「识别超时，请尝试更清晰的图片」，保证任何图片都有确定的结束时间。
 - `titleText` / `hintText`：标题与提示文案。
 - `scanAreaMaxSide` / `scanAreaHorizontalInset`：取景框尺寸与左右边距。
 - `accentColor`：取景框四角、扫描线与设置按钮强调色。
@@ -951,6 +955,8 @@ QCMixedScannerViewController *scanner = [[QCMixedScannerViewController alloc] in
 scanner.continuousScan = YES;            // 连续扫描，默认 NO（识别首个结果后自动关闭）
 scanner.continuousScanInterval = 1.5;    // 连续扫描间隔（秒）
 scanner.frameTimeBudget = 0.15;          // QR / TwoD / OneD 单阶段预算（秒）
+scanner.albumMultiCodeEnabled = YES;     // 相册多码识别开关，默认 NO；仅返回首个有效结果，设为 YES 开启多码
+scanner.albumMaxResults = 8;             // 相册最多返回结果总数（1–16），默认 8
 scanner.albumDecodeTimeBudget = 15.0;    // 相册静态图总预算（秒）
 scanner.modalPresentationStyle = UIModalPresentationFullScreen;
 
@@ -1031,11 +1037,11 @@ scanner.resultsHandler = ^(NSArray<QCMixedScanResult *> * _Nullable results, QCS
 
 - 回调结果 `QCMixedScanResult` 包含 `kind`（`QRCode` / `OneD` / `TwoD` / `MaxiCode` / `Watermark`）、`symbologyName`、`text`、`addonText`（一维码附加码）与 `rawResult`（对应子模块原始结果，可按类型取版本、角点等详情）。
 - 实时帧调度：每帧都优先以 Fast 模式尝试 QR，未命中时在后续帧轮转调度单个二级解码器（TwoD → OneD → TwoD → OneD → MaxiCode），避免每帧同时跑全部解码器拖慢预览；每个阶段使用 `frameTimeBudget`（默认 0.15s），MaxiCode 低频轮转，不进入 QR 热路径。
-- 相册静态图：在 `albumDecodeTimeBudget`（默认 15s）内依次尝试 QR（Deep 多码）、TwoD（多码）、OneD（多码）、MaxiCode 与水印提取，汇总全部命中结果并按码类+码值去重；读取与识别期间显示全屏加载遮罩、旋转指示器与「正在识别图片中的全部码类…」提示，并拦截重复操作。
+- 相册静态图：在 `albumDecodeTimeBudget`（默认 15s）内依次尝试 QR（Deep）、TwoD、OneD、MaxiCode 与水印提取，汇总全部命中结果并按码类+码值去重；`albumMultiCodeEnabled` 默认 `NO`，按上述优先级只返回首个有效结果，设为 `YES` 开启多码；`albumMaxResults` 默认 `8`（1–16），限制结果总数，达到上限后提前结束剩余码类识别，减少无效耗时；读取与识别期间显示全屏加载遮罩、旋转指示器与「正在识别图片中的全部码类…」提示，并拦截重复操作。
 - `resultsHandler`：统一回调（`NSArray<QCMixedScanResult *> * _Nullable results, QCScanResultSource source, QCScanCallbackEvent event`）；识别成功时相机实时扫码返回单元素数组，相册识别返回全部码类结果；取消时 `results` 为 `nil`、`event` 为 `QCScanCallbackEventCancelled`。
 - 取景框默认最大宽度 340pt、高度 300pt（高度同时不超过屏幕高度的 34%），比其它独立扫码页略大，便于同一画面容纳更多码类；可通过 `scanAreaMaxSide`、`scanAreaHeight`、`scanAreaHorizontalInset` 调整。
 - 支持连续扫描、手电筒、相册选图与统一 `resultsHandler` / `delegate` 回调；布局为纯 Frame，适配安全区与暗色模式。
-- 宿主需在 Info.plist 中配置 `NSCameraUsageDescription`；Demo 首页「扫码」分组提供「混合扫码（全部码类）」入口，并可在设置页开关显隐。
+- 宿主需在 Info.plist 中配置 `NSCameraUsageDescription`；Demo 首页「扫码」分组提供「混合扫码（全部码类）」入口，并可在设置页开关显隐；设置页「更多选项」中的「相册多码识别」默认关闭，开启后应用于混合扫码及其他扫码页相册选图与首页图片识别入口；「扫码多码选择」默认关闭，开启后标准二维码扫描页实时同屏多码时显示候选框供用户点选。
 
 ### 可选模块：MaxiCode
 
@@ -1216,7 +1222,7 @@ NSArray<QC1DResult *> *all = QC1DDecodeAll(cgImage, &options, &error);
 - 每个结果包含 `text`、`addonText`、`rawBytes`、`symbology`、四角 `quad` 与 `orientation`；`enabledTypes` 可只开启需要识别的码制，`timeBudgetMs` 用于控制单次检测预算。
 - `QC1DDecode` / `QC1DDecodeAll` 同步执行多角度扫描，视频流或大图建议放在后台队列，并结合 `timeBudgetMs` 控制单帧耗时。
 - OneD 模块不依赖 QR 核心与 UIKit，可单独 `pod 'QcoreScanKit/OneD'` 或直接复制 `Core/OneD/` 到其他工程；未接入时 `QCScannerViewController` 默认链路仍只识别 QR Code，性能与识别能力不受影响。
-- 一维码相机扫描页 `QC1DScannerViewController` 支持相册多码识别，读取与识别期间显示加载遮罩与指示器，并拦截重复点击；通过统一 `resultsHandler` 或统一 delegate 可获取相机与相册全部结果与取消事件。
+- 一维码相机扫描页 `QC1DScannerViewController` 支持相册多码识别：`albumMultiCodeEnabled` 默认 `NO`（仅返回首个有效结果，设为 `YES` 开启多码），`albumMaxResults` 默认 `8`、范围 `1–16`（最终上限兼容 `scanOptions.maxResults` 的更大值，最高 16），`albumDecodeTimeBudget` 默认 `15.0` 秒（`<= 0` 不限制，超时提示「识别超时，请尝试更清晰的图片」），去重后按上限截断；读取与识别期间显示加载遮罩与指示器，并拦截重复点击；通过统一 `resultsHandler` 或统一 delegate 可获取相机与相册全部结果与取消事件。
 
 ### 生成一维码图片（OneD）
 
@@ -1298,7 +1304,7 @@ QC2DResult *grayResult = QC2DDecodeGray(gray, width, height, bytesPerRow, &optio
 - TwoD 模块基于系统 `Vision` 框架，独立于 QR 核心与 OneD，可单独 `pod 'QcoreScanKit/TwoD'` 或直接复制 `Core/TwoD/` 到其他工程；未调用 `QC2D*` API 时不会进入 QR / OneD 识别链路，现有识别能力与效率不受影响。
 - 测试图片与校验脚本见 `TestImages/TwoD/`（PDF417 / Data Matrix / Aztec、90° 旋转与空白负样本）。
 - 内部实现：PDF417 / Data Matrix / Aztec 码图生成实现位于 `Core/TwoD/QC2DEncode.h`，这是内部 header-only 文件，仅由 `QC2D.m` 包含一次，内部辅助函数统一使用 `static inline`；公开函数声明继续保留在 `QC2D.h`，导出符号与外部调用方式不变。
-- 实时相机扫描可使用 `QC2DScannerViewController`：直接读取 AVCapture Y 平面并调用 `QC2DDecodeGrayAll`，支持连续扫描、码制筛选、手电筒与相册多码选图，相册读取与识别期间显示加载遮罩与指示器，通过统一 `resultsHandler` 可获取相机与相册全部结果与取消事件，与 `QCScannerViewController` / `QC1DScannerViewController` 链路相互独立。
+- 实时相机扫描可使用 `QC2DScannerViewController`：直接读取 AVCapture Y 平面并调用 `QC2DDecodeGrayAll`，支持连续扫描、码制筛选、手电筒与相册多码选图；`albumMultiCodeEnabled` 默认 `NO`（仅返回首个有效结果，设为 `YES` 开启多码），`albumMaxResults` 默认 `8`、范围 `1–16`（最终上限兼容 `scanOptions.maxResults` 的更大值，最高 16），`albumDecodeTimeBudget` 默认 `15.0` 秒（`<= 0` 不限制，超时提示「识别超时，请尝试更清晰的图片」），去重后按上限截断；相册读取与识别期间显示加载遮罩与指示器，通过统一 `resultsHandler` 可获取相机与相册全部结果与取消事件，与 `QCScannerViewController` / `QC1DScannerViewController` 链路相互独立。
 
 ### 生成二维码图片（TwoD）
 
@@ -1490,6 +1496,7 @@ QCQRResult *result = QCQRDecode(cgImage, &opts, &error);
 - **局部控制网格 / 正则化 TPS 兜底（Tier 6）**：复用轴向扫描 + 鲁棒 Chebyshev 拟合得到的 33 站点平滑外边界，沿四边等间隔取 9 个控制点（共 32 个）并按需加入右下对齐点 `(dim-6.5, dim-6.5)`；在归一化模块坐标下求解带 `λ=1e-4` 正则项的薄板样条（`φ(r)=0.5*r²*log(r²)`），直接按模块中心逆映射到原灰度图采样并送 RS 校验，不做整图二次重采样。先尝试带对齐锚点模型，失败退回纯边界模型；仅当存在曲率/对齐残差证据、候选定位得分足够且未超时时执行，`Fast` 档最多 1 次，`Balanced`/`Deep` 也设有上限，避免复杂背景和负样本耗时失控。
 - **视频流多帧最佳 ROI 补丁**：实时扫描页为最近最多 3 个未识别 ROI 维护历史最佳清晰度灰度补丁（稀疏中心差分梯度能量评估，清晰度超过 1.02 倍才替换，单补丁长边不超过 384 像素，超过 6 帧淘汰）；当前帧 ROI 解码失败后在单次 30ms 限制内回查最佳补丁（每帧最多 2 次），结果四边形自动映射回当前帧，成功后清空补丁。用于缓解运动模糊、瞬时失焦或反光闪烁导致的单帧退化。
 - **自动短时变焦重试**：`Auto` 模式下连续 6 帧未识别且仍有候选时，按 `1.5x → 2.0x → 复位` 分级变焦重试（每级约 2 秒，复位后约 2 秒冷却），识别成功或连续无候选 10 帧立即复位；不改变手动变焦/多码手动选择行为，严重发热时禁用。
+- **测试图片总览**：`TestImages/CATALOG.md` 汇总全部测试图片缩略图与对应码值（QR / OneD / TwoD / MaxiCode / 水印码）。
 - **效率评估（53 张 `TestImages` 全量 `568/568` 项通过）**：相比改动前基线，`single_mode` 全档位耗时中位数差约 `-0.01 ms`，P95 比值约 `1.14`（主要来自失败候选上追加的少量 TPS 尝试）；`52_normal_on_dark_scene_1080p`、`53_real_bridge_photo`、`16_curved_surface` 等关键样本耗时与基线基本持平（如 `52` Fast `22.8 → 22.9 ms`，`53` Deep `35.0 → 35.5 ms`）。TPS 对低可信候选增加 `(ctx.plausible || set.score >= 0.88)` 门控，避免在暗场景等非曲面候选上产生无效开销。
 
 ## Bench 与 CLI 使用

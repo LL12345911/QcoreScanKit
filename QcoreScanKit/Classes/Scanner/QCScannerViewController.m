@@ -117,7 +117,8 @@ static UIButton *QCScannerMakeCircleButton(NSString *accessibilityLabel, CGFloat
 - (void)qc_notifyResults:(nullable NSArray<QCQRResult *> *)results source:(QCScanResultSource)source event:(QCScanCallbackEvent)event;
 
 /// 过滤空文本并去重相册多码识别结果。
-- (NSArray<QCQRResult *> *)qc_validAlbumResults:(nullable NSArray<QCQRResult *> *)results;
+- (NSArray<QCQRResult *> *)qc_validAlbumResults:(nullable NSArray<QCQRResult *> *)results
+                                           limit:(NSInteger)limit;
 
 /// 投递相册多码识别结果。
 - (void)deliverAlbumResults:(NSArray<QCQRResult *> *)results;
@@ -292,6 +293,8 @@ static UIButton *QCScannerMakeCircleButton(NSString *accessibilityLabel, CGFloat
     _liveScanMode = QCScannerLiveScanModeAuto;
     _liveFrameTimeBudget = 0.15;
     _liveDeepFrameTimeBudget = 0.30;
+    _albumMultiCodeEnabled = NO;
+    _albumMaxResults = 8;
     _albumDecodeTimeBudget = 15.0;
     _multiCodeStrategy = QCScannerMultiCodeStrategyNearestCenter;
     _showsMultiCodeCandidateBoxes = YES;
@@ -1849,9 +1852,11 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
 - (void)decodeAlbumImage:(UIImage *)image {
     [self showAlbumDecodingState];
     QCQROptions options = self.qrOptions;
-    // 相册静态图支持同图多码：一次性返回全部可解码二维码，避免多码图片只回调首个结果。
-    options.multi = YES;
-    options.maxResults = self.qrOptions.maxResults > 8 ? self.qrOptions.maxResults : 8;
+    // 相册静态图按配置启用多码或单码模式：多码时一次性返回去重后的全部可解码二维码（受 albumMaxResults 限制），
+    // 单码时直接按单结果快速返回，减少多码搜索与结果整理耗时。
+    NSInteger albumLimit = [self qc_albumResultLimit];
+    options.multi = self.albumMultiCodeEnabled;
+    options.maxResults = (int)albumLimit;
     options.returnUnreadableDetections = NO;
     options.effort = QCDetectorEffortDeep;
     // 相册图以 Deep 档完整恢复作为兜底，并用短预算 Fast 预检加快普通照片；极端污损图可能长时间停在加载态，
@@ -1879,18 +1884,22 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
         CGImageRef scaledImage = QCScannerCreateDownscaledCGImage(image, 2048.0);
         if (scaledImage) {
             NSError *scaledError = nil;
-            results = [decodeSelf qc_validAlbumResults:QCQRDecodeAll(scaledImage, &fastOptions, &scaledError)];
+            results = [decodeSelf qc_validAlbumResults:QCQRDecodeAll(scaledImage, &fastOptions, &scaledError)
+                                                                       limit:albumLimit];
             if (results.count == 0) {
-                results = [decodeSelf qc_validAlbumResults:QCQRDecodeAll(scaledImage, &options, &scaledError)];
+                results = [decodeSelf qc_validAlbumResults:QCQRDecodeAll(scaledImage, &options, &scaledError)
+                                                                  limit:albumLimit];
             }
             CGImageRelease(scaledImage);
         }
         CGImageRef cgImage = (results.count > 0) ? NULL : QCScannerCreateNormalizedCGImage(image);
         if (cgImage) {
             NSError *error = nil;
-            results = [decodeSelf qc_validAlbumResults:QCQRDecodeAll(cgImage, &fastOptions, &error)];
+            results = [decodeSelf qc_validAlbumResults:QCQRDecodeAll(cgImage, &fastOptions, &error)
+                                                          limit:albumLimit];
             if (results.count == 0) {
-                results = [decodeSelf qc_validAlbumResults:QCQRDecodeAll(cgImage, &options, &error)];
+                results = [decodeSelf qc_validAlbumResults:QCQRDecodeAll(cgImage, &options, &error)
+                                                     limit:albumLimit];
             }
             CGImageRelease(cgImage);
         }
@@ -1913,11 +1922,32 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     });
 }
 
-/// 过滤空文本并去重相册多码识别结果。
+/// 设置相册最多返回的二维码数量，限制在 1–16。
+/// @param albumMaxResults 配置的返回数量。
+- (void)setAlbumMaxResults:(NSInteger)albumMaxResults {
+    _albumMaxResults = MAX((NSInteger)1, MIN((NSInteger)16, albumMaxResults));
+}
+
+/// 计算相册识别有效结果上限。
+/// @return 多码启用时返回配置上限（兼容 qrOptions 更大值，最高 16），关闭时返回 1。
+- (NSInteger)qc_albumResultLimit {
+    if (!self.albumMultiCodeEnabled) {
+        return 1;
+    }
+    NSInteger limit = MAX((NSInteger)1, MIN((NSInteger)16, self.albumMaxResults));
+    if (self.qrOptions.maxResults > limit) {
+        limit = MIN((NSInteger)16, (NSInteger)self.qrOptions.maxResults);
+    }
+    return limit;
+}
+
+/// 过滤空文本并去重相册多码识别结果，按配置上限截断。
 /// @param results 原始二维码结果数组。
+/// @param limit 最大返回数量。
 /// @return 有效且去重后的结果数组。
-- (NSArray<QCQRResult *> *)qc_validAlbumResults:(nullable NSArray<QCQRResult *> *)results {
-    if (results.count == 0) {
+- (NSArray<QCQRResult *> *)qc_validAlbumResults:(nullable NSArray<QCQRResult *> *)results
+                                           limit:(NSInteger)limit {
+    if (results.count == 0 || limit <= 0) {
         return @[];
     }
     NSMutableArray<QCQRResult *> *valid = [NSMutableArray array];
@@ -1931,6 +1961,9 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
         }
         [seen addObject:result.text];
         [valid addObject:result];
+        if ((NSInteger)valid.count >= limit) {
+            break;
+        }
     }
     return [valid copy];
 }

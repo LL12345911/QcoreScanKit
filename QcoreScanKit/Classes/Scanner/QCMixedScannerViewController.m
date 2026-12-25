@@ -85,6 +85,12 @@ static const NSUInteger QCMixedSecondaryCycleCount = 5;
 
 - (void)qc_notifyResults:(nullable NSArray<QCMixedScanResult *> *)results source:(QCScanResultSource)source event:(QCScanCallbackEvent)event;
 - (void)qc_deliverAlbumResults:(NSArray<QCMixedScanResult *> *)results;
+- (void)setAlbumMaxResults:(NSInteger)albumMaxResults;
+- (NSInteger)qc_albumResultLimit;
+- (BOOL)qc_albumShouldContinueSince:(CFTimeInterval)begin
+                            totalMs:(double)totalMs
+                              count:(NSUInteger)count
+                              limit:(NSInteger)limit;
 
 @end
 
@@ -122,6 +128,8 @@ static const NSUInteger QCMixedSecondaryCycleCount = 5;
     _continuousScanInterval = 1.5;
     _frameTimeBudget = 0.15;
     _albumDecodeTimeBudget = 15.0;
+    _albumMultiCodeEnabled = NO;
+    _albumMaxResults = 8;
     _showsTorchButton = YES;
     _showsAlbumButton = YES;
     _showsBackButton = YES;
@@ -573,24 +581,61 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     }
 }
 
-/// 相册静态图混合识别：在总时间预算内依次尝试 QR（Deep 多码）、TwoD（多码）、OneD（多码）、MaxiCode 与水印提取，
-/// 汇总全部命中的码值；预算耗尽时提前结束并返回已收集结果。
+/// 设置相册最多返回的结果总数，限制在 1–16。
+/// @param albumMaxResults 配置的返回数量。
+- (void)setAlbumMaxResults:(NSInteger)albumMaxResults {
+    _albumMaxResults = MAX((NSInteger)1, MIN((NSInteger)16, albumMaxResults));
+}
+
+/// 计算相册识别有效结果上限。
+/// @return 多码启用时返回 albumMaxResults（1–16），关闭时返回 1。
+- (NSInteger)qc_albumResultLimit {
+    if (!self.albumMultiCodeEnabled) {
+        return 1;
+    }
+    return MAX((NSInteger)1, MIN((NSInteger)16, self.albumMaxResults));
+}
+
+/// 判断相册多码混合识别是否应继续下一阶段。
+/// @param begin 起始时间戳。
+/// @param totalMs 总预算毫秒；小于等于 0 表示不限制。
+/// @param count 当前已收集结果数。
+/// @param limit 最大结果数。
+/// @return 未达到结果上限且预算未耗尽返回 YES。
+- (BOOL)qc_albumShouldContinueSince:(CFTimeInterval)begin
+                            totalMs:(double)totalMs
+                              count:(NSUInteger)count
+                              limit:(NSInteger)limit {
+    if ((NSInteger)count >= limit) {
+        return NO;
+    }
+    return ![self qc_budgetExhaustedSince:begin totalMs:totalMs];
+}
+
+/// 相册静态图混合识别：在总时间预算内依次尝试 QR（Deep）、TwoD、OneD、MaxiCode 与水印提取，
+/// 按 albumMultiCodeEnabled 决定多码或单码，结果总数受 albumMaxResults 限制；达到上限或预算耗尽时提前结束并返回已收集结果。
 /// @param cgImage 已按方向归一化的静态图。
 /// @return 全部命中的统一结果数组；未命中返回空数组。
 - (NSArray<QCMixedScanResult *> *)qc_decodeAlbumCGImage:(CGImageRef)cgImage {
     CFTimeInterval begin = CFAbsoluteTimeGetCurrent();
     double totalMs = self.albumDecodeTimeBudget > 0.0 ? self.albumDecodeTimeBudget * 1000.0 : 0.0;
+    BOOL multiEnabled = self.albumMultiCodeEnabled;
+    NSInteger limit = [self qc_albumResultLimit];
+    int phaseMaxResults = (int)limit;
     NSMutableArray<QCMixedScanResult *> *results = [NSMutableArray array];
     NSMutableSet<NSString *> *seenKeys = [NSMutableSet set];
 
-    if (![self qc_budgetExhaustedSince:begin totalMs:totalMs]) {
+    if ([self qc_albumShouldContinueSince:begin totalMs:totalMs count:results.count limit:limit]) {
         QCQROptions qrOptions = QCQROptionsDefault();
-        qrOptions.multi = YES;
-        qrOptions.maxResults = 8;
+        qrOptions.multi = multiEnabled;
+        qrOptions.maxResults = phaseMaxResults;
         qrOptions.effort = QCDetectorEffortDeep;
         qrOptions.timeBudgetMs = totalMs > 0.0 ? MIN(5000.0, [self qc_remainingMsSince:begin totalMs:totalMs]) : 0.0;
         NSArray<QCQRResult *> *qrResults = QCQRDecodeAll(cgImage, &qrOptions, NULL);
         for (QCQRResult *item in qrResults) {
+            if ((NSInteger)results.count >= limit) {
+                break;
+            }
             if (!item.decoded || item.text.length == 0) {
                 continue;
             }
@@ -603,13 +648,16 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
                                           seenKeys:seenKeys];
         }
     }
-    if (![self qc_budgetExhaustedSince:begin totalMs:totalMs]) {
+    if ([self qc_albumShouldContinueSince:begin totalMs:totalMs count:results.count limit:limit]) {
         QC2DOptions twoDOptions = QC2DOptionsDefault();
-        twoDOptions.multi = YES;
-        twoDOptions.maxResults = 8;
+        twoDOptions.multi = multiEnabled;
+        twoDOptions.maxResults = phaseMaxResults;
         twoDOptions.timeBudgetMs = totalMs > 0.0 ? MIN(4000.0, [self qc_remainingMsSince:begin totalMs:totalMs]) : 0.0;
         NSArray<QC2DResult *> *twoDResults = QC2DDecodeAll(cgImage, &twoDOptions, NULL);
         for (QC2DResult *item in twoDResults) {
+            if ((NSInteger)results.count >= limit) {
+                break;
+            }
             if (!item.decoded || item.text.length == 0) {
                 continue;
             }
@@ -622,13 +670,16 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
                                           seenKeys:seenKeys];
         }
     }
-    if (![self qc_budgetExhaustedSince:begin totalMs:totalMs]) {
+    if ([self qc_albumShouldContinueSince:begin totalMs:totalMs count:results.count limit:limit]) {
         QC1DOptions oneDOptions = QC1DOptionsDefault();
-        oneDOptions.multi = YES;
-        oneDOptions.maxResults = 8;
+        oneDOptions.multi = multiEnabled;
+        oneDOptions.maxResults = phaseMaxResults;
         oneDOptions.timeBudgetMs = totalMs > 0.0 ? MIN(3000.0, [self qc_remainingMsSince:begin totalMs:totalMs]) : 0.0;
         NSArray<QC1DResult *> *oneDResults = QC1DDecodeAll(cgImage, &oneDOptions, NULL);
         for (QC1DResult *item in oneDResults) {
+            if ((NSInteger)results.count >= limit) {
+                break;
+            }
             if (!item.decoded || item.text.length == 0) {
                 continue;
             }
@@ -641,9 +692,10 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
                                           seenKeys:seenKeys];
         }
     }
-    if (![self qc_budgetExhaustedSince:begin totalMs:totalMs]) {
+    if ([self qc_albumShouldContinueSince:begin totalMs:totalMs count:results.count limit:limit]) {
         QCMaxiCodeResult *maxiResult = QCMaxiCodeDecode(cgImage, NULL);
-        if (maxiResult.decoded && maxiResult.text.length > 0) {
+        if (maxiResult.decoded && maxiResult.text.length > 0 &&
+            (NSInteger)results.count < limit) {
             [self qc_appendMixedAlbumResultWithKind:QCMixedScanCodeKindMaxiCode
                                      symbologyName:@"MaxiCode"
                                               text:maxiResult.text
@@ -653,9 +705,10 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
                                           seenKeys:seenKeys];
         }
     }
-    if (![self qc_budgetExhaustedSince:begin totalMs:totalMs]) {
+    if ([self qc_albumShouldContinueSince:begin totalMs:totalMs count:results.count limit:limit]) {
         QCWatermarkResult *watermarkResult = QCWatermarkExtract(cgImage, NULL);
-        if (watermarkResult.valid && watermarkResult.text.length > 0) {
+        if (watermarkResult.valid && watermarkResult.text.length > 0 &&
+            (NSInteger)results.count < limit) {
             [self qc_appendMixedAlbumResultWithKind:QCMixedScanCodeKindWatermark
                                      symbologyName:@"水印码"
                                               text:watermarkResult.text
@@ -664,6 +717,9 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
                                            toArray:results
                                           seenKeys:seenKeys];
         }
+    }
+    if ((NSInteger)results.count > limit) {
+        return [[results subarrayWithRange:NSMakeRange(0, (NSUInteger)limit)] copy];
     }
     return [results copy];
 }

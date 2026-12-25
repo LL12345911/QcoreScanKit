@@ -109,6 +109,14 @@ typedef void (^QCMixedScannerResultsHandler)(NSArray<QCMixedScanResult *> * _Nul
 /// 相册静态图混合识别的总时间上限（秒），默认 15.0；小于等于 0 表示不限制。
 @property (nonatomic, assign) NSTimeInterval albumDecodeTimeBudget;
 
+/// 相册选图识别是否启用多码模式，默认 NO。
+/// 设为 NO 时按 QR → TwoD → OneD → MaxiCode → 水印的优先级只返回首个有效结果，减少多码搜索与结果整理耗时；实时相机帧不受影响。
+@property (nonatomic, assign) BOOL albumMultiCodeEnabled;
+
+/// 相册选图识别最多返回的结果总数，默认 8，范围 1–16；仅 albumMultiCodeEnabled = YES 时生效。
+/// 各码类均受该上限约束，达到上限后提前结束剩余码类识别。
+@property (nonatomic, assign) NSInteger albumMaxResults;
+
 /// 是否显示手电筒按钮；默认 YES，设备无手电筒时自动隐藏。
 @property (nonatomic, assign) BOOL showsTorchButton;
 

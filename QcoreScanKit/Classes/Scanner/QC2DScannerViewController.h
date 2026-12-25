@@ -60,6 +60,18 @@ typedef void (^QC2DScannerResultsHandler)(NSArray<QC2DResult *> * _Nullable resu
 /// 单帧扫描时间预算（秒），默认 0.12；小于等于 0 时不限制。
 @property (nonatomic, assign) NSTimeInterval frameTimeBudget;
 
+/// 相册选图识别是否启用多码模式，默认 NO。
+/// 开启后返回多个有效结果；默认 NO 仅返回首个有效二维码，可减少多码搜索与结果整理耗时；实时相机帧不受影响。
+@property (nonatomic, assign) BOOL albumMultiCodeEnabled;
+
+/// 相册选图识别最多返回的二维码数量，默认 8，范围 1–16；仅 albumMultiCodeEnabled = YES 时生效。
+/// 最终上限同时兼容 scanOptions.maxResults 的更大值（最高 16），避免已有配置失效。
+@property (nonatomic, assign) NSInteger albumMaxResults;
+
+/// 相册选图识别的单次时间上限（秒），默认 15.0；小于等于 0 表示不限制。
+/// 超过上限后停止识别并提示“识别超时，请尝试更清晰的图片”，保证任何图片都有确定的结束时间。
+@property (nonatomic, assign) NSTimeInterval albumDecodeTimeBudget;
+
 /// 是否显示手电筒按钮；默认 YES，设备无手电筒时自动隐藏。
 @property (nonatomic, assign) BOOL showsTorchButton;
 

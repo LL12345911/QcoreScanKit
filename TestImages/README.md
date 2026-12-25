@@ -8,6 +8,7 @@
 | --- | --- |
 | `*.png` / `*.jpg` | 测试图片 |
 | `manifest.json` | 每张图片的类别、场景、预期文本、推荐档位等元数据 |
+| `CATALOG.md` | 全部测试图片、缩略图与对应码值总览（QR / OneD / TwoD / MaxiCode / 水印码） |
 | `test-results.json` | 最近一次全量能力矩阵结果 |
 | `REPORT.md` | 测试结论、逐图矩阵与代码审查记录 |
 | `OneD/` | 一维码测试图片集（32 张，含基础与鲁棒性样本），见 `OneD/README.md` |

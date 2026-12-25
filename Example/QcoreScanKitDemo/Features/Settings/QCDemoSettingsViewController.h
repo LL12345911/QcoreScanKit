@@ -38,7 +38,23 @@ FOUNDATION_EXPORT NSNotificationName const QCDemoSettingsDidChangeNotification;
 /// @param hidden 是否隐藏。
 + (void)setFloatingScanButtonHidden:(BOOL)hidden;
 
-/// 恢复全部入口与悬浮按钮为显示状态，并发送变更通知。
+/// 相册多码识别开关是否开启，默认 NO（仅返回首个有效结果）。
+/// 作用于扫码页相册选图与首页图片识别入口，智能识别按码类逐一应用。
++ (BOOL)isAlbumMultiCodeEnabled;
+
+/// 设置相册多码识别开关，并发送变更通知。
+/// @param enabled 是否开启相册多码识别。
++ (void)setAlbumMultiCodeEnabled:(BOOL)enabled;
+
+/// 扫码实时多码选择开关是否开启，默认 NO（仅识别单个二维码）。
+/// 开启后标准二维码扫描页同屏识别多个二维码时显示候选框，由用户点击选择结果。
++ (BOOL)isLiveMultiCodeSelectionEnabled;
+
+/// 设置扫码实时多码选择开关，并发送变更通知。
+/// @param enabled 是否开启扫码实时多码选择。
++ (void)setLiveMultiCodeSelectionEnabled:(BOOL)enabled;
+
+/// 恢复全部入口、悬浮按钮与相册多码开关为默认状态，并发送变更通知。
 + (void)resetAllSettings;
 
 @end

@@ -306,7 +306,7 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
 - (UIButton *)qrImageTestButton {
     if (!_qrImageTestButton) {
         _qrImageTestButton = [[QCDemoCardButton alloc] initWithTitle:@"QR 图片识别"
-                                                            subtitle:@"相册选图识别标准 QR Code，支持多码与深度增强"
+                                                            subtitle:@"相册选图识别标准 QR Code，支持深度增强；多码可在设置开启"
                                                             iconName:@"photo.on.rectangle"
                                                          accentColor:[UIColor systemIndigoColor]];
         [_qrImageTestButton addTarget:self action:@selector(openQRImagePicker) forControlEvents:UIControlEventTouchUpInside];
@@ -1029,6 +1029,21 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
     [self showToast:@"已复制到剪贴板"];
 }
 
+/// 将设置页的「扫码多码选择」开关应用到标准二维码扫描页。
+/// 开启时启用多码检测与手动候选框选择；关闭时不修改扫描页默认单码配置。
+/// @param scanner 待应用配置的二维码扫描页。
+- (void)applyLiveMultiCodeSelectionSettingToScanner:(QCScannerViewController *)scanner {
+    if (!scanner || ![QCDemoSettingsViewController isLiveMultiCodeSelectionEnabled]) {
+        return;
+    }
+    QCQROptions options = scanner.qrOptions;
+    options.multi = YES;
+    options.maxResults = MAX(options.maxResults, 8);
+    scanner.qrOptions = options;
+    scanner.multiCodeStrategy = QCScannerMultiCodeStrategyManual;
+    scanner.showsMultiCodeCandidateBoxes = YES;
+}
+
 /// 创建并返回 makeScanner 所需对象。
 /// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
 - (QCScannerViewController *)makeScanner {
@@ -1036,6 +1051,8 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
     scanner.titleText = @"扫描二维码";
     scanner.hintText = @"将二维码放入框内，即可自动扫描";
     scanner.continuousScan = self.continuousSwitch.isOn;
+    scanner.albumMultiCodeEnabled = [QCDemoSettingsViewController isAlbumMultiCodeEnabled];
+    [self applyLiveMultiCodeSelectionSettingToScanner:scanner];
     scanner.showsBackButton = YES;
     scanner.backButtonTitle = @"返回";
     scanner.showsTorchButton = YES;
@@ -1136,7 +1153,7 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
     // qrOptions 是结构体属性，需先取出副本修改后再整体赋回，不能直接对属性返回值链式赋值。
     QCQROptions qrOptions = scanner.qrOptions;
     qrOptions.multi = YES;
-    qrOptions.maxResults = 0; // 或不小于候选数量
+    qrOptions.maxResults = 0; // 手动多码示例不限制候选数量，避免设置上限截断候选框
     scanner.qrOptions = qrOptions;
    // scanner.multiCodeStrategy = QCScannerMultiCodeStrategyNearestCenter;
     scanner.multiCodeStrategy = QCScannerMultiCodeStrategyManual;
@@ -1154,6 +1171,8 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
 - (void)openCustomScanner {
     CustomScannerViewController *scanner = [[CustomScannerViewController alloc] init];
     scanner.continuousScan = self.continuousSwitch.isOn;
+    scanner.albumMultiCodeEnabled = [QCDemoSettingsViewController isAlbumMultiCodeEnabled];
+    [self applyLiveMultiCodeSelectionSettingToScanner:scanner];
     scanner.modalPresentationStyle = UIModalPresentationFullScreen;
     [self attachCompletionToScanner:scanner];
     [self presentViewController:scanner animated:YES completion:nil];
@@ -1306,12 +1325,13 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
         [self showResultMessage:@"智能识别：无法解析图片。"];
         return;
     }
+    BOOL multiCodeEnabled = [QCDemoSettingsViewController isAlbumMultiCodeEnabled];
     __weak typeof(self) weakSelf = self;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         CFTimeInterval begin = CFAbsoluteTimeGetCurrent();
         NSError *lastError = nil;
         NSString *engineName = nil;
-        NSArray<QCDemoResultItem *> *items = QCDemoSmartDecodeImage(cgImage, &engineName, &lastError);
+        NSArray<QCDemoResultItem *> *items = QCDemoSmartDecodeImage(cgImage, multiCodeEnabled, &engineName, &lastError);
         double elapsedMs = (CFAbsoluteTimeGetCurrent() - begin) * 1000.0;
         CGImageRelease(cgImage);
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -1341,12 +1361,13 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
         [self showResultMessage:@"QR 测试：无法解析图片。"];
         return;
     }
+    BOOL multiCodeEnabled = [QCDemoSettingsViewController isAlbumMultiCodeEnabled];
     __weak typeof(self) weakSelf = self;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         CFTimeInterval begin = CFAbsoluteTimeGetCurrent();
         QCQROptions options = QCQROptionsDefault();
-        options.multi = YES;
-        options.maxResults = 8;
+        options.multi = multiCodeEnabled;
+        options.maxResults = multiCodeEnabled ? 8 : 1;
         options.effort = QCDetectorEffortDeep;
         options.timeBudgetMs = 15000.0;
         NSError *decodeError = nil;
@@ -1384,12 +1405,13 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
         [self showResultMessage:@"一维码测试：无法解析图片。"];
         return;
     }
+    BOOL multiCodeEnabled = [QCDemoSettingsViewController isAlbumMultiCodeEnabled];
     __weak typeof(self) weakSelf = self;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         CFTimeInterval begin = CFAbsoluteTimeGetCurrent();
         QC1DOptions options = QC1DOptionsDefault();
-        options.multi = YES;
-        options.maxResults = 8;
+        options.multi = multiCodeEnabled;
+        options.maxResults = multiCodeEnabled ? 8 : 1;
         NSError *decodeError = nil;
         NSArray<QC1DResult *> *decodedResults = QC1DDecodeAll(cgImage, &options, &decodeError);
         double elapsedMs = (CFAbsoluteTimeGetCurrent() - begin) * 1000.0;
@@ -1425,12 +1447,13 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
         [self showResultMessage:@"二维码测试：无法解析图片。"];
         return;
     }
+    BOOL multiCodeEnabled = [QCDemoSettingsViewController isAlbumMultiCodeEnabled];
     __weak typeof(self) weakSelf = self;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         CFTimeInterval begin = CFAbsoluteTimeGetCurrent();
         QC2DOptions options = QC2DOptionsDefault();
-        options.multi = YES;
-        options.maxResults = 8;
+        options.multi = multiCodeEnabled;
+        options.maxResults = multiCodeEnabled ? 8 : 1;
         NSError *decodeError = nil;
         NSArray<QC2DResult *> *decodedResults = QC2DDecodeAll(cgImage, &options, &decodeError);
         double elapsedMs = (CFAbsoluteTimeGetCurrent() - begin) * 1000.0;
@@ -1462,6 +1485,7 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
     QC1DScannerViewController *scanner = [[QC1DScannerViewController alloc] init];
     scanner.scanOptions = QC1DOptionsDefault();
     scanner.continuousScan = self.continuousSwitch.isOn;
+    scanner.albumMultiCodeEnabled = [QCDemoSettingsViewController isAlbumMultiCodeEnabled];
     scanner.titleText = @"扫描一维码";
     scanner.hintText = @"将一维码横向放入框内，即可自动扫描";
     scanner.modalPresentationStyle = UIModalPresentationFullScreen;
@@ -1524,6 +1548,7 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
     QC2DScannerViewController *scanner = [[QC2DScannerViewController alloc] init];
     scanner.scanOptions = QC2DOptionsDefault();
     scanner.continuousScan = self.continuousSwitch.isOn;
+    scanner.albumMultiCodeEnabled = [QCDemoSettingsViewController isAlbumMultiCodeEnabled];
     scanner.titleText = @"扫描二维码";
     scanner.hintText = @"将 PDF417 / Data Matrix / Aztec 码完整放入框内，即可自动扫描";
     scanner.modalPresentationStyle = UIModalPresentationFullScreen;
@@ -1644,6 +1669,7 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
 - (void)openMixedScanner {
     QCMixedScannerViewController *scanner = [[QCMixedScannerViewController alloc] init];
     scanner.continuousScan = self.continuousSwitch.isOn;
+    scanner.albumMultiCodeEnabled = [QCDemoSettingsViewController isAlbumMultiCodeEnabled];
     scanner.modalPresentationStyle = UIModalPresentationFullScreen;
     if (scanner.continuousScan) {
         [self.continuousResultTexts removeAllObjects];

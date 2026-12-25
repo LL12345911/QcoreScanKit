@@ -125,7 +125,7 @@ typedef void (^QCScannerMultiCodeCandidatesHandler)(QCScannerViewController *sca
 @property (nonatomic, strong) UIColor *buttonTintColor;
 
 /// QR 检测选项；默认单码优先（multi = NO、maxResults = 1）。
-/// 相册静态图片以多码模式执行（最多 8 个，此处的 maxResults 更大时取设置值）；实时相机帧的档位由 liveScanMode 控制。
+/// 相册静态图片的多码开关与数量由 albumMultiCodeEnabled / albumMaxResults 控制（上限兼容此处的 maxResults，最高 16）；实时相机帧的档位由 liveScanMode 控制。
 @property (nonatomic, assign) QCQROptions qrOptions;
 
 /// 实时相机帧识别策略，默认 QCScannerLiveScanModeAuto。
@@ -187,6 +187,14 @@ typedef void (^QCScannerMultiCodeCandidatesHandler)(QCScannerViewController *sca
 
 /// 是否在设备发热时自动降档/降预算，默认 YES；仅影响 Auto / Fast 实时策略，Fixed 模式保持原配置。
 @property (nonatomic, assign) BOOL thermalThrottlingEnabled;
+
+/// 相册选图识别是否启用多码模式，默认 NO。
+/// 开启后返回多个有效结果；默认 NO 仅返回首个有效二维码，可减少多码搜索与结果整理耗时；实时相机帧不受影响。
+@property (nonatomic, assign) BOOL albumMultiCodeEnabled;
+
+/// 相册选图识别最多返回的二维码数量，默认 8，范围 1–16；仅 albumMultiCodeEnabled = YES 时生效。
+/// 最终上限同时兼容 qrOptions.maxResults 的更大值（最高 16），避免已有配置失效。
+@property (nonatomic, assign) NSInteger albumMaxResults;
 
 /// 相册选图识别的单次时间上限（秒），默认 15.0；小于等于 0 表示不限制。
 /// 相册路径使用多码模式与 Deep 兜底：最长边超过 2048 像素的图片先识别缩小后的版本，未识别再用原图执行完整恢复链路，

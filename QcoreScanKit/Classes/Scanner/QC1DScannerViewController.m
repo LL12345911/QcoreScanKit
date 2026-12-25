@@ -45,6 +45,8 @@
 
 - (void)qc_notifyResults:(nullable NSArray<QC1DResult *> *)results source:(QCScanResultSource)source event:(QCScanCallbackEvent)event;
 - (void)qc_deliverAlbumResults:(NSArray<QC1DResult *> *)results;
+- (void)setAlbumMaxResults:(NSInteger)albumMaxResults;
+- (NSInteger)qc_albumResultLimit;
 
 @end
 
@@ -83,6 +85,9 @@
     _continuousScan = NO;
     _continuousScanInterval = 1.5;
     _frameTimeBudget = 0.12;
+    _albumMultiCodeEnabled = NO;
+    _albumMaxResults = 8;
+    _albumDecodeTimeBudget = 15.0;
     _showsTorchButton = YES;
     _showsAlbumButton = YES;
     _showsBackButton = YES;
@@ -549,11 +554,32 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
 
 #pragma mark - Album
 
-/// 过滤空文本并去重相册多码识别结果。
+/// 设置相册最多返回的一维码数量，限制在 1–16。
+/// @param albumMaxResults 配置的返回数量。
+- (void)setAlbumMaxResults:(NSInteger)albumMaxResults {
+    _albumMaxResults = MAX((NSInteger)1, MIN((NSInteger)16, albumMaxResults));
+}
+
+/// 计算相册识别有效结果上限。
+/// @return 多码启用时返回配置上限（兼容 scanOptions 更大值，最高 16），关闭时返回 1。
+- (NSInteger)qc_albumResultLimit {
+    if (!self.albumMultiCodeEnabled) {
+        return 1;
+    }
+    NSInteger limit = MAX((NSInteger)1, MIN((NSInteger)16, self.albumMaxResults));
+    if (self.scanOptions.maxResults > limit) {
+        limit = MIN((NSInteger)16, (NSInteger)self.scanOptions.maxResults);
+    }
+    return limit;
+}
+
+/// 过滤空文本并去重相册多码识别结果，按配置上限截断。
 /// @param results 原始一维码结果数组。
+/// @param limit 最大返回数量。
 /// @return 有效且去重后的结果数组。
-- (NSArray<QC1DResult *> *)qc_validAlbumResults:(nullable NSArray<QC1DResult *> *)results {
-    if (results.count == 0) {
+- (NSArray<QC1DResult *> *)qc_validAlbumResults:(nullable NSArray<QC1DResult *> *)results
+                                          limit:(NSInteger)limit {
+    if (results.count == 0 || limit <= 0) {
         return @[];
     }
     NSMutableArray<QC1DResult *> *valid = [NSMutableArray array];
@@ -569,6 +595,9 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
         }
         [seen addObject:key];
         [valid addObject:result];
+        if ((NSInteger)valid.count >= limit) {
+            break;
+        }
     }
     return [valid copy];
 }
@@ -641,14 +670,23 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
                 [strongSelf startScanning];
                 return;
             }
+            // 在主线程快照相册配置，避免后台识别期间配置变化导致结果上限与选项不一致。
+            QC1DOptions albumOptions = strongSelf.scanOptions;
+            BOOL albumMultiEnabled = strongSelf.albumMultiCodeEnabled;
+            NSInteger albumLimit = [strongSelf qc_albumResultLimit];
+            double budgetMs = strongSelf.albumDecodeTimeBudget > 0.0
+                ? strongSelf.albumDecodeTimeBudget * 1000.0 : 0.0;
             dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-                QC1DOptions options = strongSelf.scanOptions;
-                options.multi = YES;
-                options.maxResults = options.maxResults > 8 ? options.maxResults : 8;
-                options.timeBudgetMs = 0.0;
+                QC1DOptions options = albumOptions;
+                options.multi = albumMultiEnabled;
+                options.maxResults = (int)albumLimit;
+                options.timeBudgetMs = budgetMs;
+                CFAbsoluteTime decodeStart = CFAbsoluteTimeGetCurrent();
                 NSError *decodeError = nil;
                 NSArray<QC1DResult *> *rawResults = QC1DDecodeAll(cgImage, &options, &decodeError);
-                NSArray<QC1DResult *> *decodedResults = [strongSelf qc_validAlbumResults:rawResults];
+                NSArray<QC1DResult *> *decodedResults = [strongSelf qc_validAlbumResults:rawResults limit:albumLimit];
+                BOOL timedOut = (budgetMs > 0.0 && decodedResults.count == 0 &&
+                                 (CFAbsoluteTimeGetCurrent() - decodeStart) * 1000.0 >= budgetMs * 0.95);
                 CGImageRelease(cgImage);
                 dispatch_async(dispatch_get_main_queue(), ^{
                     __strong typeof(weakSelf) finalSelf = weakSelf;
@@ -662,8 +700,10 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
                         }
                         [finalSelf qc_deliverAlbumResults:decodedResults];
                     } else {
-                        finalSelf.hintLabel.text = [NSString stringWithFormat:@"未识别到一维码：%@",
-                                                    decodeError.localizedDescription ?: @"未知原因"];
+                        finalSelf.hintLabel.text = timedOut
+                            ? @"识别超时，请尝试更清晰的图片"
+                            : [NSString stringWithFormat:@"未识别到一维码：%@",
+                               decodeError.localizedDescription ?: @"未知原因"];
                         [finalSelf startScanning];
                     }
                 });

@@ -28,17 +28,20 @@ static NSString *QCDemoSmartEngineName(QCDemoSmartEngineStep step) {
 /// 若不过滤会在第一步误判码类并提前结束。
 /// @param image 已整理方向的图片。
 /// @param step 引擎序号。
+/// @param multiCodeEnabled 是否启用多码识别；NO 时每个引擎只返回首个有效结果。
 /// @param items 输出：该引擎命中的结果条目，来源标注为「智能识别」。
 /// @param error 输出：该引擎未命中时的错误信息。
 static void QCDemoSmartDecodeStep(CGImageRef image,
                                   QCDemoSmartEngineStep step,
+                                  BOOL multiCodeEnabled,
                                   NSMutableArray<QCDemoResultItem *> *items,
                                   NSError **error) {
+    int maxResults = multiCodeEnabled ? 8 : 1;
     switch (step) {
         case QCDemoSmartEngineStepQR: {
             QCQROptions options = QCQROptionsDefault();
-            options.multi = YES;
-            options.maxResults = 8;
+            options.multi = multiCodeEnabled;
+            options.maxResults = maxResults;
             NSArray<QCQRResult *> *results = QCQRDecodeAll(image, &options, error);
             for (QCQRResult *item in results) {
                 if (item.text.length == 0) {
@@ -50,8 +53,8 @@ static void QCDemoSmartDecodeStep(CGImageRef image,
         }
         case QCDemoSmartEngineStepOneD: {
             QC1DOptions options = QC1DOptionsDefault();
-            options.multi = YES;
-            options.maxResults = 8;
+            options.multi = multiCodeEnabled;
+            options.maxResults = maxResults;
             NSArray<QC1DResult *> *results = QC1DDecodeAll(image, &options, error);
             for (QC1DResult *item in results) {
                 if (item.text.length == 0) {
@@ -63,8 +66,8 @@ static void QCDemoSmartDecodeStep(CGImageRef image,
         }
         case QCDemoSmartEngineStepTwoD: {
             QC2DOptions options = QC2DOptionsDefault();
-            options.multi = YES;
-            options.maxResults = 8;
+            options.multi = multiCodeEnabled;
+            options.maxResults = maxResults;
             NSArray<QC2DResult *> *results = QC2DDecodeAll(image, &options, error);
             for (QC2DResult *item in results) {
                 if (item.text.length == 0) {
@@ -88,10 +91,12 @@ static void QCDemoSmartDecodeStep(CGImageRef image,
 
 /// 同步执行智能识别：依次尝试各候选引擎并汇总命中的结果与引擎名称。
 /// @param image 已整理方向的图片。
+/// @param multiCodeEnabled 是否启用多码识别；NO 时每个引擎只返回首个有效结果。
 /// @param outEngineName 输出：命中引擎名称，可为 NULL。
 /// @param outError 输出：最后一次未命中时的错误信息，可为 NULL。
 /// @return 命中的结果卡片条目；未命中时返回空数组。
 NSArray<QCDemoResultItem *> *QCDemoSmartDecodeImage(CGImageRef image,
+                                                   BOOL multiCodeEnabled,
                                                    NSString * _Nullable * _Nullable outEngineName,
                                                    NSError * _Nullable * _Nullable outError) {
     NSMutableArray<QCDemoResultItem *> *stepItems[QCDemoSmartEngineStepCount];
@@ -101,7 +106,7 @@ NSArray<QCDemoResultItem *> *QCDemoSmartDecodeImage(CGImageRef image,
     NSError *lastError = nil;
     for (NSInteger step = 0; step < QCDemoSmartEngineStepCount; step++) {
         NSError *stepError = nil;
-        QCDemoSmartDecodeStep(image, (QCDemoSmartEngineStep)step, stepItems[step], &stepError);
+        QCDemoSmartDecodeStep(image, (QCDemoSmartEngineStep)step, multiCodeEnabled, stepItems[step], &stepError);
         if (stepError) {
             lastError = stepError;
         }

@@ -16,8 +16,16 @@ NSNotificationName const QCDemoSettingsDidChangeNotification = @"QCDemoSettingsD
 static NSString * const kQCDemoHiddenEntriesKey = @"QCDemoHiddenEntries";
 /// 悬浮扫一扫按钮隐藏标记的持久化键。
 static NSString * const kQCDemoFloatingScanHiddenKey = @"QCDemoFloatingScanHidden";
+/// 相册多码识别开关的持久化键。
+static NSString * const kQCDemoAlbumMultiCodeEnabledKey = @"QCDemoAlbumMultiCodeEnabled";
+/// 扫码实时多码选择开关的持久化键。
+static NSString * const kQCDemoLiveMultiCodeSelectionEnabledKey = @"QCDemoLiveMultiCodeSelectionEnabled";
 /// 悬浮按钮行的特殊标识。
 static NSString * const kQCDemoFloatingScanIdentifier = @"home.floating.scan";
+/// 相册多码开关行的特殊标识。
+static NSString * const kQCDemoAlbumMultiCodeIdentifier = @"scan.album.multi";
+/// 扫码实时多码选择开关行的特殊标识。
+static NSString * const kQCDemoLiveMultiCodeIdentifier = @"scan.live.multi";
 /// 设置行高度。
 static const CGFloat kQCDemoSettingRowHeight = 52.0;
 
@@ -43,6 +51,10 @@ static const CGFloat kQCDemoSettingRowHeight = 52.0;
 @property (nonatomic, strong) UIView *moreCardView;
 /// 悬浮扫一扫按钮设置行。
 @property (nonatomic, strong) QCDemoSettingRowView *floatingRow;
+/// 相册多码识别开关设置行。
+@property (nonatomic, strong) QCDemoSettingRowView *albumMultiCodeRow;
+/// 扫码实时多码选择开关设置行。
+@property (nonatomic, strong) QCDemoSettingRowView *liveMultiCodeRow;
 /// 底部说明卡片容器。
 @property (nonatomic, strong) UIView *footerCardView;
 /// 底部说明图标。
@@ -111,11 +123,37 @@ static const CGFloat kQCDemoSettingRowHeight = 52.0;
     [[NSNotificationCenter defaultCenter] postNotificationName:QCDemoSettingsDidChangeNotification object:self];
 }
 
-/// 恢复全部入口与悬浮按钮为显示状态，并发送变更通知。
+/// 相册多码识别开关是否开启，默认 NO（仅返回首个有效结果）。
++ (BOOL)isAlbumMultiCodeEnabled {
+    return [[NSUserDefaults standardUserDefaults] boolForKey:kQCDemoAlbumMultiCodeEnabledKey];
+}
+
+/// 设置相册多码识别开关，并发送变更通知。
+/// @param enabled 是否开启相册多码识别。
++ (void)setAlbumMultiCodeEnabled:(BOOL)enabled {
+    [[NSUserDefaults standardUserDefaults] setBool:enabled forKey:kQCDemoAlbumMultiCodeEnabledKey];
+    [[NSNotificationCenter defaultCenter] postNotificationName:QCDemoSettingsDidChangeNotification object:self];
+}
+
+/// 扫码实时多码选择开关是否开启，默认 NO（仅识别单个二维码）。
++ (BOOL)isLiveMultiCodeSelectionEnabled {
+    return [[NSUserDefaults standardUserDefaults] boolForKey:kQCDemoLiveMultiCodeSelectionEnabledKey];
+}
+
+/// 设置扫码实时多码选择开关，并发送变更通知。
+/// @param enabled 是否开启扫码实时多码选择。
++ (void)setLiveMultiCodeSelectionEnabled:(BOOL)enabled {
+    [[NSUserDefaults standardUserDefaults] setBool:enabled forKey:kQCDemoLiveMultiCodeSelectionEnabledKey];
+    [[NSNotificationCenter defaultCenter] postNotificationName:QCDemoSettingsDidChangeNotification object:self];
+}
+
+/// 恢复全部入口、悬浮按钮与相册多码开关为默认状态，并发送变更通知。
 + (void)resetAllSettings {
     NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
     [defaults removeObjectForKey:kQCDemoHiddenEntriesKey];
     [defaults removeObjectForKey:kQCDemoFloatingScanHiddenKey];
+    [defaults removeObjectForKey:kQCDemoAlbumMultiCodeEnabledKey];
+    [defaults removeObjectForKey:kQCDemoLiveMultiCodeSelectionEnabledKey];
     [[NSNotificationCenter defaultCenter] postNotificationName:QCDemoSettingsDidChangeNotification object:self];
 }
 
@@ -171,7 +209,11 @@ static const CGFloat kQCDemoSettingRowHeight = 52.0;
     [self.scrollView addSubview:self.moreSectionHeader];
     [self.scrollView addSubview:self.moreCardView];
     [self.moreCardView addSubview:self.floatingRow];
+    [self.moreCardView addSubview:self.albumMultiCodeRow];
+    [self.moreCardView addSubview:self.liveMultiCodeRow];
     [self.allRows addObject:self.floatingRow];
+    [self.allRows addObject:self.albumMultiCodeRow];
+    [self.allRows addObject:self.liveMultiCodeRow];
 
     [self.scrollView addSubview:self.footerCardView];
     [self.footerCardView addSubview:self.footerIconView];
@@ -261,6 +303,32 @@ static const CGFloat kQCDemoSettingRowHeight = 52.0;
     return _floatingRow;
 }
 
+/// 相册多码识别开关设置行，默认关闭。
+- (QCDemoSettingRowView *)albumMultiCodeRow {
+    if (!_albumMultiCodeRow) {
+        _albumMultiCodeRow = [[QCDemoSettingRowView alloc] initWithTitle:@"相册多码识别"
+                                                              identifier:kQCDemoAlbumMultiCodeIdentifier
+                                                                      on:[QCDemoSettingsViewController isAlbumMultiCodeEnabled]
+                                                                iconName:@"square.grid.2x2"
+                                                               tintColor:[UIColor systemIndigoColor]];
+        [_albumMultiCodeRow.toggle addTarget:self action:@selector(rowSwitchChanged:) forControlEvents:UIControlEventValueChanged];
+    }
+    return _albumMultiCodeRow;
+}
+
+/// 扫码实时多码选择开关设置行，默认关闭。
+- (QCDemoSettingRowView *)liveMultiCodeRow {
+    if (!_liveMultiCodeRow) {
+        _liveMultiCodeRow = [[QCDemoSettingRowView alloc] initWithTitle:@"扫码多码选择"
+                                                               identifier:kQCDemoLiveMultiCodeIdentifier
+                                                                       on:[QCDemoSettingsViewController isLiveMultiCodeSelectionEnabled]
+                                                                 iconName:@"viewfinder.circle"
+                                                                tintColor:[UIColor systemGreenColor]];
+        [_liveMultiCodeRow.toggle addTarget:self action:@selector(rowSwitchChanged:) forControlEvents:UIControlEventValueChanged];
+    }
+    return _liveMultiCodeRow;
+}
+
 /// 底部说明卡片容器。
 - (UIView *)footerCardView {
     if (!_footerCardView) {
@@ -290,7 +358,7 @@ static const CGFloat kQCDemoSettingRowHeight = 52.0;
         _footerLabel.adjustsFontForContentSizeCategory = YES;
         _footerLabel.textColor = [UIColor secondaryLabelColor];
         _footerLabel.numberOfLines = 0;
-        _footerLabel.text = @"关闭的入口会从首页隐藏；设置立即生效并保存在本机，可在下方一键恢复默认。";
+        _footerLabel.text = @"关闭的入口会从首页隐藏；相册多码识别默认关闭，开启后相册选图与图片识别会返回全部有效结果；扫码多码选择默认关闭，开启后实时扫码同屏多码时可点击候选框选择；设置立即生效并保存在本机，可在下方一键恢复默认。";
     }
     return _footerLabel;
 }
@@ -300,7 +368,7 @@ static const CGFloat kQCDemoSettingRowHeight = 52.0;
     if (!_resetButton) {
         _resetButton = [UIButton buttonWithType:UIButtonTypeSystem];
         UIButtonConfiguration *buttonConfig = [UIButtonConfiguration filledButtonConfiguration];
-        buttonConfig.title = @"恢复全部显示";
+        buttonConfig.title = @"恢复默认设置";
         buttonConfig.image = [UIImage systemImageNamed:@"arrow.counterclockwise"];
         buttonConfig.imagePadding = 8.0;
         buttonConfig.cornerStyle = UIButtonConfigurationCornerStyleMedium;
@@ -313,7 +381,7 @@ static const CGFloat kQCDemoSettingRowHeight = 52.0;
             return [result copy];
         };
         _resetButton.configuration = buttonConfig;
-        _resetButton.accessibilityLabel = @"恢复全部显示";
+        _resetButton.accessibilityLabel = @"恢复默认设置";
         [_resetButton addTarget:self action:@selector(resetButtonTapped) forControlEvents:UIControlEventTouchUpInside];
     }
     return _resetButton;
@@ -347,8 +415,9 @@ static const CGFloat kQCDemoSettingRowHeight = 52.0;
 
     self.moreSectionHeader.frame = CGRectMake(left, y, contentWidth, 20.0);
     y = CGRectGetMaxY(self.moreSectionHeader.frame) + 8.0;
-    self.moreCardView.frame = CGRectMake(left, y, contentWidth, kQCDemoSettingRowHeight);
-    [self layoutRows:@[self.floatingRow] inCard:self.moreCardView];
+    NSArray<QCDemoSettingRowView *> *moreRows = @[self.floatingRow, self.albumMultiCodeRow, self.liveMultiCodeRow];
+    self.moreCardView.frame = CGRectMake(left, y, contentWidth, moreRows.count * kQCDemoSettingRowHeight);
+    [self layoutRows:moreRows inCard:self.moreCardView];
     y = CGRectGetMaxY(self.moreCardView.frame) + 18.0;
 
     CGSize footerFit = [self.footerLabel sizeThatFits:CGSizeMake(MAX(0.0, contentWidth - 58.0), CGFLOAT_MAX)];
@@ -498,6 +567,10 @@ static const CGFloat kQCDemoSettingRowHeight = 52.0;
     }
     if ([targetRow.identifier isEqualToString:kQCDemoFloatingScanIdentifier]) {
         [QCDemoSettingsViewController setFloatingScanButtonHidden:!sender.isOn];
+    } else if ([targetRow.identifier isEqualToString:kQCDemoAlbumMultiCodeIdentifier]) {
+        [QCDemoSettingsViewController setAlbumMultiCodeEnabled:sender.isOn];
+    } else if ([targetRow.identifier isEqualToString:kQCDemoLiveMultiCodeIdentifier]) {
+        [QCDemoSettingsViewController setLiveMultiCodeSelectionEnabled:sender.isOn];
     } else {
         [QCDemoSettingsViewController setEntryIdentifier:targetRow.identifier hidden:!sender.isOn];
     }
@@ -508,9 +581,15 @@ static const CGFloat kQCDemoSettingRowHeight = 52.0;
     [QCDemoSettingsViewController resetAllSettings];
     NSSet<NSString *> *hidden = [QCDemoSettingsViewController hiddenEntryIdentifiers];
     BOOL floatingHidden = [QCDemoSettingsViewController isFloatingScanButtonHidden];
+    BOOL albumMultiEnabled = [QCDemoSettingsViewController isAlbumMultiCodeEnabled];
+    BOOL liveMultiEnabled = [QCDemoSettingsViewController isLiveMultiCodeSelectionEnabled];
     for (QCDemoSettingRowView *row in self.allRows) {
         if ([row.identifier isEqualToString:kQCDemoFloatingScanIdentifier]) {
             row.toggle.on = !floatingHidden;
+        } else if ([row.identifier isEqualToString:kQCDemoAlbumMultiCodeIdentifier]) {
+            row.toggle.on = albumMultiEnabled;
+        } else if ([row.identifier isEqualToString:kQCDemoLiveMultiCodeIdentifier]) {
+            row.toggle.on = liveMultiEnabled;
         } else {
             row.toggle.on = ![hidden containsObject:row.identifier];
         }
