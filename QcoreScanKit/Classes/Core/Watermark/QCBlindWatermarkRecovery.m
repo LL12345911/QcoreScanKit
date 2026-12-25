@@ -3210,8 +3210,14 @@ static QCWatermarkResult *QCBlindCropAutoSearchExpansion(const uint8_t *src,
         return nil;
     }
     size_t pixels = srcWidth * srcHeight;
-    size_t workers = (size_t)MAX(1, (int)MIN((NSInteger)4, NSProcessInfo.processInfo.activeProcessorCount));
-    // 大图降低并发度，避免 64 相位画布与网格上下文并发占用过多内存。
+    NSInteger cores = NSProcessInfo.processInfo.activeProcessorCount;
+    // 小图（常见裁剪图）单相位内存占用较低，可按 CPU 核数提升并发度；
+    // 中图保持 4 路，大图进一步降低，避免 64 相位画布与网格上下文并发占用过多内存。
+    size_t maxWorkers = cores > 1 ? (size_t)MIN((NSInteger)8, cores - 1) : (size_t)1;
+    size_t workers = maxWorkers;
+    if (pixels > (size_t)1000000) {
+        workers = MIN(workers, (size_t)(cores > 1 ? MIN((NSInteger)4, cores - 1) : 1));
+    }
     if (pixels > (size_t)8000000) {
         workers = MIN(workers, (size_t)2);
     }
