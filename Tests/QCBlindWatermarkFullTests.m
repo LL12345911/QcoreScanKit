@@ -830,4 +830,81 @@ static CGImageRef QCFullLoadImageFile(NSString *path) {
     CGImageRelease(base);
 }
 
+
+/// 测试自动旋转恢复：90° 倍速无损通道与 -45°..45° 粗扫/细化应恢复核心重复帧并输出校正角度。
+- (void)testRotationAutoCoreRecovery {
+    // 1. 正方形纹理图上的 90° 无损旋转攻击。
+    const size_t side = 600;
+    CGImageRef squareBase = QCFullCreateTextureImage(side, side);
+    NSMutableString *payload = [NSMutableString stringWithString:
+        @"{\"traceId\":\"t1234\",\"uploadTime\":\"2026-12-25T16:08:00+08:00\",\"app\":\"CarolKit\"}"];
+    while ([payload lengthOfBytesUsingEncoding:NSUTF8StringEncoding] < 96) {
+        [payload appendString:@" "];
+    }
+    QCWatermarkOptions options = QCWatermarkOptionsDefault();
+    options.algorithm = QCWatermarkAlgorithmBlindDWT;
+    NSError *error = nil;
+    CGImageRef squareEmbedded = QCWatermarkEmbedImage(squareBase, payload, &options, &error);
+    XCTAssertTrue(squareEmbedded != NULL, @"%@", error);
+    if (squareEmbedded) {
+        CGImageRef rotated90 = QCBlindWatermarkAttackRotate(squareEmbedded, 90.0, &error);
+        XCTAssertTrue(rotated90 != NULL, @"%@", error);
+        if (rotated90) {
+            double angle = -999.0;
+            CGImageRef recovered = QCBlindWatermarkRecoverRotationAuto(rotated90, CGSizeMake(side, side), &angle, &error);
+            XCTAssertTrue(recovered != NULL, @"90° 自动旋转恢复失败: %@", error);
+            XCTAssertEqualWithAccuracy(angle, 90.0, 0.01);
+            if (recovered) {
+                QCWatermarkResult *result = QCWatermarkExtract(recovered, NULL);
+                XCTAssertEqualObjects(result.text, payload);
+                CGImageRelease(recovered);
+            }
+            CGImageRelease(rotated90);
+        }
+        CGImageRelease(squareEmbedded);
+    }
+    CGImageRelease(squareBase);
+
+    // 2. 真实照片上的小角度旋转攻击（验证粗扫 5° + 1°/0.25° 细化）。
+    NSString *testDir = [NSString stringWithUTF8String:__FILE__].stringByDeletingLastPathComponent;
+    NSString *photoPath = [[testDir.stringByDeletingLastPathComponent
+        stringByAppendingPathComponent:@"TestImages/Watermark/Photos"]
+        stringByAppendingPathComponent:@"27839C0F-37A9-42AD-B9DA-9E9744C38F2A_1_105_c.jpeg"];
+    CGImageRef photo = QCFullLoadImageFile(photoPath);
+    XCTAssertTrue(photo != NULL, @"无法读取测试照片: %@", photoPath);
+    if (photo) {
+        size_t width = CGImageGetWidth(photo);
+        size_t height = CGImageGetHeight(photo);
+        CGImageRef embedded = QCWatermarkEmbedImage(photo, payload, &options, &error);
+        XCTAssertTrue(embedded != NULL, @"%@", error);
+        if (embedded) {
+            NSArray<NSNumber *> *attacks = @[@15.0, @-20.0];
+            for (NSNumber *angleValue in attacks) {
+                double attackAngle = angleValue.doubleValue;
+                CGImageRef attacked = QCBlindWatermarkAttackRotate(embedded, attackAngle, &error);
+                XCTAssertTrue(attacked != NULL, @"attack %@: %@", angleValue, error);
+                if (!attacked) {
+                    continue;
+                }
+                error = nil;
+                double recoveredAngle = -999.0;
+                CGImageRef recovered = QCBlindWatermarkRecoverRotationAuto(attacked,
+                                                                           CGSizeMake(width, height),
+                                                                           &recoveredAngle,
+                                                                           &error);
+                XCTAssertTrue(recovered != NULL, @"attack %@ 自动旋转恢复失败: %@", angleValue, error);
+                if (recovered) {
+                    XCTAssertEqualWithAccuracy(recoveredAngle, attackAngle, 0.26);
+                    QCWatermarkResult *result = QCWatermarkExtract(recovered, NULL);
+                    XCTAssertEqualObjects(result.text, payload, @"attack %@", angleValue);
+                    CGImageRelease(recovered);
+                }
+                CGImageRelease(attacked);
+            }
+            CGImageRelease(embedded);
+        }
+        CGImageRelease(photo);
+    }
+}
+
 @end

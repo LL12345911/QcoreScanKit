@@ -1530,6 +1530,208 @@ QCWatermarkResult *QCBlindWatermarkExtractCropTemplate(CGImageRef templateImage,
     return nil;
 }
 
+/// 提取单张候选图片的高鲁棒核心重复帧：返回解码结果并输出软投票置信度。
+/// @param image 候选恢复图片。
+/// @param outScore 可选输出参数；写入原始 2040 bit 软投票的置信度（0..1），失败时为 0。
+/// @return 命中返回水印结果；未命中返回 nil。
+static QCWatermarkResult *QCBlindRecoveryEvaluateCoreImage(CGImageRef image, double *outScore) {
+    if (outScore) {
+        *outScore = 0.0;
+    }
+    if (!image) {
+        return nil;
+    }
+    size_t width = CGImageGetWidth(image);
+    size_t height = CGImageGetHeight(image);
+    if (QCWatermarkCoreFrameEncodedBitsInternal == 0 ||
+        width * height < 64) {
+        return nil;
+    }
+    QCBlindWatermarkOptions options = QCBlindWatermarkOptionsDefault();
+    options.d1 = 42.0;
+    options.d2 = QCWatermarkCoreBlindStrengthInternal * 5.0 / 6.0;
+    options.lumaOnly = YES;
+    options.adaptiveStrength = NO;
+    QCBlindWatermarkRawResult *raw = QCBlindWatermarkExtractRawResult(image,
+                                                                      QCWatermarkCoreFrameEncodedBitsInternal,
+                                                                      &options,
+                                                                      NULL);
+    if (!raw) {
+        return nil;
+    }
+    if (outScore) {
+        double score = raw.confidence;
+        if (score < 0.0) {
+            score = 0.0;
+        } else if (score > 1.0) {
+            score = 1.0;
+        }
+        *outScore = score;
+    }
+    return QCWatermarkExtractCoreFromVoteAverages(raw.averages,
+                                                  raw.weightedAverages,
+                                                  raw.blockCount,
+                                                  NULL);
+}
+
+/// 在 RGBA 像素缓冲上按指定角度旋转渲染输出画布（与 QCBlindWatermarkRecoverRotation 采样约定一致）。
+/// @param src 源 RGBA 像素。
+/// @param srcWidth 源宽度。
+/// @param srcHeight 源高度。
+/// @param angleDegrees 逆时针校正角度（度）。
+/// @param outWidth 输出宽度。
+/// @param outHeight 输出高度。
+/// @return 返回 malloc 分配的 RGBA 画布（调用方 free）；失败返回 NULL。
+static uint8_t *QCBlindRecoveryRenderRotationCanvas(const uint8_t *src,
+                                                    size_t srcWidth,
+                                                    size_t srcHeight,
+                                                    double angleDegrees,
+                                                    size_t outWidth,
+                                                    size_t outHeight) {
+    if (!src || srcWidth == 0 || srcHeight == 0 || outWidth == 0 || outHeight == 0) {
+        return NULL;
+    }
+    uint8_t *dst = (uint8_t *)calloc(outHeight, outWidth * 4);
+    if (!dst) {
+        return NULL;
+    }
+    for (size_t i = 0; i < outWidth * outHeight; i++) {
+        dst[i * 4 + 3] = 255;
+    }
+    double radians = -angleDegrees * M_PI / 180.0;
+    double cosine = cos(radians);
+    double sine = sin(radians);
+    double dstCx = (double)outWidth * 0.5;
+    double dstCy = (double)outHeight * 0.5;
+    double srcCx = (double)srcWidth * 0.5;
+    double srcCy = (double)srcHeight * 0.5;
+    double H[9] = {
+        cosine, -sine, srcCx - cosine * dstCx + sine * dstCy,
+        sine, cosine, srcCy - sine * dstCx - cosine * dstCy,
+        0.0, 0.0, 1.0
+    };
+    for (size_t y = 0; y < outHeight; y++) {
+        double dy = (double)y + 0.5;
+        for (size_t x = 0; x < outWidth; x++) {
+            double dx = (double)x + 0.5;
+            double sx = H[0] * dx + H[1] * dy + H[2] - 0.5;
+            double sy = H[3] * dx + H[4] * dy + H[5] - 0.5;
+            if (sx < -0.5 || sy < -0.5 ||
+                sx > (double)srcWidth - 0.5 || sy > (double)srcHeight - 0.5) {
+                continue;
+            }
+            if (sx < 0.0) { sx = 0.0; }
+            if (sy < 0.0) { sy = 0.0; }
+            if (sx > (double)(srcWidth - 1)) { sx = (double)(srcWidth - 1); }
+            if (sy > (double)(srcHeight - 1)) { sy = (double)(srcHeight - 1); }
+            size_t x0 = (size_t)floor(sx);
+            size_t y0 = (size_t)floor(sy);
+            size_t x1 = MIN(x0 + 1, srcWidth - 1);
+            size_t y1 = MIN(y0 + 1, srcHeight - 1);
+            double wx = sx - (double)x0;
+            double wy = sy - (double)y0;
+            const uint8_t *p00 = src + (y0 * srcWidth + x0) * 4;
+            const uint8_t *p01 = src + (y0 * srcWidth + x1) * 4;
+            const uint8_t *p10 = src + (y1 * srcWidth + x0) * 4;
+            const uint8_t *p11 = src + (y1 * srcWidth + x1) * 4;
+            uint8_t *out = dst + (y * outWidth + x) * 4;
+            for (int c = 0; c < 3; c++) {
+                double top = p00[c] * (1.0 - wx) + p01[c] * wx;
+                double bottom = p10[c] * (1.0 - wx) + p11[c] * wx;
+                out[c] = QCBlindRecoveryClampByte(top * (1.0 - wy) + bottom * wy);
+            }
+        }
+    }
+    return dst;
+}
+
+/// 将 RGBA 像素无损旋转 90° 的整数倍（顺时针方向与 QCBlindWatermarkRecoverRotation 正角度一致）。
+/// @param src 源 RGBA 像素。
+/// @param srcWidth 源宽度。
+/// @param srcHeight 源高度。
+/// @param turns 顺时针 90° 次数（0..3）。
+/// @param outWidth 可选输出旋转后的宽度。
+/// @param outHeight 可选输出旋转后的高度。
+/// @return 返回 malloc 分配的 RGBA 像素（调用方 free）；失败返回 NULL。
+static uint8_t *QCBlindRecoveryRotate90Pixels(const uint8_t *src,
+                                              size_t srcWidth,
+                                              size_t srcHeight,
+                                              int turns,
+                                              size_t *outWidth,
+                                              size_t *outHeight) {
+    int normalized = ((turns % 4) + 4) % 4;
+    if (!src || srcWidth == 0 || srcHeight == 0) {
+        return NULL;
+    }
+    size_t width = srcWidth;
+    size_t height = srcHeight;
+    uint8_t *current = (uint8_t *)malloc(width * height * 4);
+    if (!current) {
+        return NULL;
+    }
+    memcpy(current, src, width * height * 4);
+    for (int turn = 0; turn < normalized; turn++) {
+        size_t nextWidth = height;
+        size_t nextHeight = width;
+        uint8_t *next = (uint8_t *)malloc(nextWidth * nextHeight * 4);
+        if (!next) {
+            free(current);
+            return NULL;
+        }
+        for (size_t y = 0; y < nextHeight; y++) {
+            for (size_t x = 0; x < nextWidth; x++) {
+                size_t sx = y;
+                size_t sy = height - 1 - x;
+                memcpy(next + (y * nextWidth + x) * 4,
+                       current + (sy * width + sx) * 4,
+                       4);
+            }
+        }
+        free(current);
+        current = next;
+        width = nextWidth;
+        height = nextHeight;
+    }
+    if (outWidth) { *outWidth = width; }
+    if (outHeight) { *outHeight = height; }
+    return current;
+}
+
+/// 创建带 alpha 的 RGBA 图像；不接管 canvas 所有权（失败也会释放内部临时缓冲）。
+/// @param canvas RGBA 像素（width * height * 4），本函数不 free。
+/// @param width 宽度。
+/// @param height 高度。
+/// @return 返回新 CGImageRef；失败返回 NULL。
+static CGImageRef QCBlindRecoveryCreateImageFromPixels(const uint8_t *canvas, size_t width, size_t height) {
+    if (!canvas || width == 0 || height == 0) {
+        return NULL;
+    }
+    NSData *data = [NSData dataWithBytes:canvas length:width * height * 4];
+    if (!data) {
+        return NULL;
+    }
+    CGDataProviderRef provider = CGDataProviderCreateWithCFData((__bridge CFDataRef)data);
+    if (!provider) {
+        return NULL;
+    }
+    CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
+    CGImageRef image = CGImageCreate(width,
+                                     height,
+                                     8,
+                                     32,
+                                     width * 4,
+                                     colorSpace,
+                                     ((CGBitmapInfo)kCGImageAlphaPremultipliedLast |
+                                      kCGBitmapByteOrder32Big),
+                                     provider,
+                                     NULL,
+                                     false,
+                                     kCGRenderingIntentDefault);
+    CGColorSpaceRelease(colorSpace);
+    CGDataProviderRelease(provider);
+    return image;
+}
+
 #pragma mark - 透视与旋转恢复
 
 /// 求解 8 自由度单应性矩阵 H，使 dst 四点映射到 src 四点。
@@ -1838,6 +2040,200 @@ CGImageRef QCBlindWatermarkRecoverRotation(CGImageRef image,
     QCBlindRecoverySampleHomography(src, srcWidth, srcHeight, H, dst, outWidth, outHeight);
     free(src);
     return QCBlindRecoveryCreateRGBAImage(dst, outWidth, outHeight, error);
+}
+
+CGImageRef QCBlindWatermarkRecoverRotationAuto(CGImageRef image,
+                                               CGSize outputSize,
+                                               double *outAngleDegrees,
+                                               NSError **error) {
+    if (error) {
+        *error = nil;
+    }
+    if (outAngleDegrees) {
+        *outAngleDegrees = 0.0;
+    }
+    if (!image) {
+        if (error) {
+            *error = QCBlindRecoveryMakeError(QCBlindWatermarkRecoveryErrorNilImage,
+                                              @"自动旋转恢复失败：输入图像为空。");
+        }
+        return NULL;
+    }
+    if (!isfinite((double)outputSize.width) || !isfinite((double)outputSize.height) ||
+        outputSize.width <= 0.0 || outputSize.height <= 0.0 ||
+        outputSize.width > (CGFloat)QCBlindRecoveryMaxSide || outputSize.height > (CGFloat)QCBlindRecoveryMaxSide ||
+        (size_t)outputSize.width * (size_t)outputSize.height > (size_t)QCBlindRecoveryMaxPixels) {
+        if (error) {
+            *error = QCBlindRecoveryMakeError(QCBlindWatermarkRecoveryErrorInvalidArgument,
+                                              @"自动旋转恢复失败：输出尺寸需在 1..16384 且总像素不超过 200,000,000。");
+        }
+        return NULL;
+    }
+    size_t outWidth = (size_t)llround((double)outputSize.width);
+    size_t outHeight = (size_t)llround((double)outputSize.height);
+    size_t srcWidth = 0;
+    size_t srcHeight = 0;
+    uint8_t *src = QCBlindRecoveryCopyRGBA(image, &srcWidth, &srcHeight, error);
+    if (!src) {
+        return NULL;
+    }
+    // 1. 90° 倍数无损快速通道：以 0/90/180/270 顺时针无损旋转后直接尝试核心帧。
+    double fastScore = 0.0;
+    for (int turns = 0; turns < 4; turns++) {
+        size_t rotatedWidth = 0;
+        size_t rotatedHeight = 0;
+        uint8_t *rotated = QCBlindRecoveryRotate90Pixels(src, srcWidth, srcHeight, turns, &rotatedWidth, &rotatedHeight);
+        if (!rotated) {
+            continue;
+        }
+        CGImageRef candidate = QCBlindRecoveryCreateImageFromPixels(rotated, rotatedWidth, rotatedHeight);
+        free(rotated);
+        if (!candidate) {
+            continue;
+        }
+        double score = 0.0;
+        QCWatermarkResult *coreResult = QCBlindRecoveryEvaluateCoreImage(candidate, &score);
+        if (turns == 0) {
+            fastScore = score;
+        }
+        if (coreResult) {
+            CGImageRelease(candidate);
+            // 输出尺寸与无损旋转结果一致时直接返回无损图；否则做一次零角度重采样适配画布。
+            if (rotatedWidth == outWidth && rotatedHeight == outHeight) {
+                size_t finalW = 0;
+                size_t finalH = 0;
+                uint8_t *finalPixels = QCBlindRecoveryRotate90Pixels(src, srcWidth, srcHeight, turns, &finalW, &finalH);
+                if (!finalPixels) {
+                    free(src);
+                    if (error) {
+                        *error = QCBlindRecoveryMakeError(QCBlindWatermarkRecoveryErrorImageRead,
+                                                          @"自动旋转恢复失败：内存分配失败。");
+                    }
+                    return NULL;
+                }
+                CGImageRef output = QCBlindRecoveryCreateImageFromPixels(finalPixels, finalW, finalH);
+                free(finalPixels);
+                free(src);
+                if (!output && error) {
+                    *error = QCBlindRecoveryMakeError(QCBlindWatermarkRecoveryErrorImageWrite,
+                                                      @"自动旋转恢复失败：无法创建输出图像。");
+                }
+                if (output && outAngleDegrees) {
+                    *outAngleDegrees = (double)turns * 90.0;
+                }
+                return output;
+            }
+            uint8_t *resized = QCBlindRecoveryRenderRotationCanvas(src, srcWidth, srcHeight, (double)turns * 90.0, outWidth, outHeight);
+            free(src);
+            if (!resized) {
+                if (error) {
+                    *error = QCBlindRecoveryMakeError(QCBlindWatermarkRecoveryErrorImageRead,
+                                                      @"自动旋转恢复失败：内存分配失败。");
+                }
+                return NULL;
+            }
+            CGImageRef output = QCBlindRecoveryCreateImageFromPixels(resized, outWidth, outHeight);
+            free(resized);
+            if (output && outAngleDegrees) {
+                *outAngleDegrees = (double)turns * 90.0;
+            }
+            return output;
+        }
+        CGImageRelease(candidate);
+    }
+    // 2. -45°..45° 粗扫（5° 步长），再按 1°、0.25° 逐级细化；命中即提前返回。
+    double bestAngle = 0.0;
+    double bestScore = fastScore;
+    for (int step = -9; step <= 9; step++) {
+        if (step == 0) {
+            continue;
+        }
+        double angle = (double)step * 5.0;
+        uint8_t *canvas = QCBlindRecoveryRenderRotationCanvas(src, srcWidth, srcHeight, angle, outWidth, outHeight);
+        if (!canvas) {
+            continue;
+        }
+        CGImageRef candidate = QCBlindRecoveryCreateImageFromPixels(canvas, outWidth, outHeight);
+        free(canvas);
+        if (!candidate) {
+            continue;
+        }
+        double score = 0.0;
+        QCWatermarkResult *coreResult = QCBlindRecoveryEvaluateCoreImage(candidate, &score);
+        if (coreResult) {
+            if (outAngleDegrees) {
+                *outAngleDegrees = angle;
+            }
+            free(src);
+            return candidate;
+        }
+        if (score > bestScore) {
+            bestScore = score;
+            bestAngle = angle;
+        }
+        CGImageRelease(candidate);
+    }
+    const double fineSteps[] = {-4.0, -3.0, -2.0, -1.0, 1.0, 2.0, 3.0, 4.0};
+    for (size_t i = 0; i < sizeof(fineSteps) / sizeof(fineSteps[0]); i++) {
+        double angle = bestAngle + fineSteps[i];
+        if (angle < -45.0 || angle > 45.0) {
+            continue;
+        }
+        uint8_t *canvas = QCBlindRecoveryRenderRotationCanvas(src, srcWidth, srcHeight, angle, outWidth, outHeight);
+        if (!canvas) {
+            continue;
+        }
+        CGImageRef candidate = QCBlindRecoveryCreateImageFromPixels(canvas, outWidth, outHeight);
+        free(canvas);
+        if (!candidate) {
+            continue;
+        }
+        double score = 0.0;
+        QCWatermarkResult *coreResult = QCBlindRecoveryEvaluateCoreImage(candidate, &score);
+        if (coreResult) {
+            if (outAngleDegrees) {
+                *outAngleDegrees = angle;
+            }
+            free(src);
+            return candidate;
+        }
+        if (score > bestScore) {
+            bestScore = score;
+            bestAngle = angle;
+        }
+        CGImageRelease(candidate);
+    }
+    const double finerSteps[] = {-0.75, -0.5, -0.25, 0.25, 0.5, 0.75};
+    for (size_t i = 0; i < sizeof(finerSteps) / sizeof(finerSteps[0]); i++) {
+        double angle = bestAngle + finerSteps[i];
+        if (angle < -45.0 || angle > 45.0) {
+            continue;
+        }
+        uint8_t *canvas = QCBlindRecoveryRenderRotationCanvas(src, srcWidth, srcHeight, angle, outWidth, outHeight);
+        if (!canvas) {
+            continue;
+        }
+        CGImageRef candidate = QCBlindRecoveryCreateImageFromPixels(canvas, outWidth, outHeight);
+        free(canvas);
+        if (!candidate) {
+            continue;
+        }
+        QCWatermarkResult *coreResult = QCBlindRecoveryEvaluateCoreImage(candidate, NULL);
+        if (coreResult) {
+            if (outAngleDegrees) {
+                *outAngleDegrees = angle;
+            }
+            free(src);
+            return candidate;
+        }
+        CGImageRelease(candidate);
+    }
+    free(src);
+    if (error) {
+        *error = QCBlindRecoveryMakeError(QCBlindWatermarkRecoveryErrorNotMatched,
+                                          @"自动旋转恢复失败：-45°..45° 搜索与 90° 倍速通道均未检测到有效水印。");
+    }
+    return NULL;
 }
 
 #pragma mark - QCBlindWatermarkCropMatch

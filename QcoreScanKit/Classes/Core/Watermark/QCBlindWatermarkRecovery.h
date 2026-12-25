@@ -152,4 +152,21 @@ FOUNDATION_EXPORT CGImageRef _Nullable QCBlindWatermarkRecoverRotation(
     NSError *_Nullable *_Nullable error)
     CF_RETURNS_RETAINED NS_SWIFT_NAME(recoverRotation(image:angleDegrees:outputSize:error:));
 
+/// 自动搜索旋转角度并恢复图片，适用于高鲁棒核心重复帧（固定 2040 bit 全图重复投票）经旋转攻击后的水印回正。
+/// 先检查 0°/90°/180°/270° 无损旋转快速通道；均未命中时在 -45°..45° 范围按 5° 粗扫，
+/// 以底层软投票置信度选择候选角度并依次按 1°、0.25° 细化，命中核心帧 Reed-Solomon 校验即提前返回。
+/// 返回图片可直接传给 QCWatermarkExtract 复核；若只需判断能否恢复，可检查返回值非 NULL 且 outAngleDegrees 被赋值。
+/// 超过 ±45° 的非 90° 倍数旋转（例如 60°）不在自动搜索范围内，可先判断方向后调用 QCBlindWatermarkRecoverRotation。
+/// @param image 经过旋转的输入图片，不能为 NULL。
+/// @param outputSize 恢复后的输出尺寸（通常为原图宽高）；宽高需大于 0 且在 1..16384 内。
+/// @param outAngleDegrees 可选输出参数；成功时写入把输入回正所需的逆时针角度（与 QCBlindWatermarkRecoverRotation 的 angleDegrees 语义一致）。
+/// @param error 参数非法、图像过大、内存失败或未搜索到有效水印时写入错误对象；成功时可传 NULL。
+/// @return 返回恢复后的 CGImageRef（调用方负责 CGImageRelease）；未命中返回 NULL。
+FOUNDATION_EXPORT CGImageRef _Nullable QCBlindWatermarkRecoverRotationAuto(
+    CGImageRef _Nullable image,
+    CGSize outputSize,
+    double *_Nullable outAngleDegrees,
+    NSError *_Nullable *_Nullable error)
+    CF_RETURNS_RETAINED NS_SWIFT_NAME(recoverRotationAuto(image:outputSize:angle:error:));
+
 NS_ASSUME_NONNULL_END
