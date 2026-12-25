@@ -100,9 +100,11 @@ static UIButton *QCScannerMakeCircleButton(NSString *accessibilityLabel, CGFloat
 @property (nonatomic, strong) NSMutableDictionary<NSString *, UIView *> *multiCodeBoxes;
 @property (nonatomic, assign) CGSize multiCodeCandidateBufferSize;
 @property (nonatomic, copy) NSArray<NSString *> *multiCodeCandidateTexts;
-/// 手动多码选择：是否正在等待用户点选（主线程写、视频队列读）与连续无多码帧计数（视频队列读写）。
+/// 手动多码选择：是否正在等待用户点选（主线程写、视频队列读）与连续无码帧计数（视频队列读写）。
 @property (atomic, assign) BOOL waitingForManualSelection;
 @property (atomic, assign) NSUInteger manualMissCount;
+/// 手动多码选择：多码场景下跨帧累计的已解码候选（仅视频输出队列读写），避免单帧只解出一个码时提前自动返回。
+@property (nonatomic, strong) NSMutableArray<QCQRResult *> *manualCandidateBuffer;
 /// Deep 帧预算放大倍数：Deep 帧用满预算仍未识别时逐次放大（上限 1 秒），识别成功后复位；
 /// 用于性能较弱的设备，避免固定 300ms 在同一位置反复超时导致远距离小码、褶皱等场景长期无法识别。
 @property (nonatomic, assign) double deepFrameBudgetBoost;
@@ -296,11 +298,12 @@ static UIButton *QCScannerMakeCircleButton(NSString *accessibilityLabel, CGFloat
     _albumMultiCodeEnabled = NO;
     _albumMaxResults = 8;
     _albumDecodeTimeBudget = 15.0;
-    _multiCodeStrategy = QCScannerMultiCodeStrategyNearestCenter;
+    _multiCodeStrategy = QCScannerMultiCodeStrategyManual;
     _showsMultiCodeCandidateBoxes = YES;
     _multiCodeCandidates = [NSMutableArray array];
     _multiCodeBoxes = [NSMutableDictionary dictionary];
     _multiCodeCandidateTexts = @[];
+    _manualCandidateBuffer = [NSMutableArray array];
     _liveROIReuseEnabled = YES;
     _autoZoomRetryEnabled = YES;
     _captureSessionPreset = AVCaptureSessionPresetHigh;
@@ -377,6 +380,9 @@ static UIButton *QCScannerMakeCircleButton(NSString *accessibilityLabel, CGFloat
     [CATransaction setDisableActions:YES];
     self.previewLayer.frame = self.previewContainer.bounds;
     [CATransaction commit];
+    if (self.multiCodeCandidates.count > 0) {
+        [self layoutMultiCodeCandidateBoxes];
+    }
     self.scanOverlayView.frame = bounds;
 
     // 顶部栏统一使用 44pt 高度，与系统导航栏的左右边距和垂直节奏保持一致
@@ -866,6 +872,13 @@ static UIButton *QCScannerMakeCircleButton(NSString *accessibilityLabel, CGFloat
     if (self.waitingForManualSelection) {
         [self clearMultiCodeCandidates];
     }
+    __weak typeof(self) weakSelfStop = self;
+    dispatch_async(self.videoOutputQueue, ^{
+        __strong typeof(weakSelfStop) strongSelf = weakSelfStop;
+        if (!strongSelf) { return; }
+        [strongSelf.manualCandidateBuffer removeAllObjects];
+        strongSelf.manualMissCount = 0;
+    });
     dispatch_async(self.sessionQueue, ^{
         AVCaptureSession *session = self.captureSession;
         if (session.isRunning) {
@@ -1035,9 +1048,9 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     }
     double totalBudgetMs = budgetSeconds * 1000.0;
     QCQRResult *result = nil;
-    // 手动多码选择：同一帧识别出 2 个及以上结果时交给用户点选，不走自动选择。
+    // 手动多码选择：多码场景不自动回调，跨帧累计候选并等待用户点击后返回对应码值。
     BOOL manualMode = options.multi && self.multiCodeStrategy == QCScannerMultiCodeStrategyManual;
-    NSArray<QCQRResult *> *manualCandidates = nil;
+    NSMutableArray<QCQRResult *> *manualFrameResults = [NSMutableArray array];
     // 手动选择需要在整帧上枚举全部二维码，ROI 局部解码只会得到单个结果，因此不参与。
     BOOL triedROI = !manualMode && autoMode && self.liveROIReuseEnabled && !thermalCritical &&
         self.consecutiveMissCount >= 1 && [self.roiCache trackCount] > 0;
@@ -1056,11 +1069,15 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     // Deep 帧在全图识别前执行，避免恢复任务在低对比码上先耗尽预算；Fast / Balanced 帧在全图识别失败后执行
     // （见下方），不占用全图识别的单帧预算，保证普通场景的首帧识别速度不受影响。
     if (!result && options.effort == QCDetectorEffortDeep) {
+        NSArray<QCQRResult *> *manualCropResults = nil;
         result = [self decodeCroppedContentForGray:gray
                                           options:options
                                    totalBudgetMs:totalBudgetMs
                                        manualMode:manualMode
-                                outManualCandidates:&manualCandidates];
+                                 outManualResults:&manualCropResults];
+        if (manualMode && manualCropResults.count > 0) {
+            [manualFrameResults addObjectsFromArray:manualCropResults];
+        }
     }
     // 多码自动选择模式下先做一次单码快速识别作为保底：单码路径对小码、褶皱等场景的首次解出明显更快，
     // 且不会在解出一个码后继续全图搜索其它码。结果暂存，仍执行下方多码全图识别以按策略选择；
@@ -1099,11 +1116,8 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
             NSError *error = nil;
             NSArray<QCQRResult *> *allResults = QCQRDecodeAllGray(gray, &options, &error);
             if (manualMode) {
-                NSArray<QCQRResult *> *decoded = QCScannerDecodedResults(allResults);
-                if (decoded.count >= 2) {
-                    manualCandidates = decoded;
-                } else {
-                    result = decoded.firstObject;
+                if (allResults.count > 0) {
+                    [manualFrameResults addObjectsFromArray:allResults];
                 }
             } else {
                 result = QCScannerPreferredDecodedResult(allResults, gray.width, gray.height,
@@ -1114,14 +1128,14 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
                 [self.roiCache updatePatchesWithGray:gray reuseEnabled:self.liveROIReuseEnabled];
             }
         } else if (options.multi) {
+            if (manualMode) {
+                options.returnUnreadableDetections = YES;
+            }
             NSError *error = nil;
             NSArray<QCQRResult *> *allResults = QCQRDecodeAllGray(gray, &options, &error);
             if (manualMode) {
-                NSArray<QCQRResult *> *decoded = QCScannerDecodedResults(allResults);
-                if (decoded.count >= 2) {
-                    manualCandidates = decoded;
-                } else {
-                    result = decoded.firstObject;
+                if (allResults.count > 0) {
+                    [manualFrameResults addObjectsFromArray:allResults];
                 }
             } else {
                 result = QCScannerPreferredDecodedResult(allResults, gray.width, gray.height,
@@ -1156,7 +1170,11 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
             colorOptions.returnUnreadableDetections = NO;
             QCQRResult *colorResult = QCQRDecodeGray(channel, &colorOptions, &colorError);
             if (colorResult != nil && colorResult.decoded) {
-                result = colorResult;
+                if (manualMode) {
+                    [manualFrameResults addObject:colorResult];
+                } else {
+                    result = colorResult;
+                }
                 break;
             }
         }
@@ -1168,42 +1186,23 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     // Fast / Balanced 帧：全图识别与彩色兜底都未命中时，再对留白裁剪后的内容区域做一次快速识别。
     // 仅在识别失败的帧上产生额外耗时，且使用独立的小预算，不挤占上面全图识别的预算。
     if (!result && options.effort != QCDetectorEffortDeep) {
+        NSArray<QCQRResult *> *manualCropResults = nil;
         result = [self decodeCroppedContentForGray:gray
                                           options:options
                                    totalBudgetMs:totalBudgetMs
                                        manualMode:manualMode
-                                outManualCandidates:&manualCandidates];
+                                 outManualResults:&manualCropResults];
+        if (manualMode && manualCropResults.count > 0) {
+            [manualFrameResults addObjectsFromArray:manualCropResults];
+        }
     }
     if (manualMode) {
-        if (manualCandidates.count >= 2) {
-            // 有多个可解码结果：交给主线程展示候选并等待用户点选，不计入连续失败。
-            self.manualMissCount = 0;
-            self.consecutiveMissCount = 0;
-            [self recordFrameDurationFromStart:frameStart budgetSeconds:budgetSeconds];
-            NSArray<QCQRResult *> *candidates = manualCandidates;
-            CGSize bufferSize = CGSizeMake((CGFloat)gray.width, (CGFloat)gray.height);
-            __weak typeof(self) weakSelfManual = self;
-            dispatch_async(dispatch_get_main_queue(), ^{
-                __strong typeof(weakSelfManual) strongSelf = weakSelfManual;
-                if (strongSelf) {
-                    [strongSelf showMultiCodeCandidates:candidates bufferSize:bufferSize];
-                }
-            });
-            return;
-        }
-        if (self.waitingForManualSelection) {
-            // 等待点选期间画面上暂时只剩单个码：不自动回调，连续 3 帧无多码后清空候选恢复扫描。
-            NSUInteger misses = self.manualMissCount + 1;
-            self.manualMissCount = misses;
-            if (misses >= 3) {
-                __weak typeof(self) weakSelfClear = self;
-                dispatch_async(dispatch_get_main_queue(), ^{
-                    __strong typeof(weakSelfClear) strongSelf = weakSelfClear;
-                    if (strongSelf) {
-                        [strongSelf clearMultiCodeCandidates];
-                    }
-                });
-            }
+        [self qc_handleManualFrameResults:manualFrameResults
+                                     gray:gray
+                               frameStart:frameStart
+                            budgetSeconds:budgetSeconds
+                                  outResult:&result];
+        if (!result) {
             return;
         }
     }
@@ -1272,20 +1271,133 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     }
 }
 
+/// 处理手动多码选择模式的一帧结果：判定是否多码场景、跨帧累计已解码候选并派发候选框；仅单码场景直接返回。
+/// 必须在视频输出队列调用。
+/// @param frameResults 本帧检测与兜底得到的全部结果（可含未解码候选），可为空数组。
+/// @param gray 当前帧灰度图。
+/// @param frameStart 本帧开始处理的绝对时间，用于耗时统计。
+/// @param budgetSeconds 本帧时间预算（秒），用于跳帧策略。
+/// @param outResult 单码场景且非等待点选时写入自动返回结果；多码场景、等待点选或无结果时为 nil。
+- (void)qc_handleManualFrameResults:(NSArray<QCQRResult *> *)frameResults
+                               gray:(QCGrayImage *)gray
+                         frameStart:(CFAbsoluteTime)frameStart
+                      budgetSeconds:(NSTimeInterval)budgetSeconds
+                          outResult:(QCQRResult * _Nullable * _Nullable)outResult {
+    if (outResult) { *outResult = nil; }
+    NSInteger distinctCount = QCScannerDistinctDetectionCount(frameResults, gray.width, gray.height);
+    NSArray<QCQRResult *> *decoded = QCScannerDecodedResults(frameResults);
+    BOOL waiting = self.waitingForManualSelection;
+    // 仅当前帧确实检测到多个互不重叠的候选时判定为多码场景；等待点选期间即使画面只剩单码也继续保持等待。
+    BOOL multiScene = distinctCount >= 2 || decoded.count >= 2;
+    if (multiScene) {
+        for (QCQRResult *r in decoded) {
+            if (r.text.length == 0) { continue; }
+            NSUInteger existing = NSNotFound;
+            for (NSUInteger i = 0; i < self.manualCandidateBuffer.count; i++) {
+                if ([self.manualCandidateBuffer[i].text isEqualToString:r.text]) {
+                    existing = i;
+                    break;
+                }
+            }
+            if (existing != NSNotFound) {
+                [self.manualCandidateBuffer replaceObjectAtIndex:existing withObject:r];
+            } else {
+                [self.manualCandidateBuffer addObject:r];
+            }
+        }
+        if (self.manualCandidateBuffer.count > 0) {
+            self.manualMissCount = 0;
+            self.consecutiveMissCount = 0;
+            [self recordFrameDurationFromStart:frameStart budgetSeconds:budgetSeconds];
+            NSArray<QCQRResult *> *candidates = [self.manualCandidateBuffer copy];
+            CGSize bufferSize = CGSizeMake((CGFloat)gray.width, (CGFloat)gray.height);
+            __weak typeof(self) weakSelfManual = self;
+            dispatch_async(dispatch_get_main_queue(), ^{
+                __strong typeof(weakSelfManual) strongSelf = weakSelfManual;
+                if (strongSelf) {
+                    [strongSelf showMultiCodeCandidates:candidates bufferSize:bufferSize];
+                }
+            });
+            return;
+        }
+        // 检测到多个候选但当前都未解码：不自动返回，按失败帧累计以触发档位升级。
+        self.consecutiveMissCount = self.consecutiveMissCount + 1;
+        [self recordFrameDurationFromStart:frameStart budgetSeconds:budgetSeconds];
+        return;
+    }
+    if (waiting && self.manualCandidateBuffer.count > 0) {
+        if (distinctCount == 0) {
+            NSUInteger misses = self.manualMissCount + 1;
+            self.manualMissCount = misses;
+            if (misses >= 12) {
+                [self.manualCandidateBuffer removeAllObjects];
+                self.manualMissCount = 0;
+                self.waitingForManualSelection = NO;
+                __weak typeof(self) weakSelfClear = self;
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    __strong typeof(weakSelfClear) strongSelf = weakSelfClear;
+                    if (strongSelf) {
+                        [strongSelf clearMultiCodeCandidates];
+                    }
+                });
+            }
+            [self recordFrameDurationFromStart:frameStart budgetSeconds:budgetSeconds];
+            return;
+        }
+        for (QCQRResult *r in decoded) {
+            if (r.text.length == 0) { continue; }
+            NSUInteger existing = NSNotFound;
+            for (NSUInteger i = 0; i < self.manualCandidateBuffer.count; i++) {
+                if ([self.manualCandidateBuffer[i].text isEqualToString:r.text]) {
+                    existing = i;
+                    break;
+                }
+            }
+            if (existing != NSNotFound) {
+                [self.manualCandidateBuffer replaceObjectAtIndex:existing withObject:r];
+            } else {
+                [self.manualCandidateBuffer addObject:r];
+            }
+        }
+        self.manualMissCount = 0;
+        [self recordFrameDurationFromStart:frameStart budgetSeconds:budgetSeconds];
+        NSArray<QCQRResult *> *candidates = [self.manualCandidateBuffer copy];
+        CGSize bufferSize = CGSizeMake((CGFloat)gray.width, (CGFloat)gray.height);
+        __weak typeof(self) weakSelfManual = self;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            __strong typeof(weakSelfManual) strongSelf = weakSelfManual;
+            if (strongSelf) {
+                [strongSelf showMultiCodeCandidates:candidates bufferSize:bufferSize];
+            }
+        });
+        return;
+    }
+    // 单码场景：清空残留累计并沿用普通单结果回调；仍等待点选时绝不自动返回单码。
+    if (waiting) {
+        [self recordFrameDurationFromStart:frameStart budgetSeconds:budgetSeconds];
+        return;
+    }
+    [self.manualCandidateBuffer removeAllObjects];
+    self.manualMissCount = 0;
+    if (decoded.count >= 1 && distinctCount <= 1) {
+        if (outResult) { *outResult = decoded.firstObject; }
+    }
+}
+
 /// 裁掉画面四周大面积纯白/纯黑留白后，仅在内容区域上用 Fast 档识别一次，并把结果坐标映射回原帧。
 /// 裁剪后优先走 Fast 首轮定位+Otsu 回退链路，避免 Deep 恢复任务在低对比码上先耗尽兜底预算。
 /// @param gray 当前帧灰度图。
 /// @param options 当前帧检测选项（多码配置沿用）。
 /// @param totalBudgetMs 当前帧总预算（毫秒），裁剪尝试最多使用其中的一部分。
 /// @param manualMode 是否为多码手动选择模式。
-/// @param outManualCandidates 手动选择模式下的候选输出；识别出 2 个及以上结果时写入，调用方据此交给用户点选。
-/// @return 识别到的单个结果；无留白、未识别或交给手动选择时返回 nil。
+/// @param outManualResults 手动选择模式下的全部检测结果输出（含未解码候选），调用方据此交给手动多码处理。
+/// @return 识别到的单个结果；无留白、未识别或手动选择模式时返回 nil。
 - (nullable QCQRResult *)decodeCroppedContentForGray:(QCGrayImage *)gray
                                              options:(QCQROptions)options
                                        totalBudgetMs:(double)totalBudgetMs
                                            manualMode:(BOOL)manualMode
-                                    outManualCandidates:(NSArray<QCQRResult *> *_Nullable *_Nullable)outManualCandidates {
-    if (outManualCandidates) { *outManualCandidates = nil; }
+                                 outManualResults:(NSArray<QCQRResult *> *_Nullable *_Nullable)outManualResults {
+    if (outManualResults) { *outManualResults = nil; }
     CGRect cropRect = CGRectZero;
     if (!QCScannerContentCropRect(gray, &cropRect)) {
         return nil;
@@ -1299,20 +1411,21 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     QCQROptions cropOptions = options;
     cropOptions.effort = QCDetectorEffortFast;
     cropOptions.timeBudgetMs = MIN(90.0, totalBudgetMs * 0.4);
-    cropOptions.returnUnreadableDetections = NO;
+    cropOptions.returnUnreadableDetections = manualMode;
     NSError *cropError = nil;
     if (options.multi) {
         NSArray<QCQRResult *> *cropResults = QCQRDecodeAllGray(cropped, &cropOptions, &cropError);
         NSMutableArray<QCQRResult *> *mapped = [NSMutableArray array];
         for (QCQRResult *r in cropResults) {
-            if (r.decoded) { [mapped addObject:QCScannerResultByOffset(r, cx, cy)]; }
+            if (r.decoded) {
+                [mapped addObject:QCScannerResultByOffset(r, cx, cy)];
+            } else if (manualMode) {
+                [mapped addObject:QCScannerResultByOffset(r, cx, cy)];
+            }
         }
         if (manualMode) {
-            if (mapped.count >= 2) {
-                if (outManualCandidates) { *outManualCandidates = mapped; }
-                return nil;
-            }
-            return mapped.firstObject;
+            if (outManualResults) { *outManualResults = [mapped copy]; }
+            return nil;
         }
         QCQRResult *best = QCScannerPreferredDecodedResult(cropResults, cropped.width, cropped.height,
                                                            self.multiCodeStrategy == QCScannerMultiCodeStrategyLargest);
@@ -1389,11 +1502,14 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
 
 #pragma mark - Manual Multi-Code Selection
 
-/// 主线程：用最新一帧的多码候选刷新候选框；候选文本集合变化时回调 multiCodeCandidatesHandler。
-/// @param candidates 当前帧全部可解码结果（至少 2 个）。
+/// 主线程：用多码场景下跨帧累计的候选刷新候选框；候选文本集合变化时回调 multiCodeCandidatesHandler。
+/// @param candidates 多码场景下当前已解出的候选（1 个及以上，随跨帧识别补齐）。
 /// @param bufferSize 相机图像像素尺寸，用于把结果坐标映射到预览。
 - (void)showMultiCodeCandidates:(NSArray<QCQRResult *> *)candidates bufferSize:(CGSize)bufferSize {
-    if (self.presentedViewController) {
+    if (self.presentedViewController || !self.scanning) {
+        return;
+    }
+    if (candidates.count == 0) {
         return;
     }
     self.waitingForManualSelection = YES;
@@ -1417,7 +1533,9 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
             [self.multiCodeBoxes removeAllObjects];
         }
         [self rebuildMultiCodeCandidateBoxes];
-        self.hintLabel.text = @"检测到多个二维码，请点击选择";
+        self.hintLabel.text = candidates.count > 1
+            ? @"检测到多个二维码，请点击选择"
+            : @"检测到多个二维码，正在识别更多结果，请点击候选框选择";
     }
     if (changed && self.multiCodeCandidatesHandler) {
         self.multiCodeCandidatesHandler(self, [candidates copy]);
@@ -1616,6 +1734,13 @@ didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
     [self.multiCodeBoxes removeAllObjects];
     self.multiCodeCandidateTexts = @[];
     self.hintLabel.text = self.hintText;
+    __weak typeof(self) weakSelf = self;
+    dispatch_async(self.videoOutputQueue, ^{
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (!strongSelf) { return; }
+        [strongSelf.manualCandidateBuffer removeAllObjects];
+        strongSelf.manualMissCount = 0;
+    });
 }
 
 #pragma mark - Torch

@@ -25,7 +25,7 @@ QcoreScanKit/
 │   │   │   ├── OneD/                   # 一维码独立模块（header-only C + QC1D.m）
 │   │   │   ├── TwoD/                   # 二维码独立模块（PDF417 / Data Matrix / Aztec，Vision 识别 + ZXing 风格 Data Matrix 几何校正兜底；QC2DEncode.h 为内部 header-only 生成实现）
 │   │   │   ├── MaxiCode/               # 可选模块：MaxiCode 编解码（默认不参与热路径）
-│   │   │   ├── Watermark/              # 可选模块：隐藏式 DCT 数字水印生成/提取
+│   │   │   ├── Watermark/              # 可选模块：标准 DCT 水印 + 抗攻击盲水印（DWT-DCT-SVD）自由水印/攻击模拟/裁剪恢复
 │   │   │   └── Public/                 # QCore.h / QCQR.h / QCQRCodec.h
 │   │   └── Scanner/                    # 标准扫描页面（含 MaxiCode / 水印可选独立页面）
 │   │       ├── QCScannerViewController.h/.m
@@ -113,7 +113,7 @@ pod 'QcoreScanKit', :path => '../QcoreScanKit', :subspecs => ['Core', 'Scanner']
 # 可选：MaxiCode 编解码与独立扫描页（依赖 Scanner，不影响默认扫码链路）
 pod 'QcoreScanKit/MaxiCode', :path => '../QcoreScanKit'
 
-# 可选：隐藏式水印生成/提取与独立页面（依赖 Core 资源包、UIKit 与 AVFoundation；拍照提取需宿主配置 NSCameraUsageDescription）
+# 可选：隐藏式水印与抗攻击盲水印生成/提取及独立页面（依赖 Core 资源包、UIKit 与 AVFoundation；拍照提取需宿主配置 NSCameraUsageDescription）
 pod 'QcoreScanKit/Watermark', :path => '../QcoreScanKit'
 
 # 可选：混合扫码页（单页相机 / 相册识别 QR、OneD、TwoD、MaxiCode，相册额外尝试水印）
@@ -241,7 +241,7 @@ Demo 首页演示了：
 - 通过 `UIImage (QCQRCode)` 生成内置示例二维码图片，再调用图片解码 API 识别，验证生成与解码闭环。
 - 提供「自定义生成码图」入口，源码位于 `Example/QcoreScanKitDemo/Features/Generate/GenerateCodeViewController.h/.m`：可选择 QR Code、EAN-13、UPC-A、Code 128、Code 39、ITF、Codabar、PDF417、Data Matrix、Aztec、MaxiCode、水印码共 12 种码类，输入自定义值后预览生成结果，并通过 Photos 框架保存到系统相册（已配置 `NSPhotoLibraryAddUsageDescription`）。码类枚举、QR 参数映射、码图生成与识别验证拆分在 `Features/Generate/QCDemoGenerateSupport.h/.m`。
 - 新增「混合扫码（全部码类）」入口：单页相机识别 QR / 一维码 / PDF417 / Data Matrix / Aztec / MaxiCode，相册选图额外尝试隐藏水印；源码位于 `QcoreScanKit/Classes/Scanner/QCMixedScannerViewController.h/.m`。
-- 新增「可选模块」分组：「MaxiCode 独立扫描」打开独立相机 / 相册扫描页；「水印码（生成 / 提取）」打开独立页面，支持生成 600×600 隐藏水印图（载荷上限 58 字节）、保存到相册，以及从相册选图或相机拍照提取水印文本。
+- 新增「可选模块」分组：「MaxiCode 独立扫描」打开独立相机 / 相册扫描页；「水印码（生成 / 提取）」打开独立页面，默认生成 600×600 抗攻击盲水印图（可切换标准 DCT；≤58 字节固定帧，长文本自动扩展自由水印，600×600 最多 696 字节）、保存到相册，以及从相册选图或相机拍照提取水印文本并展示算法/帧信息；「自定义生成码图」选择水印码时同样生成抗攻击盲水印并支持扩展容量。
 - 通过统一 `resultsHandler` 回调接收识别结果与取消事件，单次扫描结束后按进入方式自动 dismiss 或 pop。
 
 ## 扫描页面使用
@@ -617,9 +617,9 @@ scanner.resultsHandler = ^(NSArray<QCQRResult *> * _Nullable results, QCScanResu
 - `qrOptions`：`QCQROptions` 检测选项（默认单码优先）；其中 `effort` 控制识别强度。相册选图使用多码模式（`multi=YES`，至少返回 8 个结果，`maxResults` 更大时取设置值）和 `Deep` 兜底，读取与解码期间显示“正在识别二维码…”加载遮罩与指示器并拦截重复点击，结果返回后自动隐藏。
 - `resultsHandler`：统一回调（`NSArray<QCQRResult *> * _Nullable results, QCScanResultSource source, QCScanCallbackEvent event`）；识别成功时 `results` 非空，相机实时扫码返回单元素数组，相册识别返回全部二维码结果；取消时 `results` 为 `nil`、`event` 为 `QCScanCallbackEventCancelled`。非连续模式下页面会停止扫描但不自动关闭，由宿主展示结果后自行关闭；连续模式下按间隔恢复扫描。
 - `qrOptions.multi` / `qrOptions.maxResults`：`multi = YES` 开启多码检测，`maxResults = 0` 表示不限制返回数量（或不小于画面内码的数量）。默认单码模式（`multi = NO`、`maxResults = 1`）为最低首帧延迟直接返回首个可解码结果。
-- `multiCodeStrategy`：同一帧出现多个可解码二维码时的选择策略，默认 `QCScannerMultiCodeStrategyNearestCenter`（优先离画面中心最近，距离相同取包围盒面积更大，再按检测顺序稳定取舍）；可设为 `QCScannerMultiCodeStrategyLargest`（优先包围盒面积最大，面积相同取更靠近中心）或 `QCScannerMultiCodeStrategyManual`（不自动选择，暂停回调等待用户点击候选，见下方「多码场景示例」）。仅在 `qrOptions.multi = YES` 时生效。
+- `multiCodeStrategy`：多码场景（同屏多个二维码）的结果返回策略，默认 `QCScannerMultiCodeStrategyManual`（点选返回：多码时不自动返回，跨帧累计候选并显示可点击候选框，点击后返回对应码值）；可设为 `QCScannerMultiCodeStrategyNearestCenter`（自动返回离画面中心最近的码）或 `QCScannerMultiCodeStrategyLargest`（自动返回包围盒面积最大的码）配置为自动返回。仅在 `qrOptions.multi = YES` 时生效。
 - `showsMultiCodeCandidateBoxes`：`Manual` 策略下是否显示内置可点击候选框，默认 `YES`；设为 `NO` 后需通过 `multiCodeCandidatesHandler` 自行展示候选并调用 `selectMultiCodeResult:` 完成选择。
-- `multiCodeCandidatesHandler` / `selectMultiCodeResult:` / `cancelMultiCodeSelection` / `rectForMultiCodeCandidate:`：手动选择模式的候选回调与控制接口，均为主线程调用，见下方「多码场景示例」。
+- `multiCodeCandidatesHandler` / `selectMultiCodeResult:` / `cancelMultiCodeSelection` / `rectForMultiCodeCandidate:`：手动选择模式的候选回调与控制接口，均为主线程调用，见下方「多码场景示例」。多码场景下候选会跨帧累计（单帧只解出一个码时不会自动返回），随更多码解出逐步补充候选框。
 - `liveDeepFrameTimeBudget`：`Auto` 模式下连续未识别后触发的 `Deep` 帧时间预算（秒），默认 `0.30`；小于等于 `0` 时沿用 `liveFrameTimeBudget`。用于给远距离小码、彩色反光码、遮挡等需要多阶段恢复的场景留出完整检测时间，避免每帧在 150ms 处被截断导致长时间无法识别；`Deep` 帧亮度阶段失败且像素缓冲存在明显色度对比时，会为 R/G/B 彩色通道兜底保留独立的短预算（不超过总预算的 60%，上限 180ms、下限 90ms），不再因亮度耗时耗尽剩余预算而跳过彩色恢复。设备严重发热时仍会被热降级策略压缩到 `Balanced` / 100ms。 Auto 模式下若 Deep 帧用满预算、画面中存在疑似二维码候选却仍未识别，会把 Deep 帧预算逐次放大 1.5 倍（以 `liveDeepFrameTimeBudget` 为基数，总上限 1 秒），识别成功后复位；用于性能较弱的设备，避免固定预算在同一位置反复超时导致远距离小码、褶皱等场景长期无法识别。多码自动选择模式下每帧会先做一次单码快速识别作为保底：单码路径对小码、褶皱等场景首次解出更快，且不会在解出一个码后继续全图搜索；多码识别在本帧预算内没有任何结果时使用保底结果，手动选择模式不适用。
 - `liveScanMode`：实时相机帧识别策略，默认 `QCScannerLiveScanModeAuto`（前 2 帧 `Fast`，连续未识别后升级 `Balanced`，持续失败时按帧周期尝试 `Deep`）；也可设为 `QCScannerLiveScanModeFast` 固定低延迟，或 `QCScannerLiveScanModeFixed` 严格沿用 `qrOptions`。
 - `liveFrameTimeBudget`：`Auto` / `Fast` 模式下单帧检测时间预算（秒），默认 `0.15`；超时后放弃当前帧剩余任务并返回已得结果，避免复杂背景或负样本拖慢实时画面。
@@ -645,19 +645,19 @@ scanner.resultsHandler = ^(NSArray<QCQRResult *> * _Nullable results, QCScanResu
 
 ### 多码场景示例
 
-画面中同时出现多个二维码时，默认单码模式只返回首个解码结果；需要让用户明确选择时按下列场景配置：
+多码时默认**不自动返回**，显示可点击候选框，由用户点击返回对应码值；也可配置为自动返回。按下列场景配置：
 
 | 场景 | 配置 | 用户体验 |
 | --- | --- | --- |
-| 只需任意一个结果（默认） | `qrOptions.multi = NO`、`maxResults = 1` | 首帧延迟最低，识别到哪个就返回哪个 |
-| 自动取最靠近取景框中心的码 | `multi = YES`、`maxResults = 0`、`multiCodeStrategy = NearestCenter` | 用户把目标码对准取景框中心即可，无需点击 |
+| 多码点击返回（默认） | `multi = YES`、`maxResults = 0`、`multiCodeStrategy = Manual`、`showsMultiCodeCandidateBoxes = YES` | 检测到多个码时不自动返回，跨帧累计已解出候选并显示候选框，点击后返回对应码值 |
+| 自动取最靠近取景框中心的码 | `multi = YES`、`maxResults = 0`、`multiCodeStrategy = NearestCenter` | 无需点击，自动返回离中心最近的码 |
 | 自动取画面中最大的码 | `multi = YES`、`maxResults = 0`、`multiCodeStrategy = Largest` | 适合近处大码为目标、远处小码为干扰的场景 |
-| 用户点击候选框选择（推荐） | `multi = YES`、`maxResults = 0`、`multiCodeStrategy = Manual`、`showsMultiCodeCandidateBoxes = YES` | 识别出 2 个及以上码时暂停回调并显示候选框，点击后返回 |
+| 单据/单码最快返回 | `multi = NO`、`maxResults = 1` | 首帧延迟最低，识别到哪个就返回哪个 |
 | 自定义候选列表 UI | `Manual` + `showsMultiCodeCandidateBoxes = NO` + `multiCodeCandidatesHandler` | 候选坐标由 `rectForMultiCodeCandidate:` 提供，业务方自行展示列表并调用 `selectMultiCodeResult:` |
 
-说明：`Manual` 策略下仅识别出 1 个码时直接回调，不会等待点击；候选连续 3 帧消失后自动清空并恢复实时扫描。
+说明：`Manual` 策略下只检测到单个二维码时直接回调，不会等待点击；检测到多个二维码候选时（含部分码暂未解出）不自动返回，跨帧累计已解出候选，单帧只解出一个也继续等待，直到用户点击候选返回；候选在连续约 12 帧（约 0.4 秒）无任何二维码检测后自动清空并恢复实时扫描。三个策略都只在 `qrOptions.multi = YES` 时生效，Demo 默认开启多码检测并采用 `Manual`。
 
-#### 1. 自动选择：最靠近中心（默认）/ 最大
+#### 1. 自动返回：最靠近中心 / 最大（可选配置）
 
 ```objc
 QCScannerViewController *scanner = [[QCScannerViewController alloc] init];
@@ -1042,7 +1042,7 @@ scanner.resultsHandler = ^(NSArray<QCMixedScanResult *> * _Nullable results, QCS
 - `resultsHandler`：统一回调（`NSArray<QCMixedScanResult *> * _Nullable results, QCScanResultSource source, QCScanCallbackEvent event`）；识别成功时相机实时扫码返回单元素数组，相册识别返回全部码类结果；取消时 `results` 为 `nil`、`event` 为 `QCScanCallbackEventCancelled`。
 - 取景框默认最大宽度 340pt、高度 300pt（高度同时不超过屏幕高度的 34%），比其它独立扫码页略大，便于同一画面容纳更多码类；可通过 `scanAreaMaxSide`、`scanAreaHeight`、`scanAreaHorizontalInset` 调整。
 - 支持连续扫描、手电筒、相册选图与统一 `resultsHandler` / `delegate` 回调；布局为纯 Frame，适配安全区与暗色模式。
-- 宿主需在 Info.plist 中配置 `NSCameraUsageDescription`；Demo 首页「扫码」分组提供「混合扫码（全部码类）」入口，并可在设置页开关显隐；设置页「更多选项」中的「相册多码识别」默认关闭，开启后应用于混合扫码及其他扫码页相册选图与首页图片识别入口；「扫码多码选择」默认关闭，开启后标准二维码扫描页实时同屏多码时显示候选框供用户点选。
+- 宿主需在 Info.plist 中配置 `NSCameraUsageDescription`；Demo 首页「扫码」分组提供「混合扫码（全部码类）」入口，并可在设置页开关显隐；设置页「更多选项」中的「相册多码识别」默认关闭，开启后应用于混合扫码及其他扫码页相册选图与首页图片识别入口；「多码点击返回」默认开启，开启后标准二维码扫描页实时同码时不自动返回，点击候选框返回对应码值；关闭后改为自动返回离画面中心最近的结果。
 
 ### 可选模块：MaxiCode
 
@@ -1103,34 +1103,55 @@ scanner.modalPresentationStyle = UIModalPresentationFullScreen;
 
 ### 可选模块：水印码
 
-`Watermark` subspec 采用隐藏式 8×8 DCT 中频系数差分嵌入（magic、version、长度、payload、CRC16-CCITT），通过多分块投票与 CRC 校验提取；默认不编译，不影响默认扫码链路。
+`Watermark` subspec 提供两种隐藏水印算法，统一使用 magic（0x51 0x57）、version、长度、payload 与 CRC16-CCITT 帧格式，默认不编译、不影响默认扫码链路：
 
-- 载荷不超过 26 个 UTF-8 字节时使用旧版 256-bit 帧（version = 1），保持对既有水印图与 `TestImages/watermark_carrier*.{png,jpg}` 的完全兼容；
-- 载荷为 27–58 个 UTF-8 字节时自动切换为 512-bit 扩容帧（version = 2），容量约提升一倍（中文约 19 字），解码端在同一轮 DCT 扫描中同时累计两套投票并依次校验，旧图与新图均可提取。
+- **标准 DCT 水印（API 默认，兼容旧行为）**：8×8 DCT 中频系数差分嵌入，通过多 8×8 分块投票与 CRC 校验提取；对同尺寸 PNG 与高质量 JPEG 再压缩效果稳定，并保留 90° 倍数旋转与常用等比缩放回退。
+- **抗攻击盲水印**：完整移植自 [blind_watermark](https://github.com/guofei9987/blind_watermark) 的 Haar DWT + 4×4 DCT + SVD 奇异值量化算法（原生 Objective-C/C 实现，无 Python / OpenCV / NumPy 运行时依赖）。除 framed 盲水印（`QCBlindWatermark.h/.m`）外，还完整接入原仓库的自由水印（文本 / 比特 / 图片，无帧头 CRC，任意 `wm_shape`）、`att.py` 全部攻击模拟（`QCBlindWatermarkAttack.h/.m`）、`recover.py` 裁剪参数估计与裁剪恢复（`QCBlindWatermarkRecovery.h/.m`）、图片文件编解码工具与 `qore watermark` 命令行工具。
+
+容量与帧格式：
+
+- 标准 DCT 水印与抗攻击盲水印固定帧：载荷不超过 26 个 UTF-8 字节时使用旧版 256-bit 帧（version = 1），保持对既有水印图与 `TestImages/watermark_carrier*.{png,jpg}` 的完全兼容；27–58 字节自动切换 512-bit 扩容帧（version = 2，中文约 19 字）。
+- 抗攻击盲水印扩展自由水印（version = 3）：载荷超过 58 字节时自动启用，按 blind_watermark 自由水印容量严格对齐 `wm_size < block_num`，可嵌入比特数 = 单通道 4×4 分块数 − 1，其中 7 字节为扩展帧头（magic 2 + version 1 + 长度 2 + CRC16 2），其余全部为载荷。容量随载体尺寸增大：600×600 最多 **696 字节**（约 232 个汉字，较 58 字节提升约 12 倍）、1080×1920 最多 **4042 字节**、2000×2000 最多 **7805 字节**；可用 `QCWatermarkExtendedMaxPayloadBytes(width, height)` 计算。标准 DCT 仍保持 58 字节上限并给出明确提示。
+- 扩展自由水印生成时使用中性灰调载体以减少大容量嵌入的像素截断；提取端按图片自身分块数推导 `wm_shape = block_num − 1`，支持 0°/90°/180°/270° 旋转回退，需保持原图尺寸（缩放/裁剪会改变分块容量）；`QCWatermarkExtract` 对超过约 420 万像素的图片跳过扩展回退以控制失败耗时。
+- 提取端 `QCWatermarkExtract` 依次尝试标准 DCT（原尺寸→旋转→等比缩放）、抗攻击盲水印固定帧（四分旋转）、扩展自由水印（四分旋转）回退，宿主无需判断生成算法；结果对象提供 `algorithm`（命中算法）、`frameBits`（固定帧 256/512；扩展模式为有效帧比特数）与 `extended` 字段，`jsonDictionary` 同步输出 `algorithm`、`frame_bits`、`extended`。
+
+#### 标准接口与页面示例（自动兼容标准 DCT / 抗攻击盲水印提取）
 
 ```objc
 #import <QcoreScanKit/QCWatermark.h>
 #import <QcoreScanKit/QCWatermarkViewController.h>
+#import <QcoreScanKit/QCBlindWatermark.h>
 
-// 1. 生成 600×600 载体图并嵌入水印（示例使用扩容载荷，UTF-8 最多 58 字节）
-QCWatermarkOptions options = QCWatermarkOptionsDefault();
-options.strength = 28.0; // 默认 24，允许 8..64；越大越抗压缩
+// 1. 生成 600×600 载体图并嵌入水印
+QCWatermarkOptions options = QCWatermarkOptionsDefault(); // strength = 24, algorithm = DCTDifferential
+options.strength = 28.0; // 允许 8..64；选择盲水印时按 d1 = strength * 1.5、d2 = strength * 5/6 映射
 NSError *error = nil;
 NSString *payload = @"bridge-inspect-2026-12-25-上海浦东"; // 约 33 字节，自动使用 512-bit 扩容帧
 NSData *png = QCWatermarkGeneratePNGData(payload, 600, 600, &options, &error);
 NSString *path = [NSTemporaryDirectory() stringByAppendingPathComponent:@"watermark.png"];
 BOOL saved = QCWatermarkWritePNGDataToFile(payload, path, 600, 600, &options, &error);
 
-// 2. 从图片提取（同尺寸最优先，失败自动尝试旋转与缩放回退）
+// 长文本：抗攻击盲水印自动切换扩展自由水印，600×600 最多 696 字节
+QCWatermarkOptions extendedOptions = QCWatermarkOptionsDefault();
+extendedOptions.algorithm = QCWatermarkAlgorithmBlindDWT;
+NSUInteger extendedMax = QCWatermarkExtendedMaxPayloadBytes(600, 600); // 696
+NSLog(@"600×600 扩展容量=%lu 字节", (unsigned long)extendedMax);
+NSString *longText = [@"" stringByPaddingToLength:120 withString:@"水印容量扩展-" startingAtIndex:0];
+NSData *longPNG = QCWatermarkGeneratePNGData(longText, 600, 600, &extendedOptions, &error);
+
+// 2. 从图片提取：自动兼容标准 DCT 与抗攻击盲水印（含旋转/缩放与盲水印方向回退）
 QCWatermarkResult *result = QCWatermarkExtract(image, &error);
 if (result.valid) {
-    NSLog(@"水印文本=%@ confidence=%.2f blocks=%lu",
-          result.text, result.confidence, (unsigned long)result.blockCount);
+    NSString *algorithmName = result.algorithm == QCWatermarkAlgorithmBlindDWT
+        ? (result.extended ? @"抗攻击盲水印-扩展自由水印" : @"抗攻击盲水印") : @"标准 DCT";
+    NSLog(@"水印文本=%@ 算法=%@ 帧=%lu bit confidence=%.2f blocks=%lu",
+          result.text, algorithmName, (unsigned long)result.frameBits, result.confidence, (unsigned long)result.blockCount);
 } else {
     NSLog(@"未提取到有效水印：%@", error.localizedDescription ?: @"未知原因");
 }
 
-// 3. 独立页面：支持相册提取、拍照提取、输入文本生成、预览与保存到相册
+// 3. 独立页面：支持标准 DCT / 抗攻击盲水印切换、相册提取、拍照提取、生成、预览与保存
+//    页面默认选中抗攻击盲水印，适合保存 / 拍照 / 转发场景；仍可切换到标准 DCT 或通过 defaultAlgorithm 改默认值。
 //    拍照提取使用系统相机拍摄原始分辨率照片，宿主需在 Info.plist 配置 NSCameraUsageDescription。
 QCWatermarkViewController *wmPage = [[QCWatermarkViewController alloc] init];
 wmPage.completion = ^(QCWatermarkResult * _Nullable extracted) {
@@ -1141,11 +1162,220 @@ wmPage.completion = ^(QCWatermarkResult * _Nullable extracted) {
 [self presentViewController:wmPage animated:YES completion:nil];
 ```
 
-- 载荷上限 58 个 UTF-8 字节（`QCWatermarkMaxPayloadBytes`，约 19 个汉字）；不超过 26 字节沿用旧版 256-bit 帧（`QCWatermarkLegacyMaxPayloadBytes`，最小载体 128×128 / 256 个 8×8 分块），27–58 字节使用 512-bit 扩容帧（最小载体 192×192 / 512 个 8×8 分块）。支持 PNG 及 JPEG（实测质量 0.7 以上）。
-- 水印提取优先按原尺寸对齐提取；失败时自动尝试 90° / 180° / 270° 四分旋转回退，以及 0.5x ~ 2.0x 常用等比缩放（经 8×8 分块重采样后做四方向尝试）回退；独立页面提取在后台队列执行，不阻塞主线程。
-- 性能参考（Apple Silicon macOS，Release 编译）：600×600 载体原尺寸提取约 9ms；90°~270° 旋转回退约 12~25ms；缩放回退约 90~135ms。
-- 当前限制：大幅裁剪导致分块相位错位、强透视、弯曲或二次压缩严重失真的图片仍可能提取失败。
-- 独立页面：`QCWatermarkViewController`，支持相册选图提取、相机拍照提取（系统相机拍摄原图后走 `QCWatermarkExtract`，适合实时扫码难以覆盖的高分辨率静态图）、输入文本生成、预览与保存到相册；页面现在会链接 `AVFoundation` 做相机权限引导，宿主需配置 `NSCameraUsageDescription`。
+#### 抗攻击盲水印（DWT-DCT-SVD）完整示例
+
+```objc
+#import <QcoreScanKit/QCBlindWatermark.h>
+
+// 1. 使用默认选项生成 600×600 抗攻击盲水印载体图并保存为 PNG
+QCBlindWatermarkOptions blind = QCBlindWatermarkOptionsDefault();
+// blind.d1 = 36.0;            // 第一奇异值量化步长 8..128，越大越抗压缩、失真越明显
+// blind.d2 = 20.0;            // 第二奇异值量化步长 0..64，0 表示只量化第一奇异值
+// blind.passwordImage = 1;    // 图像块置乱密码，嵌入/提取必须一致
+// blind.passwordWatermark = 1;// 水印比特置乱密码，嵌入/提取必须一致
+// blind.fastMode = NO;        // YES 跳过块内系数置乱与第二奇异值，速度快、鲁棒性略低
+NSError *error = nil;
+NSString *text = @"抗攻击盲水印-2026-上海";
+NSData *blindPNG = QCBlindWatermarkGeneratePNGData(text, 600, 600, &blind, &error);
+NSString *outPath = [NSTemporaryDirectory() stringByAppendingPathComponent:@"blind_watermark.png"];
+BOOL ok = QCBlindWatermarkWritePNGDataToFile(text, outPath, 600, 600, &blind, &error);
+
+// 2. 从任意图片嵌入 / 提取（嵌入要求 256-bit 帧至少 128×128，512-bit 帧约 184×184）
+CGImageRef sourceImage = image.CGImage;
+CGImageRef embedded = QCBlindWatermarkEmbedImage(sourceImage, text, &blind, &error);
+QCBlindWatermarkResult *extracted = QCBlindWatermarkExtract(embedded, &blind, &error);
+if (extracted) {
+    NSLog(@"text=%@ valid=%d confidence=%.2f blocks=%lu frameBits=%lu payload=%lu",
+          extracted.text, extracted.valid, extracted.confidence,
+          (unsigned long)extracted.blockCount, (unsigned long)extracted.frameBits,
+          (unsigned long)extracted.payloadData.length);
+} else {
+    NSLog(@"盲水印提取失败：%@", error.localizedDescription ?: @"未检测到有效水印");
+}
+if (embedded) {
+    CGImageRelease(embedded);
+}
+
+// 3. 二进制载荷同样支持（例如 12 字节自定义协议数据）
+uint8_t rawBytes[] = {0x51, 0x43, 0x4F, 0x52, 0x45, 0x00, 0xFF};
+NSData *raw = [NSData dataWithBytes:rawBytes length:sizeof(rawBytes)];
+CGImageRef binaryEmbedded = QCBlindWatermarkEmbedImageData(sourceImage, raw, &blind, &error);
+if (binaryEmbedded) {
+    QCBlindWatermarkResult *binaryResult = QCBlindWatermarkExtract(binaryEmbedded, &blind, &error);
+    NSData *decoded = binaryResult.payloadData; // 与 raw 完全一致
+    CGImageRelease(binaryEmbedded);
+}
+
+// 4. 通过统一 QCWatermark 入口启用盲水印算法（适用于已有业务只依赖 QCWatermark API 的场景）
+QCWatermarkOptions bridge = QCWatermarkOptionsDefault();
+bridge.algorithm = QCWatermarkAlgorithmBlindDWT;
+NSData *bridgePNG = QCWatermarkGeneratePNGData(text, 600, 600, &bridge, &error);
+QCWatermarkResult *bridgeResult = QCWatermarkExtract(image.CGImage, &error); // 自动识别两种算法
+NSLog(@"bridge=%d text=%@", bridgeResult.valid, bridgeResult.text);
+```
+
+#### 自由水印：文本 / 图片 / 比特（对应 `WaterMark.read_wm` 的 str / img / bit 模式）
+
+自由水印没有帧头、长度与 CRC，提取时必须传入与嵌入时一致的 `bitCount`（即 `wm_shape`）、密码与 `d1` / `d2`；容量与 Python 原版严格一致：`bitCount` 必须**严格小于**图片 4×4 DWT 分块数（偶数边长 `w×h` 时为 `(w/8)×(h/8)` 个分块，最多 `分块数 - 1` 个比特，例如 600×600 共 5625 个分块，最多容纳 5624 个比特）。
+
+```objc
+#import <QcoreScanKit/QCBlindWatermark.h>
+
+NSError *error = nil;
+QCBlindWatermarkOptions blind = QCBlindWatermarkOptionsDefault();
+CGImageRef carrier = QCBlindWatermarkCreateImageWithContentsOfFile(carrierPath, &error);
+
+// 1. 文本水印（mode='str'）：有效比特数按 UTF-8 大端整数去掉最高位前导 0 计算
+NSString *text = @"@guofei9987 开源万岁！";
+NSUInteger textBits = QCBlindWatermarkRawStringBitCount(text); // 例如 111
+CGImageRef textEmbedded = QCBlindWatermarkEmbedRawString(carrier, text, &blind, &error);
+NSString *textExtracted = QCBlindWatermarkExtractRawString(textEmbedded, textBits, &blind, &error);
+NSLog(@"raw string=%@ bits=%lu", textExtracted, (unsigned long)textBits);
+
+// 2. 比特水印（mode='bit'）：每个字节 0/1，长度即 bitCount
+const uint8_t bitValues[10] = {1, 0, 1, 1, 0, 0, 1, 0, 1, 0};
+NSData *bitData = [NSData dataWithBytes:bitValues length:sizeof(bitValues)];
+CGImageRef bitEmbedded = QCBlindWatermarkEmbedBits(carrier, bitData, &blind, &error);
+QCBlindWatermarkRawResult *raw = QCBlindWatermarkExtractRawResult(bitEmbedded, bitData.length, &blind, &error);
+NSData *bitExtracted = QCBlindWatermarkExtractRawBits(bitEmbedded, bitData.length, &blind, &error);
+NSLog(@"bits=%@ confidence=%.2f blocks=%lu averages=%@ json=%@",
+      raw.bits, raw.confidence, (unsigned long)raw.blockCount, raw.averages, raw.jsonDictionary);
+
+// 3. 图片水印（mode='img'）：水印图亮度 > 128 记为 1，否则为 0；提取返回连续灰度图
+CGImageRef wmImage = QCBlindWatermarkCreateImageWithContentsOfFile(wmPath, &error);
+CGImageRef imageEmbedded = QCBlindWatermarkEmbedWatermarkImage(carrier, wmImage, &blind, &error);
+CGImageRef extractedWM = QCBlindWatermarkExtractWatermarkImage(imageEmbedded,
+                                                               CGImageGetWidth(wmImage),
+                                                               CGImageGetHeight(wmImage),
+                                                               &blind,
+                                                               &error);
+BOOL saved = QCBlindWatermarkWriteImageToFile(extractedWM, outImagePath, 1.0, &error);
+
+// 4. 图片文件读取与 PNG / JPEG 编码（读取时自动按 EXIF orientation 摆正方向）
+NSData *pngData = QCBlindWatermarkEncodeImageData(imageEmbedded, @"public.png", 1.0, &error);
+NSData *jpegData = QCBlindWatermarkEncodeImageData(imageEmbedded, @"public.jpeg", 0.85, &error);
+CGImageRef fromData = QCBlindWatermarkCreateImageWithData(jpegData, &error);
+BOOL savedJPG = QCBlindWatermarkWriteImageToFile(imageEmbedded, @"/tmp/blind_out.jpg", 0.85, &error);
+
+if (textEmbedded) { CGImageRelease(textEmbedded); }
+if (bitEmbedded) { CGImageRelease(bitEmbedded); }
+if (imageEmbedded) { CGImageRelease(imageEmbedded); }
+if (extractedWM) { CGImageRelease(extractedWM); }
+if (wmImage) { CGImageRelease(wmImage); }
+if (fromData) { CGImageRelease(fromData); }
+if (carrier) { CGImageRelease(carrier); }
+```
+
+#### 攻击模拟（对应 `att.py` 全部攻击函数）
+
+所有攻击均返回新的 `CGImageRef`（不修改原图），可直接接在嵌入结果之后用于验证抗攻击能力；遮挡与椒盐攻击增加确定性 `seed` 参数，便于复现。
+
+```objc
+#import <QcoreScanKit/QCBlindWatermarkAttack.h>
+
+NSError *error = nil;
+// 裁剪 + 缩放（cut_att3 / cut_att2）：归一化区域 (x, y, width, height) 与缩放倍数
+CGImageRef cropped = QCBlindWatermarkAttackCrop(textEmbedded, CGRectMake(0.1, 0.1, 0.6, 0.6), 0.8, &error);
+// 按像素裁剪：原点左上角，像素坐标 (x, y, width, height)
+CGImageRef croppedPx = QCBlindWatermarkAttackCropPixels(textEmbedded, CGRectMake(30, 30, 180, 165), 0.8, &error);
+// 缩放（resize_att）、亮度（bright_att）、遮挡（shelter_att）、椒盐（salt_pepper_att）
+CGImageRef resized = QCBlindWatermarkAttackResize(textEmbedded, 450, 450, &error);
+CGImageRef brighter = QCBlindWatermarkAttackBright(textEmbedded, 1.1, &error);
+CGImageRef sheltered = QCBlindWatermarkAttackShelter(textEmbedded, 0.1, 3, 2026, &error);
+CGImageRef noisy = QCBlindWatermarkAttackSaltPepper(textEmbedded, 0.05, 7, &error);
+// 旋转（rot_att）：正角度为逆时针，超出区域填黑
+CGImageRef rotated = QCBlindWatermarkAttackRotate(textEmbedded, 45.0, &error);
+// 旧版纵向/横向裁剪（cut_att_height / cut_att_width）：保留顶部 / 左侧比例区域
+CGImageRef cutHeight = QCBlindWatermarkAttackCutHeight(textEmbedded, 0.8, &error);
+CGImageRef cutWidth = QCBlindWatermarkAttackCutWidth(cutHeight, 0.8, &error);
+// 截屏攻击（cut_att）：保留归一化区域、区域外填白，再按比例缩小并放大回原尺寸
+CGImageRef screenshot = QCBlindWatermarkAttackCutScreenshot(textEmbedded, CGRectMake(0.3, 0.1, 0.4, 0.8), 0.6, &error);
+// 反裁剪（anti_cut_att 填白 / anti_cut_att_old 平铺）：把裁剪图恢复到原尺寸
+CGImageRef padded = QCBlindWatermarkAttackPadToSize(cutHeight, 600, 600, &error);
+CGImageRef tiled = QCBlindWatermarkAttackTileToSize(cutHeight, 600, 600, &error);
+
+// 仍需提取时：从带噪/遮挡/亮度/缩放的图直接提取自由水印
+NSString *afterAttack = QCBlindWatermarkExtractRawString(sheltered, textBits, &blind, &error);
+if (cropped) { CGImageRelease(cropped); }
+if (croppedPx) { CGImageRelease(croppedPx); }
+if (resized) { CGImageRelease(resized); }
+if (brighter) { CGImageRelease(brighter); }
+if (sheltered) { CGImageRelease(sheltered); }
+if (noisy) { CGImageRelease(noisy); }
+if (rotated) { CGImageRelease(rotated); }
+if (cutHeight) { CGImageRelease(cutHeight); }
+if (cutWidth) { CGImageRelease(cutWidth); }
+if (screenshot) { CGImageRelease(screenshot); }
+if (padded) { CGImageRelease(padded); }
+if (tiled) { CGImageRelease(tiled); }
+```
+
+#### 裁剪参数估计与恢复（对应 `recover.py` 的 `estimate_crop_parameters` / `recover_crop`）
+
+`QCBlindWatermarkEstimateCropParameters` 以归一化互相关（`TM_CCOEFF_NORMED`）在原始图片中搜索模板的位置与缩放倍数；`QCBlindWatermarkRecoverCrop` 按估计（或已知）的像素矩形把模板缩放后贴回原尺寸黑色画布，恢复 4×4 DWT 分块相位后即可重新提取水印。
+
+```objc
+#import <QcoreScanKit/QCBlindWatermarkRecovery.h>
+
+NSError *error = nil;
+QCBlindWatermarkCropSearchOptions search = QCBlindWatermarkCropSearchOptionsDefault();
+search.minScale = 0.5;      // 最小缩放倍数（默认 0.5）
+search.maxScale = 2.0;      // 最大缩放倍数（默认 2.0）
+search.searchCount = 200;   // 搜索档位（默认 200，对齐原版 search_num）
+
+CGImageRef template = QCBlindWatermarkAttackCropPixels(textEmbedded, CGRectMake(30, 30, 180, 165), 0.8, &error);
+QCBlindWatermarkCropMatch *match = QCBlindWatermarkEstimateCropParameters(textEmbedded, template, &search, &error);
+if (match) {
+    NSLog(@"loc=(%.0f,%.0f)-(%.0f,%.0f) scale=%.3f score=%.3f",
+          CGRectGetMinX(match.cropRect), CGRectGetMinY(match.cropRect),
+          CGRectGetMaxX(match.cropRect), CGRectGetMaxY(match.cropRect), match.scale, match.score);
+
+    // 按估计参数恢复原尺寸图片，再提取文字 / 比特 / 图片水印
+    CGImageRef recovered = QCBlindWatermarkRecoverCrop(template, match.cropRect, match.originalSize, &error);
+    NSString *restoredText = QCBlindWatermarkExtractRawString(recovered, textBits, &blind, &error);
+    if (recovered) { CGImageRelease(recovered); }
+} else {
+    NSLog(@"裁剪参数估计失败：%@", error.localizedDescription ?: @"未匹配到模板");
+}
+// 已知位置时可直接恢复：QCBlindWatermarkRecoverCrop(template, CGRectMake(30, 30, 180, 165), CGSizeMake(600, 600), &error)
+if (template) { CGImageRelease(template); }
+```
+
+#### 命令行工具（`qore watermark`）
+
+`qore` 新增 `watermark` 子命令，语义对齐原版 `blind_watermark` CLI，并额外支持 bit/img 模式、全部攻击模拟与裁剪恢复：
+
+```bash
+# 嵌入文本水印（--pwd 设置 password_img，默认 password_wm = 1）
+qore watermark --embed --pwd 1234 carrier.png "watermark text" embedded.png
+# 按嵌入时打印的比特数提取文本水印
+qore watermark --extract --pwd 1234 --wm_shape 111 embedded.png
+
+# 比特 / 图片水印
+qore watermark --embed --wm-mode bit --pwd 1 carrier.png 1011001 bits.png
+qore watermark --extract --wm-mode bit --wm_shape 7 bits.png
+qore watermark --embed --wm-mode img --pwd 1 carrier.png wm.png img_embedded.png
+qore watermark --extract --wm-mode img --wm-width 32 --wm-height 32 --wm-out wm_out.png img_embedded.png
+
+# 攻击模拟与裁剪恢复
+qore watermark --attack crop --rect 0.1,0.1,0.6,0.6 --scale 0.8 embedded.png attacked.png
+qore watermark --attack shelter --ratio 0.1 --count 3 --seed 2026 embedded.png sheltered.png
+qore watermark --attack rotate --angle 45 embedded.png rotated.jpg
+qore watermark --recover-crop --min-scale 0.5 --max-scale 2.0 --search 200 attacked.png embedded.png recovered.png
+qore watermark --extract --pwd 1234 --wm_shape 111 recovered.png
+# 查看全部参数
+qore watermark --help
+```
+
+- 固定帧载荷上限 58 个 UTF-8 字节（`QCWatermarkMaxPayloadBytes` / `QCBlindWatermarkMaxPayloadBytes`，约 19 个汉字）；不超过 26 字节沿用旧版 256-bit 帧（最小载体：标准 128×128、盲水印 128×128），27–58 字节使用 512-bit 扩容帧（最小载体：标准 192×192、盲水印约 184×184）。抗攻击盲水印超过 58 字节自动启用扩展自由水印（`QCWatermarkExtendedMaxPayloadBytes`），600×600 最多 696 字节、1080×1920 最多 4042 字节、2000×2000 最多 7805 字节；扩展模式需保持原图尺寸提取，不支持缩放后的固定分块容量推导。
+- 标准 DCT 水印对 PNG 与 JPEG（实测质量 0.7 以上）稳定；提取时自动尝试 90° 倍数旋转与 0.5x ~ 2.0x 常用等比缩放（8×8 分块）回退。
+- 抗攻击盲水印对 JPEG 质量 0.85、5% 椒盐噪声、约 10% 中心遮挡、亮度 ×0.9 后再还原、90° 旋转还原、0.75x 缩放还原均可提取；支持 `fastMode`、自定义 `passwordImage` / `passwordWatermark` 与 `d1` / `d2` 强度调节。
+- framed 盲水印带 magic + CRC，密码错误时提取端会返回 `NotDetected`；自由水印（str / bit / img）与原版一致没有 CRC，密码错误或未嵌入水印时会返回无意义的比特 / 文本，宿主应结合置信度或业务校验判断。
+- 自由水印容量严格对齐 Python 原版 `wm_size < block_num`（三通道共同投票）：偶数宽高时单通道分块数为 `(w/8)×(h/8)`，最多嵌入 `分块数 - 1` 个比特（例如 600×600 为 5625 个分块，最大 5624 比特；640×480 为 4800 个分块，最大 4799 比特）；最小可用图片为 16×8（2 个分块，可嵌 1 比特）。`QCBlindWatermarkRawStringBitCount` 与提取时的 `bitCount` 必须一致，嵌入与提取的 `fastMode`、密码、`d1` / `d2` 也必须一致。
+- 裁剪恢复采用抗锯齿多分辨率粗/中/原分辨率三级搜索，模板大于原图（裁剪后放大）时同样可通过 `scale < 1` 匹配；大图裁剪恢复耗时与图像面积和搜索档位相关，建议在后台队列调用。裁剪区域超出图片或纹理过于单一时可能估计偏差或返回未匹配。
+- 性能参考（Apple Silicon macOS，Debug 单测环境）：600×600 盲水印嵌入并提取合计约 55ms（提取约 25–35ms）；标准 DCT 原尺寸提取约 9ms；555×555 图片裁剪恢复（默认 200 档）约 1 秒。
+- 未迁移 `pool.py` 的多进程 / 线程池调度（当前 C 实现为单线程、无全局状态）；透明图按白底合成后处理，输出 alpha 固定为 255；随机置换使用自有确定性 splitmix64 实现，与 Python blind_watermark 生成的图片不保证位级互通。
+- 独立页面：`QCWatermarkViewController`，支持相册选图提取、相机拍照提取（系统相机拍摄原图后走 `QCWatermarkExtract`，适合实时扫码难以覆盖的高分辨率静态图）、算法分段切换（`标准 DCT` / `抗攻击盲水印`，默认抗攻击盲水印）、输入文本生成、预览与保存到相册；输入框下方实时显示 UTF-8 字节计数与当前算法上限提示（标准 DCT 58 字节；抗攻击盲水印默认 600×600 扩展容量 696 字节，超限标红并给出实际字节数），提取结果展示命中算法、帧比特、置信度与参与分块，并在提取期间禁用重复操作按钮；页面会链接 `AVFoundation` 做相机权限引导，宿主需配置 `NSCameraUsageDescription`。
 - 测试图位于 `TestImages/watermark_carrier.png` 与 `TestImages/watermark_carrier_jpeg80.jpg`。
 
 ## 资源与图片说明
@@ -1160,7 +1390,7 @@ wmPage.completion = ^(QCWatermarkResult * _Nullable extracted) {
 
 ## 核心 API
 
-公开头文件为 `QCore.h` / `QCQR.h` / `QCQRCodec.h` / `QC1D.h` / `QC2D.h` / `QCMaxiCode.h` / `QCWatermark.h`（`#import <QcoreScanKit/QcoreScanKit.h>` 会自动导入已安装模块的头文件；仅接入 OneD / TwoD / MaxiCode / Watermark 时可分别单独 `#import <QcoreScanKit/QC1D.h>` / `QC2D.h` / `QCMaxiCode.h` / `QCWatermark.h`）。
+公开头文件为 `QCore.h` / `QCQR.h` / `QCQRCodec.h` / `QC1D.h` / `QC2D.h` / `QCMaxiCode.h` / `QCWatermark.h` / `QCBlindWatermark.h` / `QCBlindWatermarkAttack.h` / `QCBlindWatermarkRecovery.h`（`#import <QcoreScanKit/QcoreScanKit.h>` 会自动导入已安装模块的头文件；仅接入 OneD / TwoD / MaxiCode / Watermark 时可分别单独 `#import <QcoreScanKit/QC1D.h>` / `QC2D.h` / `QCMaxiCode.h` / `QCWatermark.h` / `QCBlindWatermark.h` / `QCBlindWatermarkAttack.h` / `QCBlindWatermarkRecovery.h`）。
 
 ### 图片解码
 
@@ -1509,10 +1739,10 @@ QCQRResult *result = QCQRDecode(cgImage, &opts, &error);
 
 仓库内置两个 macOS 命令行工具，均直接链接 `QCore` 静态库、不编入 Pod：
 
-- `qore`（`CLI/main.m`）：命令行 QR 解码工具，支持单文件、目录递归、JSON 输出与 stdin 批处理。
+- `qore`（`CLI/main.m`）：命令行 QR 解码工具（支持单文件、目录递归、JSON 输出与 stdin 批处理），并提供 `qore watermark` 子命令用于盲水印嵌入/提取、攻击模拟与裁剪恢复。
 - `qore-bench`（`Bench/main.m`）：基准评测工具，支持 Synthetic 清单与 BoofCV 数据集两种基准模式。
 
-> 两个工具当前封装的是 QR 核心（`QCQR.h`）；OneD / TwoD / MaxiCode / 水印码请使用库 API 或对应扫描页。仓库未内置 Bench 基准数据集，需按下方目录结构自行准备。
+> `qore` 默认命令处理 QR 核心（`QCQR.h`），`qore watermark` 使用 `Watermark` 核心（`QCBlindWatermark*.h`）；OneD / TwoD / MaxiCode 请使用库 API 或对应扫描页，水印码也可使用 `QCWatermarkViewController`。仓库未内置 Bench 基准数据集，需按下方目录结构自行准备。
 
 ### 构建
 
@@ -1622,6 +1852,34 @@ find TestImages -type f -name '*.png' | "$CLI" -batch-stdin > qr_results.jsonl
 # 单码快速模式 + 批处理
 find TestImages -type f -name '*.png' | "$CLI" -batch-stdin -multi=false > qr_single.jsonl
 ```
+
+### CLI 盲水印子命令（qore watermark）
+
+`qore watermark` 不改变原有 QR 解码命令，完整支持 `blind_watermark` CLI 的 `--embed` / `--extract` / `--pwd` / `--wm_shape` 语义，并扩展 bit / img 模式、攻击模拟与裁剪恢复：
+
+```bash
+# 文本水印：--embed 时打印 watermark size（即后续 --wm_shape）
+"$CLI" watermark --embed --pwd 1234 TestImages/08_clean_v40_dense.png "watermark text" /tmp/embedded.png
+"$CLI" watermark --extract --pwd 1234 --wm_shape 111 /tmp/embedded.png
+
+# 图片水印 / 比特水印
+"$CLI" watermark --embed --wm-mode img --pwd 1 carrier.png wm.png /tmp/wm_embedded.png
+"$CLI" watermark --extract --wm-mode img --wm-width 32 --wm-height 32 --wm-out /tmp/wm_out.png /tmp/wm_embedded.png
+
+# 攻击模拟：crop / resize / bright / shelter / salt-pepper / rotate / cut-height / cut-width / screenshot / pad / tile
+"$CLI" watermark --attack crop --rect 0.1,0.1,0.6,0.6 --scale 0.8 /tmp/embedded.png /tmp/attacked.png
+"$CLI" watermark --attack shelter --ratio 0.1 --count 3 --seed 2026 /tmp/embedded.png /tmp/sheltered.png
+
+# 裁剪参数估计 + 恢复，再提取
+"$CLI" watermark --recover-crop --min-scale 0.5 --max-scale 2.0 --search 200 \
+  /tmp/attacked.png /tmp/embedded.png /tmp/recovered.png
+"$CLI" watermark --extract --pwd 1234 --wm_shape 111 /tmp/recovered.png
+
+# 已知裁剪位置时直接恢复：template x1 y1 x2 y2 origW origH output
+"$CLI" watermark --recover-placement /tmp/attacked.png 56 56 389 389 555 555 /tmp/recovered.png
+```
+
+常用选项：`--wm-mode str|bit|img`、`--pwd`（`password_img`，默认 1）、`--wm-pwd`（`password_wm`，默认 1）、`--d1` / `--d2`、`--fast`、`--format png|jpeg`、`--quality`；完整列表见 `qore watermark --help`。`--rect` 统一为归一化坐标 `x,y,w,h`（相对图片宽高，0..1）；`--scale` 用于 crop，`--angle` 正值为逆时针。
 
 ### Bench（qore-bench）
 

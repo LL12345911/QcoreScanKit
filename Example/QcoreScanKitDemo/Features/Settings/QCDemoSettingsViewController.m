@@ -135,13 +135,17 @@ static const CGFloat kQCDemoSettingRowHeight = 52.0;
     [[NSNotificationCenter defaultCenter] postNotificationName:QCDemoSettingsDidChangeNotification object:self];
 }
 
-/// 扫码实时多码选择开关是否开启，默认 NO（仅识别单个二维码）。
+/// 多码返回方式开关是否开启，默认 YES（点选返回：多码时不自动返回，点击候选返回对应码值）；关闭为自动返回。
 + (BOOL)isLiveMultiCodeSelectionEnabled {
-    return [[NSUserDefaults standardUserDefaults] boolForKey:kQCDemoLiveMultiCodeSelectionEnabledKey];
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    if ([defaults objectForKey:kQCDemoLiveMultiCodeSelectionEnabledKey] == nil) {
+        return YES;
+    }
+    return [defaults boolForKey:kQCDemoLiveMultiCodeSelectionEnabledKey];
 }
 
-/// 设置扫码实时多码选择开关，并发送变更通知。
-/// @param enabled 是否开启扫码实时多码选择。
+/// 设置多码返回方式开关（YES 点选返回 / NO 自动返回），并发送变更通知。
+/// @param enabled YES 为多码点击返回，NO 为多码自动返回。
 + (void)setLiveMultiCodeSelectionEnabled:(BOOL)enabled {
     [[NSUserDefaults standardUserDefaults] setBool:enabled forKey:kQCDemoLiveMultiCodeSelectionEnabledKey];
     [[NSNotificationCenter defaultCenter] postNotificationName:QCDemoSettingsDidChangeNotification object:self];
@@ -316,10 +320,10 @@ static const CGFloat kQCDemoSettingRowHeight = 52.0;
     return _albumMultiCodeRow;
 }
 
-/// 扫码实时多码选择开关设置行，默认关闭。
+/// 多码返回方式开关设置行，默认开启（点击返回）；关闭为自动返回。
 - (QCDemoSettingRowView *)liveMultiCodeRow {
     if (!_liveMultiCodeRow) {
-        _liveMultiCodeRow = [[QCDemoSettingRowView alloc] initWithTitle:@"扫码多码选择"
+        _liveMultiCodeRow = [[QCDemoSettingRowView alloc] initWithTitle:@"多码点击返回"
                                                                identifier:kQCDemoLiveMultiCodeIdentifier
                                                                        on:[QCDemoSettingsViewController isLiveMultiCodeSelectionEnabled]
                                                                  iconName:@"viewfinder.circle"
@@ -358,7 +362,7 @@ static const CGFloat kQCDemoSettingRowHeight = 52.0;
         _footerLabel.adjustsFontForContentSizeCategory = YES;
         _footerLabel.textColor = [UIColor secondaryLabelColor];
         _footerLabel.numberOfLines = 0;
-        _footerLabel.text = @"关闭的入口会从首页隐藏；相册多码识别默认关闭，开启后相册选图与图片识别会返回全部有效结果；扫码多码选择默认关闭，开启后实时扫码同屏多码时可点击候选框选择；设置立即生效并保存在本机，可在下方一键恢复默认。";
+        _footerLabel.text = @"关闭的入口会从首页隐藏；相册多码识别默认关闭，开启后相册选图与图片识别会返回全部有效结果；多码点击返回默认开启，实时扫码同屏多码时不自动返回，点击候选框返回对应码值，关闭后改为自动返回离画面中心最近的结果；设置立即生效并保存在本机，可在下方一键恢复默认。";
     }
     return _footerLabel;
 }

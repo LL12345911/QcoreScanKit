@@ -423,7 +423,7 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
 - (UIButton *)watermarkPageButton {
     if (!_watermarkPageButton) {
         _watermarkPageButton = [[QCDemoCardButton alloc] initWithTitle:@"水印码（生成 / 提取）"
-                                                              subtitle:@"隐藏式数字水印独立页面，支持相册 / 拍照提取"
+                                                              subtitle:@"隐藏式数字水印独立页面，支持标准 DCT / 抗攻击盲水印生成与提取"
                                                               iconName:@"lock.doc"
                                                            accentColor:[UIColor systemPurpleColor]];
         [_watermarkPageButton addTarget:self action:@selector(openWatermarkPage) forControlEvents:UIControlEventTouchUpInside];
@@ -1029,19 +1029,23 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
     [self showToast:@"已复制到剪贴板"];
 }
 
-/// 将设置页的「扫码多码选择」开关应用到标准二维码扫描页。
-/// 开启时启用多码检测与手动候选框选择；关闭时不修改扫描页默认单码配置。
+/// 将设置页的「多码点击返回」开关应用到标准二维码扫描页。
+/// 开启（默认）：启用多码检测并采用手动候选框，多码时不自动返回，点击候选返回对应码值；
+/// 关闭：仍启用多码检测，但按最近中心策略自动返回单个结果。
 /// @param scanner 待应用配置的二维码扫描页。
 - (void)applyLiveMultiCodeSelectionSettingToScanner:(QCScannerViewController *)scanner {
-    if (!scanner || ![QCDemoSettingsViewController isLiveMultiCodeSelectionEnabled]) {
+    if (!scanner) {
         return;
     }
+    BOOL manualSelection = [QCDemoSettingsViewController isLiveMultiCodeSelectionEnabled];
     QCQROptions options = scanner.qrOptions;
     options.multi = YES;
     options.maxResults = MAX(options.maxResults, 8);
     scanner.qrOptions = options;
-    scanner.multiCodeStrategy = QCScannerMultiCodeStrategyManual;
-    scanner.showsMultiCodeCandidateBoxes = YES;
+    scanner.multiCodeStrategy = manualSelection
+        ? QCScannerMultiCodeStrategyManual
+        : QCScannerMultiCodeStrategyNearestCenter;
+    scanner.showsMultiCodeCandidateBoxes = manualSelection;
 }
 
 /// 创建并返回 makeScanner 所需对象。

@@ -1,0 +1,2733 @@
+//
+//  QCBlindWatermark.m
+//  QcoreScanKit
+//
+//  抗攻击盲水印（Haar DWT + 4×4 DCT + SVD 奇异值量化）实现，接口自包含，不依赖外部库。
+//  算法结构对应 blind_watermark（MIT License，https://github.com/guofei9987/blind_watermark）：
+//  1. 将 RGBA 图片转为 YUV 三通道平面，奇数宽高在右侧/下侧补 0 到偶数；
+//  2. 每通道做 Haar DWT，仅在近似子带 cA 上按 4×4 分块；
+//  3. 每块做 4×4 DCT，按 passwordImage 生成 16 元素置换打乱系数；
+//  4. 对 4×4 块做 SVD，按 d1 / d2 量化修改第一、第二奇异值，再逆 SVD / 逆置换 / IDCT；
+//  5. cA 的变化量按 1/2 叠加回对应四个像素（只改近似子带，细节子带不变）；
+//  6. 提取端对所有块、三通道的奇异值余数投票，按 watermark 密码逆置乱后阈值判决并校验 CRC。
+//  水印帧格式与 QCWatermark 保持一致（magic 0x51 0x57、version 1/2、CRC16-CCITT），
+//  因此 256-bit 兼容帧和 512-bit 扩容帧都能被统一提取并受 58 字节容量约束。
+//
+
+#import "QCBlindWatermark.h"
+#import <ImageIO/ImageIO.h>
+#import <math.h>
+#import <stdlib.h>
+#import <string.h>
+
+NSErrorDomain const QCBlindWatermarkErrorDomain = @"com.qcore.blindwatermark.error";
+
+enum {
+    QCBlindBlockSize = 4,
+    QCBlindLegacyFrameBits = 256,
+    QCBlindLegacyFrameBytes = 32,
+    QCBlindLegacyPayloadBytes = 26,
+    QCBlindFrameBits = 512,
+    QCBlindFrameBytes = 64,
+    QCBlindPayloadBytes = 58,
+    QCBlindHeaderBytes = 4,
+    QCBlindChannelCount = 3,
+    QCBlindJacobiMaxSweeps = 20,
+};
+
+static const uint8_t QCBlindMagic0 = 0x51;
+static const uint8_t QCBlindMagic1 = 0x57;
+static const uint8_t QCBlindVersionLegacy = 1;
+static const uint8_t QCBlindVersion = 2;
+
+/// 4×4 DCT-II 正交基矩阵，初始化后只读。
+static double gQCBlindDCTBasis[4][4];
+
+@interface QCBlindWatermarkResult ()
+@property (nonatomic, readwrite, copy) NSData *payloadData;
+@property (nonatomic, readwrite, copy, nullable) NSString *text;
+@property (nonatomic, readwrite) BOOL valid;
+@property (nonatomic, readwrite) double confidence;
+@property (nonatomic, readwrite) NSUInteger blockCount;
+@property (nonatomic, readwrite) NSUInteger frameBits;
+/// 内部初始化提取结果。
+/// @param payloadData 校验通过的 payload 数据。
+/// @param frameBits 命中的帧比特数。
+/// @param blockCount 参与投票的三通道分块总数。
+/// @param confidence 提取置信度。
+/// @return 返回初始化后的结果对象。
+- (instancetype)initWithPayloadData:(NSData *)payloadData
+                          frameBits:(NSUInteger)frameBits
+                         blockCount:(NSUInteger)blockCount
+                         confidence:(double)confidence;
+@end
+
+@interface QCBlindWatermarkRawResult ()
+@property (nonatomic, readwrite, copy) NSArray<NSNumber *> *averages;
+@property (nonatomic, readwrite, copy) NSData *bits;
+@property (nonatomic, readwrite, copy) NSData *byteData;
+@property (nonatomic, readwrite, copy, nullable) NSString *text;
+@property (nonatomic, readwrite) NSUInteger bitCount;
+@property (nonatomic, readwrite) double confidence;
+@property (nonatomic, readwrite) NSUInteger blockCount;
+/// 内部初始化自由水印提取结果。
+/// @param averages 解密后的比特投票平均值数组。
+/// @param bits 判决后的比特数组。
+/// @param byteData 按字节打包的数据。
+/// @param text UTF-8 解码文本，可为 nil。
+/// @param confidence 置信度。
+/// @param blockCount 三通道投票分块总数。
+/// @return 返回初始化后的结果对象。
+- (instancetype)initWithAverages:(NSArray<NSNumber *> *)averages
+                            bits:(NSData *)bits
+                        byteData:(NSData *)byteData
+                            text:(nullable NSString *)text
+                      confidence:(double)confidence
+                      blockCount:(NSUInteger)blockCount;
+@end
+
+#pragma mark - 错误与选项
+
+/// 构造盲水印模块错误。
+/// @param code 错误码。
+/// @param message 面向用户的中文错误描述。
+/// @return 返回 NSError 对象。
+static NSError *QCBlindMakeError(QCBlindWatermarkErrorCode code, NSString *message) {
+    return [NSError errorWithDomain:QCBlindWatermarkErrorDomain
+                               code:code
+                           userInfo:@{NSLocalizedDescriptionKey: message ?: @"盲水印处理失败"}];
+}
+
+/// 校验并解析选项；未传时回退默认值。
+/// @param opts 调用方选项，可为 NULL。
+/// @param out 接收解析后的选项，不能为 NULL。
+/// @param error 失败时写入错误对象，可为 NULL。
+/// @return 参数合法返回 YES，否则返回 NO。
+static BOOL QCBlindResolveOptions(const QCBlindWatermarkOptions *opts,
+                                  QCBlindWatermarkOptions *out,
+                                  NSError **error) {
+    QCBlindWatermarkOptions resolved = opts ? *opts : QCBlindWatermarkOptionsDefault();
+    if (!isfinite(resolved.d1) || resolved.d1 < 8.0 || resolved.d1 > 128.0) {
+        if (error) {
+            *error = QCBlindMakeError(QCBlindWatermarkErrorInvalidArgument,
+                                      @"盲水印选项非法：d1 需在 8..128。");
+        }
+        return NO;
+    }
+    if (!isfinite(resolved.d2) || resolved.d2 < 0.0 || resolved.d2 > 64.0) {
+        if (error) {
+            *error = QCBlindMakeError(QCBlindWatermarkErrorInvalidArgument,
+                                      @"盲水印选项非法：d2 需在 0..64。");
+        }
+        return NO;
+    }
+    *out = resolved;
+    return YES;
+}
+
+#pragma mark - 水印帧编解码
+
+/// 计算 CRC16-CCITT（多项式 0x1021，初值 0xFFFF）。
+/// @param bytes 输入字节数组。
+/// @param length 输入字节数。
+/// @return 返回 16 位校验值。
+static uint16_t QCBlindCRC16(const uint8_t *bytes, size_t length) {
+    uint16_t crc = 0xFFFF;
+    for (size_t i = 0; i < length; i++) {
+        crc ^= (uint16_t)bytes[i] << 8;
+        for (int bit = 0; bit < 8; bit++) {
+            if (crc & 0x8000) {
+                crc = (uint16_t)((crc << 1) ^ 0x1021);
+            } else {
+                crc = (uint16_t)(crc << 1);
+            }
+        }
+    }
+    return crc;
+}
+
+/// 将字节数组按 MSB-first 展开为比特数组。
+/// @param frame 帧字节数组。
+/// @param frameBytes 帧字节数。
+/// @param outBits 接收比特值 0/1，长度至少为 frameBytes * 8。
+static void QCBlindFrameToBits(const uint8_t *frame, int frameBytes, uint8_t *outBits) {
+    for (int i = 0; i < frameBytes * 8; i++) {
+        outBits[i] = (uint8_t)((frame[i / 8] >> (7 - (i % 8))) & 1);
+    }
+}
+
+/// 将水印数据封装为 256-bit 兼容帧或 512-bit 扩容帧。
+/// @param payload 水印数据，长度 1..58 字节。
+/// @param outFrame 接收 32 或 64 字节帧。
+/// @param outFrameBits 接收帧比特数（256 或 512）。
+/// @param error 失败时写入错误对象，可为 NULL。
+/// @return 封装成功返回 YES，否则返回 NO。
+static BOOL QCBlindBuildFrame(NSData *payload,
+                              uint8_t outFrame[QCBlindFrameBytes],
+                              int *outFrameBits,
+                              NSError **error) {
+    if (!payload || payload.length == 0) {
+        if (error) {
+            *error = QCBlindMakeError(QCBlindWatermarkErrorInvalidPayload,
+                                      @"盲水印生成失败：载荷不能为空。");
+        }
+        return NO;
+    }
+    if (payload.length > (NSUInteger)QCBlindPayloadBytes) {
+        if (error) {
+            *error = QCBlindMakeError(QCBlindWatermarkErrorInvalidPayload,
+                                      @"盲水印生成失败：载荷不能超过 58 字节（UTF-8 编码后）。");
+        }
+        return NO;
+    }
+    BOOL legacy = payload.length <= (NSUInteger)QCBlindLegacyPayloadBytes;
+    int frameBytes = legacy ? QCBlindLegacyFrameBytes : QCBlindFrameBytes;
+    int frameBits = legacy ? QCBlindLegacyFrameBits : QCBlindFrameBits;
+    int crcIndex = frameBytes - 2;
+    memset(outFrame, 0, (size_t)frameBytes);
+    outFrame[0] = QCBlindMagic0;
+    outFrame[1] = QCBlindMagic1;
+    outFrame[2] = legacy ? QCBlindVersionLegacy : QCBlindVersion;
+    outFrame[3] = (uint8_t)payload.length;
+    memcpy(outFrame + QCBlindHeaderBytes, payload.bytes, payload.length);
+    uint16_t crc = QCBlindCRC16(outFrame, (size_t)crcIndex);
+    outFrame[crcIndex] = (uint8_t)((crc >> 8) & 0xFF);
+    outFrame[crcIndex + 1] = (uint8_t)(crc & 0xFF);
+    *outFrameBits = frameBits;
+    return YES;
+}
+
+/// 校验帧头、版本、长度与 CRC 并提取 payload。
+/// @param frame 帧字节数组。
+/// @param frameBytes 帧字节数（32 或 64）。
+/// @return 校验通过返回 payload 数据；否则返回 nil。
+static NSData *QCBlindParseFrame(const uint8_t *frame, int frameBytes) {
+    if (!frame || (frameBytes != QCBlindLegacyFrameBytes && frameBytes != QCBlindFrameBytes)) {
+        return nil;
+    }
+    uint8_t legacyVersion = (frameBytes == QCBlindLegacyFrameBytes) ? QCBlindVersionLegacy : QCBlindVersion;
+    if (frame[0] != QCBlindMagic0 || frame[1] != QCBlindMagic1 || frame[2] != legacyVersion) {
+        return nil;
+    }
+    NSUInteger maxPayload = (frameBytes == QCBlindLegacyFrameBytes)
+        ? (NSUInteger)QCBlindLegacyPayloadBytes
+        : (NSUInteger)QCBlindPayloadBytes;
+    NSUInteger length = frame[3];
+    if (length == 0 || length > maxPayload) {
+        return nil;
+    }
+    int crcIndex = frameBytes - 2;
+    uint16_t expected = (uint16_t)(((uint16_t)frame[crcIndex] << 8) | frame[crcIndex + 1]);
+    if (QCBlindCRC16(frame, (size_t)crcIndex) != expected) {
+        return nil;
+    }
+    return [NSData dataWithBytes:frame + QCBlindHeaderBytes length:length];
+}
+
+#pragma mark - 数学工具
+
+/// 将浮点值四舍五入并限制在 0..255。
+/// @param value 输入浮点值。
+/// @return 返回 0..255 的字节值。
+static uint8_t QCBlindClampPixel(double value) {
+    if (!isfinite(value)) {
+        return 0;
+    }
+    double rounded = value + (value >= 0.0 ? 0.5 : -0.5);
+    if (rounded <= 0.0) {
+        return 0;
+    }
+    if (rounded >= 255.0) {
+        return 255;
+    }
+    return (uint8_t)rounded;
+}
+
+/// 初始化 4×4 DCT-II 正交基矩阵。
+static void QCBlindInitDCT(void) {
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        const double pi = 3.14159265358979323846;
+        for (int u = 0; u < 4; u++) {
+            double alpha = (u == 0) ? 0.5 : sqrt(0.5);
+            for (int x = 0; x < 4; x++) {
+                gQCBlindDCTBasis[u][x] = alpha * cos(pi * (2.0 * x + 1.0) * u / 8.0);
+            }
+        }
+    });
+}
+
+/// 对 4×4 矩阵做正交 DCT-II：coef = C * block * C^T。
+/// @param block 输入 4×4 空间域数据。
+/// @param coef 接收 4×4 频域系数。
+static void QCBlindDCTForward(const double block[4][4], double coef[4][4]) {
+    double tmp[4][4];
+    for (int y = 0; y < 4; y++) {
+        for (int u = 0; u < 4; u++) {
+            double sum = 0.0;
+            for (int x = 0; x < 4; x++) {
+                sum += gQCBlindDCTBasis[u][x] * block[y][x];
+            }
+            tmp[y][u] = sum;
+        }
+    }
+    for (int v = 0; v < 4; v++) {
+        for (int u = 0; u < 4; u++) {
+            double sum = 0.0;
+            for (int y = 0; y < 4; y++) {
+                sum += gQCBlindDCTBasis[v][y] * tmp[y][u];
+            }
+            coef[v][u] = sum;
+        }
+    }
+}
+
+/// 对 4×4 频域系数做逆 DCT：block = C^T * coef * C。
+/// @param coef 输入 4×4 频域系数。
+/// @param block 接收 4×4 空间域数据。
+static void QCBlindDCTInverse(const double coef[4][4], double block[4][4]) {
+    double tmp[4][4];
+    for (int y = 0; y < 4; y++) {
+        for (int u = 0; u < 4; u++) {
+            double sum = 0.0;
+            for (int v = 0; v < 4; v++) {
+                sum += gQCBlindDCTBasis[v][y] * coef[v][u];
+            }
+            tmp[y][u] = sum;
+        }
+    }
+    for (int y = 0; y < 4; y++) {
+        for (int x = 0; x < 4; x++) {
+            double sum = 0.0;
+            for (int u = 0; u < 4; u++) {
+                sum += tmp[y][u] * gQCBlindDCTBasis[u][x];
+            }
+            block[y][x] = sum;
+        }
+    }
+}
+
+/// 计算 4 维向量的点积。
+/// @param a 向量 a。
+/// @param b 向量 b。
+/// @return 返回点积值。
+static double QCBlindDot4(const double a[4], const double b[4]) {
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
+}
+
+/// 计算 4 维向量范数。
+/// @param v 输入向量。
+/// @return 返回欧几里得范数。
+static double QCBlindNorm4(const double v[4]) {
+    return sqrt(QCBlindDot4(v, v));
+}
+
+/// 从标准基中选出与已有基向量正交的一个单位向量，用于补全秩亏矩阵的 U 列。
+/// @param existing 已有的单位正交列（按列存储）。
+/// @param existingCount 已有列数（0..3）。
+/// @param out 接收补全后的单位向量。
+/// @return 成功返回 YES；理论上 4 维空间总能找到，失败返回 NO。
+static BOOL QCBlindFindOrthonormalColumn(const double existing[4][4], int existingCount, double out[4]) {
+    for (int axis = 0; axis < 4; axis++) {
+        double vec[4] = {0.0, 0.0, 0.0, 0.0};
+        vec[axis] = 1.0;
+        for (int k = 0; k < existingCount; k++) {
+            double proj = 0.0;
+            for (int r = 0; r < 4; r++) {
+                proj += existing[r][k] * vec[r];
+            }
+            for (int r = 0; r < 4; r++) {
+                vec[r] -= proj * existing[r][k];
+            }
+        }
+        double norm = QCBlindNorm4(vec);
+        if (norm > 0.25) {
+            for (int r = 0; r < 4; r++) {
+                out[r] = vec[r] / norm;
+            }
+            return YES;
+        }
+    }
+    return NO;
+}
+
+/// 对 4×4 矩阵做单边 Jacobi SVD，输出降序奇异值与左右奇异向量：A = U * diag(sigma) * V^T。
+/// @param input 输入 4×4 矩阵。
+/// @param outU 接收 4×4 左奇异矩阵（按列存放正交基）。
+/// @param outSigma 接收降序排列的 4 个奇异值。
+/// @param outV 接收 4×4 右奇异矩阵（按列存放正交基）。
+static void QCBlindSVD(const double input[4][4],
+                       double outU[4][4],
+                       double outSigma[4],
+                       double outV[4][4]) {
+    double b[4][4];
+    double v[4][4];
+    for (int r = 0; r < 4; r++) {
+        for (int c = 0; c < 4; c++) {
+            b[r][c] = input[r][c];
+            v[r][c] = (r == c) ? 1.0 : 0.0;
+        }
+    }
+
+    for (int sweep = 0; sweep < QCBlindJacobiMaxSweeps; sweep++) {
+        double off = 0.0;
+        for (int p = 0; p < 4; p++) {
+            for (int q = p + 1; q < 4; q++) {
+                double colP[4];
+                double colQ[4];
+                for (int r = 0; r < 4; r++) {
+                    colP[r] = b[r][p];
+                    colQ[r] = b[r][q];
+                }
+                double alpha = QCBlindDot4(colP, colP);
+                double beta = QCBlindDot4(colQ, colQ);
+                double gamma = QCBlindDot4(colP, colQ);
+                double denom = sqrt(alpha * beta);
+                if (denom <= 1e-18) {
+                    continue;
+                }
+                double ratio = fabs(gamma) / denom;
+                off += ratio * ratio;
+                if (ratio <= 1e-15) {
+                    continue;
+                }
+                double zeta = (beta - alpha) / (2.0 * gamma);
+                double t = (zeta >= 0.0 ? 1.0 : -1.0) / (fabs(zeta) + sqrt(1.0 + zeta * zeta));
+                double c = 1.0 / sqrt(1.0 + t * t);
+                double s = c * t;
+                for (int r = 0; r < 4; r++) {
+                    double bp = b[r][p];
+                    double bq = b[r][q];
+                    double vp = v[r][p];
+                    double vq = v[r][q];
+                    b[r][p] = c * bp - s * bq;
+                    b[r][q] = s * bp + c * bq;
+                    v[r][p] = c * vp - s * vq;
+                    v[r][q] = s * vp + c * vq;
+                }
+            }
+        }
+        if (off <= 1e-24) {
+            break;
+        }
+    }
+
+    double norms[4];
+    for (int j = 0; j < 4; j++) {
+        double col[4];
+        for (int r = 0; r < 4; r++) {
+            col[r] = b[r][j];
+        }
+        norms[j] = QCBlindNorm4(col);
+    }
+    int order[4] = {0, 1, 2, 3};
+    for (int i = 0; i < 4; i++) {
+        for (int j = i + 1; j < 4; j++) {
+            if (norms[order[j]] > norms[order[i]]) {
+                int tmp = order[i];
+                order[i] = order[j];
+                order[j] = tmp;
+            }
+        }
+    }
+
+    double u[4][4];
+    memset(u, 0, sizeof(u));
+    for (int k = 0; k < 4; k++) {
+        int src = order[k];
+        outSigma[k] = norms[src];
+        for (int r = 0; r < 4; r++) {
+            outV[r][k] = v[r][src];
+        }
+        if (norms[src] > 1e-10) {
+            for (int r = 0; r < 4; r++) {
+                u[r][k] = b[r][src] / norms[src];
+            }
+        } else {
+            double extra[4] = {0.0, 0.0, 0.0, 0.0};
+            if (QCBlindFindOrthonormalColumn(u, k, extra)) {
+                for (int r = 0; r < 4; r++) {
+                    u[r][k] = extra[r];
+                }
+            } else {
+                u[k][k] = 1.0;
+            }
+        }
+    }
+    memcpy(outU, u, sizeof(u));
+}
+
+/// 确定性 64 位整数哈希（splitmix64 变体），用于生成跨进程稳定的置换。
+/// @param x 输入整数值。
+/// @return 返回混合后的 64 位值。
+static uint64_t QCBlindMix64(uint64_t x) {
+    x += 0x9E3779B97F4A7C15ULL;
+    x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9ULL;
+    x = (x ^ (x >> 27)) * 0x94D049BB133111EBULL;
+    return x ^ (x >> 31);
+}
+
+/// 推进确定性伪随机状态并返回下一个 64 位值。
+/// @param state 状态指针，不能为 NULL。
+/// @return 返回下一个伪随机值。
+static uint64_t QCBlindNextRandom(uint64_t *state) {
+    *state = QCBlindMix64(*state + 0x9E3779B97F4A7C15ULL);
+    return *state;
+}
+
+/// 按密码与分块序号生成 16 个元素的 Fisher-Yates 置换。
+/// @param passwordImage 图像块置乱密码。
+/// @param blockIndex 分块序号。
+/// @param outPerm 接收 16 个原始下标，满足 shuffled[k] = original[outPerm[k]]。
+static void QCBlindBuildBlockPermutation(uint32_t passwordImage, int blockIndex, int outPerm[16]) {
+    for (int i = 0; i < 16; i++) {
+        outPerm[i] = i;
+    }
+    uint64_t state = ((uint64_t)passwordImage << 32) ^
+                     ((uint64_t)(uint32_t)blockIndex * 0x9E3779B97F4A7C15ULL) ^
+                     0x51B10C4D3E2A7F19ULL;
+    state = QCBlindMix64(state);
+    for (int i = 15; i > 0; i--) {
+        uint32_t j = (uint32_t)(QCBlindNextRandom(&state) % (uint64_t)(i + 1));
+        int tmp = outPerm[i];
+        outPerm[i] = outPerm[j];
+        outPerm[j] = tmp;
+    }
+}
+
+/// 按密码与帧比特数生成水印比特置换。
+/// @param passwordWatermark 水印比特置乱密码。
+/// @param frameBits 帧比特数（256 或 512）。
+/// @param outPerm 接收 frameBits 个下标，满足 shuffledBits[i] = originalBits[outPerm[i]]。
+static void QCBlindBuildWatermarkPermutation(uint32_t passwordWatermark, int frameBits, int *outPerm) {
+    for (int i = 0; i < frameBits; i++) {
+        outPerm[i] = i;
+    }
+    uint64_t state = ((uint64_t)passwordWatermark << 32) ^
+                     (uint64_t)(uint32_t)frameBits ^
+                     0x2C7A5E13D9B4F081ULL;
+    state = QCBlindMix64(state);
+    for (int i = frameBits - 1; i > 0; i--) {
+        uint32_t j = (uint32_t)(QCBlindNextRandom(&state) % (uint64_t)(i + 1));
+        int tmp = outPerm[i];
+        outPerm[i] = outPerm[j];
+        outPerm[j] = tmp;
+    }
+}
+
+/// 计算两个正整数的最大公约数。
+/// @param a 第一个正整数。
+/// @param b 第二个正整数。
+/// @return 返回最大公约数。
+static uint32_t QCBlindGCD(uint32_t a, uint32_t b) {
+    while (b != 0u) {
+        uint32_t t = a % b;
+        a = b;
+        b = t;
+    }
+    return a;
+}
+
+/// 由图像密码与任意比特数推导块序号到比特下标的仿射映射系数。
+/// 乘数与比特数互质，保证所有比特下标都能被覆盖；帧比特数（256/512）为 2 的幂时与旧实现完全一致。
+/// @param opts 已校验的盲水印选项（使用 passwordImage）。
+/// @param bitCount 水印比特数，必须大于 0。
+/// @param outMultiplier 接收与 bitCount 互质的乘数。
+/// @param outOffset 接收偏移量。
+static void QCBlindPrepareBitMappingForCount(const QCBlindWatermarkOptions *opts,
+                                             int bitCount,
+                                             uint32_t *outMultiplier,
+                                             uint32_t *outOffset) {
+    uint32_t count = (uint32_t)bitCount;
+    uint32_t offset = ((uint32_t)opts->passwordImage * 131u) % count;
+    uint32_t start = ((uint32_t)opts->passwordImage * 2u + 1u) % count;
+    if (start == 0u) {
+        start = 1u;
+    }
+    uint32_t multiplier = 1u;
+    for (uint32_t step = 0u; step < count; step++) {
+        uint32_t candidate = (start + step) % count;
+        if (candidate == 0u) {
+            continue;
+        }
+        if (QCBlindGCD(candidate, count) == 1u) {
+            multiplier = candidate;
+            break;
+        }
+    }
+    *outMultiplier = multiplier;
+    *outOffset = offset;
+}
+
+/// 计算指定分块序号对应的比特下标（适用于任意 bitCount）。
+/// @param blockIndex 分块序号。
+/// @param multiplier 与 bitCount 互质的映射乘数。
+/// @param offset 映射偏移。
+/// @param bitCount 水印比特数。
+/// @return 返回 0..bitCount-1 的比特下标。
+static int QCBlindBitIndexForBlockCount(int blockIndex,
+                                        uint32_t multiplier,
+                                        uint32_t offset,
+                                        int bitCount) {
+    uint64_t value = (uint64_t)(uint32_t)blockIndex * (uint64_t)multiplier + (uint64_t)offset;
+    return (int)(value % (uint64_t)(uint32_t)bitCount);
+}
+
+/// 由图像密码与帧比特数推导块序号到比特下标的仿射映射系数。
+/// @param opts 已校验的盲水印选项（使用 passwordImage）。
+/// @param frameBits 帧比特数（256 或 512）。
+/// @param outMultiplier 接收奇数乘数。
+/// @param outOffset 接收偏移量。
+static void QCBlindPrepareBitMapping(const QCBlindWatermarkOptions *opts,
+                                     int frameBits,
+                                     uint32_t *outMultiplier,
+                                     uint32_t *outOffset) {
+    QCBlindPrepareBitMappingForCount(opts, frameBits, outMultiplier, outOffset);
+}
+
+/// 计算指定分块序号对应的比特下标（适用于 2 的幂帧比特数）。
+/// @param blockIndex 分块序号。
+/// @param multiplier 映射乘数。
+/// @param offset 映射偏移。
+/// @param frameBits 帧比特数。
+/// @return 返回 0..frameBits-1 的比特下标。
+static int QCBlindBitIndexForBlock(int blockIndex,
+                                   uint32_t multiplier,
+                                   uint32_t offset,
+                                   int frameBits) {
+    return QCBlindBitIndexForBlockCount(blockIndex, multiplier, offset, frameBits);
+}
+
+/// 按置换重排 4×4 矩阵：shuffled[k] = original[perm[k]]。
+/// @param input 输入 4×4 矩阵。
+/// @param perm 16 元素置换数组。
+/// @param output 接收打乱后的 4×4 矩阵。
+static void QCBlindPermuteBlock(const double input[4][4], const int perm[16], double output[4][4]) {
+    double flat[16];
+    for (int r = 0; r < 4; r++) {
+        for (int c = 0; c < 4; c++) {
+            flat[r * 4 + c] = input[r][c];
+        }
+    }
+    for (int k = 0; k < 16; k++) {
+        output[k / 4][k % 4] = flat[perm[k]];
+    }
+}
+
+/// 按置换反向恢复 4×4 矩阵：original[perm[k]] = shuffled[k]。
+/// @param input 输入打乱后的 4×4 矩阵。
+/// @param perm 16 元素置换数组。
+/// @param output 接收恢复后的 4×4 矩阵。
+static void QCBlindInversePermuteBlock(const double input[4][4], const int perm[16], double output[4][4]) {
+    double flat[16];
+    for (int r = 0; r < 4; r++) {
+        for (int c = 0; c < 4; c++) {
+            flat[r * 4 + c] = input[r][c];
+        }
+    }
+    for (int k = 0; k < 16; k++) {
+        int dst = perm[k];
+        output[dst / 4][dst % 4] = flat[k];
+    }
+}
+
+/// 按量化步长将奇异值调制到 bit 对应的余数：bit 0 靠近 0.25*d，bit 1 靠近 0.75*d。
+/// @param sigma 原始奇异值。
+/// @param d 量化步长，需大于 0。
+/// @param bit 水印比特（0 或 1）。
+/// @return 返回调制后的奇异值。
+static double QCBlindQuantizeSigma(double sigma, double d, int bit) {
+    double base = floor(sigma / d);
+    return (base + 0.25 + 0.5 * (double)(bit & 1)) * d;
+}
+
+/// 从奇异值提取归一化余数：bit 0 接近 0.25，bit 1 接近 0.75。
+/// @param sigma 提取到的奇异值。
+/// @param d 量化步长，需大于 0。
+/// @return 返回 [0,1) 范围内的余数。
+static double QCBlindDemodulateSigma(double sigma, double d) {
+    double q = sigma / d;
+    double rem = q - floor(q);
+    if (rem < 0.0) {
+        rem += 1.0;
+    }
+    if (rem >= 1.0) {
+        rem -= 1.0;
+    }
+    return rem;
+}
+
+#pragma mark - 图像与像素工具
+
+/// 读取 CGImage 为 RGBA8 像素（透明区域按白底合成，alpha 置 255）。
+/// @param image 输入图像，不能为 NULL。
+/// @param width 图像宽度（像素）。
+/// @param height 图像高度（像素）。
+/// @param error 失败时写入错误对象，可为 NULL。
+/// @return 返回 malloc 分配的 RGBA 像素缓冲区（调用方 free）；失败返回 NULL。
+static uint8_t *QCBlindCopyRGBAPixels(CGImageRef image,
+                                      size_t width,
+                                      size_t height,
+                                      NSError **error) {
+    if (width == 0 || height == 0 || width > 4096 || height > 4096 || width * height > 36000000) {
+        if (error) {
+            *error = QCBlindMakeError(QCBlindWatermarkErrorInvalidArgument,
+                                      @"盲水印图像尺寸非法：宽高需在 1..4096。");
+        }
+        return NULL;
+    }
+    size_t bytesPerRow = width * 4;
+    uint8_t *pixels = (uint8_t *)calloc(height, bytesPerRow);
+    if (!pixels) {
+        if (error) {
+            *error = QCBlindMakeError(QCBlindWatermarkErrorImageRead,
+                                      @"盲水印处理失败：内存分配失败。");
+        }
+        return NULL;
+    }
+    CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
+    CGContextRef context = CGBitmapContextCreate(pixels,
+                                                 width,
+                                                 height,
+                                                 8,
+                                                 bytesPerRow,
+                                                 colorSpace,
+                                                 ((CGBitmapInfo)kCGImageAlphaPremultipliedLast |
+                                                  kCGBitmapByteOrder32Big));
+    CGColorSpaceRelease(colorSpace);
+    if (!context) {
+        free(pixels);
+        if (error) {
+            *error = QCBlindMakeError(QCBlindWatermarkErrorImageRead,
+                                      @"盲水印处理失败：无法创建位图上下文。");
+        }
+        return NULL;
+    }
+    CGContextSetRGBFillColor(context, 1.0, 1.0, 1.0, 1.0);
+    CGContextFillRect(context, CGRectMake(0, 0, (CGFloat)width, (CGFloat)height));
+    CGContextDrawImage(context, CGRectMake(0, 0, (CGFloat)width, (CGFloat)height), image);
+    CGContextRelease(context);
+    return pixels;
+}
+
+/// 由 RGBA8 像素缓冲区创建 CGImageRef。
+/// @param pixels RGBA8 像素数据，不能为 NULL。
+/// @param width 图像宽度（像素）。
+/// @param height 图像高度（像素）。
+/// @param error 失败时写入错误对象，可为 NULL。
+/// @return 返回新 CGImageRef（调用方负责 CGImageRelease）；失败返回 NULL。
+static CGImageRef QCBlindCreateImageFromPixels(const uint8_t *pixels,
+                                               size_t width,
+                                               size_t height,
+                                               NSError **error) {
+    CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
+    NSData *data = [NSData dataWithBytes:pixels length:width * height * 4];
+    CGDataProviderRef provider = CGDataProviderCreateWithCFData((__bridge CFDataRef)data);
+    CGImageRef image = CGImageCreate(width,
+                                     height,
+                                     8,
+                                     32,
+                                     width * 4,
+                                     colorSpace,
+                                     ((CGBitmapInfo)kCGImageAlphaPremultipliedLast |
+                                      kCGBitmapByteOrder32Big),
+                                     provider,
+                                     NULL,
+                                     false,
+                                     kCGRenderingIntentDefault);
+    CGDataProviderRelease(provider);
+    CGColorSpaceRelease(colorSpace);
+    if (!image && error) {
+        *error = QCBlindMakeError(QCBlindWatermarkErrorImageRead,
+                                  @"盲水印处理失败：无法创建输出图像。");
+    }
+    return image;
+}
+
+/// 计算补偶后图像可容纳的 4×4 DWT 分块数量（三通道共用同一网格）。
+/// @param width 图像宽度（像素）。
+/// @param height 图像高度（像素）。
+/// @return 返回单通道 4×4 近似子带分块数。
+static long long QCBlindBlockCountForSize(size_t width, size_t height) {
+    size_t paddedWidth = width + (width & 1);
+    size_t paddedHeight = height + (height & 1);
+    size_t caWidth = paddedWidth / 2;
+    size_t caHeight = paddedHeight / 2;
+    return (long long)(caWidth / QCBlindBlockSize) * (long long)(caHeight / QCBlindBlockSize);
+}
+
+/// 校验图像是否有足够分块容纳指定帧。
+/// @param width 图像宽度（像素）。
+/// @param height 图像高度（像素）。
+/// @param frameBits 帧比特数（256 或 512）。
+/// @param error 失败时写入错误对象，可为 NULL。
+/// @return 分块数足够返回 YES，否则返回 NO。
+static BOOL QCBlindValidateImageSize(size_t width,
+                                     size_t height,
+                                     int frameBits,
+                                     NSError **error) {
+    long long blocks = QCBlindBlockCountForSize(width, height);
+    if (blocks < (long long)frameBits) {
+        if (error) {
+            NSString *minimum = (frameBits == QCBlindLegacyFrameBits) ? @"128×128" : @"约 184×184";
+            *error = QCBlindMakeError(QCBlindWatermarkErrorImageTooSmall,
+                                      [NSString stringWithFormat:
+                                       @"盲水印处理失败：图片至少需要 %@ 像素（256-bit 帧需 256 个分块，512-bit 帧需 512 个分块）。",
+                                       minimum]);
+        }
+        return NO;
+    }
+    return YES;
+}
+
+/// 计算单个像素在指定 YUV 通道上的值（BT.601 full-range，与 OpenCV BGR2YUV 近似一致）。
+/// @param r 红色分量 0..255。
+/// @param g 绿色分量 0..255。
+/// @param b 蓝色分量 0..255。
+/// @param channel 通道索引：0=Y，1=U，2=V。
+/// @return 返回对应通道浮点值。
+static double QCBlindChannelFromRGB(uint8_t r, uint8_t g, uint8_t b, int channel) {
+    double dr = (double)r;
+    double dg = (double)g;
+    double db = (double)b;
+    if (channel == 0) {
+        return 0.299 * dr + 0.587 * dg + 0.114 * db;
+    }
+    if (channel == 1) {
+        return -0.168736 * dr - 0.331264 * dg + 0.5 * db + 128.0;
+    }
+    return 0.5 * dr - 0.418688 * dg - 0.081312 * db + 128.0;
+}
+
+/// 将 RGBA 像素转为三个补偶尺寸的 YUV 浮点平面。
+/// @param pixels RGBA8 像素缓冲区。
+/// @param width 图像宽度。
+/// @param height 图像高度。
+/// @param outPlanes 接收 3 个 malloc 分配的平面指针（调用方逐个 free）。
+/// @param outPaddedWidth 接收补偶后的宽度。
+/// @param outPaddedHeight 接收补偶后的高度。
+/// @param error 失败时写入错误对象，可为 NULL。
+/// @return 成功返回 YES，内存不足返回 NO。
+static BOOL QCBlindRGBAToYUVPlanes(const uint8_t *pixels,
+                                   size_t width,
+                                   size_t height,
+                                   float *outPlanes[QCBlindChannelCount],
+                                   size_t *outPaddedWidth,
+                                   size_t *outPaddedHeight,
+                                   NSError **error) {
+    size_t paddedWidth = width + (width & 1);
+    size_t paddedHeight = height + (height & 1);
+    size_t planeCount = paddedWidth * paddedHeight;
+    for (int c = 0; c < QCBlindChannelCount; c++) {
+        outPlanes[c] = (float *)calloc(planeCount, sizeof(float));
+        if (!outPlanes[c]) {
+            for (int k = 0; k < c; k++) {
+                free(outPlanes[k]);
+                outPlanes[k] = NULL;
+            }
+            if (error) {
+                *error = QCBlindMakeError(QCBlindWatermarkErrorImageRead,
+                                          @"盲水印处理失败：YUV 平面内存分配失败。");
+            }
+            return NO;
+        }
+    }
+    for (size_t y = 0; y < height; y++) {
+        const uint8_t *row = pixels + y * width * 4;
+        for (size_t x = 0; x < width; x++) {
+            uint8_t r = row[x * 4];
+            uint8_t g = row[x * 4 + 1];
+            uint8_t b = row[x * 4 + 2];
+            size_t idx = y * paddedWidth + x;
+            outPlanes[0][idx] = (float)QCBlindChannelFromRGB(r, g, b, 0);
+            outPlanes[1][idx] = (float)QCBlindChannelFromRGB(r, g, b, 1);
+            outPlanes[2][idx] = (float)QCBlindChannelFromRGB(r, g, b, 2);
+        }
+    }
+    *outPaddedWidth = paddedWidth;
+    *outPaddedHeight = paddedHeight;
+    return YES;
+}
+
+/// 将 YUV 浮点平面还原回 RGBA 像素缓冲区（裁回原始宽高，alpha 置 255）。
+/// @param planes 3 个 YUV 浮点平面。
+/// @param paddedWidth 补偶后的宽度。
+/// @param width 原始宽度。
+/// @param height 原始高度。
+/// @param pixels 输出 RGBA8 缓冲区（宽高为原始尺寸）。
+static void QCBlindYUVPlanesToRGBA(float *planes[QCBlindChannelCount],
+                                   size_t paddedWidth,
+                                   size_t width,
+                                   size_t height,
+                                   uint8_t *pixels) {
+    for (size_t y = 0; y < height; y++) {
+        uint8_t *row = pixels + y * width * 4;
+        for (size_t x = 0; x < width; x++) {
+            size_t idx = y * paddedWidth + x;
+            double yy = planes[0][idx];
+            double uu = planes[1][idx] - 128.0;
+            double vv = planes[2][idx] - 128.0;
+            double r = yy + 1.402 * vv;
+            double g = yy - 0.344136 * uu - 0.714136 * vv;
+            double b = yy + 1.772 * uu;
+            row[x * 4] = QCBlindClampPixel(r);
+            row[x * 4 + 1] = QCBlindClampPixel(g);
+            row[x * 4 + 2] = QCBlindClampPixel(b);
+            row[x * 4 + 3] = 255;
+        }
+    }
+}
+
+/// 从补偶 YUV 平面提取 Haar DWT 近似子带 cA。
+/// @param plane 单个通道的补偶 YUV 平面。
+/// @param paddedWidth 补偶宽度（偶数）。
+/// @param paddedHeight 补偶高度（偶数）。
+/// @param outCAWidth 接收 cA 宽度（paddedWidth / 2）。
+/// @param outCAHeight 接收 cA 高度（paddedHeight / 2）。
+/// @return 返回 malloc 分配的 cA 浮点数组（调用方 free）；失败返回 NULL。
+static float *QCBlindApproxFromPlane(const float *plane,
+                                     size_t paddedWidth,
+                                     size_t paddedHeight,
+                                     size_t *outCAWidth,
+                                     size_t *outCAHeight) {
+    size_t caWidth = paddedWidth / 2;
+    size_t caHeight = paddedHeight / 2;
+    float *approx = (float *)malloc(caWidth * caHeight * sizeof(float));
+    if (!approx) {
+        return NULL;
+    }
+    for (size_t cy = 0; cy < caHeight; cy++) {
+        const float *r0 = plane + (cy * 2) * paddedWidth;
+        const float *r1 = plane + (cy * 2 + 1) * paddedWidth;
+        float *dst = approx + cy * caWidth;
+        for (size_t cx = 0; cx < caWidth; cx++) {
+            size_t x = cx * 2;
+            dst[cx] = (float)(0.5 * ((double)r0[x] + r0[x + 1] + r1[x] + r1[x + 1]));
+        }
+    }
+    *outCAWidth = caWidth;
+    *outCAHeight = caHeight;
+    return approx;
+}
+
+/// 直接由 RGBA 像素计算指定通道的 cA，避免提取时构建整张 YUV 平面。
+/// @param pixels RGBA8 像素缓冲区。
+/// @param width 原始宽度。
+/// @param height 原始高度。
+/// @param channel 通道索引：0=Y，1=U，2=V。
+/// @param outCAWidth 接收 cA 宽度。
+/// @param outCAHeight 接收 cA 高度。
+/// @return 返回 malloc 分配的 cA 浮点数组（调用方 free）；失败返回 NULL。
+static float *QCBlindApproxFromPixels(const uint8_t *pixels,
+                                      size_t width,
+                                      size_t height,
+                                      int channel,
+                                      size_t *outCAWidth,
+                                      size_t *outCAHeight) {
+    size_t paddedWidth = width + (width & 1);
+    size_t paddedHeight = height + (height & 1);
+    size_t caWidth = paddedWidth / 2;
+    size_t caHeight = paddedHeight / 2;
+    float *approx = (float *)malloc(caWidth * caHeight * sizeof(float));
+    if (!approx) {
+        return NULL;
+    }
+    for (size_t cy = 0; cy < caHeight; cy++) {
+        float *dst = approx + cy * caWidth;
+        for (size_t cx = 0; cx < caWidth; cx++) {
+            double sum = 0.0;
+            for (int dy = 0; dy < 2; dy++) {
+                size_t y = cy * 2 + (size_t)dy;
+                if (y >= height) {
+                    continue;
+                }
+                const uint8_t *row = pixels + y * width * 4;
+                for (int dx = 0; dx < 2; dx++) {
+                    size_t x = cx * 2 + (size_t)dx;
+                    if (x >= width) {
+                        continue;
+                    }
+                    sum += QCBlindChannelFromRGB(row[x * 4], row[x * 4 + 1], row[x * 4 + 2], channel);
+                }
+            }
+            dst[cx] = (float)(0.5 * sum);
+        }
+    }
+    *outCAWidth = caWidth;
+    *outCAHeight = caHeight;
+    return approx;
+}
+
+#pragma mark - 嵌入
+
+/// 对单个 YUV 通道的近似子带按 4×4 分块嵌入水印。
+/// @param plane 单个通道的补偶 YUV 平面（原地修改）。
+/// @param paddedWidth 补偶宽度。
+/// @param paddedHeight 补偶高度。
+/// @param wmBits 置乱后的水印比特数组，长度 bitCount。
+/// @param bitCount 水印比特数。
+/// @param affineMapping YES 使用基于 passwordImage 的仿射映射（framed 模式）；NO 使用顺序循环映射（自由水印模式）。
+/// @param opts 已校验的嵌入选项。
+/// @param outBlockCount 接收分块数，可为 NULL。
+/// @return 内存分配失败返回 NO；成功返回 YES。
+static BOOL QCBlindEmbedChannel(float *plane,
+                                size_t paddedWidth,
+                                size_t paddedHeight,
+                                const uint8_t *wmBits,
+                                int bitCount,
+                                BOOL affineMapping,
+                                const QCBlindWatermarkOptions *opts,
+                                int *outBlockCount) {
+    size_t caWidth = 0;
+    size_t caHeight = 0;
+    float *approx = QCBlindApproxFromPlane(plane, paddedWidth, paddedHeight, &caWidth, &caHeight);
+    if (!approx) {
+        return NO;
+    }
+    int blockCols = (int)(caWidth / QCBlindBlockSize);
+    int blockRows = (int)(caHeight / QCBlindBlockSize);
+    uint32_t bitMultiplier = 1u;
+    uint32_t bitOffset = 0u;
+    if (affineMapping) {
+        QCBlindPrepareBitMappingForCount(opts, bitCount, &bitMultiplier, &bitOffset);
+    }
+    for (int bi = 0; bi < blockRows; bi++) {
+        for (int bj = 0; bj < blockCols; bj++) {
+            int blockIndex = bi * blockCols + bj;
+            int bitIndex = affineMapping
+                ? QCBlindBitIndexForBlockCount(blockIndex, bitMultiplier, bitOffset, bitCount)
+                : (blockIndex % bitCount);
+            int bit = wmBits[bitIndex] & 1;
+
+            double original[4][4];
+            for (int r = 0; r < 4; r++) {
+                const float *row = approx + (size_t)(bi * 4 + r) * caWidth + (size_t)(bj * 4);
+                for (int c = 0; c < 4; c++) {
+                    original[r][c] = (double)row[c];
+                }
+            }
+            double coef[4][4];
+            QCBlindDCTForward(original, coef);
+
+            int perm[16];
+            if (!opts->fastMode) {
+                QCBlindBuildBlockPermutation(opts->passwordImage, blockIndex, perm);
+            }
+            double shuffled[4][4];
+            if (opts->fastMode) {
+                memcpy(shuffled, coef, sizeof(shuffled));
+            } else {
+                QCBlindPermuteBlock(coef, perm, shuffled);
+            }
+
+            double u[4][4];
+            double sigma[4];
+            double v[4][4];
+            QCBlindSVD(shuffled, u, sigma, v);
+
+            double newSigma0 = QCBlindQuantizeSigma(sigma[0], opts->d1, bit);
+            double newSigma1 = sigma[1];
+            BOOL useSecond = (!opts->fastMode && opts->d2 > 0.0);
+            if (useSecond) {
+                newSigma1 = QCBlindQuantizeSigma(sigma[1], opts->d2, bit);
+            }
+            double modified[4][4];
+            for (int r = 0; r < 4; r++) {
+                for (int c = 0; c < 4; c++) {
+                    double value = shuffled[r][c] +
+                                   (newSigma0 - sigma[0]) * u[r][0] * v[c][0];
+                    if (useSecond) {
+                        value += (newSigma1 - sigma[1]) * u[r][1] * v[c][1];
+                    }
+                    modified[r][c] = value;
+                }
+            }
+
+            double restoredCoef[4][4];
+            if (opts->fastMode) {
+                memcpy(restoredCoef, modified, sizeof(restoredCoef));
+            } else {
+                QCBlindInversePermuteBlock(modified, perm, restoredCoef);
+            }
+            double newBlock[4][4];
+            QCBlindDCTInverse(restoredCoef, newBlock);
+
+            // Haar 近似子带系数 = 4 像素均值的一半，因此每个像素的变化量 = deltaCA / 2。
+            for (int r = 0; r < 4; r++) {
+                size_t cy = (size_t)(bi * 4 + r);
+                for (int c = 0; c < 4; c++) {
+                    double delta = (newBlock[r][c] - original[r][c]) * 0.5;
+                    size_t cx = (size_t)(bj * 4 + c);
+                    for (size_t py = cy * 2; py < cy * 2 + 2; py++) {
+                        float *row = plane + py * paddedWidth;
+                        row[cx * 2] = (float)((double)row[cx * 2] + delta);
+                        row[cx * 2 + 1] = (float)((double)row[cx * 2 + 1] + delta);
+                    }
+                }
+            }
+        }
+    }
+    if (outBlockCount) {
+        *outBlockCount = blockRows * blockCols;
+    }
+    free(approx);
+    return YES;
+}
+
+#pragma mark - 提取
+
+/// 扫描图片三分块并累计 256-bit 与 512-bit 两套候选帧的比特投票和。
+/// @param pixels RGBA8 像素缓冲区。
+/// @param width 原始宽度。
+/// @param height 原始高度。
+/// @param opts 已校验的提取选项。
+/// @param outSums256 接收长度 256 的投票总和数组。
+/// @param outCounts256 接收长度 256 的投票计数数组。
+/// @param outSums512 接收长度 512 的投票总和数组（可传 NULL）。
+/// @param outCounts512 接收长度 512 的投票计数数组（可传 NULL）。
+/// @param outBlockCount 接收单通道 4×4 分块数。
+/// @return 内存分配失败返回 NO；成功返回 YES。
+static BOOL QCBlindAccumulateVotes(const uint8_t *pixels,
+                                   size_t width,
+                                   size_t height,
+                                   const QCBlindWatermarkOptions *opts,
+                                   double *outSums256,
+                                   uint32_t *outCounts256,
+                                   double *outSums512,
+                                   uint32_t *outCounts512,
+                                   int *outBlockCount) {
+    memset(outSums256, 0, sizeof(double) * QCBlindLegacyFrameBits);
+    memset(outCounts256, 0, sizeof(uint32_t) * QCBlindLegacyFrameBits);
+    if (outSums512 && outCounts512) {
+        memset(outSums512, 0, sizeof(double) * QCBlindFrameBits);
+        memset(outCounts512, 0, sizeof(uint32_t) * QCBlindFrameBits);
+    }
+    long long totalBlockCount = QCBlindBlockCountForSize(width, height);
+    BOOL has512 = (outSums512 && outCounts512 &&
+                   totalBlockCount >= (long long)QCBlindFrameBits);
+    int blockCount = 0;
+    uint32_t mult256 = 1u;
+    uint32_t offset256 = 0u;
+    uint32_t mult512 = 1u;
+    uint32_t offset512 = 0u;
+    QCBlindPrepareBitMapping(opts, QCBlindLegacyFrameBits, &mult256, &offset256);
+    QCBlindPrepareBitMapping(opts, QCBlindFrameBits, &mult512, &offset512);
+
+    for (int channel = 0; channel < QCBlindChannelCount; channel++) {
+        size_t caWidth = 0;
+        size_t caHeight = 0;
+        float *approx = QCBlindApproxFromPixels(pixels, width, height, channel, &caWidth, &caHeight);
+        if (!approx) {
+            return NO;
+        }
+        int blockCols = (int)(caWidth / QCBlindBlockSize);
+        int blockRows = (int)(caHeight / QCBlindBlockSize);
+        blockCount = blockRows * blockCols;
+
+        for (int bi = 0; bi < blockRows; bi++) {
+            for (int bj = 0; bj < blockCols; bj++) {
+                int blockIndex = bi * blockCols + bj;
+                double block[4][4];
+                for (int r = 0; r < 4; r++) {
+                    const float *row = approx + (size_t)(bi * 4 + r) * caWidth + (size_t)(bj * 4);
+                    for (int c = 0; c < 4; c++) {
+                        block[r][c] = (double)row[c];
+                    }
+                }
+                double coef[4][4];
+                QCBlindDCTForward(block, coef);
+                int perm[16];
+                if (!opts->fastMode) {
+                    QCBlindBuildBlockPermutation(opts->passwordImage, blockIndex, perm);
+                }
+                double shuffled[4][4];
+                if (opts->fastMode) {
+                    memcpy(shuffled, coef, sizeof(shuffled));
+                } else {
+                    QCBlindPermuteBlock(coef, perm, shuffled);
+                }
+                double u[4][4];
+                double sigma[4];
+                double v[4][4];
+                QCBlindSVD(shuffled, u, sigma, v);
+
+                double value = QCBlindDemodulateSigma(sigma[0], opts->d1);
+                if (!opts->fastMode && opts->d2 > 0.0) {
+                    double second = QCBlindDemodulateSigma(sigma[1], opts->d2);
+                    value = (value * 3.0 + second) / 4.0;
+                }
+                if (value < 0.0) {
+                    value = 0.0;
+                } else if (value > 1.0) {
+                    value = 1.0;
+                }
+
+                int idx256 = QCBlindBitIndexForBlock(blockIndex, mult256, offset256, QCBlindLegacyFrameBits);
+                outSums256[idx256] += value;
+                outCounts256[idx256] += 1;
+                if (has512) {
+                    int idx512 = QCBlindBitIndexForBlock(blockIndex, mult512, offset512, QCBlindFrameBits);
+                    outSums512[idx512] += value;
+                    outCounts512[idx512] += 1;
+                }
+            }
+        }
+        free(approx);
+    }
+    if (outBlockCount) {
+        *outBlockCount = blockCount;
+    }
+    return YES;
+}
+
+/// 一维 k-means 阈值判决（对应 blind_watermark 的 one_dim_kmeans）。
+/// @param values 归一化投票值数组，长度 count。
+/// @param count 元素个数。
+/// @param outBits 接收判决比特（0/1），长度 count。
+/// @return 两类均有元素且收敛返回 YES，否则返回 NO。
+static BOOL QCBlindKMeansBits(const double *values, int count, uint8_t *outBits) {
+    double minValue = values[0];
+    double maxValue = values[0];
+    for (int i = 1; i < count; i++) {
+        if (values[i] < minValue) {
+            minValue = values[i];
+        }
+        if (values[i] > maxValue) {
+            maxValue = values[i];
+        }
+    }
+    if (maxValue - minValue < 1e-9) {
+        return NO;
+    }
+    double center0 = minValue;
+    double center1 = maxValue;
+    double threshold = (center0 + center1) * 0.5;
+    for (int iter = 0; iter < 300; iter++) {
+        double sum0 = 0.0;
+        double sum1 = 0.0;
+        int count0 = 0;
+        int count1 = 0;
+        for (int i = 0; i < count; i++) {
+            if (values[i] > threshold) {
+                sum1 += values[i];
+                count1++;
+            } else {
+                sum0 += values[i];
+                count0++;
+            }
+        }
+        if (count0 == 0 || count1 == 0) {
+            return NO;
+        }
+        double new0 = sum0 / (double)count0;
+        double new1 = sum1 / (double)count1;
+        double newThreshold = (new0 + new1) * 0.5;
+        if (fabs(newThreshold - threshold) < 1e-7) {
+            threshold = newThreshold;
+            break;
+        }
+        center0 = new0;
+        center1 = new1;
+        threshold = newThreshold;
+    }
+    for (int i = 0; i < count; i++) {
+        outBits[i] = (values[i] > threshold) ? 1 : 0;
+    }
+    return YES;
+}
+
+/// 尝试用指定的比特阈值解码一个候选帧（256 或 512 bit）。
+/// @param averages 已按 blockIndex 累计并取平均、完成逆水印置乱的投票值，长度 frameBits。
+/// @param frameBits 候选帧比特数。
+/// @param useKMeans YES 使用一维 k-means 阈值，NO 使用固定 0.5 阈值。
+/// @param blockCount 参与投票的三通道分块总数。
+/// @param outConfidence 成功时写入置信度，可为 NULL。
+/// @return 解码并校验通过返回结果对象，否则返回 nil。
+static QCBlindWatermarkResult *QCBlindDecodeWithThreshold(const double *averages,
+                                                          int frameBits,
+                                                          BOOL useKMeans,
+                                                          NSUInteger blockCount,
+                                                          double *outConfidence) {
+    uint8_t bits[QCBlindFrameBits];
+    memset(bits, 0, sizeof(bits));
+    if (useKMeans) {
+        if (!QCBlindKMeansBits(averages, frameBits, bits)) {
+            return nil;
+        }
+    } else {
+        for (int i = 0; i < frameBits; i++) {
+            bits[i] = (averages[i] > 0.5) ? 1 : 0;
+        }
+    }
+    int frameBytes = frameBits / 8;
+    uint8_t frame[QCBlindFrameBytes];
+    memset(frame, 0, sizeof(frame));
+    for (int i = 0; i < frameBits; i++) {
+        if (bits[i]) {
+            frame[i / 8] |= (uint8_t)(1u << (7 - (i % 8)));
+        }
+    }
+    NSData *payload = QCBlindParseFrame(frame, frameBytes);
+    if (!payload) {
+        return nil;
+    }
+    double confidenceSum = 0.0;
+    for (int i = 0; i < frameBits; i++) {
+        double value = averages[i];
+        double ideal = bits[i] ? 0.75 : 0.25;
+        double agree = 1.0 - fabs(value - ideal) * 2.0;
+        if (agree < 0.0) {
+            agree = 0.0;
+        } else if (agree > 1.0) {
+            agree = 1.0;
+        }
+        confidenceSum += agree;
+    }
+    double confidence = confidenceSum / (double)frameBits;
+    if (outConfidence) {
+        *outConfidence = confidence;
+    }
+    return [[QCBlindWatermarkResult alloc] initWithPayloadData:payload
+                                                       frameBits:(NSUInteger)frameBits
+                                                      blockCount:blockCount
+                                                      confidence:confidence];
+}
+
+/// 依次用 k-means 与 0.5 固定阈值尝试解码候选帧。
+/// @param sums 投票总和数组。
+/// @param counts 投票计数数组。
+/// @param frameBits 候选帧比特数。
+/// @param opts 水印提取选项（使用 passwordWatermark）。
+/// @param blockCount 三通道分块总数。
+/// @param outConfidence 成功时写入置信度，可为 NULL。
+/// @return 成功返回结果对象；失败返回 nil。
+static QCBlindWatermarkResult *QCBlindDecodeCandidate(const double *sums,
+                                                      const uint32_t *counts,
+                                                      int frameBits,
+                                                      const QCBlindWatermarkOptions *opts,
+                                                      NSUInteger blockCount,
+                                                      double *outConfidence) {
+    double raw[QCBlindFrameBits];
+    for (int i = 0; i < frameBits; i++) {
+        raw[i] = counts[i] > 0 ? sums[i] / (double)counts[i] : 0.5;
+    }
+    // 嵌入时 wmBits[i] = originalBits[perm[i]]，提取时按同一置换还原 originalBits[perm[i]] = raw[i]。
+    int perm[QCBlindFrameBits];
+    QCBlindBuildWatermarkPermutation(opts->passwordWatermark, frameBits, perm);
+    double averages[QCBlindFrameBits];
+    for (int i = 0; i < frameBits; i++) {
+        averages[perm[i]] = raw[i];
+    }
+    QCBlindWatermarkResult *result = QCBlindDecodeWithThreshold(averages, frameBits, YES, blockCount, outConfidence);
+    if (result) {
+        return result;
+    }
+    return QCBlindDecodeWithThreshold(averages, frameBits, NO, blockCount, outConfidence);
+}
+
+#pragma mark - 结果对象
+
+@implementation QCBlindWatermarkResult
+
+/// 内部初始化提取结果。
+/// @param payloadData 校验通过的 payload 数据。
+/// @param frameBits 命中的帧比特数。
+/// @param blockCount 参与投票的三通道分块总数。
+/// @param confidence 提取置信度。
+/// @return 返回初始化后的结果对象。
+- (instancetype)initWithPayloadData:(NSData *)payloadData
+                          frameBits:(NSUInteger)frameBits
+                         blockCount:(NSUInteger)blockCount
+                         confidence:(double)confidence {
+    self = [super init];
+    if (self) {
+        _payloadData = [payloadData copy];
+        _text = [[NSString alloc] initWithData:payloadData encoding:NSUTF8StringEncoding];
+        _valid = YES;
+        _frameBits = frameBits;
+        _blockCount = blockCount;
+        _confidence = confidence;
+    }
+    return self;
+}
+
+/// 转为字典表示，便于日志与跨进程传输。
+/// @return 返回包含 text、payload_length、valid、confidence、block_count、frame_bits 的字典。
+- (NSDictionary<NSString *, id> *)jsonDictionary {
+    return @{
+        @"text": self.text ?: @"",
+        @"payload_length": @(self.payloadData.length),
+        @"valid": @(self.valid),
+        @"confidence": @(self.confidence),
+        @"block_count": @(self.blockCount),
+        @"frame_bits": @(self.frameBits),
+    };
+}
+
+@end
+
+#pragma mark - 载体绘制
+
+/// 绘制一版柔和的默认盲水印载体背景（浅蓝到浅紫渐变，叠加半透明圆形与中心卡片）。
+/// @param width 图片宽度（像素）。
+/// @param height 图片高度（像素）。
+/// @param error 失败时写入错误对象，可为 NULL。
+/// @return 返回 malloc 分配的 RGBA 像素缓冲区（调用方 free）；失败返回 NULL。
+static uint8_t *QCBlindCreateCarrierPixels(int width, int height, NSError **error) {
+    size_t w = (size_t)width;
+    size_t h = (size_t)height;
+    uint8_t *pixels = (uint8_t *)calloc(h, w * 4);
+    if (!pixels) {
+        if (error) {
+            *error = QCBlindMakeError(QCBlindWatermarkErrorImageRead,
+                                      @"盲水印载体生成失败：内存分配失败。");
+        }
+        return NULL;
+    }
+    CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
+    CGContextRef context = CGBitmapContextCreate(pixels,
+                                                 w,
+                                                 h,
+                                                 8,
+                                                 w * 4,
+                                                 colorSpace,
+                                                 ((CGBitmapInfo)kCGImageAlphaPremultipliedLast |
+                                                  kCGBitmapByteOrder32Big));
+    CGColorSpaceRelease(colorSpace);
+    if (!context) {
+        free(pixels);
+        if (error) {
+            *error = QCBlindMakeError(QCBlindWatermarkErrorImageRead,
+                                      @"盲水印载体生成失败：无法创建位图上下文。");
+        }
+        return NULL;
+    }
+
+    CGFloat colors[12] = {
+        0.87, 0.92, 0.99, 1.0,
+        0.96, 0.97, 0.99, 1.0,
+        0.91, 0.89, 0.99, 1.0
+    };
+    CGFloat locations[3] = {0.0, 0.5, 1.0};
+    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+    CGGradientRef gradient = CGGradientCreateWithColorComponents(space, colors, locations, 3);
+    CGContextDrawLinearGradient(context,
+                                gradient,
+                                CGPointMake(0.0, (CGFloat)h),
+                                CGPointMake((CGFloat)w, 0.0),
+                                (CGGradientDrawingOptions)0);
+    CGGradientRelease(gradient);
+    CGColorSpaceRelease(space);
+
+    CGColorRef translucentWhite = CGColorCreateGenericRGB(1.0, 1.0, 1.0, 0.38);
+    CGContextSetFillColorWithColor(context, translucentWhite);
+    CGColorRelease(translucentWhite);
+    CGContextFillEllipseInRect(context,
+                               CGRectMake((CGFloat)w * 0.10, (CGFloat)h * 0.14,
+                                          (CGFloat)w * 0.42, (CGFloat)w * 0.42));
+    CGContextFillEllipseInRect(context,
+                               CGRectMake((CGFloat)w * 0.56, (CGFloat)h * 0.55,
+                                          (CGFloat)w * 0.36, (CGFloat)w * 0.36));
+
+    CGColorRef cardColor = CGColorCreateGenericRGB(1.0, 1.0, 1.0, 0.86);
+    CGContextSetFillColorWithColor(context, cardColor);
+    CGColorRelease(cardColor);
+    CGRect card = CGRectMake((CGFloat)w * 0.12, (CGFloat)h * 0.30,
+                             (CGFloat)w * 0.76, (CGFloat)h * 0.34);
+    CGFloat cornerRadius = (CGFloat)MIN(w, h) * 0.045;
+    CGPathRef cardPath = CGPathCreateWithRoundedRect(card, cornerRadius, cornerRadius, NULL);
+    CGContextAddPath(context, cardPath);
+    CGContextFillPath(context);
+    CGPathRelease(cardPath);
+
+    CGColorRef iconColor = CGColorCreateGenericRGB(0.16, 0.32, 0.56, 0.88);
+    CGContextSetFillColorWithColor(context, iconColor);
+    CGColorRelease(iconColor);
+    CGContextFillEllipseInRect(context,
+                               CGRectMake(CGRectGetMidX(card) - (CGFloat)MIN(w, h) * 0.075,
+                                          CGRectGetMinY(card) + (CGFloat)h * 0.075,
+                                          (CGFloat)MIN(w, h) * 0.15,
+                                          (CGFloat)MIN(w, h) * 0.15));
+    CGColorRef lineColor = CGColorCreateGenericRGB(0.18, 0.34, 0.58, 0.72);
+    CGContextSetFillColorWithColor(context, lineColor);
+    CGColorRelease(lineColor);
+    CGContextFillRect(context, CGRectMake(CGRectGetMidX(card) - (CGFloat)w * 0.18,
+                                          CGRectGetMidY(card) + (CGFloat)h * 0.02,
+                                          (CGFloat)w * 0.36, (CGFloat)MAX(2.0, h * 0.014)));
+    CGContextFillRect(context, CGRectMake(CGRectGetMidX(card) - (CGFloat)w * 0.12,
+                                          CGRectGetMidY(card) + (CGFloat)h * 0.06,
+                                          (CGFloat)w * 0.24, (CGFloat)MAX(2.0, h * 0.010)));
+
+    CGContextRelease(context);
+    return pixels;
+}
+
+#pragma mark - 公开 API
+
+QCBlindWatermarkOptions QCBlindWatermarkOptionsDefault(void) {
+    QCBlindWatermarkOptions options;
+    options.d1 = 36.0;
+    options.d2 = 20.0;
+    options.passwordImage = 1;
+    options.passwordWatermark = 1;
+    options.fastMode = NO;
+    return options;
+}
+
+CGImageRef QCBlindWatermarkEmbedImageData(CGImageRef image,
+                                          NSData *payloadData,
+                                          const QCBlindWatermarkOptions *opts,
+                                          NSError **error) {
+    if (error) {
+        *error = nil;
+    }
+    if (!image) {
+        if (error) {
+            *error = QCBlindMakeError(QCBlindWatermarkErrorNilImage,
+                                      @"盲水印生成失败：输入图像为空。");
+        }
+        return NULL;
+    }
+    NSData *payload = [payloadData copy];
+    uint8_t frame[QCBlindFrameBytes];
+    int frameBits = 0;
+    if (!QCBlindBuildFrame(payload, frame, &frameBits, error)) {
+        return NULL;
+    }
+    QCBlindWatermarkOptions resolved;
+    if (!QCBlindResolveOptions(opts, &resolved, error)) {
+        return NULL;
+    }
+    size_t width = CGImageGetWidth(image);
+    size_t height = CGImageGetHeight(image);
+    if (!QCBlindValidateImageSize(width, height, frameBits, error)) {
+        return NULL;
+    }
+    QCBlindInitDCT();
+    uint8_t *pixels = QCBlindCopyRGBAPixels(image, width, height, error);
+    if (!pixels) {
+        return NULL;
+    }
+
+    float *planes[QCBlindChannelCount] = {NULL, NULL, NULL};
+    size_t paddedWidth = 0;
+    size_t paddedHeight = 0;
+    if (!QCBlindRGBAToYUVPlanes(pixels, width, height, planes, &paddedWidth, &paddedHeight, error)) {
+        free(pixels);
+        return NULL;
+    }
+
+    uint8_t frameBitValues[QCBlindFrameBits];
+    memset(frameBitValues, 0, sizeof(frameBitValues));
+    QCBlindFrameToBits(frame, frameBits / 8, frameBitValues);
+    int wmPerm[QCBlindFrameBits];
+    QCBlindBuildWatermarkPermutation(resolved.passwordWatermark, frameBits, wmPerm);
+    uint8_t shuffledBits[QCBlindFrameBits];
+    memset(shuffledBits, 0, sizeof(shuffledBits));
+    for (int i = 0; i < frameBits; i++) {
+        shuffledBits[i] = frameBitValues[wmPerm[i]];
+    }
+
+    BOOL ok = YES;
+    for (int c = 0; c < QCBlindChannelCount && ok; c++) {
+        ok = QCBlindEmbedChannel(planes[c], paddedWidth, paddedHeight,
+                                 shuffledBits, frameBits, YES, &resolved, NULL);
+    }
+    if (!ok) {
+        for (int c = 0; c < QCBlindChannelCount; c++) {
+            free(planes[c]);
+        }
+        free(pixels);
+        if (error) {
+            *error = QCBlindMakeError(QCBlindWatermarkErrorImageRead,
+                                      @"盲水印生成失败：分块变换内存分配失败。");
+        }
+        return NULL;
+    }
+
+    QCBlindYUVPlanesToRGBA(planes, paddedWidth, width, height, pixels);
+    for (int c = 0; c < QCBlindChannelCount; c++) {
+        free(planes[c]);
+    }
+    CGImageRef result = QCBlindCreateImageFromPixels(pixels, width, height, error);
+    free(pixels);
+    return result;
+}
+
+CGImageRef QCBlindWatermarkEmbedImage(CGImageRef image,
+                                      NSString *payload,
+                                      const QCBlindWatermarkOptions *opts,
+                                      NSError **error) {
+    if (error) {
+        *error = nil;
+    }
+    if (!payload || payload.length == 0) {
+        if (error) {
+            *error = QCBlindMakeError(QCBlindWatermarkErrorInvalidPayload,
+                                      @"盲水印生成失败：载荷不能为空。");
+        }
+        return NULL;
+    }
+    NSData *data = [payload dataUsingEncoding:NSUTF8StringEncoding];
+    if (!data || data.length == 0) {
+        if (error) {
+            *error = QCBlindMakeError(QCBlindWatermarkErrorInvalidPayload,
+                                      @"盲水印生成失败：载荷无法按 UTF-8 编码。");
+        }
+        return NULL;
+    }
+    return QCBlindWatermarkEmbedImageData(image, data, opts, error);
+}
+
+/// 生成中性灰调用背景载体像素，供自由水印/扩展水印嵌入使用。
+/// 相比浅色默认载体，中性灰度可显著减少大容量嵌入时的像素截断，降低提取误码。
+/// @param width 图像宽度（像素）。
+/// @param height 图像高度（像素）。
+/// @param error 失败时写入错误对象，可为 NULL。
+/// @return 返回 malloc 分配的 RGBA8 像素缓冲区（调用方 free）；失败返回 NULL。
+static uint8_t *QCBlindCreateNeutralCarrierPixels(int width, int height, NSError **error) {
+    size_t w = (size_t)width;
+    size_t h = (size_t)height;
+    uint8_t *pixels = (uint8_t *)calloc(h, w * 4);
+    if (!pixels) {
+        if (error) {
+            *error = QCBlindMakeError(QCBlindWatermarkErrorImageRead,
+                                      @"盲水印载体生成失败：内存分配失败。");
+        }
+        return NULL;
+    }
+    CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
+    CGContextRef context = CGBitmapContextCreate(pixels,
+                                                 w,
+                                                 h,
+                                                 8,
+                                                 w * 4,
+                                                 colorSpace,
+                                                 ((CGBitmapInfo)kCGImageAlphaPremultipliedLast |
+                                                  kCGBitmapByteOrder32Big));
+    CGColorSpaceRelease(colorSpace);
+    if (!context) {
+        free(pixels);
+        if (error) {
+            *error = QCBlindMakeError(QCBlindWatermarkErrorImageWrite,
+                                      @"盲水印载体生成失败：无法创建位图上下文。");
+        }
+        return NULL;
+    }
+    CGFloat colors[12] = {
+        0.36, 0.42, 0.50, 1.0,
+        0.47, 0.51, 0.57, 1.0,
+        0.41, 0.46, 0.54, 1.0
+    };
+    CGFloat locations[3] = {0.0, 0.5, 1.0};
+    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+    CGGradientRef gradient = CGGradientCreateWithColorComponents(space, colors, locations, 3);
+    if (gradient) {
+        CGContextDrawLinearGradient(context,
+                                    gradient,
+                                    CGPointMake(0.0, (CGFloat)h),
+                                    CGPointMake((CGFloat)w, 0.0),
+                                    (CGGradientDrawingOptions)0);
+        CGGradientRelease(gradient);
+    }
+    CGColorSpaceRelease(space);
+
+    // 柔和椭圆与卡片仅作为视觉装饰，整体亮度控制在中间调，避免水印嵌入后像素截断。
+    CGContextSetRGBFillColor(context, 0.62, 0.66, 0.72, 0.22);
+    CGContextFillEllipseInRect(context,
+                               CGRectMake((CGFloat)w * 0.10, (CGFloat)h * 0.14,
+                                          (CGFloat)w * 0.42, (CGFloat)w * 0.42));
+    CGContextSetRGBFillColor(context, 0.64, 0.60, 0.72, 0.20);
+    CGContextFillEllipseInRect(context,
+                               CGRectMake((CGFloat)w * 0.56, (CGFloat)h * 0.55,
+                                          (CGFloat)w * 0.36, (CGFloat)w * 0.36));
+
+    CGRect card = CGRectMake((CGFloat)w * 0.15, (CGFloat)h * 0.28,
+                             (CGFloat)w * 0.70, (CGFloat)h * 0.40);
+    CGFloat cornerRadius = (CGFloat)MIN(w, h) * 0.045;
+    CGPathRef cardPath = CGPathCreateWithRoundedRect(card, cornerRadius, cornerRadius, NULL);
+    CGContextSetRGBFillColor(context, 0.60, 0.63, 0.68, 0.55);
+    CGContextAddPath(context, cardPath);
+    CGContextFillPath(context);
+    CGContextSetRGBStrokeColor(context, 0.70, 0.73, 0.78, 0.55);
+    CGContextSetLineWidth(context, MAX(1.5, (CGFloat)MIN(w, h) * 0.004));
+    CGContextAddPath(context, cardPath);
+    CGContextStrokePath(context);
+    CGPathRelease(cardPath);
+
+    CGContextRelease(context);
+    return pixels;
+}
+
+CGImageRef QCBlindWatermarkCreateBlankCarrierImage(int width, int height, NSError **error) {
+    if (error) {
+        *error = nil;
+    }
+    int resolvedWidth = (width == 0) ? QCBlindWatermarkDefaultCarrierSize : width;
+    int resolvedHeight = (height == 0) ? QCBlindWatermarkDefaultCarrierSize : height;
+    if (resolvedWidth <= 0 || resolvedHeight <= 0 || resolvedWidth > 4096 || resolvedHeight > 4096) {
+        if (error) {
+            *error = QCBlindMakeError(QCBlindWatermarkErrorInvalidArgument,
+                                      @"盲水印载体生成失败：尺寸需在 1..4096。");
+        }
+        return NULL;
+    }
+    uint8_t *pixels = QCBlindCreateNeutralCarrierPixels(resolvedWidth, resolvedHeight, error);
+    if (!pixels) {
+        return NULL;
+    }
+    CGImageRef carrier = QCBlindCreateImageFromPixels(pixels, (size_t)resolvedWidth, (size_t)resolvedHeight, error);
+    free(pixels);
+    return carrier;
+}
+
+CGImageRef QCBlindWatermarkCreateCarrierImage(NSString *payload,
+                                              int width,
+                                              int height,
+                                              const QCBlindWatermarkOptions *opts,
+                                              NSError **error) {
+    if (error) {
+        *error = nil;
+    }
+    if (!payload || payload.length == 0) {
+        if (error) {
+            *error = QCBlindMakeError(QCBlindWatermarkErrorInvalidPayload,
+                                      @"盲水印载体生成失败：载荷不能为空。");
+        }
+        return NULL;
+    }
+    NSData *data = [payload dataUsingEncoding:NSUTF8StringEncoding];
+    uint8_t frame[QCBlindFrameBytes];
+    int frameBits = 0;
+    if (!data || !QCBlindBuildFrame(data, frame, &frameBits, error)) {
+        if (error && !*error) {
+            *error = QCBlindMakeError(QCBlindWatermarkErrorInvalidPayload,
+                                      @"盲水印载体生成失败：载荷无法按 UTF-8 编码。");
+        }
+        return NULL;
+    }
+    (void)frame;
+    QCBlindWatermarkOptions resolved;
+    if (!QCBlindResolveOptions(opts, &resolved, error)) {
+        return NULL;
+    }
+    int resolvedWidth = (width == 0) ? QCBlindWatermarkDefaultCarrierSize : width;
+    int resolvedHeight = (height == 0) ? QCBlindWatermarkDefaultCarrierSize : height;
+    if (resolvedWidth <= 0 || resolvedHeight <= 0 || resolvedWidth > 4096 || resolvedHeight > 4096) {
+        if (error) {
+            *error = QCBlindMakeError(QCBlindWatermarkErrorInvalidArgument,
+                                      @"盲水印载体生成失败：尺寸需在 1..4096。");
+        }
+        return NULL;
+    }
+    if (!QCBlindValidateImageSize((size_t)resolvedWidth, (size_t)resolvedHeight, frameBits, error)) {
+        return NULL;
+    }
+    QCBlindInitDCT();
+    uint8_t *pixels = QCBlindCreateCarrierPixels(resolvedWidth, resolvedHeight, error);
+    if (!pixels) {
+        return NULL;
+    }
+    CGImageRef carrier = QCBlindCreateImageFromPixels(pixels, (size_t)resolvedWidth, (size_t)resolvedHeight, error);
+    free(pixels);
+    if (!carrier) {
+        return NULL;
+    }
+    CGImageRef result = QCBlindWatermarkEmbedImageData(carrier, data, &resolved, error);
+    CGImageRelease(carrier);
+    return result;
+}
+
+NSData *QCBlindWatermarkGeneratePNGData(NSString *payload,
+                                        int width,
+                                        int height,
+                                        const QCBlindWatermarkOptions *opts,
+                                        NSError **error) {
+    if (error) {
+        *error = nil;
+    }
+    CGImageRef image = QCBlindWatermarkCreateCarrierImage(payload, width, height, opts, error);
+    if (!image) {
+        return nil;
+    }
+    NSMutableData *data = [NSMutableData data];
+    CGImageDestinationRef destination = CGImageDestinationCreateWithData((__bridge CFMutableDataRef)data,
+                                                                         CFSTR("public.png"),
+                                                                         1,
+                                                                         NULL);
+    if (!destination) {
+        CGImageRelease(image);
+        if (error) {
+            *error = QCBlindMakeError(QCBlindWatermarkErrorImageWrite,
+                                      @"盲水印 PNG 编码失败：无法创建输出目标。");
+        }
+        return nil;
+    }
+    CGImageDestinationAddImage(destination, image, NULL);
+    BOOL success = CGImageDestinationFinalize(destination);
+    CFRelease(destination);
+    CGImageRelease(image);
+    if (!success) {
+        if (error) {
+            *error = QCBlindMakeError(QCBlindWatermarkErrorImageWrite,
+                                      @"盲水印 PNG 编码失败。");
+        }
+        return nil;
+    }
+    return [data copy];
+}
+
+BOOL QCBlindWatermarkWritePNGDataToFile(NSString *payload,
+                                        NSString *filePath,
+                                        int width,
+                                        int height,
+                                        const QCBlindWatermarkOptions *opts,
+                                        NSError **error) {
+    if (error) {
+        *error = nil;
+    }
+    if (filePath.length == 0) {
+        if (error) {
+            *error = QCBlindMakeError(QCBlindWatermarkErrorInvalidArgument,
+                                      @"盲水印保存失败：输出路径为空。");
+        }
+        return NO;
+    }
+    NSError *dataError = nil;
+    NSData *png = QCBlindWatermarkGeneratePNGData(payload, width, height, opts, &dataError);
+    if (!png) {
+        if (error) {
+            *error = dataError;
+        }
+        return NO;
+    }
+    NSError *writeError = nil;
+    BOOL ok = [png writeToFile:filePath options:NSDataWritingAtomic error:&writeError];
+    if (!ok) {
+        if (error) {
+            *error = QCBlindMakeError(QCBlindWatermarkErrorImageWrite,
+                                      writeError.localizedDescription ?: @"盲水印文件写入失败。");
+        }
+    }
+    return ok;
+}
+
+QCBlindWatermarkResult *QCBlindWatermarkExtract(CGImageRef image,
+                                                const QCBlindWatermarkOptions *opts,
+                                                NSError **error) {
+    if (error) {
+        *error = nil;
+    }
+    if (!image) {
+        if (error) {
+            *error = QCBlindMakeError(QCBlindWatermarkErrorNilImage,
+                                      @"盲水印提取失败：输入图像为空。");
+        }
+        return nil;
+    }
+    QCBlindWatermarkOptions resolved;
+    if (!QCBlindResolveOptions(opts, &resolved, error)) {
+        return nil;
+    }
+    size_t width = CGImageGetWidth(image);
+    size_t height = CGImageGetHeight(image);
+    if (!QCBlindValidateImageSize(width, height, QCBlindLegacyFrameBits, error)) {
+        return nil;
+    }
+    QCBlindInitDCT();
+    uint8_t *pixels = QCBlindCopyRGBAPixels(image, width, height, error);
+    if (!pixels) {
+        return nil;
+    }
+    double sums256[QCBlindLegacyFrameBits];
+    uint32_t counts256[QCBlindLegacyFrameBits];
+    double sums512[QCBlindFrameBits];
+    uint32_t counts512[QCBlindFrameBits];
+    int blockCount = 0;
+    BOOL ok = QCBlindAccumulateVotes(pixels, width, height, &resolved,
+                                     sums256, counts256,
+                                     sums512, counts512,
+                                     &blockCount);
+    free(pixels);
+    if (!ok) {
+        if (error) {
+            *error = QCBlindMakeError(QCBlindWatermarkErrorImageRead,
+                                      @"盲水印提取失败：分块变换内存分配失败。");
+        }
+        return nil;
+    }
+    NSUInteger totalBlocks = (NSUInteger)blockCount * (NSUInteger)QCBlindChannelCount;
+    double confidence = 0.0;
+    QCBlindWatermarkResult *result = QCBlindDecodeCandidate(sums256, counts256,
+                                                            QCBlindLegacyFrameBits,
+                                                            &resolved, totalBlocks,
+                                                            &confidence);
+    if (!result && blockCount >= QCBlindFrameBits) {
+        result = QCBlindDecodeCandidate(sums512, counts512,
+                                        QCBlindFrameBits,
+                                        &resolved, totalBlocks,
+                                        &confidence);
+    }
+    if (!result) {
+        if (error) {
+            *error = QCBlindMakeError(QCBlindWatermarkErrorNotDetected,
+                                      @"盲水印提取失败：未检测到有效水印，或图片经过强裁剪/强几何变形、密码不匹配。");
+        }
+        return nil;
+    }
+    return result;
+}
+
+#pragma mark - 自由水印（字符串 / 图片 / 比特）
+
+/// 将字符串按 UTF-8 大端比特流展开，并去掉最高位前导 0（与 blind_watermark read_wm(mode='str') 的有效位一致）。
+/// @param text 水印文本，不能为空。
+/// @param outBitCount 接收有效比特数，可为 NULL。
+/// @param error 文本为空或无法编码时写入错误对象。
+/// @return 返回长度 outBitCount、每字节 0/1 的比特数组；失败返回 nil。
+static NSData *QCBlindRawBitsFromString(NSString *text, int *outBitCount, NSError **error) {
+    if (!text || text.length == 0) {
+        if (error) {
+            *error = QCBlindMakeError(QCBlindWatermarkErrorInvalidPayload,
+                                      @"自由水印生成失败：文本不能为空。");
+        }
+        return nil;
+    }
+    NSData *data = [text dataUsingEncoding:NSUTF8StringEncoding];
+    if (data.length == 0) {
+        if (error) {
+            *error = QCBlindMakeError(QCBlindWatermarkErrorInvalidPayload,
+                                      @"自由水印生成失败：文本无法按 UTF-8 编码。");
+        }
+        return nil;
+    }
+    const uint8_t *bytes = (const uint8_t *)data.bytes;
+    NSUInteger length = data.length;
+    NSUInteger first = 0;
+    while (first < length && bytes[first] == 0) {
+        first++;
+    }
+    if (first == length) {
+        // 全部字节为 0 时按整数 0 处理，保留 1 个有效比特 0。
+        uint8_t zero = 0;
+        if (outBitCount) {
+            *outBitCount = 1;
+        }
+        return [NSData dataWithBytes:&zero length:1];
+    }
+    uint8_t firstByte = bytes[first];
+    int leadingZeros = 0;
+    for (int bit = 7; bit >= 0; bit--) {
+        if ((firstByte >> bit) & 1) {
+            break;
+        }
+        leadingZeros++;
+    }
+    int bitCount = (int)((length - first) * 8) - leadingZeros;
+    NSMutableData *bits = [NSMutableData dataWithLength:(NSUInteger)bitCount];
+    uint8_t *out = (uint8_t *)bits.mutableBytes;
+    NSUInteger writeIndex = 0;
+    for (NSUInteger byteIndex = first; byteIndex < length; byteIndex++) {
+        uint8_t value = bytes[byteIndex];
+        int startBit = (byteIndex == first) ? (7 - leadingZeros) : 7;
+        for (int bit = startBit; bit >= 0; bit--) {
+            out[writeIndex++] = (uint8_t)((value >> bit) & 1);
+        }
+    }
+    if (outBitCount) {
+        *outBitCount = bitCount;
+    }
+    return [bits copy];
+}
+
+/// 读取 CGImage 为 8 位灰度像素（透明区域按白底合成），行主序、自上而下。
+/// @param image 输入图像，不能为 NULL。
+/// @param outWidth 接收宽度。
+/// @param outHeight 接收高度。
+/// @param error 失败时写入错误对象。
+/// @return 返回 malloc 分配的灰度像素（调用方 free）；失败返回 NULL。
+static uint8_t *QCBlindCopyGrayscalePixels(CGImageRef image,
+                                           size_t *outWidth,
+                                           size_t *outHeight,
+                                           NSError **error) {
+    size_t width = CGImageGetWidth(image);
+    size_t height = CGImageGetHeight(image);
+    if (width == 0 || height == 0 || width > 4096 || height > 4096 || width * height > 36000000) {
+        if (error) {
+            *error = QCBlindMakeError(QCBlindWatermarkErrorInvalidArgument,
+                                      @"水印图片尺寸非法：宽高需在 1..4096。");
+        }
+        return NULL;
+    }
+    uint8_t *pixels = (uint8_t *)calloc(height, width);
+    if (!pixels) {
+        if (error) {
+            *error = QCBlindMakeError(QCBlindWatermarkErrorImageRead,
+                                      @"水印图片读取失败：内存分配失败。");
+        }
+        return NULL;
+    }
+    CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceGray();
+    CGContextRef context = CGBitmapContextCreate(pixels,
+                                                 width,
+                                                 height,
+                                                 8,
+                                                 width,
+                                                 colorSpace,
+                                                 (CGBitmapInfo)kCGImageAlphaNone);
+    CGColorSpaceRelease(colorSpace);
+    if (!context) {
+        free(pixels);
+        if (error) {
+            *error = QCBlindMakeError(QCBlindWatermarkErrorImageRead,
+                                      @"水印图片读取失败：无法创建灰度位图上下文。");
+        }
+        return NULL;
+    }
+    CGContextSetGrayFillColor(context, 1.0, 1.0);
+    CGContextFillRect(context, CGRectMake(0, 0, (CGFloat)width, (CGFloat)height));
+    CGContextDrawImage(context, CGRectMake(0, 0, (CGFloat)width, (CGFloat)height), image);
+    CGContextRelease(context);
+    *outWidth = width;
+    *outHeight = height;
+    return pixels;
+}
+
+/// 将自由水印比特嵌入图片的公共实现。
+/// @param image 输入图像，不能为 NULL。
+/// @param originalBits 原始水印比特数组，每字节 0/1。
+/// @param bitCount 比特数，必须大于 0 且严格小于图片 4×4 分块数（原版 wm_size < block_num）。
+/// @param resolved 已校验的嵌入选项。
+/// @param error 失败时写入错误对象。
+/// @return 返回嵌入后的新 CGImageRef；失败返回 NULL。
+static CGImageRef QCBlindEmbedRawBitsInternal(CGImageRef image,
+                                              const uint8_t *originalBits,
+                                              int bitCount,
+                                              const QCBlindWatermarkOptions *resolved,
+                                              NSError **error) {
+    size_t width = CGImageGetWidth(image);
+    size_t height = CGImageGetHeight(image);
+    long long capacity = QCBlindBlockCountForSize(width, height);
+    if (bitCount <= 0 || capacity <= (long long)bitCount) {
+        if (error) {
+            *error = QCBlindMakeError(QCBlindWatermarkErrorImageTooSmall,
+                                      [NSString stringWithFormat:
+                                       @"自由水印生成失败：图片最多容纳 %lld 个比特，当前水印需要 %d 个比特。",
+                                       capacity > 0 ? capacity - 1 : 0, bitCount]);
+        }
+        return NULL;
+    }
+    uint8_t *pixels = QCBlindCopyRGBAPixels(image, width, height, error);
+    if (!pixels) {
+        return NULL;
+    }
+    float *planes[QCBlindChannelCount] = {NULL, NULL, NULL};
+    size_t paddedWidth = 0;
+    size_t paddedHeight = 0;
+    if (!QCBlindRGBAToYUVPlanes(pixels, width, height, planes, &paddedWidth, &paddedHeight, error)) {
+        free(pixels);
+        return NULL;
+    }
+
+    int *perm = (int *)malloc((size_t)bitCount * sizeof(int));
+    uint8_t *shuffledBits = (uint8_t *)malloc((size_t)bitCount);
+    if (!perm || !shuffledBits) {
+        free(perm);
+        free(shuffledBits);
+        for (int c = 0; c < QCBlindChannelCount; c++) {
+            free(planes[c]);
+        }
+        free(pixels);
+        if (error) {
+            *error = QCBlindMakeError(QCBlindWatermarkErrorImageRead,
+                                      @"自由水印生成失败：内存分配失败。");
+        }
+        return NULL;
+    }
+    QCBlindBuildWatermarkPermutation(resolved->passwordWatermark, bitCount, perm);
+    for (int i = 0; i < bitCount; i++) {
+        shuffledBits[i] = originalBits[perm[i]] & 1;
+    }
+    free(perm);
+
+    BOOL ok = YES;
+    for (int c = 0; c < QCBlindChannelCount && ok; c++) {
+        ok = QCBlindEmbedChannel(planes[c], paddedWidth, paddedHeight,
+                                 shuffledBits, bitCount, NO, resolved, NULL);
+    }
+    free(shuffledBits);
+    if (!ok) {
+        for (int c = 0; c < QCBlindChannelCount; c++) {
+            free(planes[c]);
+        }
+        free(pixels);
+        if (error) {
+            *error = QCBlindMakeError(QCBlindWatermarkErrorImageRead,
+                                      @"自由水印生成失败：分块变换内存分配失败。");
+        }
+        return NULL;
+    }
+    QCBlindYUVPlanesToRGBA(planes, paddedWidth, width, height, pixels);
+    for (int c = 0; c < QCBlindChannelCount; c++) {
+        free(planes[c]);
+    }
+    CGImageRef result = QCBlindCreateImageFromPixels(pixels, width, height, error);
+    free(pixels);
+    return result;
+}
+
+/// 提取指定比特数的自由水印解密后平均投票值。
+/// @param image 输入图像，不能为 NULL。
+/// @param bitCount 比特数，必须大于 0 且严格小于图片 4×4 分块数（原版 wm_size < block_num）。
+/// @param resolved 已校验的提取选项。
+/// @param outTotalBlocks 接收三通道参与投票的分块总数，可为 NULL。
+/// @param error 失败时写入错误对象。
+/// @return 返回 malloc 分配的长度 bitCount 的平均值数组（调用方 free）；失败返回 NULL。
+static double *QCBlindExtractRawAveragesInternal(CGImageRef image,
+                                                 int bitCount,
+                                                 const QCBlindWatermarkOptions *resolved,
+                                                 NSUInteger *outTotalBlocks,
+                                                 NSError **error) {
+    size_t width = CGImageGetWidth(image);
+    size_t height = CGImageGetHeight(image);
+    long long capacity = QCBlindBlockCountForSize(width, height);
+    if (bitCount <= 0 || capacity <= (long long)bitCount) {
+        if (error) {
+            *error = QCBlindMakeError(QCBlindWatermarkErrorImageTooSmall,
+                                      [NSString stringWithFormat:
+                                       @"自由水印提取失败：图片最多容纳 %lld 个比特，当前需要 %d 个比特。",
+                                       capacity > 0 ? capacity - 1 : 0, bitCount]);
+        }
+        return NULL;
+    }
+    uint8_t *pixels = QCBlindCopyRGBAPixels(image, width, height, error);
+    if (!pixels) {
+        return NULL;
+    }
+    double *sums = (double *)calloc((size_t)bitCount, sizeof(double));
+    uint32_t *counts = (uint32_t *)calloc((size_t)bitCount, sizeof(uint32_t));
+    double *averages = (double *)malloc((size_t)bitCount * sizeof(double));
+    int *perm = (int *)malloc((size_t)bitCount * sizeof(int));
+    double *decrypted = (double *)malloc((size_t)bitCount * sizeof(double));
+    if (!sums || !counts || !averages || !perm || !decrypted) {
+        free(sums);
+        free(counts);
+        free(averages);
+        free(perm);
+        free(decrypted);
+        free(pixels);
+        if (error) {
+            *error = QCBlindMakeError(QCBlindWatermarkErrorImageRead,
+                                      @"自由水印提取失败：内存分配失败。");
+        }
+        return NULL;
+    }
+
+    int perChannelBlocks = 0;
+    for (int channel = 0; channel < QCBlindChannelCount; channel++) {
+        size_t caWidth = 0;
+        size_t caHeight = 0;
+        float *approx = QCBlindApproxFromPixels(pixels, width, height, channel, &caWidth, &caHeight);
+        if (!approx) {
+            free(sums);
+            free(counts);
+            free(averages);
+            free(perm);
+            free(decrypted);
+            free(pixels);
+            if (error) {
+                *error = QCBlindMakeError(QCBlindWatermarkErrorImageRead,
+                                          @"自由水印提取失败：分块变换内存分配失败。");
+            }
+            return NULL;
+        }
+        int blockCols = (int)(caWidth / QCBlindBlockSize);
+        int blockRows = (int)(caHeight / QCBlindBlockSize);
+        perChannelBlocks = blockRows * blockCols;
+        for (int bi = 0; bi < blockRows; bi++) {
+            for (int bj = 0; bj < blockCols; bj++) {
+                int blockIndex = bi * blockCols + bj;
+                double block[4][4];
+                for (int r = 0; r < 4; r++) {
+                    const float *row = approx + (size_t)(bi * 4 + r) * caWidth + (size_t)(bj * 4);
+                    for (int c = 0; c < 4; c++) {
+                        block[r][c] = (double)row[c];
+                    }
+                }
+                double coef[4][4];
+                QCBlindDCTForward(block, coef);
+                int blockPerm[16];
+                if (!resolved->fastMode) {
+                    QCBlindBuildBlockPermutation(resolved->passwordImage, blockIndex, blockPerm);
+                }
+                double shuffled[4][4];
+                if (resolved->fastMode) {
+                    memcpy(shuffled, coef, sizeof(shuffled));
+                } else {
+                    QCBlindPermuteBlock(coef, blockPerm, shuffled);
+                }
+                double u[4][4];
+                double sigma[4];
+                double v[4][4];
+                QCBlindSVD(shuffled, u, sigma, v);
+                double value = QCBlindDemodulateSigma(sigma[0], resolved->d1);
+                if (!resolved->fastMode && resolved->d2 > 0.0) {
+                    double second = QCBlindDemodulateSigma(sigma[1], resolved->d2);
+                    value = (value * 3.0 + second) / 4.0;
+                }
+                if (value < 0.0) {
+                    value = 0.0;
+                } else if (value > 1.0) {
+                    value = 1.0;
+                }
+                int bitIndex = blockIndex % bitCount;
+                sums[bitIndex] += value;
+                counts[bitIndex] += 1u;
+            }
+        }
+        free(approx);
+    }
+    free(pixels);
+    for (int i = 0; i < bitCount; i++) {
+        averages[i] = counts[i] > 0u ? sums[i] / (double)counts[i] : 0.5;
+    }
+    QCBlindBuildWatermarkPermutation(resolved->passwordWatermark, bitCount, perm);
+    for (int i = 0; i < bitCount; i++) {
+        decrypted[perm[i]] = averages[i];
+    }
+    if (outTotalBlocks) {
+        *outTotalBlocks = (NSUInteger)perChannelBlocks * (NSUInteger)QCBlindChannelCount;
+    }
+    free(sums);
+    free(counts);
+    free(averages);
+    free(perm);
+    return decrypted;
+}
+
+NSUInteger QCBlindWatermarkRawStringBitCount(NSString *text) {
+    int bitCount = 0;
+    NSData *bits = QCBlindRawBitsFromString(text, &bitCount, NULL);
+    if (!bits || bitCount <= 0) {
+        return 0;
+    }
+    return (NSUInteger)bitCount;
+}
+
+CGImageRef QCBlindWatermarkEmbedBits(CGImageRef image,
+                                     NSData *bitBytes,
+                                     const QCBlindWatermarkOptions *opts,
+                                     NSError **error) {
+    if (error) {
+        *error = nil;
+    }
+    if (!image) {
+        if (error) {
+            *error = QCBlindMakeError(QCBlindWatermarkErrorNilImage,
+                                      @"自由水印生成失败：输入图像为空。");
+        }
+        return NULL;
+    }
+    if (!bitBytes || bitBytes.length == 0 || bitBytes.length > (NSUInteger)INT_MAX) {
+        if (error) {
+            *error = QCBlindMakeError(QCBlindWatermarkErrorInvalidPayload,
+                                      @"自由水印生成失败：比特数组不能为空。");
+        }
+        return NULL;
+    }
+    QCBlindWatermarkOptions resolved;
+    if (!QCBlindResolveOptions(opts, &resolved, error)) {
+        return NULL;
+    }
+    QCBlindInitDCT();
+    const uint8_t *input = (const uint8_t *)bitBytes.bytes;
+    int bitCount = (int)bitBytes.length;
+    uint8_t *bits = (uint8_t *)malloc((size_t)bitCount);
+    if (!bits) {
+        if (error) {
+            *error = QCBlindMakeError(QCBlindWatermarkErrorImageRead,
+                                      @"自由水印生成失败：内存分配失败。");
+        }
+        return NULL;
+    }
+    for (int i = 0; i < bitCount; i++) {
+        bits[i] = input[i] & 1u;
+    }
+    CGImageRef result = QCBlindEmbedRawBitsInternal(image, bits, bitCount, &resolved, error);
+    free(bits);
+    return result;
+}
+
+CGImageRef QCBlindWatermarkEmbedRawString(CGImageRef image,
+                                          NSString *text,
+                                          const QCBlindWatermarkOptions *opts,
+                                          NSError **error) {
+    if (error) {
+        *error = nil;
+    }
+    if (!image) {
+        if (error) {
+            *error = QCBlindMakeError(QCBlindWatermarkErrorNilImage,
+                                      @"自由水印生成失败：输入图像为空。");
+        }
+        return NULL;
+    }
+    int bitCount = 0;
+    NSData *bits = QCBlindRawBitsFromString(text, &bitCount, error);
+    if (!bits) {
+        return NULL;
+    }
+    QCBlindWatermarkOptions resolved;
+    if (!QCBlindResolveOptions(opts, &resolved, error)) {
+        return NULL;
+    }
+    QCBlindInitDCT();
+    return QCBlindEmbedRawBitsInternal(image, (const uint8_t *)bits.bytes, bitCount, &resolved, error);
+}
+
+CGImageRef QCBlindWatermarkEmbedWatermarkImage(CGImageRef image,
+                                               CGImageRef watermarkImage,
+                                               const QCBlindWatermarkOptions *opts,
+                                               NSError **error) {
+    if (error) {
+        *error = nil;
+    }
+    if (!image || !watermarkImage) {
+        if (error) {
+            *error = QCBlindMakeError(QCBlindWatermarkErrorNilImage,
+                                      @"自由水印生成失败：载体图像或水印图片为空。");
+        }
+        return NULL;
+    }
+    QCBlindWatermarkOptions resolved;
+    if (!QCBlindResolveOptions(opts, &resolved, error)) {
+        return NULL;
+    }
+    size_t wmWidth = 0;
+    size_t wmHeight = 0;
+    uint8_t *gray = QCBlindCopyGrayscalePixels(watermarkImage, &wmWidth, &wmHeight, error);
+    if (!gray) {
+        return NULL;
+    }
+    if (wmWidth * wmHeight > (size_t)INT_MAX) {
+        free(gray);
+        if (error) {
+            *error = QCBlindMakeError(QCBlindWatermarkErrorInvalidArgument,
+                                      @"自由水印生成失败：水印图片像素数超出上限。");
+        }
+        return NULL;
+    }
+    int bitCount = (int)(wmWidth * wmHeight);
+    uint8_t *bits = (uint8_t *)malloc((size_t)bitCount);
+    if (!bits) {
+        free(gray);
+        if (error) {
+            *error = QCBlindMakeError(QCBlindWatermarkErrorImageRead,
+                                      @"自由水印生成失败：内存分配失败。");
+        }
+        return NULL;
+    }
+    for (int i = 0; i < bitCount; i++) {
+        bits[i] = gray[i] > 128 ? 1u : 0u;
+    }
+    free(gray);
+    QCBlindInitDCT();
+    CGImageRef result = QCBlindEmbedRawBitsInternal(image, bits, bitCount, &resolved, error);
+    free(bits);
+    return result;
+}
+
+QCBlindWatermarkRawResult *QCBlindWatermarkExtractRawResult(CGImageRef image,
+                                                            NSUInteger bitCount,
+                                                            const QCBlindWatermarkOptions *opts,
+                                                            NSError **error) {
+    if (error) {
+        *error = nil;
+    }
+    if (!image) {
+        if (error) {
+            *error = QCBlindMakeError(QCBlindWatermarkErrorNilImage,
+                                      @"自由水印提取失败：输入图像为空。");
+        }
+        return nil;
+    }
+    if (bitCount == 0 || bitCount > (NSUInteger)INT_MAX) {
+        if (error) {
+            *error = QCBlindMakeError(QCBlindWatermarkErrorInvalidArgument,
+                                      @"自由水印提取失败：bitCount 必须大于 0。");
+        }
+        return nil;
+    }
+    QCBlindWatermarkOptions resolved;
+    if (!QCBlindResolveOptions(opts, &resolved, error)) {
+        return nil;
+    }
+    QCBlindInitDCT();
+    NSUInteger totalBlocks = 0;
+    double *averages = QCBlindExtractRawAveragesInternal(image,
+                                                         (int)bitCount,
+                                                         &resolved,
+                                                         &totalBlocks,
+                                                         error);
+    if (!averages) {
+        return nil;
+    }
+    uint8_t *bits = (uint8_t *)calloc(bitCount, 1);
+    if (!bits) {
+        free(averages);
+        if (error) {
+            *error = QCBlindMakeError(QCBlindWatermarkErrorImageRead,
+                                      @"自由水印提取失败：内存分配失败。");
+        }
+        return nil;
+    }
+    if (!QCBlindKMeansBits(averages, (int)bitCount, bits)) {
+        for (NSUInteger i = 0; i < bitCount; i++) {
+            bits[i] = (averages[i] > 0.5) ? 1u : 0u;
+        }
+    }
+    double agreement = 0.0;
+    NSMutableArray<NSNumber *> *averageObjects = [[NSMutableArray alloc] initWithCapacity:bitCount];
+    for (NSUInteger i = 0; i < bitCount; i++) {
+        [averageObjects addObject:@(averages[i])];
+        double ideal = bits[i] ? 1.0 : 0.0;
+        double agree = 1.0 - fabs(averages[i] - ideal);
+        if (agree < 0.0) {
+            agree = 0.0;
+        } else if (agree > 1.0) {
+            agree = 1.0;
+        }
+        agreement += agree;
+    }
+    free(averages);
+    NSData *bitData = [NSData dataWithBytes:bits length:bitCount];
+    NSUInteger byteCount = (bitCount + 7u) / 8u;
+    NSUInteger padding = byteCount * 8u - bitCount;
+    uint8_t *packed = (uint8_t *)calloc(byteCount ? byteCount : 1u, 1u);
+    if (!packed) {
+        free(bits);
+        if (error) {
+            *error = QCBlindMakeError(QCBlindWatermarkErrorImageRead,
+                                      @"自由水印提取失败：内存分配失败。");
+        }
+        return nil;
+    }
+    for (NSUInteger i = 0; i < bitCount; i++) {
+        if (bits[i]) {
+            NSUInteger position = padding + i;
+            packed[position / 8u] |= (uint8_t)(1u << (7u - (position % 8u)));
+        }
+    }
+    free(bits);
+    NSData *byteData = [NSData dataWithBytes:packed length:byteCount];
+    free(packed);
+    NSString *text = [[NSString alloc] initWithData:byteData encoding:NSUTF8StringEncoding];
+    return [[QCBlindWatermarkRawResult alloc] initWithAverages:[averageObjects copy]
+                                                          bits:bitData
+                                                      byteData:byteData
+                                                          text:text
+                                                    confidence:agreement / (double)bitCount
+                                                    blockCount:totalBlocks];
+}
+
+NSString *QCBlindWatermarkExtractRawString(CGImageRef image,
+                                           NSUInteger bitCount,
+                                           const QCBlindWatermarkOptions *opts,
+                                           NSError **error) {
+    if (error) {
+        *error = nil;
+    }
+    QCBlindWatermarkRawResult *result = QCBlindWatermarkExtractRawResult(image, bitCount, opts, error);
+    if (!result) {
+        return nil;
+    }
+    if (result.text == nil) {
+        if (error) {
+            *error = QCBlindMakeError(QCBlindWatermarkErrorInvalidPayload,
+                                      @"自由水印提取失败：提取到的比特流不是合法 UTF-8 文本。");
+        }
+        return nil;
+    }
+    return result.text;
+}
+
+NSData *QCBlindWatermarkExtractRawBits(CGImageRef image,
+                                       NSUInteger bitCount,
+                                       const QCBlindWatermarkOptions *opts,
+                                       NSError **error) {
+    if (error) {
+        *error = nil;
+    }
+    QCBlindWatermarkRawResult *result = QCBlindWatermarkExtractRawResult(image, bitCount, opts, error);
+    return result.bits;
+}
+
+CGImageRef QCBlindWatermarkExtractWatermarkImage(CGImageRef image,
+                                                 NSInteger width,
+                                                 NSInteger height,
+                                                 const QCBlindWatermarkOptions *opts,
+                                                 NSError **error) {
+    if (error) {
+        *error = nil;
+    }
+    if (width <= 0 || height <= 0 || (uint64_t)width * (uint64_t)height > (uint64_t)INT_MAX) {
+        if (error) {
+            *error = QCBlindMakeError(QCBlindWatermarkErrorInvalidArgument,
+                                      @"自由水印提取失败：水印图片宽高必须大于 0。");
+        }
+        return NULL;
+    }
+    NSUInteger bitCount = (NSUInteger)width * (NSUInteger)height;
+    QCBlindWatermarkRawResult *result = QCBlindWatermarkExtractRawResult(image, bitCount, opts, error);
+    if (!result) {
+        return NULL;
+    }
+    size_t pixelCount = (size_t)bitCount;
+    uint8_t *gray = (uint8_t *)malloc(pixelCount);
+    if (!gray) {
+        if (error) {
+            *error = QCBlindMakeError(QCBlindWatermarkErrorImageRead,
+                                      @"自由水印提取失败：内存分配失败。");
+        }
+        return NULL;
+    }
+    for (NSUInteger i = 0; i < bitCount; i++) {
+        double average = [result.averages[i] doubleValue];
+        gray[i] = QCBlindClampPixel(average * 255.0);
+    }
+    NSData *data = [NSData dataWithBytes:gray length:pixelCount];
+    free(gray);
+    CGDataProviderRef provider = CGDataProviderCreateWithCFData((__bridge CFDataRef)data);
+    CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceGray();
+    CGImageRef output = CGImageCreate((size_t)width,
+                                      (size_t)height,
+                                      8,
+                                      8,
+                                      (size_t)width,
+                                      colorSpace,
+                                      (CGBitmapInfo)kCGImageAlphaNone,
+                                      provider,
+                                      NULL,
+                                      false,
+                                      kCGRenderingIntentDefault);
+    CGColorSpaceRelease(colorSpace);
+    CGDataProviderRelease(provider);
+    if (!output && error) {
+        *error = QCBlindMakeError(QCBlindWatermarkErrorImageRead,
+                                  @"自由水印提取失败：无法创建水印图片。");
+    }
+    return output;
+}
+
+#pragma mark - RawResult 实现
+
+@implementation QCBlindWatermarkRawResult
+
+/// 内部初始化自由水印提取结果。
+/// @param averages 解密后的比特投票平均值数组。
+/// @param bits 判决后的比特数组。
+/// @param byteData 按字节打包的数据。
+/// @param text UTF-8 解码文本，可为 nil。
+/// @param confidence 置信度。
+/// @param blockCount 三通道投票分块总数。
+/// @return 返回初始化后的结果对象。
+- (instancetype)initWithAverages:(NSArray<NSNumber *> *)averages
+                            bits:(NSData *)bits
+                        byteData:(NSData *)byteData
+                            text:(nullable NSString *)text
+                      confidence:(double)confidence
+                      blockCount:(NSUInteger)blockCount {
+    self = [super init];
+    if (self) {
+        _averages = [averages copy];
+        _bits = [bits copy];
+        _byteData = [byteData copy];
+        _text = [text copy];
+        _bitCount = bits.length;
+        _confidence = confidence;
+        _blockCount = blockCount;
+    }
+    return self;
+}
+
+/// 转为字典表示，便于日志与跨进程传输。
+/// @return 返回包含 text、bit_count、confidence、block_count、bits 的字典。
+- (NSDictionary<NSString *, id> *)jsonDictionary {
+    NSMutableString *bitString = [NSMutableString stringWithCapacity:self.bits.length];
+    const uint8_t *bytes = (const uint8_t *)self.bits.bytes;
+    for (NSUInteger i = 0; i < self.bits.length; i++) {
+        [bitString appendString:(bytes[i] & 1u) ? @"1" : @"0"];
+    }
+    return @{
+        @"text": self.text ?: @"",
+        @"bit_count": @(self.bitCount),
+        @"confidence": @(self.confidence),
+        @"block_count": @(self.blockCount),
+        @"bits": bitString,
+    };
+}
+
+@end
+
+#pragma mark - 文件与图片编码
+
+CGImageRef QCBlindWatermarkCreateImageWithData(NSData *data, NSError **error) {
+    if (error) {
+        *error = nil;
+    }
+    if (!data || data.length == 0) {
+        if (error) {
+            *error = QCBlindMakeError(QCBlindWatermarkErrorInvalidArgument,
+                                      @"图片读取失败：图片数据为空。");
+        }
+        return NULL;
+    }
+    CGImageSourceRef source = CGImageSourceCreateWithData((__bridge CFDataRef)data, NULL);
+    if (!source) {
+        if (error) {
+            *error = QCBlindMakeError(QCBlindWatermarkErrorImageRead,
+                                      @"图片读取失败：无法解析图片数据。");
+        }
+        return NULL;
+    }
+    CGImageRef image = CGImageSourceCreateImageAtIndex(source, 0, NULL);
+    if (!image) {
+        CFRelease(source);
+        if (error) {
+            *error = QCBlindMakeError(QCBlindWatermarkErrorImageRead,
+                                      @"图片读取失败：无法解码图片。");
+        }
+        return NULL;
+    }
+    NSDictionary *properties = CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(source, 0, NULL));
+    NSNumber *orientation = properties[(__bridge NSString *)kCGImagePropertyOrientation];
+    if (orientation && orientation.intValue != 1) {
+        size_t width = CGImageGetWidth(image);
+        size_t height = CGImageGetHeight(image);
+        size_t maxPixel = MAX(width, height);
+        NSDictionary *options = @{
+            (__bridge NSString *)kCGImageSourceCreateThumbnailFromImageAlways: @YES,
+            (__bridge NSString *)kCGImageSourceCreateThumbnailWithTransform: @YES,
+            (__bridge NSString *)kCGImageSourceThumbnailMaxPixelSize: @(maxPixel),
+        };
+        CGImageRef oriented = CGImageSourceCreateThumbnailAtIndex(source, 0, (__bridge CFDictionaryRef)options);
+        if (oriented) {
+            CGImageRelease(image);
+            image = oriented;
+        }
+    }
+    CFRelease(source);
+    return image;
+}
+
+CGImageRef QCBlindWatermarkCreateImageWithContentsOfFile(NSString *filePath, NSError **error) {
+    if (error) {
+        *error = nil;
+    }
+    if (filePath.length == 0) {
+        if (error) {
+            *error = QCBlindMakeError(QCBlindWatermarkErrorInvalidArgument,
+                                      @"图片读取失败：文件路径为空。");
+        }
+        return NULL;
+    }
+    NSData *data = [NSData dataWithContentsOfFile:filePath];
+    if (!data) {
+        if (error) {
+            *error = QCBlindMakeError(QCBlindWatermarkErrorImageRead,
+                                      [NSString stringWithFormat:@"图片读取失败：无法打开 %@。", filePath]);
+        }
+        return NULL;
+    }
+    return QCBlindWatermarkCreateImageWithData(data, error);
+}
+
+NSData *QCBlindWatermarkEncodeImageData(CGImageRef image,
+                                        NSString *typeIdentifier,
+                                        double quality,
+                                        NSError **error) {
+    if (error) {
+        *error = nil;
+    }
+    if (!image) {
+        if (error) {
+            *error = QCBlindMakeError(QCBlindWatermarkErrorNilImage,
+                                      @"图片编码失败：输入图像为空。");
+        }
+        return nil;
+    }
+    BOOL isPNG = [typeIdentifier isEqualToString:@"public.png"];
+    BOOL isJPEG = [typeIdentifier isEqualToString:@"public.jpeg"];
+    if (!isPNG && !isJPEG) {
+        if (error) {
+            *error = QCBlindMakeError(QCBlindWatermarkErrorInvalidArgument,
+                                      @"图片编码失败：仅支持 public.png 与 public.jpeg。");
+        }
+        return nil;
+    }
+    NSMutableData *data = [NSMutableData data];
+    CFStringRef type = isPNG ? CFSTR("public.png") : CFSTR("public.jpeg");
+    CGImageDestinationRef destination = CGImageDestinationCreateWithData((__bridge CFMutableDataRef)data,
+                                                                         type,
+                                                                         1,
+                                                                         NULL);
+    if (!destination) {
+        if (error) {
+            *error = QCBlindMakeError(QCBlindWatermarkErrorImageWrite,
+                                      @"图片编码失败：无法创建输出目标。");
+        }
+        return nil;
+    }
+    NSDictionary *properties = nil;
+    if (isJPEG) {
+        double clamped = quality;
+        if (!isfinite(clamped)) {
+            clamped = 0.9;
+        }
+        clamped = fmax(0.0, fmin(1.0, clamped));
+        properties = @{(__bridge NSString *)kCGImageDestinationLossyCompressionQuality: @(clamped)};
+    }
+    CGImageDestinationAddImage(destination, image, (__bridge CFDictionaryRef)properties);
+    BOOL success = CGImageDestinationFinalize(destination);
+    CFRelease(destination);
+    if (!success) {
+        if (error) {
+            *error = QCBlindMakeError(QCBlindWatermarkErrorImageWrite,
+                                      @"图片编码失败。");
+        }
+        return nil;
+    }
+    return [data copy];
+}
+
+BOOL QCBlindWatermarkWriteImageToFile(CGImageRef image,
+                                      NSString *filePath,
+                                      double quality,
+                                      NSError **error) {
+    if (error) {
+        *error = nil;
+    }
+    if (filePath.length == 0) {
+        if (error) {
+            *error = QCBlindMakeError(QCBlindWatermarkErrorInvalidArgument,
+                                      @"图片保存失败：输出路径为空。");
+        }
+        return NO;
+    }
+    NSString *ext = filePath.pathExtension.lowercaseString;
+    NSString *type = ([ext isEqualToString:@"jpg"] || [ext isEqualToString:@"jpeg"])
+        ? @"public.jpeg"
+        : @"public.png";
+    NSData *data = QCBlindWatermarkEncodeImageData(image, type, quality, error);
+    if (!data) {
+        return NO;
+    }
+    NSError *writeError = nil;
+    BOOL ok = [data writeToFile:filePath options:NSDataWritingAtomic error:&writeError];
+    if (!ok && error) {
+        *error = QCBlindMakeError(QCBlindWatermarkErrorImageWrite,
+                                  writeError.localizedDescription ?: @"图片文件写入失败。");
+    }
+    return ok;
+}
+

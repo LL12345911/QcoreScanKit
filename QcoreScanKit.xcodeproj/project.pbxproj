@@ -7,6 +7,26 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		B1D0A0000000000000000011 /* QCBlindWatermark.m in Sources */ = {isa = PBXBuildFile; fileRef = B1D0A0000000000000000002 /* QCBlindWatermark.m */; settings = {ATTRIBUTES = (); }; };
+		B1D0A0000000000000000012 /* QCBlindWatermark.h in Sources */ = {isa = PBXBuildFile; fileRef = B1D0A0000000000000000001 /* QCBlindWatermark.h */; settings = {ATTRIBUTES = (Public,); }; };
+		B1D0A0000000000000000013 /* QCBlindWatermark.m in Sources */ = {isa = PBXBuildFile; fileRef = B1D0A0000000000000000002 /* QCBlindWatermark.m */; settings = {ATTRIBUTES = (); }; };
+		B1D0A0000000000000000014 /* QCBlindWatermark.h in Sources */ = {isa = PBXBuildFile; fileRef = B1D0A0000000000000000001 /* QCBlindWatermark.h */; settings = {ATTRIBUTES = (Public,); }; };
+		B1D0A0000000000000000015 /* QCBlindWatermark.m in Sources */ = {isa = PBXBuildFile; fileRef = B1D0A0000000000000000002 /* QCBlindWatermark.m */; settings = {ATTRIBUTES = (); }; };
+		B1D0A0000000000000000016 /* QCBlindWatermark.h in Sources */ = {isa = PBXBuildFile; fileRef = B1D0A0000000000000000001 /* QCBlindWatermark.h */; settings = {ATTRIBUTES = (Public,); }; };
+		B1D0A0000000000000000017 /* QCBlindWatermarkTests.m in Sources */ = {isa = PBXBuildFile; fileRef = B1D0A0000000000000000003 /* QCBlindWatermarkTests.m */; settings = {ATTRIBUTES = (); }; };
+		B1D0A0000000000000000021 /* QCBlindWatermarkAttack.m in Sources */ = {isa = PBXBuildFile; fileRef = B1D0A0000000000000000005 /* QCBlindWatermarkAttack.m */; settings = {ATTRIBUTES = (); }; };
+		B1D0A0000000000000000022 /* QCBlindWatermarkRecovery.m in Sources */ = {isa = PBXBuildFile; fileRef = B1D0A0000000000000000007 /* QCBlindWatermarkRecovery.m */; settings = {ATTRIBUTES = (); }; };
+		B1D0A0000000000000000023 /* QCBlindWatermarkAttack.h in Sources */ = {isa = PBXBuildFile; fileRef = B1D0A0000000000000000004 /* QCBlindWatermarkAttack.h */; settings = {ATTRIBUTES = (Public,); }; };
+		B1D0A0000000000000000024 /* QCBlindWatermarkRecovery.h in Sources */ = {isa = PBXBuildFile; fileRef = B1D0A0000000000000000006 /* QCBlindWatermarkRecovery.h */; settings = {ATTRIBUTES = (Public,); }; };
+		B1D0A0000000000000000025 /* QCBlindWatermarkAttack.m in Sources */ = {isa = PBXBuildFile; fileRef = B1D0A0000000000000000005 /* QCBlindWatermarkAttack.m */; settings = {ATTRIBUTES = (); }; };
+		B1D0A0000000000000000026 /* QCBlindWatermarkRecovery.m in Sources */ = {isa = PBXBuildFile; fileRef = B1D0A0000000000000000007 /* QCBlindWatermarkRecovery.m */; settings = {ATTRIBUTES = (); }; };
+		B1D0A0000000000000000027 /* QCBlindWatermarkAttack.h in Sources */ = {isa = PBXBuildFile; fileRef = B1D0A0000000000000000004 /* QCBlindWatermarkAttack.h */; settings = {ATTRIBUTES = (Public,); }; };
+		B1D0A0000000000000000028 /* QCBlindWatermarkRecovery.h in Sources */ = {isa = PBXBuildFile; fileRef = B1D0A0000000000000000006 /* QCBlindWatermarkRecovery.h */; settings = {ATTRIBUTES = (Public,); }; };
+		B1D0A0000000000000000029 /* QCBlindWatermarkAttack.m in Sources */ = {isa = PBXBuildFile; fileRef = B1D0A0000000000000000005 /* QCBlindWatermarkAttack.m */; settings = {ATTRIBUTES = (); }; };
+		B1D0A000000000000000002A /* QCBlindWatermarkRecovery.m in Sources */ = {isa = PBXBuildFile; fileRef = B1D0A0000000000000000007 /* QCBlindWatermarkRecovery.m */; settings = {ATTRIBUTES = (); }; };
+		B1D0A000000000000000002B /* QCBlindWatermarkAttack.h in Sources */ = {isa = PBXBuildFile; fileRef = B1D0A0000000000000000004 /* QCBlindWatermarkAttack.h */; settings = {ATTRIBUTES = (Public,); }; };
+		B1D0A000000000000000002C /* QCBlindWatermarkRecovery.h in Sources */ = {isa = PBXBuildFile; fileRef = B1D0A0000000000000000006 /* QCBlindWatermarkRecovery.h */; settings = {ATTRIBUTES = (Public,); }; };
+		B1D0A0000000000000000033 /* QCBlindWatermarkFullTests.m in Sources */ = {isa = PBXBuildFile; fileRef = B1D0A0000000000000000008 /* QCBlindWatermarkFullTests.m */; settings = {ATTRIBUTES = (); }; };
 		63709BA068DE77EADA33507F /* QCGeom.m in Sources */ = {isa = PBXBuildFile; fileRef = 7D34B2662286EE92D34F9158 /* QCGeom.m */; settings = {ATTRIBUTES = (); }; };
 		2A66F0D62E03E44B9B19B708 /* QCGeomCurve.m in Sources */ = {isa = PBXBuildFile; fileRef = 2E07618F60D97E3024E79230 /* QCGeomCurve.m */; settings = {ATTRIBUTES = (); }; };
 		763B52E617B10115056BE861 /* QCImage.m in Sources */ = {isa = PBXBuildFile; fileRef = 232FEDDC281C86E8117A37D1 /* QCImage.m */; settings = {ATTRIBUTES = (); }; };
@@ -236,6 +256,14 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		B1D0A0000000000000000001 /* QCBlindWatermark.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = "QCBlindWatermark.h"; path = "QcoreScanKit/Classes/Core/Watermark/QCBlindWatermark.h"; sourceTree = SOURCE_ROOT; };
+		B1D0A0000000000000000002 /* QCBlindWatermark.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = "QCBlindWatermark.m"; path = "QcoreScanKit/Classes/Core/Watermark/QCBlindWatermark.m"; sourceTree = SOURCE_ROOT; };
+		B1D0A0000000000000000003 /* QCBlindWatermarkTests.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = "QCBlindWatermarkTests.m"; path = "Tests/QCBlindWatermarkTests.m"; sourceTree = SOURCE_ROOT; };
+		B1D0A0000000000000000004 /* QCBlindWatermarkAttack.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = "QCBlindWatermarkAttack.h"; path = "QcoreScanKit/Classes/Core/Watermark/QCBlindWatermarkAttack.h"; sourceTree = SOURCE_ROOT; };
+		B1D0A0000000000000000005 /* QCBlindWatermarkAttack.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = "QCBlindWatermarkAttack.m"; path = "QcoreScanKit/Classes/Core/Watermark/QCBlindWatermarkAttack.m"; sourceTree = SOURCE_ROOT; };
+		B1D0A0000000000000000006 /* QCBlindWatermarkRecovery.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = "QCBlindWatermarkRecovery.h"; path = "QcoreScanKit/Classes/Core/Watermark/QCBlindWatermarkRecovery.h"; sourceTree = SOURCE_ROOT; };
+		B1D0A0000000000000000007 /* QCBlindWatermarkRecovery.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = "QCBlindWatermarkRecovery.m"; path = "QcoreScanKit/Classes/Core/Watermark/QCBlindWatermarkRecovery.m"; sourceTree = SOURCE_ROOT; };
+		B1D0A0000000000000000008 /* QCBlindWatermarkFullTests.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = "QCBlindWatermarkFullTests.m"; path = "Tests/QCBlindWatermarkFullTests.m"; sourceTree = SOURCE_ROOT; };
 		02F73CE5F8D9BCB04B5197DB /* main.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = "main.m"; path = "Bench/main.m"; sourceTree = SOURCE_ROOT; };
 		A1DF34133FF262022DDF097E /* main.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = "main.m"; path = "CLI/main.m"; sourceTree = SOURCE_ROOT; };
 		D6F522B0BF9DA9E761E3CA19 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text; name = "PrivacyInfo.xcprivacy"; path = "QcoreScanKit/PrivacyInfo.xcprivacy"; sourceTree = SOURCE_ROOT; };
@@ -439,6 +467,8 @@
 				1167783A87CD68A3B06172B2,
 				84ABFEA13DA6504251F48C8A,
 				11BA3CF43651DA758F264A4B,
+				B1D0A0000000000000000003,
+				B1D0A0000000000000000008,
 			);
 			path = ".";
 			sourceTree = "<group>";
@@ -581,6 +611,12 @@
 			children = (
 				4B4DAFA6C98FEF089546B85A,
 				EFE2AF5B68C4887BC1ED75D8,
+				B1D0A0000000000000000001,
+				B1D0A0000000000000000002,
+				B1D0A0000000000000000004,
+				B1D0A0000000000000000005,
+				B1D0A0000000000000000006,
+				B1D0A0000000000000000007,
 			);
 			path = "QcoreScanKit/Classes/Core/Watermark";
 			sourceTree = "<group>";
@@ -641,6 +677,9 @@
 			isa = PBXHeadersBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				B1D0A0000000000000000012,
+				B1D0A0000000000000000023,
+				B1D0A0000000000000000024,
 				6D2829E783B6F704EAFB06EF,
 				3C43EC5A5ED86078A7D8E40F,
 				4CF454EC9001DECC93186665,
@@ -695,6 +734,9 @@
 			isa = PBXHeadersBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				B1D0A0000000000000000014,
+				B1D0A0000000000000000027,
+				B1D0A0000000000000000028,
 				1061CD3F758AF7573235AD9C,
 				1C55283FBD52118B7DE9C8B7,
 				36855777CEFFAAA8BBFB107A,
@@ -757,6 +799,9 @@
 			isa = PBXHeadersBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				B1D0A0000000000000000016,
+				B1D0A0000000000000000031,
+				B1D0A0000000000000000032,
 				74355DEA645CFB69060B85F4,
 				DC8382AB1E774D3C257BB287,
 				28E94205DA5588C8B65D1658,
@@ -1062,6 +1107,9 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				B1D0A0000000000000000011,
+				B1D0A0000000000000000021,
+				B1D0A0000000000000000022,
 				63709BA068DE77EADA33507F,
 				2A66F0D62E03E44B9B19B708,
 				763B52E617B10115056BE861,
@@ -1084,6 +1132,9 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				B1D0A0000000000000000013,
+				B1D0A0000000000000000025,
+				B1D0A0000000000000000026,
 				F7CBDAC51571688A25B85EAF,
 				479FE46018432422F5E963AE,
 				1CBF7C09BCF3536C233ABC50,
@@ -1122,6 +1173,8 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				B1D0A0000000000000000017,
+				B1D0A0000000000000000033,
 				EBEF6BD130F3AD53EE81CB56,
 				36A57539296544C3C59084A2,
 				FBFAD3C98FF3BE2DB43EECF3,
@@ -1142,6 +1195,9 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				B1D0A0000000000000000015,
+				B1D0A0000000000000000029,
+				B1D0A0000000000000000030,
 				57F1C7E08AE08558D795B4F7,
 				D45292DC71EA630D072C0C64,
 				4A0F4AB0D7C2CC1687E838E1,

@@ -19,6 +19,8 @@
 @property (nonatomic, strong) UIImageView *previewImageView;
 @property (nonatomic, strong) UILabel *placeholderLabel;
 @property (nonatomic, strong) UITextField *payloadTextField;
+@property (nonatomic, strong) UILabel *payloadCountLabel;
+@property (nonatomic, strong) UISegmentedControl *algorithmSegmentedControl;
 @property (nonatomic, strong) UIButton *extractButton;
 @property (nonatomic, strong) UIButton *cameraButton;
 @property (nonatomic, strong) UIButton *generateButton;
@@ -27,6 +29,7 @@
 @property (nonatomic, strong) UITextView *resultTextView;
 @property (nonatomic, strong, nullable) NSData *generatedPNGData;
 @property (nonatomic, strong, nullable) UIImage *generatedImage;
+@property (nonatomic, assign) BOOL extracting;
 
 @end
 
@@ -60,8 +63,9 @@
 /// 初始化默认文案与状态。
 - (void)qc_commonInit {
     _titleText = @"水印码";
-    _hintText = @"相册选图或拍照提取隐藏水印，或输入文本生成 600×600 水印图";
+    _hintText = @"相册选图或拍照提取隐藏水印（自动兼容两种算法），或输入文本生成 600×600 水印图";
     _defaultPayload = @"QcoreScanKit-2026";
+    _defaultAlgorithm = QCWatermarkAlgorithmBlindDWT;
     _showsBackButton = YES;
 }
 
@@ -77,6 +81,10 @@
     [self.previewContainer addSubview:self.previewImageView];
     [self.previewContainer addSubview:self.placeholderLabel];
     [self.view addSubview:self.payloadTextField];
+    [self.view addSubview:self.payloadCountLabel];
+    [self.view addSubview:self.algorithmSegmentedControl];
+    self.algorithmSegmentedControl.selectedSegmentIndex = (self.defaultAlgorithm == QCWatermarkAlgorithmBlindDWT) ? 1 : 0;
+    [self qc_updatePayloadCount];
     [self.view addSubview:self.extractButton];
     [self.view addSubview:self.cameraButton];
     [self.view addSubview:self.generateButton];
@@ -104,7 +112,7 @@
     self.hintLabel.frame = CGRectMake(left, y, contentWidth, 44.0);
     y += 52.0;
 
-    CGFloat previewSide = MIN(contentWidth, MIN(300.0, MAX(180.0, height * 0.30)));
+    CGFloat previewSide = MIN(contentWidth, MIN(280.0, MAX(150.0, height * 0.26)));
     CGFloat previewX = (width - previewSide) * 0.5;
     self.previewContainer.frame = CGRectMake(previewX, y, previewSide, previewSide);
     self.previewImageView.frame = self.previewContainer.bounds;
@@ -112,7 +120,12 @@
     y += previewSide + 14.0;
 
     self.payloadTextField.frame = CGRectMake(left, y, contentWidth, 44.0);
-    y += 54.0;
+    self.payloadCountLabel.frame = CGRectMake(left + 4.0, CGRectGetMaxY(self.payloadTextField.frame) + 2.0,
+                                              MAX(0.0, contentWidth - 8.0), 16.0);
+    y += 64.0;
+
+    self.algorithmSegmentedControl.frame = CGRectMake(left, y, contentWidth, 36.0);
+    y += 46.0;
 
     CGFloat gap = 12.0;
     CGFloat buttonWidth = MAX(0.0, (contentWidth - gap) * 0.5);
@@ -171,6 +184,73 @@
 - (void)qc_setSaveButtonEnabled:(BOOL)enabled {
     self.saveButton.enabled = enabled;
     self.saveButton.alpha = enabled ? 1.0 : 0.45;
+}
+
+/// 更新提取期间操作按钮状态，避免重复点击造成并发提取与结果串写。
+/// @param extracting 是否正在提取。
+- (void)qc_setExtracting:(BOOL)extracting {
+    self.extracting = extracting;
+    self.extractButton.enabled = !extracting;
+    self.cameraButton.enabled = !extracting;
+    self.generateButton.enabled = !extracting;
+    CGFloat alpha = extracting ? 0.55 : 1.0;
+    self.extractButton.alpha = alpha;
+    self.cameraButton.alpha = alpha;
+    self.generateButton.alpha = alpha;
+}
+
+/// 刷新输入文本的 UTF-8 字节计数与超限提示。
+/// 上限随当前选中算法变化：标准 DCT 为 58 字节；抗攻击盲水印自动启用扩展自由水印，600×600 载体内为 696 字节。
+- (void)qc_updatePayloadCount {
+    NSUInteger bytes = [self.payloadTextField.text lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
+    BOOL usesBlind = (self.algorithmSegmentedControl.selectedSegmentIndex == 1);
+    NSUInteger limit = usesBlind ? QCWatermarkExtendedMaxPayloadBytes(0, 0) : (NSUInteger)QCWatermarkMaxPayloadBytes;
+    BOOL overLimit = bytes > limit;
+    NSString *scope = usesBlind ? @"抗攻击盲水印，中文约 232 字" : @"标准 DCT，中文约 19 字";
+    self.payloadCountLabel.text = [NSString stringWithFormat:@"文本长度：%lu / %lu 字节（%@）%@",
+                                   (unsigned long)bytes, (unsigned long)limit, scope,
+                                   overLimit ? @"，已超出上限" : @""];
+    self.payloadCountLabel.textColor = overLimit ? [UIColor systemRedColor] : [UIColor secondaryLabelColor];
+}
+
+/// 校验输入文本并给出明确失败原因。
+/// @param payload 已去除首尾空白的文本。
+/// @param error 输出错误对象。
+/// @return 可用返回 YES；不可用返回 NO。
+- (BOOL)qc_validatePayload:(NSString *)payload error:(NSError **)error {
+    NSData *data = [payload dataUsingEncoding:NSUTF8StringEncoding allowLossyConversion:NO];
+    if (payload.length == 0 || !data || data.length == 0) {
+        if (error) {
+            *error = [NSError errorWithDomain:QCWatermarkErrorDomain
+                                         code:QCWatermarkErrorInvalidPayload
+                                     userInfo:@{NSLocalizedDescriptionKey: @"请输入水印文本。"}];
+        }
+        return NO;
+    }
+    BOOL usesBlind = (self.algorithmSegmentedControl.selectedSegmentIndex == 1);
+    NSUInteger limit = usesBlind ? QCWatermarkExtendedMaxPayloadBytes(0, 0) : (NSUInteger)QCWatermarkMaxPayloadBytes;
+    if (data.length > limit) {
+        NSString *message = usesBlind
+            ? [NSString stringWithFormat:@"当前文本 UTF-8 长度为 %lu 字节，超过抗攻击盲水印 600×600 载体上限 %lu 字节（中文约 232 字），请缩短文本。",
+               (unsigned long)data.length, (unsigned long)limit]
+            : [NSString stringWithFormat:@"当前文本 UTF-8 长度为 %lu 字节，超过标准 DCT 上限 %lu 字节；请缩短文本或切换抗攻击盲水印（600×600 最多 %lu 字节）。",
+               (unsigned long)data.length, (unsigned long)limit,
+               (unsigned long)QCWatermarkExtendedMaxPayloadBytes(0, 0)];
+        if (error) {
+            *error = [NSError errorWithDomain:QCWatermarkErrorDomain
+                                         code:QCWatermarkErrorInvalidPayload
+                                     userInfo:@{NSLocalizedDescriptionKey: message}];
+        }
+        return NO;
+    }
+    return YES;
+}
+
+/// 获取算法展示名称。
+/// @param algorithm 水印算法。
+/// @return 返回界面展示名称。
+static NSString *QCWatermarkAlgorithmDisplayName(QCWatermarkAlgorithm algorithm) {
+    return algorithm == QCWatermarkAlgorithmBlindDWT ? @"抗攻击盲水印（DWT-DCT-SVD）" : @"标准 DCT 水印";
 }
 
 /// 在预览区显示图片。
@@ -264,12 +344,17 @@
     [self.view endEditing:YES];
     NSString *payload = [self.payloadTextField.text stringByTrimmingCharactersInSet:
                          [NSCharacterSet whitespaceAndNewlineCharacterSet]];
-    if (payload.length == 0) {
-        self.resultTextView.text = @"生成失败：请输入水印文本。";
+    NSError *error = nil;
+    if (![self qc_validatePayload:payload error:&error]) {
+        self.resultTextView.text = [NSString stringWithFormat:@"生成失败：%@",
+                                    error.localizedDescription ?: @"请输入有效水印文本。"];
+        [self qc_setSaveButtonEnabled:NO];
         return;
     }
-    NSError *error = nil;
-    NSData *pngData = QCWatermarkGeneratePNGData(payload, 0, 0, NULL, &error);
+    QCWatermarkOptions options = QCWatermarkOptionsDefault();
+    BOOL usesBlind = (self.algorithmSegmentedControl.selectedSegmentIndex == 1);
+    options.algorithm = usesBlind ? QCWatermarkAlgorithmBlindDWT : QCWatermarkAlgorithmDCTDifferential;
+    NSData *pngData = QCWatermarkGeneratePNGData(payload, 0, 0, &options, &error);
     if (!pngData) {
         self.resultTextView.text = [NSString stringWithFormat:@"生成失败：%@",
                                     error.localizedDescription ?: @"未知错误"];
@@ -287,10 +372,19 @@
     [self qc_showPreviewImage:image];
     [self qc_setSaveButtonEnabled:YES];
     NSUInteger payloadBytes = [payload lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
+    BOOL extended = usesBlind && payloadBytes > (NSUInteger)QCWatermarkMaxPayloadBytes;
+    NSString *algorithmName = usesBlind
+        ? (extended ? @"抗攻击盲水印·扩展自由水印" : QCWatermarkAlgorithmDisplayName(options.algorithm))
+        : QCWatermarkAlgorithmDisplayName(options.algorithm);
+    NSUInteger limit = usesBlind ? QCWatermarkExtendedMaxPayloadBytes(0, 0) : (NSUInteger)QCWatermarkMaxPayloadBytes;
+    NSString *robustNote = usesBlind
+        ? (extended ? @"扩展自由水印容量更大（600×600 最多 696 字节），适合原尺寸图片提取；请保留原图尺寸并避免大幅缩放。"
+                    : @"抗攻击盲水印支持旋转、缩放、压缩、裁剪、遮挡等干扰后的提取。")
+        : @"标准 DCT 水印适合无损原图提取，请避免缩放或重压缩。";
     self.resultTextView.text = [NSString stringWithFormat:
-                                @"已生成 600×600 水印图\n隐藏文本：%@（%lu/%d 字节）\n数据大小：%.1f KB\n可点击“相册提取”或“拍照提取”验证提取。",
-                                payload, (unsigned long)payloadBytes, (int)QCWatermarkMaxPayloadBytes,
-                                (double)pngData.length / 1024.0];
+                                @"已生成 600×600 水印图\n算法：%@\n隐藏文本：%@（%lu/%lu 字节）\n数据大小：%.1f KB\n可点击“相册提取”或“拍照提取”验证提取。\n%@",
+                                algorithmName, payload, (unsigned long)payloadBytes, (unsigned long)limit,
+                                (double)pngData.length / 1024.0, robustNote];
 }
 
 /// 将生成的水印图保存到系统相册。
@@ -317,7 +411,7 @@
                                     error.localizedDescription ?: @"未知错误"];
         return;
     }
-    self.resultTextView.text = @"已保存到相册。选择该原图（不要缩放或裁剪）即可提取隐藏水印。";
+    self.resultTextView.text = @"已保存到相册。可使用“相册提取”或“拍照提取”验证提取（抗攻击盲水印支持缩放、旋转、压缩、遮挡等干扰）。";
 }
 
 /// 在后台队列提取图片水印并回调主线程更新界面。
@@ -332,7 +426,11 @@
         }
         return;
     }
+    if (self.extracting) {
+        return;
+    }
     [self qc_showPreviewImage:image];
+    [self qc_setExtracting:YES];
     self.resultTextView.text = @"正在提取隐藏水印...";
     CGImageRef cgImage = [self qc_createCGImageWithOrientation:image];
     __weak typeof(self) weakSelf = self;
@@ -348,6 +446,7 @@
             if (!strongSelf) {
                 return;
             }
+            [strongSelf qc_setExtracting:NO];
             if (!extracted) {
                 strongSelf.resultTextView.text = [NSString stringWithFormat:@"提取失败：%@",
                                                   decodeError.localizedDescription ?: @"未检测到有效水印。"];
@@ -356,9 +455,15 @@
                 }
                 return;
             }
+            NSString *hitAlgorithm = (extracted.algorithm == QCWatermarkAlgorithmBlindDWT && extracted.extended)
+                ? @"抗攻击盲水印·扩展自由水印"
+                : QCWatermarkAlgorithmDisplayName(extracted.algorithm);
             strongSelf.resultTextView.text = [NSString stringWithFormat:
-                                              @"提取成功\n水印文本：%@\n置信度：%.2f\n参与分块：%lu",
-                                              extracted.text, extracted.confidence,
+                                              @"提取成功\n水印文本：%@\n算法：%@\n帧比特：%lu bit\n置信度：%.2f\n参与分块：%lu",
+                                              extracted.text,
+                                              hitAlgorithm,
+                                              (unsigned long)extracted.frameBits,
+                                              extracted.confidence,
                                               (unsigned long)extracted.blockCount];
             if (strongSelf.completion) {
                 strongSelf.completion(extracted);
@@ -518,7 +623,9 @@ didFinishPickingMediaWithInfo:(NSDictionary<UIImagePickerControllerInfoKey, id> 
         _payloadTextField.layer.masksToBounds = YES;
         _payloadTextField.font = [UIFont systemFontOfSize:15.0];
         _payloadTextField.textColor = [UIColor labelColor];
-        _payloadTextField.placeholder = @"输入水印文本（UTF-8 不超过 58 字节，中文约 19 字）";
+        NSUInteger extendedMax = QCWatermarkExtendedMaxPayloadBytes(0, 0);
+        _payloadTextField.placeholder = [NSString stringWithFormat:@"输入水印文本（抗攻击盲水印最多 %lu 字节，标准 DCT 最多 %d 字节）",
+                                         (unsigned long)extendedMax, (int)QCWatermarkMaxPayloadBytes];
         _payloadTextField.text = self.defaultPayload;
         _payloadTextField.clearButtonMode = UITextFieldViewModeWhileEditing;
         _payloadTextField.returnKeyType = UIReturnKeyDone;
@@ -528,6 +635,59 @@ didFinishPickingMediaWithInfo:(NSDictionary<UIImagePickerControllerInfoKey, id> 
         _payloadTextField.rightViewMode = UITextFieldViewModeAlways;
     }
     return _payloadTextField;
+}
+
+/// 输入文本字节计数标签，按需创建并绑定文本变化刷新。
+/// @return 字节计数标签。
+- (UILabel *)payloadCountLabel {
+    if (!_payloadCountLabel) {
+        _payloadCountLabel = [[UILabel alloc] init];
+        _payloadCountLabel.font = [UIFont systemFontOfSize:12.0];
+        _payloadCountLabel.textColor = [UIColor secondaryLabelColor];
+        _payloadCountLabel.textAlignment = NSTextAlignmentLeft;
+        _payloadCountLabel.adjustsFontSizeToFitWidth = YES;
+        _payloadCountLabel.minimumScaleFactor = 0.8;
+        [self.payloadTextField addTarget:self
+                                  action:@selector(qc_payloadTextChanged)
+                        forControlEvents:UIControlEventEditingChanged];
+    }
+    return _payloadCountLabel;
+}
+
+/// 输入文本变化时刷新字节计数。
+- (void)qc_payloadTextChanged {
+    [self qc_updatePayloadCount];
+}
+
+/// 生成算法分段控件（标准 DCT / 抗攻击盲水印），按需创建。
+/// @return 算法分段控件。
+- (UISegmentedControl *)algorithmSegmentedControl {
+    if (!_algorithmSegmentedControl) {
+        _algorithmSegmentedControl = [[UISegmentedControl alloc] initWithItems:@[@"标准 DCT", @"抗攻击盲水印"]];
+        _algorithmSegmentedControl.selectedSegmentIndex = 1;
+        _algorithmSegmentedControl.backgroundColor = [UIColor secondarySystemGroupedBackgroundColor];
+        _algorithmSegmentedControl.layer.cornerRadius = 10.0;
+        _algorithmSegmentedControl.layer.masksToBounds = YES;
+        _algorithmSegmentedControl.accessibilityIdentifier = @"qcWatermarkAlgorithmControl";
+        [_algorithmSegmentedControl addTarget:self
+                                       action:@selector(qc_algorithmSelectionChanged)
+                             forControlEvents:UIControlEventValueChanged];
+    }
+    return _algorithmSegmentedControl;
+}
+
+/// 算法分段切换时刷新输入文本字节上限与计数提示。
+- (void)qc_algorithmSelectionChanged {
+    [self qc_updatePayloadCount];
+}
+
+/// 设置默认算法并同步到已加载的分段控件。
+/// @param defaultAlgorithm 默认水印算法。
+- (void)setDefaultAlgorithm:(QCWatermarkAlgorithm)defaultAlgorithm {
+    _defaultAlgorithm = defaultAlgorithm;
+    if (self.isViewLoaded) {
+        self.algorithmSegmentedControl.selectedSegmentIndex = (defaultAlgorithm == QCWatermarkAlgorithmBlindDWT) ? 1 : 0;
+    }
 }
 
 /// 相册提取按钮，按需创建并绑定提取事件。

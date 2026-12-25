@@ -30,19 +30,19 @@ typedef NS_ENUM(NSInteger, QCScannerLiveScanMode) {
     QCScannerLiveScanModeFixed = 2,
 };
 
-/// 同一帧存在多个可解码二维码时的选择策略。
+/// 多码场景（同屏识别到多个二维码）时的结果返回策略，可通过 qrOptions.multi = YES 启用多码检测。
 typedef NS_ENUM(NSInteger, QCScannerMultiCodeStrategy) {
-    /// 优先选择离画面中心最近的二维码；距离相同时取包围盒面积更大的结果（默认）。
+    /// 自动返回：优先选择离画面中心最近的二维码；距离相同时取包围盒面积更大的结果。
     QCScannerMultiCodeStrategyNearestCenter = 0,
-    /// 优先选择包围盒面积最大的二维码；面积相同时取离画面中心更近的结果。
+    /// 自动返回：优先选择包围盒面积最大的二维码；面积相同时取离画面中心更近的结果。
     QCScannerMultiCodeStrategyLargest = 1,
-    /// 不自动选择：同一帧识别出 2 个及以上可解码二维码时暂停回调，在预览上绘制可点击的候选框，
+    /// 点选返回（默认）：多码场景不自动回调，在预览上绘制可点击的候选框，跨帧累计已解出的候选，
     /// 用户点击某个候选后才回调该结果；业务方也可关闭内置候选框，通过 multiCodeCandidatesHandler
-    /// 自行展示列表并调用 selectMultiCodeResult: 完成选择。仅识别出 1 个二维码时直接回调。
+    /// 自行展示列表并调用 selectMultiCodeResult: 完成选择。仅检测到单个二维码时仍直接回调。
     QCScannerMultiCodeStrategyManual = 2,
 };
 
-/// 多码候选回调类型。candidates 为当前帧全部可解码结果（至少 2 个），坐标为相机图像像素坐标。
+/// 多码候选回调类型。candidates 为多码场景下当前已解出的候选（1 个及以上，随跨帧识别补齐），坐标为相机图像像素坐标。
 typedef void (^QCScannerMultiCodeCandidatesHandler)(QCScannerViewController *scanner,
                                                     NSArray<QCQRResult *> *candidates);
 
@@ -140,9 +140,9 @@ typedef void (^QCScannerMultiCodeCandidatesHandler)(QCScannerViewController *sca
 /// 仍受 thermalThrottlingEnabled 的热降级策略约束。
 @property (nonatomic, assign) NSTimeInterval liveDeepFrameTimeBudget;
 
-/// 多码结果选择策略，默认 QCScannerMultiCodeStrategyNearestCenter。
-/// 仅在 qrOptions.multi = YES 且检测返回多个可解码结果时生效；默认单码模式（multi = NO、maxResults = 1）
-/// 会直接返回首个可解码结果以保证实时首帧延迟最低。
+/// 多码结果返回策略，默认 QCScannerMultiCodeStrategyManual（多码时不自动返回，点击候选返回对应码值）；
+/// 可改为 QCScannerMultiCodeStrategyNearestCenter / Largest 配置为自动返回。
+/// 仅在 qrOptions.multi = YES 时生效；关闭多码检测（multi = NO、maxResults = 1）时直接返回首个可解码结果。
 @property (nonatomic, assign) QCScannerMultiCodeStrategy multiCodeStrategy;
 
 /// multiCodeStrategy 为 QCScannerMultiCodeStrategyManual 时是否显示内置的可点击候选框，默认 YES。

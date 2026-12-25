@@ -46,12 +46,11 @@ FOUNDATION_EXPORT NSNotificationName const QCDemoSettingsDidChangeNotification;
 /// @param enabled 是否开启相册多码识别。
 + (void)setAlbumMultiCodeEnabled:(BOOL)enabled;
 
-/// 扫码实时多码选择开关是否开启，默认 NO（仅识别单个二维码）。
-/// 开启后标准二维码扫描页同屏识别多个二维码时显示候选框，由用户点击选择结果。
+/// 多码返回方式开关是否开启，默认 YES（点选返回：同屏多码时不自动返回，点击候选框返回对应码值）；关闭为自动返回。
 + (BOOL)isLiveMultiCodeSelectionEnabled;
 
-/// 设置扫码实时多码选择开关，并发送变更通知。
-/// @param enabled 是否开启扫码实时多码选择。
+/// 设置多码返回方式开关，并发送变更通知。
+/// @param enabled YES 为多码点击返回，NO 为多码自动返回。
 + (void)setLiveMultiCodeSelectionEnabled:(BOOL)enabled;
 
 /// 恢复全部入口、悬浮按钮与相册多码开关为默认状态，并发送变更通知。

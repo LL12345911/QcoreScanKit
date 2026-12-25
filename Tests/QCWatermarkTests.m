@@ -164,6 +164,10 @@ static CGImageRef QCWatermarkTestTransform(CGImageRef image, int quarterTurns, d
     XCTAssertEqualObjects(json[@"valid"], @YES);
     XCTAssertNotNil(json[@"confidence"]);
     XCTAssertNotNil(json[@"block_count"]);
+    XCTAssertEqual(result.algorithm, QCWatermarkAlgorithmDCTDifferential);
+    XCTAssertEqual(result.frameBits, (NSUInteger)256);
+    XCTAssertEqualObjects(json[@"algorithm"], @(QCWatermarkAlgorithmDCTDifferential));
+    XCTAssertEqualObjects(json[@"frame_bits"], @256);
     CGImageRelease(image);
 }
 
@@ -195,6 +199,8 @@ static CGImageRef QCWatermarkTestTransform(CGImageRef image, int quarterTurns, d
     QCWatermarkResult *result = QCWatermarkExtract(image, &error);
     XCTAssertNotNil(result, @"扩容载荷提取失败：%@", error);
     XCTAssertEqualObjects(result.text, payload);
+    XCTAssertEqual(result.algorithm, QCWatermarkAlgorithmDCTDifferential);
+    XCTAssertEqual(result.frameBits, (NSUInteger)512);
     CGImageRelease(image);
 }
 
@@ -304,6 +310,124 @@ static CGImageRef QCWatermarkTestTransform(CGImageRef image, int quarterTurns, d
     [[NSFileManager defaultManager] removeItemAtPath:path error:nil];
 }
 
+- (void)testDefaultPagePayloadRoundTripBothAlgorithms {
+    NSString *payload = @"QcoreScanKit-2026";
+    XCTAssertEqual([payload lengthOfBytesUsingEncoding:NSUTF8StringEncoding], (NSUInteger)17);
+    for (NSNumber *algorithmValue in @[@(QCWatermarkAlgorithmDCTDifferential), @(QCWatermarkAlgorithmBlindDWT)]) {
+        QCWatermarkOptions options = QCWatermarkOptionsDefault();
+        options.algorithm = (QCWatermarkAlgorithm)algorithmValue.integerValue;
+        NSError *error = nil;
+        NSData *png = QCWatermarkGeneratePNGData(payload, 0, 0, &options, &error);
+        XCTAssertNotNil(png, @"payload=%@ algorithm=%@ error=%@", payload, algorithmValue, error);
+        CGImageRef image = QCWatermarkTestImageFromData(png);
+        XCTAssertTrue(image != NULL);
+        QCWatermarkResult *result = QCWatermarkExtract(image, &error);
+        XCTAssertNotNil(result, @"%@", error);
+        XCTAssertEqualObjects(result.text, payload);
+        XCTAssertEqual(result.algorithm, (QCWatermarkAlgorithm)algorithmValue.integerValue);
+        XCTAssertEqual(result.frameBits, (NSUInteger)256);
+        CGImageRelease(image);
+    }
+}
+
+- (void)testExtendedBlindEmbedIntoExistingImage {
+    NSString *payload = [@"" stringByPaddingToLength:300 withString:@"C" startingAtIndex:0];
+    QCWatermarkOptions options = QCWatermarkOptionsDefault();
+    options.algorithm = QCWatermarkAlgorithmBlindDWT;
+    CGImageRef solid = QCWatermarkTestCreateSolidImage(600, 600, 140);
+    XCTAssertTrue(solid != NULL);
+    NSError *error = nil;
+    CGImageRef embedded = QCWatermarkEmbedImage(solid, payload, &options, &error);
+    XCTAssertTrue(embedded != NULL, @"%@", error);
+    if (embedded) {
+        QCWatermarkResult *result = QCWatermarkExtract(embedded, &error);
+        XCTAssertNotNil(result, @"%@", error);
+        XCTAssertEqualObjects(result.text, payload);
+        XCTAssertTrue(result.extended);
+        XCTAssertEqual(result.algorithm, QCWatermarkAlgorithmBlindDWT);
+        CGImageRelease(embedded);
+    }
+    CGImageRelease(solid);
+}
+
+- (void)testExtendedBlindPayloadCapacityAndRoundTrip {
+    XCTAssertEqual(QCWatermarkExtendedMaxPayloadBytes(0, 0), (NSUInteger)696);
+    XCTAssertEqual(QCWatermarkExtendedMaxPayloadBytes(600, 600), (NSUInteger)696);
+    XCTAssertEqual(QCWatermarkExtendedMaxPayloadBytes(1080, 1920), (NSUInteger)4042);
+    XCTAssertEqual(QCWatermarkExtendedMaxPayloadBytes(2000, 2000), (NSUInteger)7805);
+    XCTAssertEqual(QCWatermarkExtendedMaxPayloadBytes(64, 64), (NSUInteger)0);
+
+    NSMutableString *payload = [NSMutableString string];
+    for (int i = 0; i < 18; i++) {
+        [payload appendString:@"水印容量扩展测试-2026-"]; // 每个汉字 3 字节，总长度远超 58 字节
+    }
+    NSUInteger payloadBytes = [payload lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
+    XCTAssertGreaterThan(payloadBytes, (NSUInteger)58);
+    XCTAssertLessThanOrEqual(payloadBytes, (NSUInteger)696);
+
+    QCWatermarkOptions options = QCWatermarkOptionsDefault();
+    options.algorithm = QCWatermarkAlgorithmBlindDWT;
+    NSError *error = nil;
+    NSData *png = QCWatermarkGeneratePNGData(payload, 0, 0, &options, &error);
+    XCTAssertNotNil(png, @"%@", error);
+    CGImageRef image = QCWatermarkTestImageFromData(png);
+    XCTAssertTrue(image != NULL);
+    QCWatermarkResult *result = QCWatermarkExtract(image, &error);
+    XCTAssertNotNil(result, @"%@", error);
+    XCTAssertEqualObjects(result.text, payload);
+    XCTAssertEqual(result.algorithm, QCWatermarkAlgorithmBlindDWT);
+    XCTAssertTrue(result.extended);
+    XCTAssertEqual(result.frameBits, (7u + payloadBytes) * 8u);
+    XCTAssertEqual(result.blockCount, 75u * 75u * 3u);
+    XCTAssertEqualObjects(result.jsonDictionary[@"extended"], @YES);
+
+    CGImageRef rotated = QCWatermarkTestTransform(image, 1, 1.0);
+    XCTAssertTrue(rotated != NULL);
+    error = nil;
+    QCWatermarkResult *rotatedResult = QCWatermarkExtract(rotated, &error);
+    XCTAssertNotNil(rotatedResult, @"%@", error);
+    XCTAssertEqualObjects(rotatedResult.text, payload);
+    XCTAssertTrue(rotatedResult.extended);
+    CGImageRelease(rotated);
+
+    NSData *jpegData = QCWatermarkTestJPEGData(image, 0.85);
+    XCTAssertNotNil(jpegData);
+    CGImageRef jpegImage = QCWatermarkTestImageFromData(jpegData);
+    XCTAssertTrue(jpegImage != NULL);
+    error = nil;
+    QCWatermarkResult *jpegResult = QCWatermarkExtract(jpegImage, &error);
+    XCTAssertNotNil(jpegResult, @"JPEG 扩展提取失败：%@", error);
+    XCTAssertEqualObjects(jpegResult.text, payload);
+    XCTAssertTrue(jpegResult.extended);
+    CGImageRelease(jpegImage);
+    CGImageRelease(image);
+
+    NSString *maxPayload = [@"" stringByPaddingToLength:696 withString:@"A" startingAtIndex:0];
+    error = nil;
+    NSData *maxPNG = QCWatermarkGeneratePNGData(maxPayload, 0, 0, &options, &error);
+    XCTAssertNotNil(maxPNG, @"%@", error);
+    CGImageRef maxImage = QCWatermarkTestImageFromData(maxPNG);
+    XCTAssertTrue(maxImage != NULL);
+    QCWatermarkResult *maxResult = QCWatermarkExtract(maxImage, &error);
+    XCTAssertNotNil(maxResult, @"%@", error);
+    XCTAssertEqualObjects(maxResult.text, maxPayload);
+    XCTAssertTrue(maxResult.extended);
+    CGImageRelease(maxImage);
+
+    NSString *tooLong = [@"" stringByPaddingToLength:697 withString:@"B" startingAtIndex:0];
+    error = nil;
+    XCTAssertNil(QCWatermarkGeneratePNGData(tooLong, 0, 0, &options, &error));
+    XCTAssertEqual(error.code, QCWatermarkErrorInvalidPayload);
+    XCTAssertTrue([error.localizedDescription containsString:@"697"]);
+    XCTAssertTrue([error.localizedDescription containsString:@"696"]);
+
+    QCWatermarkOptions dct = QCWatermarkOptionsDefault();
+    error = nil;
+    XCTAssertNil(QCWatermarkGeneratePNGData(tooLong, 0, 0, &dct, &error));
+    XCTAssertEqual(error.code, QCWatermarkErrorInvalidPayload);
+    XCTAssertTrue([error.localizedDescription containsString:@"标准 DCT 最多 58 字节"]);
+}
+
 #pragma mark - 错误语义
 
 - (void)testGenerateErrors {
@@ -313,6 +437,8 @@ static CGImageRef QCWatermarkTestTransform(CGImageRef image, int quarterTurns, d
     error = nil;
     XCTAssertNil(QCWatermarkGeneratePNGData(@"一二三四五六七八九十甲乙丙丁戊己庚辛壬癸", 0, 0, NULL, &error));
     XCTAssertEqual(error.code, QCWatermarkErrorInvalidPayload);
+    XCTAssertTrue([error.localizedDescription containsString:@"60 字节"]);
+    XCTAssertTrue([error.localizedDescription containsString:@"58 字节"]);
     error = nil;
     XCTAssertNil(QCWatermarkGeneratePNGData(@"payload-payload-payload-payload-payload-payload-payload-1234567890", 0, 0, NULL, &error));
     XCTAssertEqual(error.code, QCWatermarkErrorInvalidPayload);

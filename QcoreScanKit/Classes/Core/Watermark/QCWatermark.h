@@ -28,21 +28,44 @@ typedef NS_ENUM(NSInteger, QCWatermarkErrorCode) {
 
 /// 水印容量与默认载体尺寸。
 typedef NS_ENUM(NSInteger, QCWatermarkLimits) {
-    QCWatermarkMaxPayloadBytes = 58,       ///< 水印文本 UTF-8 最大字节数（27..58 字节使用 512-bit 扩容帧，约 19 个汉字）。
+    QCWatermarkMaxPayloadBytes = 58,       ///< 固定帧模式水印文本 UTF-8 最大字节数（27..58 字节使用 512-bit 扩容帧，约 19 个汉字）；抗攻击盲水印超过 58 字节时自动切换扩展自由水印模式，容量见 QCWatermarkExtendedMaxPayloadBytes。
     QCWatermarkDefaultCarrierSize = 600,   ///< 默认载体图片边长（像素）。
     QCWatermarkLegacyMaxPayloadBytes = 26, ///< 旧版 256-bit 帧的兼容载荷上限；不超过 26 字节时沿用旧版帧，保证旧图可继续提取。
+};
+
+/// 水印嵌入算法。
+typedef NS_ENUM(NSInteger, QCWatermarkAlgorithm) {
+    /// 标准 8×8 DCT 中频系数差分算法：同尺寸图片（含 PNG / JPEG 再压缩）提取，旧版本默认行为。
+    QCWatermarkAlgorithmDCTDifferential = 0,
+    /// 抗攻击盲水印算法（Haar DWT + 4×4 DCT + SVD 奇异值量化）：可抵抗 JPEG、噪声、遮挡与亮度/旋转/缩放还原等攻击；通过 QCWatermarkOptions.algorithm 显式开启。
+    QCWatermarkAlgorithmBlindDWT = 1,
 };
 
 /// 水印嵌入选项。
 typedef struct {
     /// 中频系数差分强度（DCT 系数单位），默认 24；允许范围 8..64。
     /// 数值越大越抗压缩，但对图像细节影响越明显。
+    /// 选择 QCWatermarkAlgorithmBlindDWT 时按 d1 = strength * 1.5（默认 36）、
+    /// d2 = strength * 5/6（默认 20）映射到盲水印奇异值量化步长。
     double strength;
+    /// 嵌入算法，默认 QCWatermarkAlgorithmDCTDifferential；提取端自动兼容两种算法，无需指定。
+    QCWatermarkAlgorithm algorithm;
 } QCWatermarkOptions;
 
-/// 默认水印嵌入选项：strength = 24。
+/// 默认水印嵌入选项：strength = 24、algorithm = QCWatermarkAlgorithmDCTDifferential。
 /// @return 返回初始化后的选项。
 FOUNDATION_EXPORT QCWatermarkOptions QCWatermarkOptionsDefault(void);
+
+/// 计算抗攻击盲水印在指定载体尺寸下的扩展自由水印最大载荷字节数。
+/// 当载荷超过 QCWatermarkMaxPayloadBytes（58 字节）且选项为 QCWatermarkAlgorithmBlindDWT 时，
+/// 自动改用扩展自由水印：严格对齐 blind_watermark 原版 `wm_size < block_num` 约束，
+/// 单通道分块数 = floor((width + (width & 1)) / 8) × floor((height + (height & 1)) / 8)，
+/// 可嵌入比特数 = 分块数 - 1；其中 7 字节为扩展帧头（magic 2 + version 1 + 长度 2 + CRC16 2），其余为载荷。
+/// 例如 600×600 为 5625 个分块、最多 696 字节；1080×1920 为 32399 比特、最多 4042 字节；2000×2000 最多 7805 字节。
+/// @param width 载体宽度（像素），传 0 使用默认 600。
+/// @param height 载体高度（像素），传 0 使用默认 600。
+/// @return 返回最大载荷字节数；尺寸非法或容量不足 8 字节时返回 0。
+FOUNDATION_EXPORT NSUInteger QCWatermarkExtendedMaxPayloadBytes(int width, int height);
 
 /// 单个图片水印提取结果。
 @interface QCWatermarkResult : NSObject
@@ -56,11 +79,20 @@ FOUNDATION_EXPORT QCWatermarkOptions QCWatermarkOptionsDefault(void);
 /// 平均投票置信度，范围 0..1；越接近 1 表示各分块判定越一致。
 @property (nonatomic, readonly) double confidence;
 
-/// 参与投票的 8×8 分块总数。
+/// 参与投票的分块总数（标准 DCT 为 8×8 分块数，抗攻击盲水印为 4×4 DWT 分块数×3 通道）。
 @property (nonatomic, readonly) NSUInteger blockCount;
 
+/// 实际命中的水印算法，用于区分标准 DCT 与抗攻击盲水印提取结果。
+@property (nonatomic, readonly) QCWatermarkAlgorithm algorithm;
+
+/// 命中的水印帧比特数（256 为兼容帧，512 为扩容帧；扩展自由水印模式为有效帧头 + 载荷 + CRC 所需比特数）。
+@property (nonatomic, readonly) NSUInteger frameBits;
+
+/// 是否命中扩展自由水印模式（载荷超过 58 字节的抗攻击盲水印，按载体分块容量嵌入）。
+@property (nonatomic, readonly) BOOL extended;
+
 /// 转为字典表示，便于日志与跨进程传输。
-/// @return 返回包含 text、valid、confidence、block_count 的字典。
+/// @return 返回包含 text、valid、confidence、block_count、algorithm、frame_bits、extended 的字典。
 - (NSDictionary<NSString *, id> *)jsonDictionary;
 
 @end
@@ -68,11 +100,13 @@ FOUNDATION_EXPORT QCWatermarkOptions QCWatermarkOptionsDefault(void);
 #pragma mark - 嵌入 / 生成 API
 
 /// 向已有图片嵌入隐藏水印，返回同尺寸新图片。
-/// 载荷不超过 26 个 UTF-8 字节时使用 256-bit 帧，最小尺寸 128×128 像素（至少 256 个 8×8 分块）；
-/// 载荷为 27..58 个 UTF-8 字节时使用 512-bit 扩容帧，最小尺寸 192×192 像素（至少 512 个 8×8 分块）。
+/// 载荷不超过 26 个 UTF-8 字节时使用 256-bit 帧，最小尺寸 128×128 像素（至少 256 个分块）；
+/// 载荷为 27..58 个 UTF-8 字节时使用 512-bit 扩容帧，最小尺寸 192×192 像素（标准 DCT 算法，至少 512 个 8×8 分块；
+/// 抗攻击盲水印算法约 184×184 像素，至少 512 个 4×4 DWT 分块）。
 /// @param image 输入图像，不能为 NULL。
-/// @param payload 水印文本，不能为空，UTF-8 编码不超过 QCWatermarkMaxPayloadBytes 字节。
-/// @param opts 嵌入选项；传 NULL 使用默认强度 24。
+/// @param payload 水印文本，不能为空；标准 DCT 最多 QCWatermarkMaxPayloadBytes（58）字节，
+/// 抗攻击盲水印超过 58 字节时自动使用扩展自由水印，上限由 QCWatermarkExtendedMaxPayloadBytes(width, height) 决定。
+/// @param opts 嵌入选项；传 NULL 使用默认强度 24 与标准 DCT 算法，传 algorithm = QCWatermarkAlgorithmBlindDWT 启用抗攻击盲水印。
 /// @param error 失败时写入错误对象；成功时可传 NULL。
 /// @return 返回嵌入水印后的新 CGImageRef（调用方负责 CGImageRelease）；失败返回 NULL。
 FOUNDATION_EXPORT CGImageRef _Nullable QCWatermarkEmbedImage(CGImageRef _Nullable image,
@@ -82,8 +116,8 @@ FOUNDATION_EXPORT CGImageRef _Nullable QCWatermarkEmbedImage(CGImageRef _Nullabl
     CF_RETURNS_RETAINED NS_SWIFT_NAME(embed(image:payload:options:error:));
 
 /// 生成一张带隐藏水印的默认视觉载体图片。
-/// @param payload 水印文本，不能为空，UTF-8 编码不超过 QCWatermarkMaxPayloadBytes 字节；
-/// 不超过 26 字节使用 256-bit 帧，27..58 字节使用 512-bit 扩容帧。
+/// @param payload 水印文本，不能为空；标准 DCT 最多 58 字节（不超过 26 字节使用 256-bit 帧，27..58 字节使用 512-bit 扩容帧）；
+/// 抗攻击盲水印超过 58 字节时自动使用扩展自由水印，600×600 载体最多可容纳 696 字节。
 /// @param width 输出图片宽度（像素），默认 600，至少 128。
 /// @param height 输出图片高度（像素），默认 600，至少 128；width*height 需容纳至少 256 个 8×8 分块（扩容帧需至少 512 个）。
 /// @param opts 嵌入选项；传 NULL 使用默认强度。
@@ -129,9 +163,11 @@ FOUNDATION_EXPORT BOOL QCWatermarkWritePNGDataToFile(NSString *payload,
 
 #pragma mark - 提取 API
 
-/// 从同尺寸图片中提取隐藏水印。
-/// 同时兼容旧版 256-bit 帧（载荷 ≤26 字节）与扩容 512-bit 帧（载荷 27..58 字节）。
-/// 对 PNG 与高质量 JPEG 再压缩有较好容忍度；图片被重缩放、旋转、裁剪或强透视后不在保证范围内。
+/// 从图片中提取隐藏水印。
+/// 同时兼容旧版 256-bit 帧（载荷 ≤26 字节）与扩容 512-bit 帧（载荷 27..58 字节），
+/// 并自动兼容标准 DCT 水印与抗攻击盲水印（先尝试标准解码，再回退到盲水印提取）。
+/// 标准 DCT 水印对 PNG 与高质量 JPEG 再压缩有较好容忍度，图片被重缩放、旋转、裁剪后由盲水印兜底；
+/// 抗攻击盲水印可容忍 JPEG、噪声、局部遮挡与亮度/旋转/缩放还原，但大幅裁剪、强透视或未还原的几何变形仍可能失败。
 /// @param image 输入图像，不能为 NULL。
 /// @param error 未检测到有效水印或参数非法时写入错误对象；成功时可传 NULL。
 /// @return 提取成功返回结果对象；失败返回 nil。

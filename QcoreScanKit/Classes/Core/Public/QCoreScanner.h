@@ -34,6 +34,15 @@
 #if __has_include("QCWatermark.h")
 #import "QCWatermark.h"
 #endif
+#if __has_include("QCBlindWatermark.h")
+#import "QCBlindWatermark.h"
+#endif
+#if __has_include("QCBlindWatermarkAttack.h")
+#import "QCBlindWatermarkAttack.h"
+#endif
+#if __has_include("QCBlindWatermarkRecovery.h")
+#import "QCBlindWatermarkRecovery.h"
+#endif
 #if __has_include("QCWatermarkViewController.h")
 #import "QCWatermarkViewController.h"
 #endif

@@ -714,3 +714,42 @@ static inline QCQRResult *QCScannerPreferredDecodedResult(NSArray<QCQRResult *> 
     }
     return best;
 }
+
+/// 统计检测结果中互不重叠的二维码候选数量（含未解码的检测结果），用于判断当前画面是否为多码场景。
+/// 同一位置同时出现已解码与不可读检测结果（IoU > 0.45）时合并计为同一个码。
+/// @param results 检测返回的全部结果，可为 nil。
+/// @param width 帧/图像宽度（像素）。
+/// @param height 帧/图像高度（像素）。
+/// @return 互不重叠的候选数量；results 为空或尺寸无效时返回 0。
+static inline NSInteger QCScannerDistinctDetectionCount(NSArray<QCQRResult *> *results, int width, int height) {
+    if (results.count == 0 || width <= 0 || height <= 0) {
+        return 0;
+    }
+    NSMutableArray<NSValue *> *boxes = [NSMutableArray array];
+    NSInteger count = 0;
+    for (QCQRResult *r in results) {
+        QCBBox b = QCQuadBoundingBox(r.quad);
+        double bw = b.maxX - b.minX;
+        double bh = b.maxY - b.minY;
+        if (!isfinite(bw) || !isfinite(bh) || bw <= 0.0 || bh <= 0.0) {
+            count++;
+            continue;
+        }
+        CGRect rect = CGRectMake((CGFloat)(b.minX / (double)width),
+                                 (CGFloat)(b.minY / (double)height),
+                                 (CGFloat)(bw / (double)width),
+                                 (CGFloat)(bh / (double)height));
+        BOOL duplicate = NO;
+        for (NSValue *value in boxes) {
+            if (QCScannerRectIoU(rect, value.CGRectValue) > 0.45) {
+                duplicate = YES;
+                break;
+            }
+        }
+        if (!duplicate) {
+            [boxes addObject:[NSValue valueWithCGRect:rect]];
+            count++;
+        }
+    }
+    return count;
+}

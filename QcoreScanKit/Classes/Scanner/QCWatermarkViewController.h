@@ -2,8 +2,8 @@
 //  QCWatermarkViewController.h
 //  QcoreScanKit
 //
-//  独立的隐藏水印（水印码）页面：支持相册选图或相机拍照提取隐藏水印，
-//  也可输入文本生成带隐藏水印的载体图片；不依赖条码扫码链路，可作为可选模块单独使用。
+//  独立的隐藏水印（水印码）页面：支持相册选图或相机拍照提取隐藏水印（自动兼容标准 DCT 与抗攻击盲水印），
+//  也可输入文本选择算法生成带隐藏水印的载体图片；不依赖条码扫码链路，可作为可选模块单独使用。
 //
 
 #import <UIKit/UIKit.h>
@@ -28,6 +28,9 @@ typedef void (^QCWatermarkCompletion)(QCWatermarkResult * _Nullable result);
 
 /// 生成水印图时输入框默认文本。
 @property (nonatomic, copy) NSString *defaultPayload;
+
+/// 生成水印图时默认选中的算法：抗攻击盲水印（页面默认，适合保存/拍照/转发场景）或标准 DCT；页面上的分段控件可随时切换。
+@property (nonatomic, assign) QCWatermarkAlgorithm defaultAlgorithm;
 
 /// 是否显示顶部返回按钮，默认 YES。
 @property (nonatomic, assign) BOOL showsBackButton;

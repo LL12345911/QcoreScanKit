@@ -211,7 +211,9 @@ UIImage * _Nullable QCDemoGenerateImageWithPayload(NSString *payload,
         return image;
     }
     if (symbology == QCDemoGenerateSymbologyWatermark) {
-        NSData *pngData = QCWatermarkGeneratePNGData(payload, 0, 0, NULL, error);
+        QCWatermarkOptions options = QCWatermarkOptionsDefault();
+        options.algorithm = QCWatermarkAlgorithmBlindDWT;
+        NSData *pngData = QCWatermarkGeneratePNGData(payload, 0, 0, &options, error);
         if (!pngData) {
             return nil;
         }

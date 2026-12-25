@@ -131,7 +131,7 @@
         @"任意文本，最多 204 数据码字（52×52），中文自动 ECI 26",
         @"任意文本 / URL，系统 CoreImage 生成",
         @"ISO-8859-1 文本（ASCII 为主），Mode 4 生成，276×263 像素",
-        @"隐藏式数字水印文本，UTF-8 1–58 字节（≤26 字节兼容旧版帧，27–58 字节扩容帧），生成 600×600 像素载体图"
+        @"隐藏式数字水印文本（默认抗攻击盲水印，600×600 最多 696 字节；≤58 字节固定帧，>58 字节自动切换扩展自由水印）"
     ];
     self.selectedSymbologyIndex = QCDemoGenerateSymbologyQRCode;
     self.autoFillText = self.symbologyExamples.firstObject ?: @"";

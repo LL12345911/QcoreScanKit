@@ -99,6 +99,9 @@ QcoreScanKit 提供从 Go qcore 等价迁移的二维码检测/解码核心（ge
     ]
     watermark.public_header_files = [
       'QcoreScanKit/Classes/Core/Watermark/QCWatermark.h',
+      'QcoreScanKit/Classes/Core/Watermark/QCBlindWatermark.h',
+      'QcoreScanKit/Classes/Core/Watermark/QCBlindWatermarkAttack.h',
+      'QcoreScanKit/Classes/Core/Watermark/QCBlindWatermarkRecovery.h',
       'QcoreScanKit/Classes/Scanner/QCWatermarkViewController.h'
     ]
     watermark.frameworks = 'Foundation', 'CoreGraphics', 'ImageIO', 'UIKit', 'PhotosUI', 'AVFoundation'
