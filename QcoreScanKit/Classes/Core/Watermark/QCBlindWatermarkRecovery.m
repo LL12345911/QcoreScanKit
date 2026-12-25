@@ -8,6 +8,9 @@
 //
 
 #import "QCBlindWatermarkRecovery.h"
+#import "QCBlindWatermark.h"
+#import "QCBlindWatermarkInternal.h"
+#import "QCWatermarkInternal.h"
 #import <math.h>
 #import <stdlib.h>
 #import <string.h>
@@ -297,6 +300,230 @@ static void QCBlindRecoveryResizeGrayArea(const float *src,
         }
     }
     free(tmp);
+}
+
+/// 双三次（Catmull-Rom）重采样权重。
+/// @param x 采样点与整数像素的距离。
+/// @return 返回权重值。
+static double QCBlindRecoveryCubicWeight(double x) {
+    x = fabs(x);
+    if (x < 1.0) {
+        return 1.5 * x * x * x - 2.5 * x * x + 1.0;
+    }
+    if (x < 2.0) {
+        return -0.5 * x * x * x + 2.5 * x * x - 4.0 * x + 2.0;
+    }
+    return 0.0;
+}
+
+/// Lanczos3 重采样权重。
+/// @param x 采样点与整数像素的距离。
+/// @param radius 核半径，固定为 3。
+/// @return 返回权重值。
+static double QCBlindRecoveryLanczosWeight(double x, double radius) {
+    double ax = fabs(x);
+    if (ax < 1e-9) {
+        return 1.0;
+    }
+    if (ax >= radius) {
+        return 0.0;
+    }
+    double pix = M_PI * ax;
+    double scaled = pix / radius;
+    return (sin(pix) / pix) * (sin(scaled) / scaled);
+}
+
+/// 将裁剪区域按指定重采样核和亚像素相位放置回原尺寸黑色画布。
+/// @param templatePixels 模板 RGBA 像素（行主序）。
+/// @param templateWidth 模板宽度。
+/// @param templateHeight 模板高度。
+/// @param x1 裁剪区域在原图中的左上角 x（含）。
+/// @param y1 裁剪区域在原图中的左上角 y（含）。
+/// @param x2 裁剪区域在原图中的右下角 x（不含）。
+/// @param y2 裁剪区域在原图中的右下角 y（不含）。
+/// @param width 原图宽度。
+/// @param height 原图高度。
+/// @param kernel 重采样核：0 双线性、1 双三次、2 Lanczos3。
+/// @param offsetX 输出坐标系亚像素相位偏移（像素），通常为 -0.25、0、0.25。
+/// @param offsetY 输出坐标系亚像素相位偏移（像素）。
+/// @return 返回 malloc 分配的 RGBA 画布（调用方 free）；失败返回 NULL。
+static uint8_t *QCBlindRecoveryRenderCropCandidate(const uint8_t *templatePixels,
+                                                   size_t templateWidth,
+                                                   size_t templateHeight,
+                                                   long long x1,
+                                                   long long y1,
+                                                   long long x2,
+                                                   long long y2,
+                                                   size_t width,
+                                                   size_t height,
+                                                   int kernel,
+                                                   double offsetX,
+                                                   double offsetY) {
+    uint8_t *canvas = (uint8_t *)calloc(height * width, 4);
+    if (!canvas) {
+        return NULL;
+    }
+    for (size_t i = 0; i < width * height; i++) {
+        canvas[i * 4 + 3] = 255;
+    }
+    size_t cropWidth = (size_t)(x2 - x1);
+    size_t cropHeight = (size_t)(y2 - y1);
+    double scaleX = (double)templateWidth / (double)cropWidth;
+    double scaleY = (double)templateHeight / (double)cropHeight;
+    for (size_t y = 0; y < cropHeight; y++) {
+        double fy = ((double)y + 0.5 + offsetY) * scaleY - 0.5;
+        uint8_t *outRow = canvas + ((size_t)y1 + y) * width * 4 + (size_t)x1 * 4;
+        for (size_t x = 0; x < cropWidth; x++) {
+            double fx = ((double)x + 0.5 + offsetX) * scaleX - 0.5;
+            uint8_t *out = outRow + x * 4;
+            if (kernel == 0) {
+                double u = MIN(MAX(fx, 0.0), (double)(templateWidth - 1));
+                double v = MIN(MAX(fy, 0.0), (double)(templateHeight - 1));
+                size_t x0 = (size_t)floor(u);
+                size_t y0 = (size_t)floor(v);
+                size_t xa = MIN(x0 + 1, templateWidth - 1);
+                size_t ya = MIN(y0 + 1, templateHeight - 1);
+                double wx = u - (double)x0;
+                double wy = v - (double)y0;
+                const uint8_t *p00 = templatePixels + (y0 * templateWidth + x0) * 4;
+                const uint8_t *p01 = templatePixels + (y0 * templateWidth + xa) * 4;
+                const uint8_t *p10 = templatePixels + (ya * templateWidth + x0) * 4;
+                const uint8_t *p11 = templatePixels + (ya * templateWidth + xa) * 4;
+                for (int c = 0; c < 3; c++) {
+                    double top = p00[c] * (1.0 - wx) + p01[c] * wx;
+                    double bottom = p10[c] * (1.0 - wx) + p11[c] * wx;
+                    out[c] = QCBlindRecoveryClampByte(top * (1.0 - wy) + bottom * wy);
+                }
+                out[3] = 255;
+                continue;
+            }
+            if (fx < -0.5 || fy < -0.5 ||
+                fx > (double)templateWidth - 0.5 || fy > (double)templateHeight - 0.5) {
+                continue;
+            }
+            long cx = (long)floor(fx);
+            long cy = (long)floor(fy);
+            int lo = (kernel == 1) ? -1 : -2;
+            int hi = (kernel == 1) ? 2 : 3;
+            double acc[3] = {0.0, 0.0, 0.0};
+            double weightSum = 0.0;
+            for (int j = lo; j <= hi; j++) {
+                long yy = cy + j;
+                if (yy < 0 || yy >= (long)templateHeight) {
+                    continue;
+                }
+                double wy = (kernel == 1)
+                    ? QCBlindRecoveryCubicWeight(fy - (double)yy)
+                    : QCBlindRecoveryLanczosWeight(fy - (double)yy, 3.0);
+                for (int i = lo; i <= hi; i++) {
+                    long xx = cx + i;
+                    if (xx < 0 || xx >= (long)templateWidth) {
+                        continue;
+                    }
+                    double wx = (kernel == 1)
+                        ? QCBlindRecoveryCubicWeight(fx - (double)xx)
+                        : QCBlindRecoveryLanczosWeight(fx - (double)xx, 3.0);
+                    double weight = wx * wy;
+                    if (weight == 0.0) {
+                        continue;
+                    }
+                    const uint8_t *p = templatePixels + ((size_t)yy * templateWidth + (size_t)xx) * 4;
+                    for (int c = 0; c < 3; c++) {
+                        acc[c] += (double)p[c] * weight;
+                    }
+                    weightSum += weight;
+                }
+            }
+            for (int c = 0; c < 3; c++) {
+                double value = (weightSum > 1e-9) ? acc[c] / weightSum : 0.0;
+                out[c] = QCBlindRecoveryClampByte(value);
+            }
+            out[3] = 255;
+        }
+    }
+    return canvas;
+}
+
+/// 将跨裁剪区域边界的残缺 8×8 分块整块清为黑色，避免半块真实像素与黑底混合后参与投票产生错误贡献。
+/// @param canvas RGBA 画布，尺寸为 width × height × 4。
+/// @param width 原图宽度。
+/// @param height 原图高度。
+/// @param x1 裁剪区域左上角 x（含）。
+/// @param y1 裁剪区域左上角 y（含）。
+/// @param x2 裁剪区域右下角 x（不含）。
+/// @param y2 裁剪区域右下角 y（不含）。
+static void QCBlindRecoveryMaskCropBoundaryBlocks(uint8_t *canvas,
+                                                  size_t width,
+                                                  size_t height,
+                                                  long long x1,
+                                                  long long y1,
+                                                  long long x2,
+                                                  long long y2) {
+    size_t blockCols = width / 8;
+    size_t blockRows = height / 8;
+    for (size_t bi = 0; bi < blockRows; bi++) {
+        long long by0 = (long long)bi * 8;
+        long long by1 = by0 + 8;
+        for (size_t bj = 0; bj < blockCols; bj++) {
+            long long bx0 = (long long)bj * 8;
+            long long bx1 = bx0 + 8;
+            if (bx0 >= x1 && by0 >= y1 && bx1 <= x2 && by1 <= y2) {
+                continue;
+            }
+            for (long long yy = by0; yy < by1; yy++) {
+                uint8_t *row = canvas + (size_t)yy * width * 4;
+                for (long long xx = bx0; xx < bx1; xx++) {
+                    uint8_t *pixel = row + (size_t)xx * 4;
+                    pixel[0] = 0;
+                    pixel[1] = 0;
+                    pixel[2] = 0;
+                    pixel[3] = 255;
+                }
+            }
+        }
+    }
+}
+
+/// 从 RGBA 画布创建 CGImageRef，并在复制像素后释放画布。
+/// @param canvas malloc 分配的 RGBA 画布，所有权转移给本函数。
+/// @param width 图像宽度。
+/// @param height 图像高度。
+/// @param error 创建失败时写入错误对象。
+/// @return 返回创建的 CGImageRef；失败返回 NULL。
+static CGImageRef QCBlindRecoveryCreateImageFromCanvas(uint8_t *canvas,
+                                                       size_t width,
+                                                       size_t height,
+                                                       NSError **error) {
+    if (!canvas) {
+        if (error) {
+            *error = QCBlindRecoveryMakeError(QCBlindWatermarkRecoveryErrorImageRead,
+                                              @"裁剪恢复失败：内存分配失败。");
+        }
+        return NULL;
+    }
+    NSData *data = [NSData dataWithBytes:canvas length:width * height * 4];
+    free(canvas);
+    CGDataProviderRef provider = CGDataProviderCreateWithCFData((__bridge CFDataRef)data);
+    CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
+    CGImageRef output = CGImageCreate(width,
+                                      height,
+                                      8,
+                                      32,
+                                      width * 4,
+                                      colorSpace,
+                                      ((CGBitmapInfo)kCGImageAlphaPremultipliedLast |
+                                       kCGBitmapByteOrder32Big),
+                                      provider,
+                                      NULL,
+                                      false,
+                                      kCGRenderingIntentDefault);
+    CGColorSpaceRelease(colorSpace);
+    CGDataProviderRelease(provider);
+    if (!output && error) {
+        *error = QCBlindRecoveryMakeError(QCBlindWatermarkRecoveryErrorImageWrite,
+                                          @"裁剪恢复失败：无法创建输出图像。");
+    }
+    return output;
 }
 
 /// 双线性缩放 RGBA8 图像。
@@ -1089,6 +1316,218 @@ CGImageRef QCBlindWatermarkRecoverCrop(CGImageRef templateImage,
                                           @"裁剪恢复失败：无法创建输出图像。");
     }
     return output;
+}
+
+/// 多候选重采样与软投票融合提取裁剪模板中的核心重复帧水印。
+/// @param templatePixels 模板 RGBA 像素（行主序），所有权仍归调用方。
+/// @param templateWidth 模板宽度。
+/// @param templateHeight 模板高度。
+/// @param x1 裁剪区域左上角 x（含）。
+/// @param y1 裁剪区域左上角 y（含）。
+/// @param x2 裁剪区域右下角 x（不含）。
+/// @param y2 裁剪区域右下角 y（不含）。
+/// @param width 原图宽度。
+/// @param height 原图高度。
+/// @param error 未检测到有效水印或内存失败时写入错误对象。
+/// @return 解码成功返回水印结果；失败返回 nil。
+static QCWatermarkResult *QCBlindRecoveryExtractCropCoreCandidates(const uint8_t *templatePixels,
+                                                                    size_t templateWidth,
+                                                                    size_t templateHeight,
+                                                                    long long x1,
+                                                                    long long y1,
+                                                                    long long x2,
+                                                                    long long y2,
+                                                                    size_t width,
+                                                                    size_t height,
+                                                                    NSError **error) {
+    typedef struct {
+        int kernel;   ///< 0 双线性、1 双三次、2 Lanczos3。
+        int offsetX;  ///< 亚像素偏移，单位 0.25 像素。
+        int offsetY;  ///< 亚像素偏移，单位 0.25 像素。
+    } QCBlindRecoveryCandidate;
+    // 前 9 个候选兼顾中心/轴向相位与双线性/双三次核；若未解出，再补齐双三次中心与 Lanczos3 五个相位。
+    static const QCBlindRecoveryCandidate candidates[15] = {
+        {0, 0, 0}, {0, -1, 0}, {0, 1, 0}, {0, 0, -1}, {0, 0, 1},
+        {1, -1, 0}, {1, 1, 0}, {1, 0, -1}, {1, 0, 1},
+        {1, 0, 0},
+        {2, 0, 0}, {2, -1, 0}, {2, 1, 0}, {2, 0, -1}, {2, 0, 1},
+    };
+    NSUInteger bitCount = QCWatermarkCoreFrameEncodedBitsInternal;
+    double *sumAverages = (double *)calloc(bitCount, sizeof(double));
+    double *sumWeighted = (double *)calloc(bitCount, sizeof(double));
+    if (!sumAverages || !sumWeighted) {
+        free(sumAverages);
+        free(sumWeighted);
+        if (error) {
+            *error = QCBlindRecoveryMakeError(QCBlindWatermarkRecoveryErrorImageRead,
+                                              @"裁剪恢复失败：内存分配失败。");
+        }
+        return nil;
+    }
+    QCBlindWatermarkOptions blindOptions = QCBlindWatermarkOptionsDefault();
+    double strength = QCWatermarkCoreBlindStrengthInternal;
+    blindOptions.d1 = strength * 1.5;
+    blindOptions.d2 = strength * (5.0 / 6.0);
+    blindOptions.lumaOnly = YES;
+    NSUInteger averageCount = 0;
+    NSUInteger weightedCount = 0;
+    NSUInteger blockCount = 0;
+    QCWatermarkResult *decoded = nil;
+    for (int index = 0; index < 15 && !decoded; index++) {
+        const QCBlindRecoveryCandidate *candidate = &candidates[index];
+        double offsetX = (double)candidate->offsetX * 0.25;
+        double offsetY = (double)candidate->offsetY * 0.25;
+        uint8_t *canvas = QCBlindRecoveryRenderCropCandidate(templatePixels,
+                                                             templateWidth,
+                                                             templateHeight,
+                                                             x1,
+                                                             y1,
+                                                             x2,
+                                                             y2,
+                                                             width,
+                                                             height,
+                                                             candidate->kernel,
+                                                             offsetX,
+                                                             offsetY);
+        if (!canvas) {
+            continue;
+        }
+        QCBlindRecoveryMaskCropBoundaryBlocks(canvas, width, height, x1, y1, x2, y2);
+        CGImageRef candidateImage = QCBlindRecoveryCreateImageFromCanvas(canvas, width, height, NULL);
+        if (!candidateImage) {
+            continue;
+        }
+        QCBlindWatermarkRawResult *raw = QCBlindWatermarkExtractRawResult(candidateImage,
+                                                                          bitCount,
+                                                                          &blindOptions,
+                                                                          NULL);
+        CGImageRelease(candidateImage);
+        if (raw) {
+            blockCount += raw.blockCount;
+            if (raw.averages.count >= bitCount) {
+                for (NSUInteger i = 0; i < bitCount; i++) {
+                    sumAverages[i] += raw.averages[i].doubleValue;
+                }
+                averageCount++;
+            }
+            if (raw.weightedAverages.count >= bitCount) {
+                for (NSUInteger i = 0; i < bitCount; i++) {
+                    sumWeighted[i] += raw.weightedAverages[i].doubleValue;
+                }
+                weightedCount++;
+            }
+        }
+        // 第 1 个候选后先尝试快速返回（无缩放裁剪）；第 9、15 个候选后各融合解码一次。
+        if ((index == 0 || index == 8 || index == 14) && averageCount > 0) {
+            NSMutableArray<NSNumber *> *averages = [NSMutableArray arrayWithCapacity:bitCount];
+            for (NSUInteger i = 0; i < bitCount; i++) {
+                [averages addObject:@(sumAverages[i] / (double)averageCount)];
+            }
+            NSArray<NSNumber *> *weighted = nil;
+            if (weightedCount > 0) {
+                NSMutableArray<NSNumber *> *weightedValues = [NSMutableArray arrayWithCapacity:bitCount];
+                for (NSUInteger i = 0; i < bitCount; i++) {
+                    [weightedValues addObject:@(sumWeighted[i] / (double)weightedCount)];
+                }
+                weighted = weightedValues;
+            }
+            decoded = QCWatermarkExtractCoreFromVoteAverages(averages, weighted, blockCount, NULL);
+        }
+    }
+    free(sumAverages);
+    free(sumWeighted);
+    if (!decoded && error) {
+        *error = QCBlindRecoveryMakeError(QCBlindWatermarkRecoveryErrorNotMatched,
+                                          @"裁剪恢复失败：多候选重采样融合后仍未检测到有效水印。");
+    }
+    return decoded;
+}
+
+QCWatermarkResult *QCBlindWatermarkExtractCropTemplate(CGImageRef templateImage,
+                                                       CGRect cropRect,
+                                                       CGSize originalSize,
+                                                       NSError **error) {
+    if (error) {
+        *error = nil;
+    }
+    if (!templateImage) {
+        if (error) {
+            *error = QCBlindRecoveryMakeError(QCBlindWatermarkRecoveryErrorNilImage,
+                                              @"裁剪恢复失败：模板图像为空。");
+        }
+        return nil;
+    }
+    if (!isfinite((double)originalSize.width) || !isfinite((double)originalSize.height) ||
+        originalSize.width <= 0.0 || originalSize.height <= 0.0 ||
+        originalSize.width > (CGFloat)QCBlindRecoveryMaxSide || originalSize.height > (CGFloat)QCBlindRecoveryMaxSide ||
+        (size_t)originalSize.width * (size_t)originalSize.height > (size_t)QCBlindRecoveryMaxPixels) {
+        if (error) {
+            *error = QCBlindRecoveryMakeError(QCBlindWatermarkRecoveryErrorInvalidArgument,
+                                              @"裁剪恢复失败：原始尺寸需在 1..16384 且总像素不超过 200,000,000。");
+        }
+        return nil;
+    }
+    double minX = (double)CGRectGetMinX(cropRect);
+    double minY = (double)CGRectGetMinY(cropRect);
+    double maxX = (double)CGRectGetMaxX(cropRect);
+    double maxY = (double)CGRectGetMaxY(cropRect);
+    if (!isfinite(minX) || !isfinite(minY) || !isfinite(maxX) || !isfinite(maxY) ||
+        maxX <= minX || maxY <= minY) {
+        if (error) {
+            *error = QCBlindRecoveryMakeError(QCBlindWatermarkRecoveryErrorInvalidArgument,
+                                              @"裁剪恢复失败：裁剪矩形非法。");
+        }
+        return nil;
+    }
+    size_t width = (size_t)llround((double)originalSize.width);
+    size_t height = (size_t)llround((double)originalSize.height);
+    long long x1 = llround(minX);
+    long long y1 = llround(minY);
+    long long x2 = llround(maxX);
+    long long y2 = llround(maxY);
+    if (x1 < 0 || y1 < 0 || x2 > (long long)width || y2 > (long long)height || x2 <= x1 || y2 <= y1) {
+        if (error) {
+            *error = QCBlindRecoveryMakeError(QCBlindWatermarkRecoveryErrorInvalidArgument,
+                                              @"裁剪恢复失败：裁剪矩形需完整落在原始尺寸范围内。");
+        }
+        return nil;
+    }
+    size_t templateWidth = 0;
+    size_t templateHeight = 0;
+    uint8_t *templatePixels = QCBlindRecoveryCopyRGBA(templateImage, &templateWidth, &templateHeight, error);
+    if (!templatePixels) {
+        return nil;
+    }
+    NSError *coreError = nil;
+    QCWatermarkResult *result = QCBlindRecoveryExtractCropCoreCandidates(templatePixels,
+                                                                         templateWidth,
+                                                                         templateHeight,
+                                                                         x1,
+                                                                         y1,
+                                                                         x2,
+                                                                         y2,
+                                                                         width,
+                                                                         height,
+                                                                         &coreError);
+    free(templatePixels);
+    if (result) {
+        return result;
+    }
+    // 核心重复帧未命中时保留旧版裁剪恢复 + 通用提取路径，兼容 256/512 bit 固定帧与扩展自由水印帧。
+    NSError *recoverError = nil;
+    CGImageRef baseline = QCBlindWatermarkRecoverCrop(templateImage, cropRect, originalSize, &recoverError);
+    if (baseline) {
+        result = QCWatermarkExtract(baseline, NULL);
+        CGImageRelease(baseline);
+        if (result) {
+            return result;
+        }
+    }
+    if (error) {
+        *error = coreError ?: recoverError ?: QCBlindRecoveryMakeError(QCBlindWatermarkRecoveryErrorNotMatched,
+                                                                        @"裁剪恢复失败：未检测到有效水印。");
+    }
+    return nil;
 }
 
 #pragma mark - 透视与旋转恢复

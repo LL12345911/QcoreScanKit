@@ -11,6 +11,7 @@
 
 #import <Foundation/Foundation.h>
 #import <CoreGraphics/CoreGraphics.h>
+#import "QCWatermark.h"
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -89,6 +90,24 @@ FOUNDATION_EXPORT CGImageRef _Nullable QCBlindWatermarkRecoverCrop(
     CGSize originalSize,
     NSError *_Nullable *_Nullable error)
     CF_RETURNS_RETAINED NS_SWIFT_NAME(recoverCrop(template:cropRect:originalSize:error:));
+
+/// 对经过裁剪（可叠加缩放）的模板图片执行恢复并直接提取水印。
+/// 内部按双线性、双三次、Lanczos3 重采样核及 ±0.25 像素亚像素相位生成最多 15 个候选恢复图，
+/// 每个候选屏蔽跨裁剪边界的残缺 8×8 分块并提取底层软投票，在第 1、9、15 个候选后逐批融合投票，
+/// 统一执行核心重复帧 Reed-Solomon 解码；核心重复帧未命中时回退标准裁剪恢复 + 通用提取以兼容旧帧格式。
+/// 该接口用于改善“裁剪后再缩放”使 4×4 DWT 分块相位偏移、单次恢复投票可靠性不足的问题。
+/// 建议裁剪后保留区域不少于原图约 50%；实测 70% 区域裁剪叠加 0.9..0.75 倍缩放可恢复，0.7 倍及以下可能因信息量不足失败。
+/// @param templateImage 裁剪 / 缩放后的模板图片，不能为 NULL。
+/// @param cropRect 模板在原图中的位置，原点左上角，像素坐标 (x1, y1, x2, y2)。
+/// @param originalSize 原始图片尺寸（像素），宽高必须大于 0。
+/// @param error 参数非法、内存失败或未检测到有效水印时写入错误对象；成功时可传 NULL。
+/// @return 提取成功返回 QCWatermarkResult；失败返回 nil。
+FOUNDATION_EXPORT QCWatermarkResult *_Nullable QCBlindWatermarkExtractCropTemplate(
+    CGImageRef _Nullable templateImage,
+    CGRect cropRect,
+    CGSize originalSize,
+    NSError *_Nullable *_Nullable error)
+    NS_SWIFT_NAME(extractCropTemplate(_:cropRect:originalSize:error:));
 
 /// 透视恢复使用的四角坐标（按原图左上、右上、左下、右下顺序），坐标系原点为图片左上角。
 typedef struct {

@@ -38,7 +38,7 @@
 | `att.cut_att` | `QCBlindWatermarkAttackCutScreenshot` | 区域外填白 + 缩小再放大回原尺寸；修正了原版在非正方形图片上行列混用的写法，统一按 (x, y, width, height) 归一化坐标处理 |
 | `att.anti_cut_att` / `anti_cut_att_old` | `QCBlindWatermarkAttackPadToSize` / `TileToSize` | 填白扩展到目标尺寸 / 周期平铺扩展到目标尺寸 |
 | `recover.match_template` / `search_template` | `QCBlindWatermarkEstimateCropParameters` | 归一化互相关 + 积分图 O(1) 窗口统计；抗锯齿面积降采样 + 粗/中/原分辨率三级细化 |
-| `recover.recover_crop` | `QCBlindWatermarkRecoverCrop` | 原尺寸黑色画布上按 cropRect 缩放粘贴模板，恢复 DWT 相位 |
+| `recover.recover_crop` | `QCBlindWatermarkRecoverCrop` / `QCBlindWatermarkExtractCropTemplate` | 前者在黑色画布上按 cropRect 缩放粘贴模板恢复 DWT 相位；后者支持裁剪+缩放多核/亚像素软投票融合并直接提取核心重复帧水印 |
 
 ## 与既有 QCWatermark 的统一
 
@@ -103,7 +103,7 @@ qore watermark --recover-placement attacked.png 56 56 389 389 555 555 recovered.
 - 统一 `QCWatermark` 桥接与旋转回退；
 - JPEG 0.85、5% 椒盐、约 10% 遮挡、亮度还原、90° 旋转还原、0.75x 缩放还原。
 
-`Tests/QCBlindWatermarkFullTests.m`（9 项）覆盖本轮新增能力：
+`Tests/QCBlindWatermarkFullTests.m`（10 项）覆盖本轮新增能力：
 
 - 自由字符串水印（非 ASCII 文本、比特数计算、容量不足报错、`RawResult` 字段）；
 - 自由比特水印（fastMode、错误密码、非法 bitCount/超容量）；
@@ -113,7 +113,8 @@ qore watermark --recover-placement attacked.png 56 56 389 389 555 555 recovered.
 - 自由水印经 JPEG 0.85、0.75x 缩放还原、亮度还原、10% 遮挡后仍可提取；
 - 裁剪参数估计与 `recover_crop`（纹理图、精确/估计参数恢复、无缩放特例）；
 - 裁剪 + 缩放 + 估计 + 恢复后仍能提取自由比特水印；
-- 高频伪二维码网格与模板大于原图（放大 1.2x）时的裁剪估计（验证抗混叠粗搜索与 `scale < 1`）。
+- 高频伪二维码网格与模板大于原图（放大 1.2x）时的裁剪估计（验证抗混叠粗搜索与 `scale < 1`）；
+- 核心重复帧在精确/估计裁剪区域叠加 0.9 / 0.8 / 0.75 缩放后的 `QCBlindWatermarkExtractCropTemplate` 多候选融合恢复。
 
 另通过 `qore watermark` 对 `TestImages/QR/08_clean_v40_dense.png`（555×555）验证了多组裁剪/缩放组合（scale 0.5..1.25、含模板大于原图）的估计、恢复与文本水印再提取；Debug 下每次恢复约 1 秒。
 
@@ -123,7 +124,7 @@ qore watermark --recover-placement attacked.png 56 56 389 389 555 555 recovered.
 - 透明图按白底合成后处理，输出 alpha 固定为 255；未保留原版对透明通道的特殊处理。
 - 随机置换与遮挡/椒盐随机数使用自有确定性 splitmix64 实现，而非 NumPy RandomState；嵌入与提取两端自洽，但与 Python blind_watermark 生成的图片不保证位级互通（framed 与自由水印均不保证跨语言提取）。
 - `att.cut_att` 原版在非正方形图片上将 `shape[0]` 用于 x、`shape[1]` 用于 y；本实现按标准 `x / width`、`y / height` 归一化语义处理，修正了该行列混用问题。
-- 裁剪恢复在粗/中/原分辨率搜索后增加缩放整数像素与独立目标宽高 ±2 像素精修，修复估计偏差 1 像素导致的 DWT 分块相位错位，核心重复帧在 25% 面积裁剪恢复后可提取；裁剪后再缩小到 0.6 倍仍受重采样信息损失限制。
+- 裁剪恢复在粗/中/原分辨率搜索后增加缩放整数像素与独立目标宽高 ±2 像素精修，修复估计偏差 1 像素导致的 DWT 分块相位错位，核心重复帧在 25% 面积裁剪恢复后可提取；裁剪叠加 0.9..0.75 倍缩放时通过 `QCBlindWatermarkExtractCropTemplate` 的边界残缺分块屏蔽 + 多核/亚像素软投票融合恢复可提取，0.7 倍及以下仍受重采样信息损失限制，过小裁剪区域或强周期纹理也可能因重复分块不足失败。
 - 裁剪恢复采用多分辨率近似搜索（原版为全分辨率穷举 `search_num` 档两轮），以降低大图耗时；实测常见裁剪与缩放下位置误差约 0–2 像素，但纹理极度单一、强重复纹理或严重几何变形时仍可能估计偏差或返回 `NotMatched`。
 
 ## 依赖与许可证

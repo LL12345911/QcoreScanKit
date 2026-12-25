@@ -6,6 +6,7 @@
 //
 
 #import "QCWatermark.h"
+#import "QCWatermarkInternal.h"
 #import "QCBlindWatermark.h"
 #import "QCBlindWatermarkInternal.h"
 #import "QCWatermarkReedSolomon.h"
@@ -1063,6 +1064,70 @@ static NSString *QCWatermarkParseCoreCandidates(QCBlindWatermarkRawResult *raw) 
         }
     }
     return nil;
+}
+
+const NSUInteger QCWatermarkCoreFrameEncodedBitsInternal = QCWatermarkCoreEncodedBits;
+const double QCWatermarkCoreBlindStrengthInternal = 28.0;
+
+/// 用单组软投票均值按多组阈值重建核心帧比特流并解码。
+/// @param values 软投票均值数组，长度需不少于 2040。
+/// @param blockCount 写入结果的分块总数。
+/// @return 解析成功返回水印结果；失败返回 nil。
+static QCWatermarkResult *QCWatermarkDecodeCoreVoteValues(NSArray<NSNumber *> *values, NSUInteger blockCount) {
+    if (![values isKindOfClass:[NSArray class]] || values.count < (NSUInteger)QCWatermarkCoreEncodedBits) {
+        return nil;
+    }
+    const double thresholds[] = {0.5, 0.48, 0.52, 0.45, 0.55, 0.42, 0.58, 0.4, 0.6, 0.38, 0.62, 0.35, 0.65};
+    NSUInteger thresholdCount = sizeof(thresholds) / sizeof(thresholds[0]);
+    NSMutableData *candidate = [NSMutableData dataWithLength:QCWatermarkCoreEncodedBits];
+    uint8_t *bits = (uint8_t *)candidate.mutableBytes;
+    for (NSUInteger t = 0; t < thresholdCount; t++) {
+        double threshold = thresholds[t];
+        for (NSUInteger i = 0; i < (NSUInteger)QCWatermarkCoreEncodedBits; i++) {
+            bits[i] = values[i].doubleValue > threshold ? 1u : 0u;
+        }
+        NSString *text = QCWatermarkParseCoreBits(candidate);
+        if (text.length == 0) {
+            continue;
+        }
+        double agreement = 0.0;
+        for (NSUInteger i = 0; i < (NSUInteger)QCWatermarkCoreEncodedBits; i++) {
+            double ideal = bits[i] ? 1.0 : 0.0;
+            double agree = 1.0 - fabs(values[i].doubleValue - ideal);
+            if (agree < 0.0) {
+                agree = 0.0;
+            } else if (agree > 1.0) {
+                agree = 1.0;
+            }
+            agreement += agree;
+        }
+        double confidence = agreement / (double)QCWatermarkCoreEncodedBits;
+        return [[QCWatermarkResult alloc] initWithText:text
+                                            confidence:confidence
+                                            blockCount:blockCount
+                                            algorithm:QCWatermarkAlgorithmBlindDWT
+                                            frameBits:(NSUInteger)QCWatermarkCoreEncodedBits
+                                             extended:YES];
+    }
+    return nil;
+}
+
+QCWatermarkResult *QCWatermarkExtractCoreFromVoteAverages(NSArray<NSNumber *> *_Nullable averages,
+                                                          NSArray<NSNumber *> *_Nullable weightedAverages,
+                                                          NSUInteger blockCount,
+                                                          NSError **error) {
+    if (error) {
+        *error = nil;
+    }
+    QCWatermarkResult *result = QCWatermarkDecodeCoreVoteValues(averages, blockCount);
+    if (!result) {
+        result = QCWatermarkDecodeCoreVoteValues(weightedAverages, blockCount);
+    }
+    if (!result && error) {
+        *error = QCWatermarkMakeError(QCWatermarkErrorNotDetected,
+                                      @"水印提取失败：融合投票未通过核心帧校验。");
+    }
+    return result;
 }
 
 /// 提取高鲁棒核心重复帧（固定 2040 bit，全图分块重复投票）。支持 0°/90°/180°/270° 无损旋转回退。

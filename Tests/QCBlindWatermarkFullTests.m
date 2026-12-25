@@ -214,6 +214,23 @@ static CGImageRef QCFullCreatePatternImage(size_t width, size_t height) {
 @interface QCBlindWatermarkFullTests : XCTestCase
 @end
 
+/// 从文件路径加载 CGImageRef。
+/// @param path 图片文件路径。
+/// @return 返回新 CGImageRef（调用方释放）；读取失败返回 NULL。
+static CGImageRef QCFullLoadImageFile(NSString *path) {
+    NSData *data = [NSData dataWithContentsOfFile:path];
+    if (!data) {
+        return NULL;
+    }
+    CGImageSourceRef source = CGImageSourceCreateWithData((__bridge CFDataRef)data, NULL);
+    if (!source) {
+        return NULL;
+    }
+    CGImageRef image = CGImageSourceCreateImageAtIndex(source, 0, NULL);
+    CFRelease(source);
+    return image;
+}
+
 @implementation QCBlindWatermarkFullTests
 
 /// 测试自由字符串水印：有效比特数、完整文本往返与超容量错误。
@@ -743,6 +760,72 @@ static CGImageRef QCFullCreatePatternImage(size_t width, size_t height) {
     CGImageRelease(recoveredEst);
     CGImageRelease(recoveredExact);
     CGImageRelease(attacked);
+    CGImageRelease(embedded);
+    CGImageRelease(base);
+}
+
+
+/// 测试核心重复帧在“裁剪 + 缩放”攻击后的多候选重采样恢复（精确裁剪区域与估计裁剪区域）。
+- (void)testCropScaleCoreRepeatedFrameRecovery {
+    const size_t width = 665;
+    const size_t height = 1182;
+    // 使用 TestImages/Watermark/Photos 中的真实照片，避免合成周期纹理低估缩放重采样误差。
+    NSString *testDir = [NSString stringWithUTF8String:__FILE__].stringByDeletingLastPathComponent;
+    NSString *photoPath = [[testDir.stringByDeletingLastPathComponent
+        stringByAppendingPathComponent:@"TestImages/Watermark/Photos"]
+        stringByAppendingPathComponent:@"27839C0F-37A9-42AD-B9DA-9E9744C38F2A_1_105_c.jpeg"];
+    CGImageRef base = QCFullLoadImageFile(photoPath);
+    XCTAssertTrue(base != NULL, @"无法读取测试照片: %@", photoPath);
+    if (!base) {
+        return;
+    }
+    NSMutableString *payload = [NSMutableString stringWithString:
+        @"{\"traceId\":\"t1234\",\"uploadTime\":\"2026-12-25T16:08:00+08:00\",\"app\":\"CarolKit\"}"];
+    while ([payload lengthOfBytesUsingEncoding:NSUTF8StringEncoding] < 96) {
+        [payload appendString:@" "];
+    }
+    XCTAssertEqual([payload lengthOfBytesUsingEncoding:NSUTF8StringEncoding], 96u);
+    QCWatermarkOptions options = QCWatermarkOptionsDefault();
+    options.algorithm = QCWatermarkAlgorithmBlindDWT;
+    NSError *error = nil;
+    CGImageRef embedded = QCWatermarkEmbedImage(base, payload, &options, &error);
+    XCTAssertTrue(embedded != NULL, @"%@", error);
+    CGRect cropRect = CGRectMake(99, 177, 466, 827);
+    NSArray<NSNumber *> *scales = @[@0.9, @0.8, @0.75];
+    for (NSNumber *scaleValue in scales) {
+        CGImageRef attacked = QCBlindWatermarkAttackCropPixels(embedded, cropRect, scaleValue.doubleValue, &error);
+        XCTAssertTrue(attacked != NULL, @"scale %@: %@", scaleValue, error);
+        if (!attacked) {
+            continue;
+        }
+        error = nil;
+        QCWatermarkResult *result = QCBlindWatermarkExtractCropTemplate(attacked,
+                                                                        cropRect,
+                                                                        CGSizeMake(width, height),
+                                                                        &error);
+        XCTAssertNotNil(result, @"scale %@: %@", scaleValue, error);
+        XCTAssertEqualObjects(result.text, payload, @"scale %@", scaleValue);
+        CGImageRelease(attacked);
+    }
+    // 估计裁剪区域（允许估计误差）也应恢复：实测估计 rect 与真实 rect 的差异会直接影响 4×4 DWT 相位。
+    CGImageRef attackedEstimate = QCBlindWatermarkAttackCropPixels(embedded, cropRect, 0.8, &error);
+    XCTAssertTrue(attackedEstimate != NULL);
+    if (attackedEstimate) {
+        QCBlindWatermarkCropSearchOptions search = QCBlindWatermarkCropSearchOptionsDefault();
+        search.searchCount = 80;
+        QCBlindWatermarkCropMatch *match = QCBlindWatermarkEstimateCropParameters(embedded, attackedEstimate, &search, &error);
+        XCTAssertNotNil(match, @"%@", error);
+        if (match) {
+            error = nil;
+            QCWatermarkResult *estimated = QCBlindWatermarkExtractCropTemplate(attackedEstimate,
+                                                                               match.cropRect,
+                                                                               match.originalSize,
+                                                                               &error);
+            XCTAssertNotNil(estimated, @"%@", error);
+            XCTAssertEqualObjects(estimated.text, payload);
+        }
+        CGImageRelease(attackedEstimate);
+    }
     CGImageRelease(embedded);
     CGImageRelease(base);
 }
