@@ -1908,6 +1908,422 @@ static void QCBlindRecoverySampleHomography(const uint8_t *src,
     }
 }
 
+/// 判断两个 double 大小用于中位数排序。
+/// @param a 第一个值。
+/// @param b 第二个值。
+/// @return 比较结果。
+static int QCBlindRecoveryCompareDouble(const void *a, const void *b) {
+    double va = *(const double *)a;
+    double vb = *(const double *)b;
+    return (va > vb) - (va < vb);
+}
+
+/// 用鲁棒最小二乘拟合边界直线 v = a * t + b（先最小二乘，再按残差中位数剔除离群点迭代 3 次）。
+/// @param t 自变量数组（长度 n）。
+/// @param v 因变量数组（长度 n）。
+/// @param n 样本数。
+/// @param outA 输出斜率。
+/// @param outB 输出截距。
+/// @return 样本不足或退化时返回 NO。
+static BOOL QCBlindRecoveryFitBoundaryLine(const double *t,
+                                           const double *v,
+                                           size_t n,
+                                           double *outA,
+                                           double *outB) {
+    if (!t || !v || n < 4 || !outA || !outB) {
+        return NO;
+    }
+    uint8_t *keep = (uint8_t *)malloc(n);
+    double *residuals = (double *)malloc(n * sizeof(double));
+    if (!keep || !residuals) {
+        free(keep);
+        free(residuals);
+        return NO;
+    }
+    memset(keep, 1, n);
+    double a = 0.0;
+    double b = 0.0;
+    for (int iteration = 0; iteration < 4; iteration++) {
+        double sumT = 0.0;
+        double sumV = 0.0;
+        double sumTT = 0.0;
+        double sumTV = 0.0;
+        size_t count = 0;
+        for (size_t i = 0; i < n; i++) {
+            if (!keep[i]) {
+                continue;
+            }
+            sumT += t[i];
+            sumV += v[i];
+            sumTT += t[i] * t[i];
+            sumTV += t[i] * v[i];
+            count++;
+        }
+        if (count < 4) {
+            free(keep);
+            free(residuals);
+            return NO;
+        }
+        double denom = (double)count * sumTT - sumT * sumT;
+        if (fabs(denom) < 1e-9) {
+            free(keep);
+            free(residuals);
+            return NO;
+        }
+        a = ((double)count * sumTV - sumT * sumV) / denom;
+        b = (sumV - a * sumT) / (double)count;
+        size_t rcount = 0;
+        for (size_t i = 0; i < n; i++) {
+            if (!keep[i]) {
+                continue;
+            }
+            residuals[rcount++] = fabs(v[i] - (a * t[i] + b));
+        }
+        if (rcount < 4) {
+            break;
+        }
+        qsort(residuals, rcount, sizeof(double), QCBlindRecoveryCompareDouble);
+        double median = residuals[rcount / 2];
+        double limit = MAX(2.0, median * 2.5);
+        size_t newCount = 0;
+        for (size_t i = 0; i < n; i++) {
+            if (!keep[i]) {
+                continue;
+            }
+            double residual = fabs(v[i] - (a * t[i] + b));
+            if (residual > limit) {
+                keep[i] = 0;
+            } else {
+                newCount++;
+            }
+        }
+        if (newCount < 4 || newCount == count) {
+            break;
+        }
+    }
+    free(keep);
+    free(residuals);
+    *outA = a;
+    *outB = b;
+    return YES;
+}
+
+/// 求解两条边界直线交点：x = ax * y + bx 与 y = ay * x + by。
+/// @param ax 垂直边界 x 关于 y 的斜率。
+/// @param bx 垂直边界截距。
+/// @param ay 水平边界 y 关于 x 的斜率。
+/// @param by 水平边界截距。
+/// @param outX 输出交点 x。
+/// @param outY 输出交点 y。
+/// @return 两条直线近乎平行时返回 NO。
+static BOOL QCBlindRecoveryIntersectLines(double ax, double bx,
+                                          double ay, double by,
+                                          double *outX, double *outY) {
+    double denom = 1.0 - ax * ay;
+    if (fabs(denom) < 1e-4) {
+        return NO;
+    }
+    double x = (ax * by + bx) / denom;
+    double y = ay * x + by;
+    if (!isfinite(x) || !isfinite(y)) {
+        return NO;
+    }
+    *outX = x;
+    *outY = y;
+    return YES;
+}
+
+/// 计算四边形面积（鞋带公式绝对值的一半）。
+/// @param pts 四个顶点。
+/// @return 面积（像素平方）。
+static double QCBlindRecoveryQuadArea(const double pts[4][2]) {
+    double sum = 0.0;
+    for (int i = 0; i < 4; i++) {
+        int j = (i + 1) % 4;
+        sum += pts[i][0] * pts[j][1] - pts[j][0] * pts[i][1];
+    }
+    return fabs(sum) * 0.5;
+}
+
+/// 检测输入图片的内容边界四边形（白色/黑色留白或轻微透视）；无可见边框时返回 NO。
+/// @param src RGBA 像素。
+/// @param width 图片宽度。
+/// @param height 图片高度。
+/// @param outQuad 输出四角（左上、右上、左下、右下）。
+/// @return 检测到非全图内容边框返回 YES；否则返回 NO。
+static BOOL QCBlindRecoveryDetectContentQuad(const uint8_t *src,
+                                             size_t width,
+                                             size_t height,
+                                             QCBlindWatermarkQuad *outQuad) {
+    if (!src || !outQuad || width < 16 || height < 16) {
+        return NO;
+    }
+    // 取四条边 1 像素宽的像素估计背景色（分别排序取中位数，兼容白边与黑边）。
+    size_t borderCount = (width * 2 + height * 2);
+    uint8_t *br = (uint8_t *)malloc(borderCount);
+    uint8_t *bg = (uint8_t *)malloc(borderCount);
+    uint8_t *bb = (uint8_t *)malloc(borderCount);
+    uint8_t *mask = (uint8_t *)calloc(width * height, 1);
+    int *rowCount = (int *)calloc(height, sizeof(int));
+    int *colCount = (int *)calloc(width, sizeof(int));
+    if (!br || !bg || !bb || !mask || !rowCount || !colCount) {
+        free(br); free(bg); free(bb); free(mask); free(rowCount); free(colCount);
+        return NO;
+    }
+    size_t k = 0;
+    for (size_t x = 0; x < width; x++) {
+        const uint8_t *top = src + x * 4;
+        const uint8_t *bottom = src + ((height - 1) * width + x) * 4;
+        br[k] = top[0]; bg[k] = top[1]; bb[k] = top[2]; k++;
+        br[k] = bottom[0]; bg[k] = bottom[1]; bb[k] = bottom[2]; k++;
+    }
+    for (size_t y = 0; y < height; y++) {
+        const uint8_t *left = src + (y * width) * 4;
+        const uint8_t *right = src + (y * width + width - 1) * 4;
+        br[k] = left[0]; bg[k] = left[1]; bb[k] = left[2]; k++;
+        br[k] = right[0]; bg[k] = right[1]; bb[k] = right[2]; k++;
+    }
+    // 简单插入排序后取中位数（边像素数量最多为 4 倍单边，开销可忽略）。
+    for (size_t i = 1; i < k; i++) {
+        uint8_t vr = br[i], vg = bg[i], vb = bb[i];
+        size_t j = i;
+        while (j > 0 && (br[j - 1] > vr || (br[j - 1] == vr && bg[j - 1] > vg))) {
+            br[j] = br[j - 1]; bg[j] = bg[j - 1]; bb[j] = bb[j - 1];
+            j--;
+        }
+        br[j] = vr; bg[j] = vg; bb[j] = vb;
+    }
+    int bgR = br[k / 2], bgG = bg[k / 2], bgB = bb[k / 2];
+    size_t contentPixels = 0;
+    for (size_t y = 0; y < height; y++) {
+        for (size_t x = 0; x < width; x++) {
+            const uint8_t *p = src + (y * width + x) * 4;
+            int d = abs((int)p[0] - bgR);
+            int dg = abs((int)p[1] - bgG);
+            int db = abs((int)p[2] - bgB);
+            if (dg > d) { d = dg; }
+            if (db > d) { d = db; }
+            if (d > 18) {
+                mask[y * width + x] = 1;
+                rowCount[y]++;
+                colCount[x]++;
+                contentPixels++;
+            }
+        }
+    }
+    // 内容超过 90% 时认为没有留白边框。
+    if (contentPixels == 0 || (double)contentPixels > 0.90 * (double)(width * height)) {
+        free(br); free(bg); free(bb); free(mask); free(rowCount); free(colCount);
+        return NO;
+    }
+    int rowThreshold = MAX(2, (int)((double)width * 0.015));
+    int colThreshold = MAX(2, (int)((double)height * 0.015));
+    int yMin = -1, yMax = -1, xMin = -1, xMax = -1;
+    for (size_t y = 0; y < height; y++) {
+        if (rowCount[y] >= rowThreshold) {
+            if (yMin < 0) { yMin = (int)y; }
+            yMax = (int)y;
+        }
+    }
+    for (size_t x = 0; x < width; x++) {
+        if (colCount[x] >= colThreshold) {
+            if (xMin < 0) { xMin = (int)x; }
+            xMax = (int)x;
+        }
+    }
+    if (yMin < 0 || xMin < 0 || yMax - yMin < 16 || xMax - xMin < 16) {
+        free(br); free(bg); free(bb); free(mask); free(rowCount); free(colCount);
+        return NO;
+    }
+    size_t maxSamples = (size_t)(yMax - yMin + 1) + (size_t)(xMax - xMin + 1);
+    double *leftT = (double *)malloc(sizeof(double) * maxSamples);
+    double *leftV = (double *)malloc(sizeof(double) * maxSamples);
+    double *rightT = (double *)malloc(sizeof(double) * maxSamples);
+    double *rightV = (double *)malloc(sizeof(double) * maxSamples);
+    double *topT = (double *)malloc(sizeof(double) * maxSamples);
+    double *topV = (double *)malloc(sizeof(double) * maxSamples);
+    double *bottomT = (double *)malloc(sizeof(double) * maxSamples);
+    double *bottomV = (double *)malloc(sizeof(double) * maxSamples);
+    if (!leftT || !leftV || !rightT || !rightV || !topT || !topV || !bottomT || !bottomV) {
+        free(br); free(bg); free(bb); free(mask); free(rowCount); free(colCount);
+        free(leftT); free(leftV); free(rightT); free(rightV);
+        free(topT); free(topV); free(bottomT); free(bottomV);
+        return NO;
+    }
+    size_t leftN = 0, rightN = 0, topN = 0, bottomN = 0;
+    for (int y = yMin; y <= yMax; y++) {
+        int first = -1, last = -1;
+        for (int x = xMin; x <= xMax; x++) {
+            if (mask[(size_t)y * width + (size_t)x]) {
+                if (first < 0) { first = x; }
+                last = x;
+            }
+        }
+        if (first >= 0 && last - first >= 4) {
+            leftT[leftN] = (double)y; leftV[leftN] = (double)first; leftN++;
+            rightT[rightN] = (double)y; rightV[rightN] = (double)last; rightN++;
+        }
+    }
+    for (int x = xMin; x <= xMax; x++) {
+        int first = -1, last = -1;
+        for (int y = yMin; y <= yMax; y++) {
+            if (mask[(size_t)y * width + (size_t)x]) {
+                if (first < 0) { first = y; }
+                last = y;
+            }
+        }
+        if (first >= 0 && last - first >= 4) {
+            topT[topN] = (double)x; topV[topN] = (double)first; topN++;
+            bottomT[bottomN] = (double)x; bottomV[bottomN] = (double)last; bottomN++;
+        }
+    }
+    double aL = 0, bL = 0, aR = 0, bR = 0, aT = 0, bT = 0, aB = 0, bB = 0;
+    BOOL ok = QCBlindRecoveryFitBoundaryLine(leftT, leftV, leftN, &aL, &bL) &&
+              QCBlindRecoveryFitBoundaryLine(rightT, rightV, rightN, &aR, &bR) &&
+              QCBlindRecoveryFitBoundaryLine(topT, topV, topN, &aT, &bT) &&
+              QCBlindRecoveryFitBoundaryLine(bottomT, bottomV, bottomN, &aB, &bB);
+    double pts[4][2] = {{0}};
+    if (ok) {
+        ok = QCBlindRecoveryIntersectLines(aL, bL, aT, bT, &pts[0][0], &pts[0][1]) &&
+             QCBlindRecoveryIntersectLines(aR, bR, aT, bT, &pts[1][0], &pts[1][1]) &&
+             QCBlindRecoveryIntersectLines(aL, bL, aB, bB, &pts[2][0], &pts[2][1]) &&
+             QCBlindRecoveryIntersectLines(aR, bR, aB, bB, &pts[3][0], &pts[3][1]);
+    }
+    free(br); free(bg); free(bb); free(mask); free(rowCount); free(colCount);
+    free(leftT); free(leftV); free(rightT); free(rightV);
+    free(topT); free(topV); free(bottomT); free(bottomV);
+    if (!ok) {
+        return NO;
+    }
+    double marginX = (double)width * 0.06;
+    double marginY = (double)height * 0.06;
+    for (int i = 0; i < 4; i++) {
+        if (!isfinite(pts[i][0]) || !isfinite(pts[i][1]) ||
+            pts[i][0] < -marginX || pts[i][0] > (double)width + marginX ||
+            pts[i][1] < -marginY || pts[i][1] > (double)height + marginY) {
+            return NO;
+        }
+        pts[i][0] = MIN(MAX(pts[i][0], 0.0), (double)width);
+        pts[i][1] = MIN(MAX(pts[i][1], 0.0), (double)height);
+    }
+    // 凸性检查：按周长顺序 TL -> TR -> BR -> BL 计算叉积，符号应一致。
+    double ordered[4][2] = { {pts[0][0], pts[0][1]}, {pts[1][0], pts[1][1]},
+                             {pts[3][0], pts[3][1]}, {pts[2][0], pts[2][1]} };
+    double area = QCBlindRecoveryQuadArea(ordered);
+    if (area < (double)(width * height) * 0.08) {
+        return NO;
+    }
+    double sign = 0.0;
+    for (int i = 0; i < 4; i++) {
+        int j = (i + 1) % 4;
+        int n = (i + 2) % 4;
+        double cross = (ordered[j][0] - ordered[i][0]) * (ordered[n][1] - ordered[j][1]) -
+                       (ordered[j][1] - ordered[i][1]) * (ordered[n][0] - ordered[j][0]);
+        if (fabs(cross) < 1e-6) {
+            return NO;
+        }
+        if (sign == 0.0) {
+            sign = cross > 0.0 ? 1.0 : -1.0;
+        } else if ((cross > 0.0 ? 1.0 : -1.0) != sign) {
+            return NO;
+        }
+    }
+    outQuad->topLeft = CGPointMake(pts[0][0], pts[0][1]);
+    outQuad->topRight = CGPointMake(pts[1][0], pts[1][1]);
+    outQuad->bottomLeft = CGPointMake(pts[2][0], pts[2][1]);
+    outQuad->bottomRight = CGPointMake(pts[3][0], pts[3][1]);
+    return YES;
+}
+
+/// 判断检测到的四边形是否近似轴对齐矩形（适用于截屏留白裁剪融合路径）。
+/// @param quad 四角坐标。
+/// @param outRect 输出轴对齐外接矩形。
+/// @return 四条边偏离水平/垂直不超过约 1.5° 且矩形有效时返回 YES。
+static BOOL QCBlindRecoveryQuadIsAxisAligned(QCBlindWatermarkQuad quad, CGRect *outRect) {
+    double xTL = quad.topLeft.x, yTL = quad.topLeft.y;
+    double xTR = quad.topRight.x, yTR = quad.topRight.y;
+    double xBL = quad.bottomLeft.x, yBL = quad.bottomLeft.y;
+    double xBR = quad.bottomRight.x, yBR = quad.bottomRight.y;
+    double tanLimit = tan(1.5 * M_PI / 180.0);
+    double widthTop = fabs(xTR - xTL);
+    double widthBottom = fabs(xBR - xBL);
+    double heightLeft = fabs(yBL - yTL);
+    double heightRight = fabs(yBR - yTR);
+    if (widthTop < 16.0 || widthBottom < 16.0 || heightLeft < 16.0 || heightRight < 16.0) {
+        return NO;
+    }
+    if (fabs(yTR - yTL) > widthTop * tanLimit || fabs(yBR - yBL) > widthBottom * tanLimit ||
+        fabs(xBL - xTL) > heightLeft * tanLimit || fabs(xBR - xTR) > heightRight * tanLimit) {
+        return NO;
+    }
+    double minX = MIN(MIN(xTL, xTR), MIN(xBL, xBR));
+    double maxX = MAX(MAX(xTL, xTR), MAX(xBL, xBR));
+    double minY = MIN(MIN(yTL, yTR), MIN(yBL, yBR));
+    double maxY = MAX(MAX(yTL, yTR), MAX(yBL, yBR));
+    if (maxX - minX < 16.0 || maxY - minY < 16.0) {
+        return NO;
+    }
+    if (outRect) {
+        *outRect = CGRectMake(minX, minY, maxX - minX, maxY - minY);
+    }
+    return YES;
+}
+
+/// 从已加载的 RGBA 源图按四角执行透视恢复，返回新图。
+/// @param src RGBA 像素。
+/// @param srcWidth 源宽度。
+/// @param srcHeight 源高度。
+/// @param corners 内容四角。
+/// @param outWidth 输出宽度。
+/// @param outHeight 输出高度。
+/// @param error 失败时写入错误对象。
+/// @return 返回新 CGImageRef；失败返回 NULL。
+static CGImageRef QCBlindRecoveryRenderPerspectiveFromRGBA(const uint8_t *src,
+                                                           size_t srcWidth,
+                                                           size_t srcHeight,
+                                                           QCBlindWatermarkQuad corners,
+                                                           size_t outWidth,
+                                                           size_t outHeight,
+                                                           NSError **error) {
+    uint8_t *dst = (uint8_t *)calloc(outHeight, outWidth * 4);
+    if (!dst) {
+        if (error) {
+            *error = QCBlindRecoveryMakeError(QCBlindWatermarkRecoveryErrorImageRead,
+                                              @"透视恢复失败：内存分配失败。");
+        }
+        return NULL;
+    }
+    double dstPts[4][2] = {
+        {0.0, 0.0}, {(double)outWidth, 0.0}, {0.0, (double)outHeight}, {(double)outWidth, (double)outHeight}
+    };
+    double srcPts[4][2] = {
+        {(double)corners.topLeft.x, (double)corners.topLeft.y},
+        {(double)corners.topRight.x, (double)corners.topRight.y},
+        {(double)corners.bottomLeft.x, (double)corners.bottomLeft.y},
+        {(double)corners.bottomRight.x, (double)corners.bottomRight.y}
+    };
+    double H[9];
+    if (!QCBlindRecoverySolveHomography(dstPts, srcPts, H)) {
+        free(dst);
+        if (error) {
+            *error = QCBlindRecoveryMakeError(QCBlindWatermarkRecoveryErrorInvalidArgument,
+                                              @"透视恢复失败：角点构成退化四边形。");
+        }
+        return NULL;
+    }
+    QCBlindRecoverySampleHomography(src, srcWidth, srcHeight, H, dst, outWidth, outHeight);
+    for (size_t i = 0; i < outWidth * outHeight; i++) {
+        dst[i * 4 + 3] = 255;
+    }
+    CGImageRef output = QCBlindRecoveryCreateImageFromPixels(dst, outWidth, outHeight);
+    free(dst);
+    if (!output && error) {
+        *error = QCBlindRecoveryMakeError(QCBlindWatermarkRecoveryErrorImageWrite,
+                                          @"透视恢复失败：无法创建输出图像。");
+    }
+    return output;
+}
+
 CGImageRef QCBlindWatermarkRecoverPerspective(CGImageRef image,
                                               QCBlindWatermarkQuad corners,
                                               CGSize outputSize,
@@ -2232,6 +2648,163 @@ CGImageRef QCBlindWatermarkRecoverRotationAuto(CGImageRef image,
     if (error) {
         *error = QCBlindRecoveryMakeError(QCBlindWatermarkRecoveryErrorNotMatched,
                                           @"自动旋转恢复失败：-45°..45° 搜索与 90° 倍速通道均未检测到有效水印。");
+    }
+    return NULL;
+}
+
+/// 从 RGBA 源图画布中按像素矩形裁剪出子图（不缩放）。
+/// @param src 源 RGBA 像素。
+/// @param srcWidth 源宽度。
+/// @param srcHeight 源高度。
+/// @param cropRect 源图内的像素矩形（需完整落在源图范围内）。
+/// @return 返回新 CGImageRef；失败返回 NULL。
+static CGImageRef QCBlindRecoveryCreateCropImageFromRGBA(const uint8_t *src,
+                                                         size_t srcWidth,
+                                                         size_t srcHeight,
+                                                         CGRect cropRect) {
+    if (!src) {
+        return NULL;
+    }
+    long long x1 = llround((double)CGRectGetMinX(cropRect));
+    long long y1 = llround((double)CGRectGetMinY(cropRect));
+    long long x2 = llround((double)CGRectGetMaxX(cropRect));
+    long long y2 = llround((double)CGRectGetMaxY(cropRect));
+    if (x1 < 0 || y1 < 0 || x2 > (long long)srcWidth || y2 > (long long)srcHeight || x2 <= x1 || y2 <= y1) {
+        return NULL;
+    }
+    size_t cropWidth = (size_t)(x2 - x1);
+    size_t cropHeight = (size_t)(y2 - y1);
+    uint8_t *crop = (uint8_t *)malloc(cropWidth * cropHeight * 4);
+    if (!crop) {
+        return NULL;
+    }
+    for (size_t y = 0; y < cropHeight; y++) {
+        memcpy(crop + y * cropWidth * 4,
+               src + ((size_t)y1 + y) * srcWidth * 4 + (size_t)x1 * 4,
+               cropWidth * 4);
+    }
+    CGImageRef output = QCBlindRecoveryCreateImageFromPixels(crop, cropWidth, cropHeight);
+    free(crop);
+    return output;
+}
+
+CGImageRef QCBlindWatermarkRecoverPerspectiveAuto(CGImageRef image,
+                                                  CGSize outputSize,
+                                                  QCBlindWatermarkQuad *outCorners,
+                                                  NSError **error) {
+    if (error) {
+        *error = nil;
+    }
+    if (!image) {
+        if (error) {
+            *error = QCBlindRecoveryMakeError(QCBlindWatermarkRecoveryErrorNilImage,
+                                              @"自动透视恢复失败：输入图像为空。");
+        }
+        return NULL;
+    }
+    if (!isfinite((double)outputSize.width) || !isfinite((double)outputSize.height) ||
+        outputSize.width <= 0.0 || outputSize.height <= 0.0 ||
+        outputSize.width > (CGFloat)QCBlindRecoveryMaxSide || outputSize.height > (CGFloat)QCBlindRecoveryMaxSide ||
+        (size_t)outputSize.width * (size_t)outputSize.height > (size_t)QCBlindRecoveryMaxPixels) {
+        if (error) {
+            *error = QCBlindRecoveryMakeError(QCBlindWatermarkRecoveryErrorInvalidArgument,
+                                              @"自动透视恢复失败：输出尺寸需在 1..16384 且总像素不超过 200,000,000。");
+        }
+        return NULL;
+    }
+    size_t srcWidth = 0;
+    size_t srcHeight = 0;
+    uint8_t *src = QCBlindRecoveryCopyRGBA(image, &srcWidth, &srcHeight, error);
+    if (!src) {
+        return NULL;
+    }
+    size_t outWidth = (size_t)llround((double)outputSize.width);
+    size_t outHeight = (size_t)llround((double)outputSize.height);
+    // 1. 检测白色/黑色留白或透视内容四边形；无可见边框时再直接检查原图。
+    QCBlindWatermarkQuad quad;
+    BOOL detected = QCBlindRecoveryDetectContentQuad(src, srcWidth, srcHeight, &quad);
+    if (detected) {
+        CGRect cropRect = CGRectZero;
+        if (QCBlindRecoveryQuadIsAxisAligned(quad, &cropRect)) {
+            // 2a. 轴对齐截屏留白：先裁剪内容区域，再走多候选融合恢复并保留原图相位。
+            CGImageRef cropped = QCBlindRecoveryCreateCropImageFromRGBA(src, srcWidth, srcHeight, cropRect);
+            if (cropped) {
+                NSError *cropError = nil;
+                QCWatermarkResult *cropResult = QCBlindWatermarkExtractCropTemplate(cropped, cropRect, outputSize, &cropError);
+                if (cropResult) {
+                    CGImageRef cropRecovered = QCBlindWatermarkRecoverCrop(cropped, cropRect, outputSize, error);
+                    CGImageRelease(cropped);
+                    if (cropRecovered) {
+                        free(src);
+                        if (outCorners) {
+                            QCBlindWatermarkQuad rectQuad = {
+                                CGPointMake(CGRectGetMinX(cropRect), CGRectGetMinY(cropRect)),
+                                CGPointMake(CGRectGetMaxX(cropRect), CGRectGetMinY(cropRect)),
+                                CGPointMake(CGRectGetMinX(cropRect), CGRectGetMaxY(cropRect)),
+                                CGPointMake(CGRectGetMaxX(cropRect), CGRectGetMaxY(cropRect))
+                            };
+                            *outCorners = rectQuad;
+                        }
+                        return cropRecovered;
+                    }
+                } else {
+                    CGImageRelease(cropped);
+                }
+            }
+        } else {
+            // 2b. 非轴对齐透视四边形：逆单应性恢复并验证核心帧。
+            CGImageRef recovered = QCBlindRecoveryRenderPerspectiveFromRGBA(src, srcWidth, srcHeight, quad, outWidth, outHeight, NULL);
+            if (recovered) {
+                if (QCBlindRecoveryEvaluateCoreImage(recovered, NULL)) {
+                    free(src);
+                    if (outCorners) {
+                        *outCorners = quad;
+                    }
+                    return recovered;
+                }
+                CGImageRelease(recovered);
+            }
+        }
+    }
+    // 3. 原图已可提取核心帧时直接成功（全图四角）。
+    QCWatermarkResult *directResult = QCBlindRecoveryEvaluateCoreImage(image, NULL);
+    if (directResult) {
+        QCBlindWatermarkQuad full = {
+            CGPointMake(0.0, 0.0),
+            CGPointMake((CGFloat)srcWidth, 0.0),
+            CGPointMake(0.0, (CGFloat)srcHeight),
+            CGPointMake((CGFloat)srcWidth, (CGFloat)srcHeight)
+        };
+        if (outCorners) {
+            *outCorners = full;
+        }
+        CGImageRef output = NULL;
+        if (srcWidth == outWidth && srcHeight == outHeight) {
+            output = CGImageRetain(image);
+        } else {
+            uint8_t *canvas = QCBlindRecoveryRenderRotationCanvas(src, srcWidth, srcHeight, 0.0, outWidth, outHeight);
+            free(src);
+            if (canvas) {
+                output = QCBlindRecoveryCreateImageFromPixels(canvas, outWidth, outHeight);
+                free(canvas);
+            }
+            if (!output && error) {
+                *error = QCBlindRecoveryMakeError(QCBlindWatermarkRecoveryErrorImageWrite,
+                                                  @"自动透视恢复失败：无法创建输出图像。");
+            }
+            return output;
+        }
+        free(src);
+        return output;
+    }
+    if (!detected && error) {
+        *error = QCBlindRecoveryMakeError(QCBlindWatermarkRecoveryErrorNotMatched,
+                                          @"自动透视恢复失败：未检测到可分辨的内容边框或水印。");
+    }
+    free(src);
+    if (error) {
+        *error = QCBlindRecoveryMakeError(QCBlindWatermarkRecoveryErrorNotMatched,
+                                          @"自动透视恢复失败：检测到内容边界但恢复后未检测到有效水印。");
     }
     return NULL;
 }

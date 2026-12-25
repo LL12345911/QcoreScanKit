@@ -169,4 +169,21 @@ FOUNDATION_EXPORT CGImageRef _Nullable QCBlindWatermarkRecoverRotationAuto(
     NSError *_Nullable *_Nullable error)
     CF_RETURNS_RETAINED NS_SWIFT_NAME(recoverRotationAuto(image:outputSize:angle:error:));
 
+/// 自动检测截屏留白 / 透视边框并恢复图片，适用于核心重复帧经截屏缩小还原或轻微透视变形后的自动回正。
+/// 先判定输入是否已可直接提取；否则根据四边背景色（白边或黑边）检测内容边界/四边形，
+/// 对轴对齐截屏边框优先尝试多候选裁剪融合，对非轴对齐透视四边形执行逆单应性透视恢复；
+/// 恢复结果可直接传给 QCWatermarkExtract 复核。
+/// 依赖内容与背景存在可分辨的边界；无边框纯色/复杂背景或内容与背景同色区域可能检测失败。
+/// @param image 经过截屏留白或透视变形的输入图片，不能为 NULL。
+/// @param outputSize 恢复后的输出尺寸（通常为原图宽高）；宽高需大于 0 且在 1..16384 内。
+/// @param outCorners 可选输出参数；成功时写入检测到的内容四角坐标（原图左上、右上、左下、右下），原点为输入图片左上角。
+/// @param error 参数非法、图像过大、内存失败、未检测到有效内容边框或恢复后未检测到水印时写入错误对象。
+/// @return 返回恢复后的 CGImageRef（调用方负责 CGImageRelease）；失败返回 NULL。
+FOUNDATION_EXPORT CGImageRef _Nullable QCBlindWatermarkRecoverPerspectiveAuto(
+    CGImageRef _Nullable image,
+    CGSize outputSize,
+    QCBlindWatermarkQuad *_Nullable outCorners,
+    NSError *_Nullable *_Nullable error)
+    CF_RETURNS_RETAINED NS_SWIFT_NAME(recoverPerspectiveAuto(image:outputSize:corners:error:));
+
 NS_ASSUME_NONNULL_END

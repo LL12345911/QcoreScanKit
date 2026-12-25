@@ -211,6 +211,100 @@ static CGImageRef QCFullCreatePatternImage(size_t width, size_t height) {
 
 #pragma mark - 测试用例
 
+/// 求解把 dst 四点映射到 src 四点的 8 自由度单应性矩阵（H[8] 固定为 1）。
+/// @param dst 目标四点。
+/// @param src 源四点。
+/// @param outH 输出 3×3 矩阵前 8 个系数。
+/// @return 四点退化时返回 NO。
+static BOOL QCFullSolveHomography(const double dst[4][2], const double src[4][2], double outH[9]) {
+    double a[8][9];
+    memset(a, 0, sizeof(a));
+    for (int i = 0; i < 4; i++) {
+        double x = dst[i][0], y = dst[i][1], u = src[i][0], v = src[i][1];
+        a[i * 2][0] = x; a[i * 2][1] = y; a[i * 2][2] = 1.0;
+        a[i * 2][6] = -u * x; a[i * 2][7] = -u * y; a[i * 2][8] = u;
+        a[i * 2 + 1][3] = x; a[i * 2 + 1][4] = y; a[i * 2 + 1][5] = 1.0;
+        a[i * 2 + 1][6] = -v * x; a[i * 2 + 1][7] = -v * y; a[i * 2 + 1][8] = v;
+    }
+    for (int col = 0; col < 8; col++) {
+        int pivot = col;
+        for (int row = col; row < 8; row++) {
+            if (fabs(a[row][col]) > fabs(a[pivot][col])) { pivot = row; }
+        }
+        if (fabs(a[pivot][col]) < 1e-12) { return NO; }
+        if (pivot != col) {
+            for (int k = col; k < 9; k++) {
+                double tmp = a[col][k]; a[col][k] = a[pivot][k]; a[pivot][k] = tmp;
+            }
+        }
+        double divisor = a[col][col];
+        for (int k = col; k < 9; k++) { a[col][k] /= divisor; }
+        for (int row = 0; row < 8; row++) {
+            if (row == col) { continue; }
+            double factor = a[row][col];
+            if (factor == 0.0) { continue; }
+            for (int k = col; k < 9; k++) { a[row][k] -= factor * a[col][k]; }
+        }
+    }
+    for (int i = 0; i < 8; i++) { outH[i] = a[i][8]; }
+    outH[8] = 1.0;
+    return YES;
+}
+
+/// 生成透视变形攻击样本：把原图四边映射到画布内的四边形，四边形外填黑。
+/// @param image 输入图像。
+/// @param quad 画布四角坐标（左上、右上、左下、右下）。
+/// @param width 画布宽度。
+/// @param height 画布高度。
+/// @return 返回新 CGImageRef；失败返回 NULL。
+static CGImageRef QCFullCreatePerspectiveWarp(CGImageRef image,
+                                              const double quad[4][2],
+                                              size_t width,
+                                              size_t height) {
+    size_t srcWidth = CGImageGetWidth(image);
+    size_t srcHeight = CGImageGetHeight(image);
+    uint8_t *src = QCFullCopyPixels(image);
+    uint8_t *dst = (uint8_t *)calloc(height, width * 4);
+    if (!src || !dst) {
+        free(src); free(dst);
+        return NULL;
+    }
+    for (size_t i = 0; i < width * height; i++) { dst[i * 4 + 3] = 255; }
+    double dstPts[4][2] = {{0, 0}, {(double)width, 0}, {0, (double)height}, {(double)width, (double)height}};
+    double H[9];
+    if (!QCFullSolveHomography((const double (*)[2])quad, dstPts, H)) {
+        free(src); free(dst);
+        return NULL;
+    }
+    for (size_t y = 0; y < height; y++) {
+        for (size_t x = 0; x < width; x++) {
+            double dx = (double)x + 0.5, dy = (double)y + 0.5;
+            double den = H[6] * dx + H[7] * dy + H[8];
+            if (fabs(den) < 1e-12) { continue; }
+            double sx = (H[0] * dx + H[1] * dy + H[2]) / den - 0.5;
+            double sy = (H[3] * dx + H[4] * dy + H[5]) / den - 0.5;
+            if (sx < -0.5 || sy < -0.5 || sx > (double)srcWidth - 0.5 || sy > (double)srcHeight - 0.5) {
+                continue;
+            }
+            sx = MIN(MAX(sx, 0.0), (double)(srcWidth - 1));
+            sy = MIN(MAX(sy, 0.0), (double)(srcHeight - 1));
+            size_t x0 = (size_t)floor(sx), y0 = (size_t)floor(sy);
+            size_t x1 = MIN(x0 + 1, srcWidth - 1), y1 = MIN(y0 + 1, srcHeight - 1);
+            double wx = sx - x0, wy = sy - y0;
+            uint8_t *out = dst + (y * width + x) * 4;
+            for (int c = 0; c < 3; c++) {
+                double top = src[(y0 * srcWidth + x0) * 4 + c] * (1.0 - wx) + src[(y0 * srcWidth + x1) * 4 + c] * wx;
+                double bottom = src[(y1 * srcWidth + x0) * 4 + c] * (1.0 - wx) + src[(y1 * srcWidth + x1) * 4 + c] * wx;
+                out[c] = (uint8_t)lround(MIN(MAX(top * (1.0 - wy) + bottom * wy, 0.0), 255.0));
+            }
+        }
+    }
+    CGImageRef output = QCFullCreateImage(dst, width, height);
+    free(src);
+    free(dst);
+    return output;
+}
+
 @interface QCBlindWatermarkFullTests : XCTestCase
 @end
 
@@ -905,6 +999,95 @@ static CGImageRef QCFullLoadImageFile(NSString *path) {
         }
         CGImageRelease(photo);
     }
+}
+
+
+/// 测试自动透视/截屏边框恢复：白色截屏留白与黑色四边形透视变形均应检测并恢复核心重复帧。
+- (void)testPerspectiveAutoRecovery {
+    const size_t side = 600;
+    CGImageRef base = QCBlindWatermarkCreateBlankCarrierImage((int)side, (int)side, NULL);
+    XCTAssertTrue(base != NULL);
+    if (!base) {
+        return;
+    }
+    NSMutableString *payload = [NSMutableString stringWithString:
+        @"{\"traceId\":\"t1234\",\"uploadTime\":\"2026-12-25T16:08:00+08:00\",\"app\":\"CarolKit\"}"];
+    while ([payload lengthOfBytesUsingEncoding:NSUTF8StringEncoding] < 96) {
+        [payload appendString:@" "];
+    }
+    QCWatermarkOptions options = QCWatermarkOptionsDefault();
+    options.algorithm = QCWatermarkAlgorithmBlindDWT;
+    NSError *error = nil;
+    CGImageRef embedded = QCWatermarkEmbedImage(base, payload, &options, &error);
+    XCTAssertTrue(embedded != NULL, @"%@", error);
+    if (embedded) {
+        // 1. 白色截屏留白（内容区域 90%，整体缩小 0.85 后还原）。
+        CGImageRef screenshot = QCBlindWatermarkAttackCutScreenshot(embedded,
+                                                                     CGRectMake(0.05, 0.05, 0.9, 0.9),
+                                                                     0.85,
+                                                                     &error);
+        XCTAssertTrue(screenshot != NULL, @"%@", error);
+        if (screenshot) {
+            error = nil;
+            QCBlindWatermarkQuad corners = {0};
+            CGImageRef recovered = QCBlindWatermarkRecoverPerspectiveAuto(screenshot,
+                                                                          CGSizeMake(side, side),
+                                                                          &corners,
+                                                                          &error);
+            XCTAssertTrue(recovered != NULL, @"截屏自动恢复失败: %@", error);
+            if (recovered) {
+                XCTAssertEqualWithAccuracy(corners.topLeft.x, 30.0, 3.0);
+                XCTAssertEqualWithAccuracy(corners.topLeft.y, 30.0, 3.0);
+                XCTAssertEqualWithAccuracy(corners.bottomRight.x, 570.0, 3.0);
+                XCTAssertEqualWithAccuracy(corners.bottomRight.y, 570.0, 3.0);
+                QCWatermarkResult *result = QCWatermarkExtract(recovered, NULL);
+                XCTAssertEqualObjects(result.text, payload);
+                CGImageRelease(recovered);
+            }
+            CGImageRelease(screenshot);
+        }
+        // 2. 黑色背景上的非轴对齐透视四边形。
+        const double quad[4][2] = {{45, 35}, {560, 60}, {25, 555}, {575, 535}};
+        CGImageRef warped = QCFullCreatePerspectiveWarp(embedded, quad, side, side);
+        XCTAssertTrue(warped != NULL);
+        if (warped) {
+            error = nil;
+            QCBlindWatermarkQuad corners = {0};
+            CGImageRef recovered = QCBlindWatermarkRecoverPerspectiveAuto(warped,
+                                                                          CGSizeMake(side, side),
+                                                                          &corners,
+                                                                          &error);
+            XCTAssertTrue(recovered != NULL, @"透视自动恢复失败: %@", error);
+            if (recovered) {
+                XCTAssertEqualWithAccuracy(corners.topLeft.x, 45.0, 2.0);
+                XCTAssertEqualWithAccuracy(corners.topLeft.y, 35.0, 2.0);
+                XCTAssertEqualWithAccuracy(corners.topRight.x, 560.0, 2.0);
+                XCTAssertEqualWithAccuracy(corners.topRight.y, 60.0, 2.0);
+                XCTAssertEqualWithAccuracy(corners.bottomLeft.x, 25.0, 2.0);
+                XCTAssertEqualWithAccuracy(corners.bottomLeft.y, 555.0, 2.0);
+                XCTAssertEqualWithAccuracy(corners.bottomRight.x, 575.0, 2.0);
+                XCTAssertEqualWithAccuracy(corners.bottomRight.y, 535.0, 2.0);
+                QCWatermarkResult *result = QCWatermarkExtract(recovered, NULL);
+                XCTAssertEqualObjects(result.text, payload);
+                CGImageRelease(recovered);
+            }
+            CGImageRelease(warped);
+        }
+        // 3. 无边框原图应直接成功并返回全图四角。
+        QCBlindWatermarkQuad fullCorners = {0};
+        CGImageRef direct = QCBlindWatermarkRecoverPerspectiveAuto(embedded,
+                                                                   CGSizeMake(side, side),
+                                                                   &fullCorners,
+                                                                   &error);
+        XCTAssertTrue(direct != NULL, @"%@", error);
+        if (direct) {
+            XCTAssertEqualWithAccuracy(fullCorners.bottomRight.x, side, 0.01);
+            XCTAssertEqualWithAccuracy(fullCorners.bottomRight.y, side, 0.01);
+            CGImageRelease(direct);
+        }
+        CGImageRelease(embedded);
+    }
+    CGImageRelease(base);
 }
 
 @end

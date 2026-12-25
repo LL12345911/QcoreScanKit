@@ -103,7 +103,7 @@ qore watermark --recover-placement attacked.png 56 56 389 389 555 555 recovered.
 - 统一 `QCWatermark` 桥接与旋转回退；
 - JPEG 0.85、5% 椒盐、约 10% 遮挡、亮度还原、90° 旋转还原、0.75x 缩放还原。
 
-`Tests/QCBlindWatermarkFullTests.m`（11 项）覆盖本轮新增能力：
+`Tests/QCBlindWatermarkFullTests.m`（12 项）覆盖本轮新增能力：
 
 - 自由字符串水印（非 ASCII 文本、比特数计算、容量不足报错、`RawResult` 字段）；
 - 自由比特水印（fastMode、错误密码、非法 bitCount/超容量）；
@@ -115,7 +115,8 @@ qore watermark --recover-placement attacked.png 56 56 389 389 555 555 recovered.
 - 裁剪 + 缩放 + 估计 + 恢复后仍能提取自由比特水印；
 - 高频伪二维码网格与模板大于原图（放大 1.2x）时的裁剪估计（验证抗混叠粗搜索与 `scale < 1`）；
 - 核心重复帧在精确/估计裁剪区域叠加 0.9 / 0.8 / 0.75 缩放后的 `QCBlindWatermarkExtractCropTemplate` 多候选融合恢复；
-- 核心重复帧在 90° 倍数无损旋转与 15° / -20° 小角度旋转后的 `QCBlindWatermarkRecoverRotationAuto` 自动角度恢复与提取。
+- 核心重复帧在 90° 倍数无损旋转与 15° / -20° 小角度旋转后的 `QCBlindWatermarkRecoverRotationAuto` 自动角度恢复与提取；
+- 核心重复帧在白色截屏留白（内容 90%，整体缩放 0.85）与非轴对齐黑色背景透视四边形下的 `QCBlindWatermarkRecoverPerspectiveAuto` 自动边框检测与恢复提取。
 
 另通过 `qore watermark` 对 `TestImages/QR/08_clean_v40_dense.png`（555×555）验证了多组裁剪/缩放组合（scale 0.5..1.25、含模板大于原图）的估计、恢复与文本水印再提取；Debug 下每次恢复约 1 秒。
 
