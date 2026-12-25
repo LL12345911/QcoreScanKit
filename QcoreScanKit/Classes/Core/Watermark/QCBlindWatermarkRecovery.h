@@ -90,4 +90,47 @@ FOUNDATION_EXPORT CGImageRef _Nullable QCBlindWatermarkRecoverCrop(
     NSError *_Nullable *_Nullable error)
     CF_RETURNS_RETAINED NS_SWIFT_NAME(recoverCrop(template:cropRect:originalSize:error:));
 
+/// 透视恢复使用的四角坐标（按原图左上、右上、左下、右下顺序），坐标系原点为图片左上角。
+typedef struct {
+    /// 原图左上角在待恢复图片中的位置。
+    CGPoint topLeft;
+    /// 原图右上角在待恢复图片中的位置。
+    CGPoint topRight;
+    /// 原图左下角在待恢复图片中的位置。
+    CGPoint bottomLeft;
+    /// 原图右下角在待恢复图片中的位置。
+    CGPoint bottomRight;
+} QCBlindWatermarkQuad;
+
+/// 按已知透视四角恢复图片（逆单应性变换），把透视变形后的画面拉回原始矩形尺寸。
+/// 输出画布尺寸一般为原始未变形尺寸；四个角点需能构成凸四边形，输出画布外的像素填充纯黑，
+/// 恢复后可直接传给 QCWatermarkExtract；若需配合透视角点自动检测，可先在业务侧定位边框后传入角点。
+/// @param image 经过透视变形的输入图片，不能为 NULL。
+/// @param corners 原图四角在输入图片中的像素坐标（左上、右上、左下、右下），按图片左上角为原点。
+/// @param outputSize 恢复后的输出尺寸（通常为原图宽高）；宽高需大于 0 且在 1..16384 内。
+/// @param error 参数非法、图像过大或内存失败时写入错误对象。
+/// @return 返回恢复后的 CGImageRef（调用方负责 CGImageRelease）；失败返回 NULL。
+FOUNDATION_EXPORT CGImageRef _Nullable QCBlindWatermarkRecoverPerspective(
+    CGImageRef _Nullable image,
+    QCBlindWatermarkQuad corners,
+    CGSize outputSize,
+    NSError *_Nullable *_Nullable error)
+    CF_RETURNS_RETAINED NS_SWIFT_NAME(recoverPerspective(image:corners:outputSize:error:));
+
+/// 按已知旋转角恢复图片（逆旋转 + 双线性重采样），用于旋转攻击后的水印几何回正。
+/// 输出画布尺寸可与原图一致；旋转中心取输出画布中心，参数 angleDegrees 为需要把当前画面逆时针旋转的角度
+/// （例如攻击时顺时针旋转 45°，传入 45；攻击时使用 OpenCV 正角度逆时针旋转 45°，则传入 -45）。
+/// 回正后可直接传给 QCWatermarkExtract；由于旋转攻击本身经过一次重采样，回正后的水印强度会低于无损旋转。
+/// @param image 经过旋转的输入图片，不能为 NULL。
+/// @param angleDegrees 逆时针校正角度（度），范围 -360..360，超出范围按 360 取模。
+/// @param outputSize 恢复后的输出尺寸（通常为原图宽高）；宽高需大于 0 且在 1..16384 内。
+/// @param error 参数非法、图像过大或内存失败时写入错误对象。
+/// @return 返回恢复后的 CGImageRef（调用方负责 CGImageRelease）；失败返回 NULL。
+FOUNDATION_EXPORT CGImageRef _Nullable QCBlindWatermarkRecoverRotation(
+    CGImageRef _Nullable image,
+    double angleDegrees,
+    CGSize outputSize,
+    NSError *_Nullable *_Nullable error)
+    CF_RETURNS_RETAINED NS_SWIFT_NAME(recoverRotation(image:angleDegrees:outputSize:error:));
+
 NS_ASSUME_NONNULL_END

@@ -994,6 +994,316 @@ CGImageRef QCBlindWatermarkRecoverCrop(CGImageRef templateImage,
     return output;
 }
 
+#pragma mark - 透视与旋转恢复
+
+/// 求解 8 自由度单应性矩阵 H，使 dst 四点映射到 src 四点。
+/// @param dst 目标坐标（4 点）。
+/// @param src 源坐标（4 点）。
+/// @param outH 输出 3×3 矩阵前 8 个系数（行优先，H[2][2] 固定为 1）。
+/// @return 求解成功返回 YES；四点退化或矩阵奇异返回 NO。
+static BOOL QCBlindRecoverySolveHomography(const double dst[4][2],
+                                           const double src[4][2],
+                                           double outH[9]) {
+    double a[8][9];
+    memset(a, 0, sizeof(a));
+    for (int i = 0; i < 4; i++) {
+        double x = dst[i][0];
+        double y = dst[i][1];
+        double u = src[i][0];
+        double v = src[i][1];
+        a[i * 2][0] = x;
+        a[i * 2][1] = y;
+        a[i * 2][2] = 1.0;
+        a[i * 2][6] = -u * x;
+        a[i * 2][7] = -u * y;
+        a[i * 2][8] = u;
+        a[i * 2 + 1][3] = x;
+        a[i * 2 + 1][4] = y;
+        a[i * 2 + 1][5] = 1.0;
+        a[i * 2 + 1][6] = -v * x;
+        a[i * 2 + 1][7] = -v * y;
+        a[i * 2 + 1][8] = v;
+    }
+    for (int col = 0; col < 8; col++) {
+        int pivot = col;
+        for (int row = col; row < 8; row++) {
+            if (fabs(a[row][col]) > fabs(a[pivot][col])) {
+                pivot = row;
+            }
+        }
+        if (fabs(a[pivot][col]) < 1e-12) {
+            return NO;
+        }
+        if (pivot != col) {
+            for (int k = col; k < 9; k++) {
+                double tmp = a[col][k];
+                a[col][k] = a[pivot][k];
+                a[pivot][k] = tmp;
+            }
+        }
+        double divisor = a[col][col];
+        for (int k = col; k < 9; k++) {
+            a[col][k] /= divisor;
+        }
+        for (int row = 0; row < 8; row++) {
+            if (row == col) {
+                continue;
+            }
+            double factor = a[row][col];
+            if (factor == 0.0) {
+                continue;
+            }
+            for (int k = col; k < 9; k++) {
+                a[row][k] -= factor * a[col][k];
+            }
+        }
+    }
+    for (int i = 0; i < 8; i++) {
+        outH[i] = a[i][8];
+    }
+    outH[8] = 1.0;
+    return YES;
+}
+
+/// 创建不透明 RGBA 输出画布并包装为 CGImageRef。
+/// @param canvas malloc 分配的 width * height * 4 像素缓冲，所有权转交给返回图像；失败时函数内释放。
+/// @param width 画布宽度。
+/// @param height 画布高度。
+/// @param error 失败时写入错误对象。
+/// @return 返回新 CGImageRef；失败返回 NULL。
+static CGImageRef QCBlindRecoveryCreateRGBAImage(uint8_t *canvas,
+                                                 size_t width,
+                                                 size_t height,
+                                                 NSError **error) {
+    if (!canvas || width == 0 || height == 0) {
+        free(canvas);
+        return NULL;
+    }
+    for (size_t i = 0; i < width * height; i++) {
+        canvas[i * 4 + 3] = 255;
+    }
+    NSData *data = [NSData dataWithBytes:canvas length:width * height * 4];
+    free(canvas);
+    if (!data) {
+        if (error) {
+            *error = QCBlindRecoveryMakeError(QCBlindWatermarkRecoveryErrorImageWrite,
+                                              @"几何恢复失败：无法创建像素数据。");
+        }
+        return NULL;
+    }
+    CGDataProviderRef provider = CGDataProviderCreateWithCFData((__bridge CFDataRef)data);
+    CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
+    CGImageRef output = provider ? CGImageCreate(width,
+                                                 height,
+                                                 8,
+                                                 32,
+                                                 width * 4,
+                                                 colorSpace,
+                                                 ((CGBitmapInfo)kCGImageAlphaPremultipliedLast |
+                                                  kCGBitmapByteOrder32Big),
+                                                 provider,
+                                                 NULL,
+                                                 false,
+                                                 kCGRenderingIntentDefault) : NULL;
+    if (provider) {
+        CGDataProviderRelease(provider);
+    }
+    CGColorSpaceRelease(colorSpace);
+    if (!output && error) {
+        *error = QCBlindRecoveryMakeError(QCBlindWatermarkRecoveryErrorImageWrite,
+                                          @"几何恢复失败：无法创建输出图像。");
+    }
+    return output;
+}
+
+/// 在 RGBA 像素图上按单应性矩阵逆映射采样，超出源图范围填充黑色。
+/// @param src 源 RGBA 像素。
+/// @param srcWidth 源宽度。
+/// @param srcHeight 源高度。
+/// @param H 从输出坐标映射到源坐标的单应性矩阵（9 个元素，行优先）。
+/// @param dst 输出 RGBA 像素。
+/// @param dstWidth 输出宽度。
+/// @param dstHeight 输出高度。
+static void QCBlindRecoverySampleHomography(const uint8_t *src,
+                                            size_t srcWidth,
+                                            size_t srcHeight,
+                                            const double H[9],
+                                            uint8_t *dst,
+                                            size_t dstWidth,
+                                            size_t dstHeight) {
+    memset(dst, 0, dstWidth * dstHeight * 4);
+    for (size_t y = 0; y < dstHeight; y++) {
+        double dy = (double)y + 0.5;
+        for (size_t x = 0; x < dstWidth; x++) {
+            double dx = (double)x + 0.5;
+            double den = H[6] * dx + H[7] * dy + H[8];
+            if (fabs(den) < 1e-12) {
+                continue;
+            }
+            double sx = (H[0] * dx + H[1] * dy + H[2]) / den - 0.5;
+            double sy = (H[3] * dx + H[4] * dy + H[5]) / den - 0.5;
+            if (sx < -0.5 || sy < -0.5 || sx > (double)srcWidth - 0.5 || sy > (double)srcHeight - 0.5) {
+                continue;
+            }
+            if (sx < 0.0) { sx = 0.0; }
+            if (sy < 0.0) { sy = 0.0; }
+            if (sx > (double)(srcWidth - 1)) { sx = (double)(srcWidth - 1); }
+            if (sy > (double)(srcHeight - 1)) { sy = (double)(srcHeight - 1); }
+            size_t x0 = (size_t)floor(sx);
+            size_t y0 = (size_t)floor(sy);
+            size_t x1 = MIN(x0 + 1, srcWidth - 1);
+            size_t y1 = MIN(y0 + 1, srcHeight - 1);
+            double wx = sx - (double)x0;
+            double wy = sy - (double)y0;
+            const uint8_t *p00 = src + (y0 * srcWidth + x0) * 4;
+            const uint8_t *p01 = src + (y0 * srcWidth + x1) * 4;
+            const uint8_t *p10 = src + (y1 * srcWidth + x0) * 4;
+            const uint8_t *p11 = src + (y1 * srcWidth + x1) * 4;
+            uint8_t *out = dst + (y * dstWidth + x) * 4;
+            for (int c = 0; c < 3; c++) {
+                double top = p00[c] * (1.0 - wx) + p01[c] * wx;
+                double bottom = p10[c] * (1.0 - wx) + p11[c] * wx;
+                out[c] = QCBlindRecoveryClampByte(top * (1.0 - wy) + bottom * wy);
+            }
+            out[3] = 255;
+        }
+    }
+}
+
+CGImageRef QCBlindWatermarkRecoverPerspective(CGImageRef image,
+                                              QCBlindWatermarkQuad corners,
+                                              CGSize outputSize,
+                                              NSError **error) {
+    if (error) {
+        *error = nil;
+    }
+    if (!image) {
+        if (error) {
+            *error = QCBlindRecoveryMakeError(QCBlindWatermarkRecoveryErrorNilImage,
+                                              @"透视恢复失败：输入图像为空。");
+        }
+        return NULL;
+    }
+    if (!isfinite((double)outputSize.width) || !isfinite((double)outputSize.height) ||
+        outputSize.width <= 0.0 || outputSize.height <= 0.0 ||
+        outputSize.width > (CGFloat)QCBlindRecoveryMaxSide || outputSize.height > (CGFloat)QCBlindRecoveryMaxSide ||
+        (size_t)outputSize.width * (size_t)outputSize.height > (size_t)QCBlindRecoveryMaxPixels) {
+        if (error) {
+            *error = QCBlindRecoveryMakeError(QCBlindWatermarkRecoveryErrorInvalidArgument,
+                                              @"透视恢复失败：输出尺寸需在 1..16384 且总像素不超过 200,000,000。");
+        }
+        return NULL;
+    }
+    CGPoint pts[4] = {corners.topLeft, corners.topRight, corners.bottomLeft, corners.bottomRight};
+    for (int i = 0; i < 4; i++) {
+        if (!isfinite((double)pts[i].x) || !isfinite((double)pts[i].y)) {
+            if (error) {
+                *error = QCBlindRecoveryMakeError(QCBlindWatermarkRecoveryErrorInvalidArgument,
+                                                  @"透视恢复失败：角点坐标非法。");
+            }
+            return NULL;
+        }
+    }
+    size_t outWidth = (size_t)llround((double)outputSize.width);
+    size_t outHeight = (size_t)llround((double)outputSize.height);
+    size_t srcWidth = 0;
+    size_t srcHeight = 0;
+    uint8_t *src = QCBlindRecoveryCopyRGBA(image, &srcWidth, &srcHeight, error);
+    if (!src) {
+        return NULL;
+    }
+    uint8_t *dst = (uint8_t *)calloc(outHeight, outWidth * 4);
+    if (!dst) {
+        free(src);
+        if (error) {
+            *error = QCBlindRecoveryMakeError(QCBlindWatermarkRecoveryErrorImageRead,
+                                              @"透视恢复失败：内存分配失败。");
+        }
+        return NULL;
+    }
+    double dstPts[4][2] = {
+        {0.0, 0.0}, {(double)outWidth, 0.0}, {0.0, (double)outHeight}, {(double)outWidth, (double)outHeight}
+    };
+    double srcPts[4][2] = {
+        {(double)pts[0].x, (double)pts[0].y},
+        {(double)pts[1].x, (double)pts[1].y},
+        {(double)pts[2].x, (double)pts[2].y},
+        {(double)pts[3].x, (double)pts[3].y}
+    };
+    double H[9];
+    if (!QCBlindRecoverySolveHomography(dstPts, srcPts, H)) {
+        free(src);
+        free(dst);
+        if (error) {
+            *error = QCBlindRecoveryMakeError(QCBlindWatermarkRecoveryErrorInvalidArgument,
+                                              @"透视恢复失败：角点构成退化四边形。");
+        }
+        return NULL;
+    }
+    QCBlindRecoverySampleHomography(src, srcWidth, srcHeight, H, dst, outWidth, outHeight);
+    free(src);
+    return QCBlindRecoveryCreateRGBAImage(dst, outWidth, outHeight, error);
+}
+
+CGImageRef QCBlindWatermarkRecoverRotation(CGImageRef image,
+                                           double angleDegrees,
+                                           CGSize outputSize,
+                                           NSError **error) {
+    if (error) {
+        *error = nil;
+    }
+    if (!image) {
+        if (error) {
+            *error = QCBlindRecoveryMakeError(QCBlindWatermarkRecoveryErrorNilImage,
+                                              @"旋转恢复失败：输入图像为空。");
+        }
+        return NULL;
+    }
+    if (!isfinite(angleDegrees) ||
+        !isfinite((double)outputSize.width) || !isfinite((double)outputSize.height) ||
+        outputSize.width <= 0.0 || outputSize.height <= 0.0 ||
+        outputSize.width > (CGFloat)QCBlindRecoveryMaxSide || outputSize.height > (CGFloat)QCBlindRecoveryMaxSide ||
+        (size_t)outputSize.width * (size_t)outputSize.height > (size_t)QCBlindRecoveryMaxPixels) {
+        if (error) {
+            *error = QCBlindRecoveryMakeError(QCBlindWatermarkRecoveryErrorInvalidArgument,
+                                              @"旋转恢复失败：角度或输出尺寸非法。");
+        }
+        return NULL;
+    }
+    size_t outWidth = (size_t)llround((double)outputSize.width);
+    size_t outHeight = (size_t)llround((double)outputSize.height);
+    size_t srcWidth = 0;
+    size_t srcHeight = 0;
+    uint8_t *src = QCBlindRecoveryCopyRGBA(image, &srcWidth, &srcHeight, error);
+    if (!src) {
+        return NULL;
+    }
+    uint8_t *dst = (uint8_t *)calloc(outHeight, outWidth * 4);
+    if (!dst) {
+        free(src);
+        if (error) {
+            *error = QCBlindRecoveryMakeError(QCBlindWatermarkRecoveryErrorImageRead,
+                                              @"旋转恢复失败：内存分配失败。");
+        }
+        return NULL;
+    }
+    double radians = -angleDegrees * M_PI / 180.0;
+    double cosine = cos(radians);
+    double sine = sin(radians);
+    double dstCx = (double)outWidth * 0.5;
+    double dstCy = (double)outHeight * 0.5;
+    double srcCx = (double)srcWidth * 0.5;
+    double srcCy = (double)srcHeight * 0.5;
+    double H[9] = {
+        cosine, -sine, srcCx - cosine * dstCx + sine * dstCy,
+        sine, cosine, srcCy - sine * dstCx - cosine * dstCy,
+        0.0, 0.0, 1.0
+    };
+    QCBlindRecoverySampleHomography(src, srcWidth, srcHeight, H, dst, outWidth, outHeight);
+    free(src);
+    return QCBlindRecoveryCreateRGBAImage(dst, outWidth, outHeight, error);
+}
+
 #pragma mark - QCBlindWatermarkCropMatch
 
 @implementation QCBlindWatermarkCropMatch

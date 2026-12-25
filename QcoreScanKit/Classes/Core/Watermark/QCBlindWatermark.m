@@ -1453,6 +1453,7 @@ static BOOL QCBlindKMeansBits(const double *values, int count, uint8_t *outBits)
 static QCBlindWatermarkResult *QCBlindDecodeWithThreshold(const double *averages,
                                                           int frameBits,
                                                           BOOL useKMeans,
+                                                          double fixedThreshold,
                                                           NSUInteger blockCount,
                                                           double *outConfidence) {
     uint8_t bits[QCBlindFrameBits];
@@ -1463,7 +1464,7 @@ static QCBlindWatermarkResult *QCBlindDecodeWithThreshold(const double *averages
         }
     } else {
         for (int i = 0; i < frameBits; i++) {
-            bits[i] = (averages[i] > 0.5) ? 1 : 0;
+            bits[i] = (averages[i] > fixedThreshold) ? 1 : 0;
         }
     }
     int frameBytes = frameBits / 8;
@@ -1525,11 +1526,24 @@ static QCBlindWatermarkResult *QCBlindDecodeCandidate(const double *sums,
     for (int i = 0; i < frameBits; i++) {
         averages[perm[i]] = raw[i];
     }
-    QCBlindWatermarkResult *result = QCBlindDecodeWithThreshold(averages, frameBits, YES, blockCount, outConfidence);
+    QCBlindWatermarkResult *result = QCBlindDecodeWithThreshold(averages, frameBits, YES, 0.5, blockCount, outConfidence);
     if (result) {
         return result;
     }
-    return QCBlindDecodeWithThreshold(averages, frameBits, NO, blockCount, outConfidence);
+    result = QCBlindDecodeWithThreshold(averages, frameBits, NO, 0.5, blockCount, outConfidence);
+    if (result) {
+        return result;
+    }
+    // 几何恢复 / 重编码后软投票分布可能整体偏移，固定阈值与 k-means 都会落到错误分界；
+    // 追加少量阈值候选，依靠帧头、版本与 CRC16 严格校验避免误识别。
+    const double fallbackThresholds[] = {0.45, 0.55, 0.4, 0.6, 0.35, 0.65};
+    for (NSUInteger i = 0; i < sizeof(fallbackThresholds) / sizeof(fallbackThresholds[0]); i++) {
+        result = QCBlindDecodeWithThreshold(averages, frameBits, NO, fallbackThresholds[i], blockCount, outConfidence);
+        if (result) {
+            return result;
+        }
+    }
+    return nil;
 }
 
 #pragma mark - 结果对象
@@ -2205,6 +2219,27 @@ static CGImageRef QCBlindEmbedRawBitsInternal(CGImageRef image,
     return result;
 }
 
+/// 判断 4×4 低频分块是否属于纯黑或纯白的填充背景（例如截图留白、裁剪恢复时的黑色画布）。
+/// 这类分块没有承载有效水印信号，若参与平均会向缺失比特系统性投票，导致裁剪/截图恢复失败；
+/// 提取时直接跳过可以只依赖真实内容区域的重复比特。
+/// @param block 4×4 低频分块系数。
+/// @return 属于纯黑/纯白均匀填充返回 YES；否则返回 NO。
+static BOOL QCBlindBlockIsUniformFill(const double block[4][4]) {
+    double sum = 0.0;
+    double sumSq = 0.0;
+    for (int r = 0; r < 4; r++) {
+        for (int c = 0; c < 4; c++) {
+            double v = block[r][c];
+            sum += v;
+            sumSq += v * v;
+        }
+    }
+    double mean = sum / 16.0;
+    double variance = sumSq / 16.0 - mean * mean;
+    double meanY = mean * 0.5;
+    return variance < 1.0 && (meanY < 2.0 || meanY > 253.0);
+}
+
 /// 计算单个 4×4 低频分块在加权投票中的可靠性权重。
 /// 亮部/暗部接近像素截断、纹理过于平坦或软投票值靠近 0.5 决策边界的块权重更低，
 /// 纹理丰富且未饱和的块权重更高；权重仅用于额外候选，不改变原版等权平均结果。
@@ -2355,6 +2390,9 @@ static double *QCBlindExtractRawAveragesInternal(CGImageRef image,
             for (int channel = 0; channel < channelCount; channel++) {
                 double block[4][4];
                 QCBlindCAFromBandTile(bandPixels, width, height, x0, y0, channel, block);
+                if (QCBlindBlockIsUniformFill(block)) {
+                    continue;
+                }
                 double value = QCBlindExtractBlockValue(block, blockIndex, resolved, strengthScale);
                 double weight = QCBlindBlockVoteWeight(block, value);
                 sums[bitIndex] += value;

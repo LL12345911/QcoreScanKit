@@ -31,6 +31,7 @@ typedef NS_ENUM(NSInteger, QCWatermarkLimits) {
     QCWatermarkMaxPayloadBytes = 58,       ///< 固定帧模式水印文本 UTF-8 最大字节数（27..58 字节使用 512-bit 扩容帧，约 19 个汉字）；抗攻击盲水印超过 58 字节时自动切换扩展自由水印模式，容量见 QCWatermarkExtendedMaxPayloadBytes。
     QCWatermarkDefaultCarrierSize = 600,   ///< 默认载体图片边长（像素）。
     QCWatermarkLegacyMaxPayloadBytes = 26, ///< 旧版 256-bit 帧的兼容载荷上限；不超过 26 字节时沿用旧版帧，保证旧图可继续提取。
+    QCWatermarkCoreRobustMaxPayloadBytes = 120, ///< 高鲁棒核心重复帧（RS 128 / 2040 bit，全图分块重复投票）最大载荷字节数；载荷 59..120 字节且载体分块足够时自动启用，优先保留重要字段。
 };
 
 /// 水印嵌入算法。
@@ -74,6 +75,15 @@ FOUNDATION_EXPORT QCWatermarkOptions QCWatermarkOptionsDefault(void);
 /// @return 返回最大载荷字节数；尺寸非法、超出支持范围或容量不足 8 字节时返回 0。
 FOUNDATION_EXPORT NSUInteger QCWatermarkExtendedMaxPayloadBytes(int width, int height);
 
+/// 计算建议的紧凑 JSON 载荷容量：小图（总像素低于 200 万）使用高鲁棒核心重复帧容量（120 字节），
+/// 大图返回扩展自由水印最大载荷字节数。
+/// 小图优先保留重要字段、丢弃次要字段以适配核心重复帧，使水印可抵抗 45° 旋转恢复、透视恢复、HEIC 重编码与遮挡；
+/// 大图仍写入完整优先字段集，不缩短常规载荷。
+/// @param width 载体宽度（像素），传 0 使用默认 600。
+/// @param height 载体高度（像素），传 0 使用默认 600。
+/// @return 返回建议容量字节数；尺寸非法或容量不足时返回 0。
+FOUNDATION_EXPORT NSUInteger QCWatermarkRecommendedPayloadCapacity(int width, int height);
+
 /// 单个图片水印提取结果。
 @interface QCWatermarkResult : NSObject
 
@@ -103,6 +113,20 @@ FOUNDATION_EXPORT NSUInteger QCWatermarkExtendedMaxPayloadBytes(int width, int h
 - (NSDictionary<NSString *, id> *)jsonDictionary;
 
 @end
+
+/// 按字段优先级将业务元数据裁剪为可容纳的紧凑 JSON 载荷。
+/// 完整数据可容纳时返回未裁剪 JSON（truncated = NO）；容量不足时依次删除 dropOrder 中列出的字段并设置 truncated = YES，
+/// 每删除一个字段都会重新序列化为紧凑 JSON（key 排序、无多余空白），直到长度不超过 capacityBytes。
+/// schema、version、truncated 三个结构字段不会被删除；dropOrder 中不存在的字段会跳过。
+/// @param metadata 业务元数据字典，需为合法 JSON 对象。
+/// @param dropOrder 按“最不重要 → 最重要”排列的可丢弃字段名列表；空数组表示不裁剪字段。
+/// @param capacityBytes 允许的最大 UTF-8 字节数（通常取 QCWatermarkExtendedMaxPayloadBytes(width, height)）。
+/// @param outTruncated 成功返回时写入是否发生了字段裁剪；可为 NULL。
+/// @return 成功返回紧凑 JSON 数据；metadata 非法或删完可丢弃字段后仍超出容量返回 nil。
+FOUNDATION_EXPORT NSData *_Nullable QCWatermarkCompactJSONDataFittingCapacity(NSDictionary<NSString *, id> *metadata,
+                                                                               NSArray<NSString *> *dropOrder,
+                                                                               NSUInteger capacityBytes,
+                                                                               BOOL *_Nullable outTruncated);
 
 #pragma mark - 嵌入 / 生成 API
 

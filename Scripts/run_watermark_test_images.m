@@ -338,7 +338,7 @@ static NSString *QCBuildUploadPayload(NSDictionary *metadata,
                                       NSUInteger *outCapacity,
                                       NSUInteger *outBudget,
                                       NSString **outMode) {
-    NSUInteger capacity = QCWatermarkExtendedMaxPayloadBytes(width, height);
+    NSUInteger capacity = QCWatermarkRecommendedPayloadCapacity(width, height);
     if (outCapacity) *outCapacity = capacity;
     NSUInteger budget = capacity > 128 ? (capacity - 64) : (capacity > 0 ? capacity : 58);
     if (outBudget) *outBudget = budget;
@@ -350,24 +350,24 @@ static NSString *QCBuildUploadPayload(NSDictionary *metadata,
         return nil;
     }
 
+    // 按“次要 → 重要”顺序裁剪：优先保留 traceId、uploadTime、app、
+    // companyCode、companyId、userId、objectKey 等追溯核心字段，其余字段可逐项丢弃。
     NSArray<NSString *> *dropOrder = @[
-        @"extra", @"remark", @"userName", @"realName", @"companyName",
-        @"device", @"locale", @"timeZone", @"appBuildNumber",
-        @"objectKey", @"nameFlag", @"image",
+        @"extra", @"remark", @"appBuildNumber", @"timeZone", @"locale",
+        @"userName", @"realName", @"companyName", @"device",
+        @"nameFlag", @"image", @"objectKey",
     ];
-    NSUInteger dropIndex = 0;
     BOOL truncated = NO;
-    while (payload.length > budget && dropIndex < dropOrder.count) {
-        NSString *key = dropOrder[dropIndex++];
-        if (full[key] != nil) {
-            [full removeObjectForKey:key];
-            full[@"truncated"] = @YES;
-            truncated = YES;
-            payload = QCJSONData(full) ?: payload;
-        }
+    NSData *fitted = QCWatermarkCompactJSONDataFittingCapacity(full, dropOrder, budget, &truncated);
+    if (fitted != nil) {
+        payload = fitted;
     }
 
-    if (payload.length > budget) {
+    if (fitted == nil) {
+        for (NSString *key in dropOrder) {
+            [full removeObjectForKey:key];
+        }
+        full[@"truncated"] = @YES;
         NSString *compact = [NSString stringWithFormat:@"v1|%@|%@|%@|%@|%@|%@",
                              full[@"app"] ?: @"",
                              full[@"companyCode"] ?: @"",
