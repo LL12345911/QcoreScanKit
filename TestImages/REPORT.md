@@ -34,7 +34,7 @@ clang ... -o /tmp/generate_test_images Scripts/generate_test_images.m
 DYLD_FRAMEWORK_PATH=/tmp/qcore-robust-tests/Build/Products/Debug \
   /tmp/generate_test_images TestImages
 DYLD_FRAMEWORK_PATH=/tmp/qcore-robust-tests/Build/Products/Debug \
-  /tmp/run_test_images TestImages > TestImages/test-results.json
+  /tmp/run_test_images TestImages/QR > TestImages/test-results.json
 ```
 
 ## 逐图能力矩阵
@@ -141,8 +141,8 @@ DYLD_FRAMEWORK_PATH=/tmp/qcore-robust-tests/Build/Products/Debug \
 
 ## 产物清单
 
-- `TestImages/*.png|*.jpg`：52 张测试图片。
-- `TestImages/manifest.json`：逐图元数据与期望结果。
+- `TestImages/QR/*.png|*.jpg`：52 张测试图片。
+- `TestImages/QR/manifest.json`：逐图元数据与期望结果。
 - `TestImages/test-results.json`：本次完整验证结果（含各档耗时与解码结果）。
 - `Scripts/generate_test_images.m`：测试图生成器（仅依赖 QCore 公开 API 与系统框架）。
 - `Scripts/run_test_images.m`：能力矩阵验证器。

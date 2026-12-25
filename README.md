@@ -1099,7 +1099,7 @@ scanner.modalPresentationStyle = UIModalPresentationFullScreen;
 - 独立扫描页：`QCMaxiCodeScannerViewController`，支持相册选图（识别成功与取消统一通过 `resultsHandler` 回调）、手电筒与连续扫描，相册读取与识别期间显示加载遮罩与指示器，不影响 `QCScannerViewController` 默认链路；相机帧优先裁剪扫描框 ROI 解码，失败后回退整帧，并按清晰度缓存最佳帧，连续 8 帧失败重试最佳帧、12 帧失败自动 2x 变焦重试、18 帧且清晰度偏低时提示保持稳定等待对焦、30 帧失败给出靠近/稳定提示，识别成功触发触觉反馈；会话启动时配置中心连续自动对焦与连续自动曝光。
 - 性能参考（Apple Silicon macOS，Release 编译、720×1280 灰度帧）：正常场景约 3.0ms，±12° 倾斜场景约 3.2~5.5ms，空白帧约 6.5ms；倾斜/剪切/透视矫正只在精准解码失败后触发，不影响正常帧路径。
 - 当前限制：强透视、曲面弯折、严重遮挡或过小码仍可能无法识别；相机扫描页建议保持平稳、让码完整落入扫描框，弱光时开启手电筒。
-- 测试图位于 `TestImages/maxicode_*.png`。
+- 测试图位于 `TestImages/MaxiCode/maxicode_*.png`。
 
 ### 可选模块：水印码
 
@@ -1110,8 +1110,9 @@ scanner.modalPresentationStyle = UIModalPresentationFullScreen;
 
 容量与帧格式：
 
-- 标准 DCT 水印与抗攻击盲水印固定帧：载荷不超过 26 个 UTF-8 字节时使用旧版 256-bit 帧（version = 1），保持对既有水印图与 `TestImages/watermark_carrier*.{png,jpg}` 的完全兼容；27–58 字节自动切换 512-bit 扩容帧（version = 2，中文约 19 字）。
-- 抗攻击盲水印扩展自由水印（version = 4）：载荷超过 58 字节时自动启用，按 blind_watermark 自由水印容量严格对齐 `wm_size < block_num`，可嵌入比特数 = 单通道 4×4 分块数 − 1；帧结构为 7 字节扩展帧头（magic 2 + version 1 + 长度 2 + CRC16 2）+ payload，再按 Reed-Solomon(255, 223) 分块追加 32 字节校验（每 223 字节数据可纠正最多 16 个字节错误），并固定使用抗重编码强度（strength = 56），保证相册生成后经 HEIC/JPEG 有损保存仍能提取恢复；旧版 version = 3 无纠错帧继续兼容解析。容量随载体尺寸增大（已计入 RS 校验开销）：600×600 最多 **600 字节**（约 200 个汉字，较 58 字节提升约 10 倍）、1080×1920 最多 **3530 字节**、2000×2000 最多 **6813 字节**；支持单边最大 16384、总像素不超过 200,000,000 的载体（如 8000×6000 的 4800 万像素照片），受 16 位长度字段限制最多 **65535 字节**；可用 `QCWatermarkExtendedMaxPayloadBytes(width, height)` 计算。标准 DCT 仍保持 58 字节上限并给出明确提示。
+- 标准 DCT 水印与抗攻击盲水印固定帧：载荷不超过 26 个 UTF-8 字节时使用旧版 256-bit 帧（version = 1），保持对既有水印图与 `TestImages/Watermark/Carrier/watermark_carrier*.{png,jpg}` 的完全兼容；27–58 字节自动切换 512-bit 扩容帧（version = 2，中文约 19 字）。
+- 紧凑短水印（可选，适用于只需要 traceId 追溯的场景）：将载荷控制在不超过 26 个 UTF-8 字节（例如仅写 `traceId + uploadTime` 的 25 字节紧凑帧），设置 `QCWatermarkOptions.algorithm = QCWatermarkAlgorithmBlindDWT`、`strength = 24`、`lumaOnly = YES`，图片内固定走 256-bit 帧，800×450 图片每个比特可重复约 22 个块（相比 498 字节完整 JSON 的约 1.4 个块/比特大幅提升冗余），因此可以使用更低的强度并只写亮度通道 Y；完整业务元数据可由宿主按 `traceId` 在服务端关联查询。提取端自动兼容仅亮度固定帧与旧版三通道固定帧，旧版上传图片仍可正常提取；画质验收除整图 PSNR 外，还需检查 8×8 平滑块的均值偏移与块边界接缝（见 `Tests/QCWatermarkTests.m` 中的平滑天空/白墙/路面样本与 `TestImages/Watermark/Photos` 真实照片抽样用例）。该模式使用与 `blind_watermark` 原版默认一致的奇异值步长 `d1 = 36`、`d2 = 20`。
+- 抗攻击盲水印扩展自由水印（version = 4）：载荷超过 58 字节时自动启用，按 blind_watermark 自由水印容量严格对齐 `wm_size < block_num`，可嵌入比特数 = 单通道 4×4 分块数 − 1；帧结构为 7 字节扩展帧头（magic 2 + version 1 + 长度 2 + CRC16 2）+ payload，再按 Reed-Solomon(255, 223) 分块追加 32 字节校验（每 223 字节数据可纠正最多 16 个字节错误），并固定使用抗重编码强度（strength = 28），保证相册生成后经 HEIC/JPEG 有损保存仍能提取恢复；扩展模式仅修改亮度通道 Y、保持 U/V 色度不变，避免在平滑路面、墙面或天空出现肉眼可见的彩色块状水印痕迹；提取端兼容旧版 strength = 56 三通道扩展水印与旧版 version = 3 无纠错帧（strength = 24），历史已上传图片仍可正常提取。容量随载体尺寸增大（已计入 RS 校验开销）：600×600 最多 **600 字节**（约 200 个汉字，较 58 字节提升约 10 倍）、1080×1920 最多 **3530 字节**、2000×2000 最多 **6813 字节**；支持单边最大 16384、总像素不超过 200,000,000 的载体（如 8000×6000 的 4800 万像素照片），受 16 位长度字段限制最多 **65535 字节**；可用 `QCWatermarkExtendedMaxPayloadBytes(width, height)` 计算。标准 DCT 仍保持 58 字节上限并给出明确提示。
 - 扩展自由水印生成时使用中性灰调载体以减少大容量嵌入的像素截断；提取端按图片自身分块数推导 `wm_shape = block_num − 1`，支持 0°/90°/180°/270° 旋转回退，需保持原图尺寸（缩放/裁剪会改变分块容量）；`QCWatermarkExtract` 支持单边最大 16384、总像素不超过 200,000,000 的图片扩展提取，对超过约 420 万像素的图片仅尝试原方向与当前抗重编码强度以控制失败耗时；抗攻击盲水印与扩展自由水印的嵌入/提取均采用逐条带（每次 8 行 RGBA）读取与逐 8×8 瓦片处理，不再分配整图 YUV 平面，大尺寸照片仅保留结果图与少量条带缓冲（例如 10800 万像素照片实测峰值内存约为结果图 4 字节/像素 + 输入解码内存）。
 - 提取端 `QCWatermarkExtract` 保持“标准 DCT 优先，再回退盲水印”的顺序：常规尺寸标准 DCT 含原尺寸→四分旋转→等比缩放；超过 1600 万像素时标准 DCT 改用逐条带读取完成原尺寸对齐提取（与原分块预算下跳过旋转/缩放的行为一致，且不分配整图 RGBA 缓冲），未命中后再回退抗攻击盲水印固定帧（64,000,000 像素以内尝试四分旋转）与扩展自由水印（超过约 420 万像素仅尝试原方向与当前抗重编码强度），宿主无需判断生成算法；结果对象提供 `algorithm`（命中算法）、`frameBits`（固定帧 256/512；扩展模式为有效帧比特数）与 `extended` 字段，`jsonDictionary` 同步输出 `algorithm`、`frame_bits`、`extended`。
 
@@ -1123,8 +1124,15 @@ scanner.modalPresentationStyle = UIModalPresentationFullScreen;
 #import <QcoreScanKit/QCBlindWatermark.h>
 
 // 1. 生成 600×600 载体图并嵌入水印
-QCWatermarkOptions options = QCWatermarkOptionsDefault(); // strength = 24, algorithm = DCTDifferential
+QCWatermarkOptions options = QCWatermarkOptionsDefault(); // strength = 24, algorithm = DCTDifferential, lumaOnly = NO
 options.strength = 28.0; // 允许 8..64；选择盲水印时按 d1 = strength * 1.5、d2 = strength * 5/6 映射
+
+// 上传图片推荐：25 字节紧凑载荷（traceId + uploadTime）+ 仅亮度通道 + strength = 24
+QCWatermarkOptions compactOptions = QCWatermarkOptionsDefault();
+compactOptions.algorithm = QCWatermarkAlgorithmBlindDWT;
+compactOptions.strength = 24.0;
+compactOptions.lumaOnly = YES;
+NSData *compactPNG = QCWatermarkGeneratePNGData(@"W1:AbCdEfGhIjKlMnOpQrStUv", 800, 450, &compactOptions, &error);
 NSError *error = nil;
 NSString *payload = @"bridge-inspect-2026-12-25-上海浦东"; // 约 33 字节，自动使用 512-bit 扩容帧
 NSData *png = QCWatermarkGeneratePNGData(payload, 600, 600, &options, &error);
@@ -1367,7 +1375,7 @@ qore watermark --extract --pwd 1234 --wm_shape 111 recovered.png
 qore watermark --help
 ```
 
-- 固定帧载荷上限 58 个 UTF-8 字节（`QCWatermarkMaxPayloadBytes` / `QCBlindWatermarkMaxPayloadBytes`，约 19 个汉字）；不超过 26 字节沿用旧版 256-bit 帧（最小载体：标准 128×128、盲水印 128×128），27–58 字节使用 512-bit 扩容帧（最小载体：标准 192×192、盲水印约 184×184）。抗攻击盲水印超过 58 字节自动启用扩展自由水印（`QCWatermarkExtendedMaxPayloadBytes`），version = 4 带 Reed-Solomon 纠错并固定抗重编码强度，支持 HEIC/JPEG 有损重编码后提取；600×600 最多 600 字节、1080×1920 最多 3530 字节、2000×2000 最多 6813 字节，支持单边最大 16384、总像素不超过 200,000,000 的载体（覆盖 4800 万像素、1 亿及 2 亿像素以内超大图），最多 65535 字节；扩展模式需保持原图尺寸提取，不支持缩放后的固定分块容量推导。
+- 固定帧载荷上限 58 个 UTF-8 字节（`QCWatermarkMaxPayloadBytes` / `QCBlindWatermarkMaxPayloadBytes`，约 19 个汉字）；不超过 26 字节沿用旧版 256-bit 帧（最小载体：标准 128×128、盲水印 128×128），27–58 字节使用 512-bit 扩容帧（最小载体：标准 192×192、盲水印约 184×184）。抗攻击盲水印固定帧在 `QCWatermarkOptions.lumaOnly = YES` 时只写亮度通道 Y、保持 U/V 不变，默认 `NO` 保持旧版三通道行为；`QCWatermarkExtract` 自动兼容仅亮度固定帧与旧版三通道固定帧。需要缩短载荷时可选 `≤26 字节短载荷 + strength = 24 + lumaOnly = YES`；完整元数据嵌入时固定帧同样可使用 `lumaOnly = YES`。抗攻击盲水印超过 58 字节自动启用扩展自由水印（`QCWatermarkExtendedMaxPayloadBytes`），version = 4 带 Reed-Solomon 纠错并使用 strength = 28、仅写亮度通道 Y（保持 U/V 色度不变以减少彩色块状痕迹），支持 HEIC/JPEG 有损重编码后提取，并兼容旧版 strength = 56 三通道扩展水印；600×600 最多 600 字节、1080×1920 最多 3530 字节、2000×2000 最多 6813 字节，支持单边最大 16384、总像素不超过 200,000,000 的载体（覆盖 4800 万像素、1 亿及 2 亿像素以内超大图），最多 65535 字节；扩展模式需保持原图尺寸提取，不支持缩放后的固定分块容量推导。
 - 标准 DCT 水印对 PNG 与 JPEG（实测质量 0.7 以上）稳定；提取时自动尝试 90° 倍数旋转与 0.5x ~ 2.0x 常用等比缩放（8×8 分块）回退。
 - 抗攻击盲水印对 JPEG 质量 0.85、5% 椒盐噪声、约 10% 中心遮挡、亮度 ×0.9 后再还原、90° 旋转还原、0.75x 缩放还原均可提取；支持 `fastMode`、自定义 `passwordImage` / `passwordWatermark` 与 `d1` / `d2` 强度调节。
 - framed 盲水印带 magic + CRC，密码错误时提取端会返回 `NotDetected`；自由水印（str / bit / img）与原版一致没有 CRC，密码错误或未嵌入水印时会返回无意义的比特 / 文本，宿主应结合置信度或业务校验判断。
@@ -1376,7 +1384,7 @@ qore watermark --help
 - 性能参考（Apple Silicon macOS，Debug 单测环境）：600×600 盲水印嵌入并提取合计约 55ms（提取约 25–35ms）；标准 DCT 原尺寸提取约 9ms；555×555 图片裁剪恢复（默认 200 档）约 1 秒。
 - 未迁移 `pool.py` 的多进程 / 线程池调度（当前 C 实现为单线程、无全局状态）；透明图按白底合成后处理，输出 alpha 固定为 255；随机置换使用自有确定性 splitmix64 实现，与 Python blind_watermark 生成的图片不保证位级互通。
 - 独立页面：`QCWatermarkViewController`，顶部标题与返回按钮固定在页面上方不随内容滚动，支持相册选图提取、相机拍照提取（系统相机拍摄原图后走 `QCWatermarkExtract`，适合实时扫码难以覆盖的高分辨率静态图）、算法分段切换（`标准 DCT` / `抗攻击盲水印`，默认抗攻击盲水印）、输入文本生成默认 600×600 载体图、**相册选图生成**（从相册选择任意图片，将水印直接嵌入并输出同尺寸图片；后台队列处理，嵌入完成后可保存到相册）、预览与保存到相册；输入框下方实时显示 UTF-8 字节计数与当前算法上限提示（标准 DCT 58 字节；抗攻击盲水印默认 600×600 扩展容量 600 字节，相册选图生成后按实际图片尺寸刷新容量并显示图片容量提示，超限标红并给出实际字节数），提取/生成期间禁用重复操作按钮；超过约 4800 万像素的相册图片会自动等比缩小（避免超大照片提取扩展水印耗时过长），结果区会明确提示输出尺寸；提取结果展示命中算法、帧比特、置信度与参与分块；页面会链接 `AVFoundation` 做相机权限引导，宿主需配置 `NSCameraUsageDescription`。
-- 测试图位于 `TestImages/watermark_carrier.png` 与 `TestImages/watermark_carrier_jpeg80.jpg`。
+- 测试图位于 `TestImages/Watermark/Carrier/watermark_carrier.png` 与 `TestImages/Watermark/Carrier/watermark_carrier_jpeg80.jpg`；实拍照片与二维码截图样本位于 `TestImages/Watermark/Photos/`、`TestImages/Watermark/QR/`，全量水印回归脚本为 `Scripts/run_watermark_test_images.m`（支持 `[Watermark目录] [输出目录]`，默认把水印效果图与 ×20 差异图输出到 `TestImages/Watermark/out/`；编译与运行见 `TestImages/README.md`）。
 
 ## 资源与图片说明
 
@@ -1769,8 +1777,8 @@ QCQRResult *result = QCQRDecode(cgImage, &opts, &error);
 - **局部控制网格 / 正则化 TPS 兜底（Tier 6）**：复用轴向扫描 + 鲁棒 Chebyshev 拟合得到的 33 站点平滑外边界，沿四边等间隔取 9 个控制点（共 32 个）并按需加入右下对齐点 `(dim-6.5, dim-6.5)`；在归一化模块坐标下求解带 `λ=1e-4` 正则项的薄板样条（`φ(r)=0.5*r²*log(r²)`），直接按模块中心逆映射到原灰度图采样并送 RS 校验，不做整图二次重采样。先尝试带对齐锚点模型，失败退回纯边界模型；仅当存在曲率/对齐残差证据、候选定位得分足够且未超时时执行，`Fast` 档最多 1 次，`Balanced`/`Deep` 也设有上限，避免复杂背景和负样本耗时失控。
 - **视频流多帧最佳 ROI 补丁**：实时扫描页为最近最多 3 个未识别 ROI 维护历史最佳清晰度灰度补丁（稀疏中心差分梯度能量评估，清晰度超过 1.02 倍才替换，单补丁长边不超过 384 像素，超过 6 帧淘汰）；当前帧 ROI 解码失败后在单次 30ms 限制内回查最佳补丁（每帧最多 2 次），结果四边形自动映射回当前帧，成功后清空补丁。用于缓解运动模糊、瞬时失焦或反光闪烁导致的单帧退化。
 - **自动短时变焦重试**：`Auto` 模式下连续 6 帧未识别且仍有候选时，按 `1.5x → 2.0x → 复位` 分级变焦重试（每级约 2 秒，复位后约 2 秒冷却），识别成功或连续无候选 10 帧立即复位；不改变手动变焦/多码手动选择行为，严重发热时禁用。
-- **测试图片总览**：`TestImages/CATALOG.md` 汇总全部测试图片缩略图与对应码值（QR / OneD / TwoD / MaxiCode / 水印码）。
-- **效率评估（53 张 `TestImages` 全量 `568/568` 项通过）**：相比改动前基线，`single_mode` 全档位耗时中位数差约 `-0.01 ms`，P95 比值约 `1.14`（主要来自失败候选上追加的少量 TPS 尝试）；`52_normal_on_dark_scene_1080p`、`53_real_bridge_photo`、`16_curved_surface` 等关键样本耗时与基线基本持平（如 `52` Fast `22.8 → 22.9 ms`，`53` Deep `35.0 → 35.5 ms`）。TPS 对低可信候选增加 `(ctx.plausible || set.score >= 0.88)` 门控，避免在暗场景等非曲面候选上产生无效开销。
+- **测试图片总览**：`TestImages/CATALOG.md` 汇总全部测试图片缩略图与对应码值；`TestImages` 已按 `QR/`、`OneD/`、`TwoD/`、`MaxiCode/`、`Watermark/{Carrier,Photos,QR}/` 分类，水印样本明细见 `TestImages/Watermark/CATALOG.md`。
+- **效率评估（53 张 `TestImages/QR` 全量 `568/568` 项通过）**：相比改动前基线，`single_mode` 全档位耗时中位数差约 `-0.01 ms`，P95 比值约 `1.14`（主要来自失败候选上追加的少量 TPS 尝试）；`52_normal_on_dark_scene_1080p`、`53_real_bridge_photo`、`16_curved_surface` 等关键样本耗时与基线基本持平（如 `52` Fast `22.8 → 22.9 ms`，`53` Deep `35.0 → 35.5 ms`）。TPS 对低可信候选增加 `(ctx.plausible || set.score >= 0.88)` 门控，避免在暗场景等非曲面候选上产生无效开销。
 
 ## Bench 与 CLI 使用
 
@@ -1808,19 +1816,19 @@ BENCH=build/Build/Products/Release/qore-bench
 
 ```bash
 # 解码单张图片
-"$CLI" TestImages/03_clean_v4_byte_url.png
+"$CLI" TestImages/QR/03_clean_v4_byte_url.png
 
 # 递归扫描目录（仅收集 png / jpg / jpeg / gif），按路径字典序输出
-"$CLI" TestImages
+"$CLI" TestImages/QR
 
 # 同时传入多个文件或目录
-"$CLI" TestImages/01_clean_v1_numeric.png TestImages/03_clean_v4_byte_url.png
+"$CLI" TestImages/QR/01_clean_v1_numeric.png TestImages/QR/03_clean_v4_byte_url.png
 ```
 
 文本输出格式：
 
 ```text
-TestImages/03_clean_v4_byte_url.png [0] DECODED (9.03ms): https://example.com/qcore/scan?id=2026
+TestImages/QR/03_clean_v4_byte_url.png [0] DECODED (9.03ms): https://example.com/qcore/scan?id=2026
 ```
 
 - `[0]` 为同一图片中的结果序号；`DECODED` 表示解码成功，`DETECTED` 表示仅检测到疑似码（配合 `-unreadable`）。
@@ -1844,13 +1852,13 @@ TestImages/03_clean_v4_byte_url.png [0] DECODED (9.03ms): https://example.com/qc
 JSON 输出示例：
 
 ```bash
-"$CLI" -json TestImages/03_clean_v4_byte_url.png
+"$CLI" -json TestImages/QR/03_clean_v4_byte_url.png
 ```
 
 ```json
 [
   {
-    "file": "TestImages/03_clean_v4_byte_url.png",
+    "file": "TestImages/QR/03_clean_v4_byte_url.png",
     "results": [
       {
         "text": "https://example.com/qcore/scan?id=2026",
@@ -1884,10 +1892,10 @@ JSON 输出示例：
 
 ```bash
 # 每行一个图片路径，输出 JSON Lines，可直接重定向到文件
-find TestImages -type f -name '*.png' | "$CLI" -batch-stdin > qr_results.jsonl
+find TestImages/QR -type f -name '*.png' | "$CLI" -batch-stdin > qr_results.jsonl
 
 # 单码快速模式 + 批处理
-find TestImages -type f -name '*.png' | "$CLI" -batch-stdin -multi=false > qr_single.jsonl
+find TestImages/QR -type f -name '*.png' | "$CLI" -batch-stdin -multi=false > qr_single.jsonl
 ```
 
 ### CLI 盲水印子命令（qore watermark）
@@ -1896,7 +1904,7 @@ find TestImages -type f -name '*.png' | "$CLI" -batch-stdin -multi=false > qr_si
 
 ```bash
 # 文本水印：--embed 时打印 watermark size（即后续 --wm_shape）
-"$CLI" watermark --embed --pwd 1234 TestImages/08_clean_v40_dense.png "watermark text" /tmp/embedded.png
+"$CLI" watermark --embed --pwd 1234 TestImages/QR/08_clean_v40_dense.png "watermark text" /tmp/embedded.png
 "$CLI" watermark --extract --pwd 1234 --wm_shape 111 /tmp/embedded.png
 
 # 图片水印 / 比特水印
@@ -2006,7 +2014,7 @@ find TestImages -type f -name '*.png' | "$CLI" -batch-stdin -multi=false > qr_si
 
 ## 性能基准与回归阈值
 
-`Scripts/run_test_images.m` 对 `TestImages/manifest.json` 中的全部测试图逐档位验证，任一必检项失败即以非 0 退出：
+`Scripts/run_test_images.m` 对 `TestImages/QR/manifest.json` 中的全部测试图逐档位验证，任一必检项失败即以非 0 退出：
 
 | 检查项 | 说明 | 判定 |
 | --- | --- | --- |
@@ -2022,7 +2030,7 @@ xcodebuild -project QcoreScanKit.xcodeproj -scheme QCoreKit -configuration Relea
 clang -O2 -fobjc-arc -fmodules $(find QcoreScanKit/Classes/Core -type d -exec printf ' -I %s' {} \;) \
   -F /tmp/qcore-rel/Build/Products/Release -framework Foundation -framework CoreGraphics \
   -framework ImageIO -framework QCore Scripts/run_test_images.m -o /tmp/run_test_images
-DYLD_FRAMEWORK_PATH=/tmp/qcore-rel/Build/Products/Release /tmp/run_test_images TestImages > matrix.json
+DYLD_FRAMEWORK_PATH=/tmp/qcore-rel/Build/Products/Release /tmp/run_test_images TestImages/QR > matrix.json
 ```
 
 Release 构建（Apple Silicon Mac，`-O2`，52 张测试图，多码模式不限预算）基准：

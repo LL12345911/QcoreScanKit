@@ -50,9 +50,13 @@ typedef struct {
     double strength;
     /// 嵌入算法，默认 QCWatermarkAlgorithmDCTDifferential；提取端自动兼容两种算法，无需指定。
     QCWatermarkAlgorithm algorithm;
+    /// YES 时抗攻击盲水印仅修改亮度通道 Y、保持 U/V 色度不变，默认 NO。
+    /// 需要短载荷时可配合不超过 26 字节的紧凑载荷与 strength = 24 使用，降低平滑区域块状痕迹；
+    /// 提取端自动兼容仅亮度固定帧与旧版三通道固定帧，无需指定。
+    BOOL lumaOnly;
 } QCWatermarkOptions;
 
-/// 默认水印嵌入选项：strength = 24、algorithm = QCWatermarkAlgorithmDCTDifferential。
+/// 默认水印嵌入选项：strength = 24、algorithm = QCWatermarkAlgorithmDCTDifferential、lumaOnly = NO。
 /// @return 返回初始化后的选项。
 FOUNDATION_EXPORT QCWatermarkOptions QCWatermarkOptionsDefault(void);
 
@@ -82,7 +86,7 @@ FOUNDATION_EXPORT NSUInteger QCWatermarkExtendedMaxPayloadBytes(int width, int h
 /// 平均投票置信度，范围 0..1；越接近 1 表示各分块判定越一致。
 @property (nonatomic, readonly) double confidence;
 
-/// 参与投票的分块总数（标准 DCT 为 8×8 分块数，抗攻击盲水印为 4×4 DWT 分块数×3 通道）。
+/// 参与投票的分块总数（标准 DCT 为 8×8 分块数，抗攻击盲水印为 4×4 DWT 分块数：三通道为 ×3，仅亮度为 ×1）。
 @property (nonatomic, readonly) NSUInteger blockCount;
 
 /// 实际命中的水印算法，用于区分标准 DCT 与抗攻击盲水印提取结果。
@@ -108,7 +112,9 @@ FOUNDATION_EXPORT NSUInteger QCWatermarkExtendedMaxPayloadBytes(int width, int h
 /// 抗攻击盲水印算法约 184×184 像素，至少 512 个 4×4 DWT 分块）。
 /// @param image 输入图像，不能为 NULL；抗攻击盲水印支持单边最大 16384 像素、总像素不超过 200,000,000。
 /// @param payload 水印文本，不能为空；标准 DCT 最多 QCWatermarkMaxPayloadBytes（58）字节，
-/// 抗攻击盲水印超过 58 字节时自动使用扩展自由水印，上限由 QCWatermarkExtendedMaxPayloadBytes(width, height) 决定（宽高需在 1..16384 且总像素不超过 200,000,000）。
+/// 抗攻击盲水印超过 58 字节时自动使用扩展自由水印，上限由 QCWatermarkExtendedMaxPayloadBytes(width, height) 决定（宽高需在 1..16384 且总像素不超过 200,000,000）；
+/// 扩展模式固定只写亮度通道 Y、保持 U/V 色度不变；固定帧盲水印在 opts.lumaOnly = YES 时同样只写亮度通道。
+/// 提取端自动兼容旧版三通道扩展水印与旧版三通道固定帧水印，无需额外指定。
 /// @param opts 嵌入选项；传 NULL 使用默认强度 24 与标准 DCT 算法，传 algorithm = QCWatermarkAlgorithmBlindDWT 启用抗攻击盲水印。
 /// @param error 失败时写入错误对象；成功时可传 NULL。
 /// @return 返回嵌入水印后的新 CGImageRef（调用方负责 CGImageRelease）；失败返回 NULL。

@@ -2,7 +2,7 @@
 //  run_test_images.m
 //  QcoreScanKit
 //
-//  读取 TestImages/manifest.json，使用 QCore 公开 API 对测试图片做
+//  读取 TestImages/QR/manifest.json，使用 QCore 公开 API 对测试图片做
 //  Fast / Balanced / Deep 三档识别能力矩阵验证，并输出 JSON 结果。
 //
 //  编译与运行示例：
@@ -14,7 +14,7 @@
 //      -framework Foundation -framework CoreGraphics -framework ImageIO \
 //      -o /tmp/run_test_images Scripts/run_test_images.m
 //    DYLD_FRAMEWORK_PATH=/tmp/qcore-build/Build/Products/Debug \
-//      /tmp/run_test_images TestImages > /tmp/qcore_testimages_result.json
+//      /tmp/run_test_images TestImages/QR > /tmp/qcore_testimages_result.json
 //
 
 #import <Foundation/Foundation.h>
@@ -79,7 +79,7 @@ static NSString *QCEffortName(QCDetectorEffort effort) {
 int main(int argc, const char *argv[]) {
     @autoreleasepool {
         NSString *dir = (argc > 1) ? [NSString stringWithUTF8String:argv[1]]
-                                   : @"/Users/mars/Desktop/CarolApp/General-Library/QcoreScanKit/TestImages";
+                                   : @"/Users/mars/Desktop/CarolApp/General-Library/QcoreScanKit/TestImages/QR";
         NSString *manifestPath = [dir stringByAppendingPathComponent:@"manifest.json"];
         NSData *raw = [NSData dataWithContentsOfFile:manifestPath];
         if (raw == nil) {

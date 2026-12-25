@@ -1,10 +1,11 @@
 # QcoreScanKit TestImages 码值与对应图片总览
 
-本文档汇总 `TestImages` 下全部测试图片、对应码值/预期结果与场景说明，便于人工核对与回归排查。数据来源：`TestImages/manifest.json`、`TestImages/OneD/manifest.json`、`TestImages/TwoD/manifest.json`，以及 MaxiCode / 水印码测试图实测结果。
+本文档汇总 `TestImages` 下全部测试图片、对应码值/预期结果与场景说明，便于人工核对与回归排查。数据来源：`TestImages/QR/manifest.json`、`TestImages/OneD/manifest.json`、`TestImages/TwoD/manifest.json`、`TestImages/Watermark/manifest.json`，以及 MaxiCode 测试图实测结果。
 
-- 总览：QR 53 张 + OneD 32 张 + TwoD 24 张 + MaxiCode 5 张 + 水印码 2 张，共 **116 张**。
+- 总览：QR 53 张 + OneD 32 张 + TwoD 24 张 + MaxiCode 5 张 + 水印码 60 张（载体图 2 张 + 实拍照片 53 张 + 二维码截图 5 张），共 **174 张**。
 - 负样本：预期不解码，`码值` 列标注为「无（负样本）」。
 - 多码图：同图可能包含多个码值，已全部列出。
+- 水印样本（原 `testImage_water` 58 张 + 2 张载体图）的缩略图总览见 [`Watermark/CATALOG.md`](Watermark/CATALOG.md)。
 - 重新校验与生成命令见 [`README.md`](README.md) 与 [`ROBUSTNESS_ONED_TWOD.md`](ROBUSTNESS_ONED_TWOD.md)。
 
 ## 一、二维码（QR Code）测试图
@@ -15,114 +16,114 @@
 
 | 图片 | 文件 | 场景 | 预期码值 | 说明 |
 | --- | --- | --- | --- | --- |
-| <img src="01_clean_v1_numeric.png" width="180" alt="01_clean_v1_numeric.png"> | `01_clean_v1_numeric.png` | clean_v1_numeric_numeric | `0123456789012345` | Version 1 / EC M / Numeric 模式，10px 模块，4 模块静区。 |
-| <img src="02_clean_v2_alnum.png" width="180" alt="02_clean_v2_alnum.png"> | `02_clean_v2_alnum.png` | clean_v2_alnum_alphanumeric | `HELLO-QR-2026` | Version 2 / EC M / Alphanumeric 模式。 |
-| <img src="03_clean_v4_byte_url.png" width="180" alt="03_clean_v4_byte_url.png"> | `03_clean_v4_byte_url.png` | clean_v4_byte_url | `https://example.com/qcore/scan?id=2026` | Version 4 / EC M / Byte 模式 URL。 |
-| <img src="04_clean_v5_utf8_cn.png" width="180" alt="04_clean_v5_utf8_cn.png"> | `04_clean_v5_utf8_cn.png` | clean_v5_utf8_eci | `扫码识别测试-豆包办公-2026` | Version 5 / EC M / UTF-8 Byte 段 + ECI 26 中文文本。 |
-| <img src="05_ecl_L_v3.png" width="180" alt="05_ecl_L_v3.png"> | `05_ecl_L_v3.png` | ecl_l_v3 | `EC-LEVEL-L-2026` | Version 3 / EC L，验证低纠错等级格式信息解析。 |
-| <img src="06_ecl_Q_v6.png" width="180" alt="06_ecl_Q_v6.png"> | `06_ecl_Q_v6.png` | ecl_q_v6 | `EC-LEVEL-Q-2026` | Version 6 / EC Q，验证 Q 等级与版本 6 布局。 |
-| <img src="07_ecl_H_v6.png" width="180" alt="07_ecl_H_v6.png"> | `07_ecl_H_v6.png` | ecl_h_v6 | `EC-LEVEL-H-2026` | Version 6 / EC H，验证 H 等级与版本 6 布局。 |
-| <img src="08_clean_v40_dense.png" width="180" alt="08_clean_v40_dense.png"> | `08_clean_v40_dense.png` | clean_v40_dense | `https://example.com/v40-dense/seg00-abcdefghijklmnopqrstuvwxyz0123456789/seg01-abcdefghijklmnopqrstuvwxyz0123456789/seg02-abcdefghijklmnopqrstuvwxyz0123456789/seg03-abcdefghijklmnopqrstuvwxyz0123456789/seg04-abcdefghijklmnopqrstuvwxyz0123456789/seg05-abcdefghijklmnopqrstuvwxyz0123456789/seg06-abcdefghijklmnopqrstuvwxyz0123456789/seg07-abcdefghijklmnopqrstuvwxyz0123456789/seg08-abcdefghijklmnopqrstuvwxyz0123456789/seg09-abcdefghijklmnopqrstuvwxyz0123456789/seg10-abcdefghijklmnopqrstuvwxyz0123456789/seg11-abcdefghijklmnopqrstuvwxyz0123456789/seg12-abcdefghijklmnopqrstuvwxyz0123456789/seg13-abcdefghijklmnopqrstuvwxyz0123456789/seg14-abcdefghijklmnopqrstuvwxyz0123456789/seg15-abcdefghijklmnopqrstuvwxyz0123456789/seg16-abcdefghijklmnopqrstuvwxyz0123456789/seg17-abcdefghijklmnopqrstuvwxyz0123456789/seg18-abcdefghijklmnopqrstuvwxyz0123456789/seg19-abcdefghijklmnopqrstuvwxyz0123456789/seg20-abcdefghijklmnopqrstuvwxyz0123456789/seg21-abcdefghijklmnopqrstuvwxyz0123456789/seg22-abcdefghijklmnopqrstuvwxyz0123456789/seg23-abcdefghijklmnopqrstuvwxyz0123456789/seg24-abcdefghijklmnopqrstuvwxyz0123456789/` | Version 40（177x177）/ EC M / 高密度 Byte 内容，覆盖最高版本、版本信息区与多块交织。 |
-| <img src="39_clean_emoji_utf8.png" width="180" alt="39_clean_emoji_utf8.png"> | `39_clean_emoji_utf8.png` | clean_utf8_non_bmp_emoji | `扫码😀-QCore-2026` | Version 4 / EC M / UTF-8 ECI 26 中英文与 emoji（非 BMP 代理对）混合文本。 |
+| <img src="QR/01_clean_v1_numeric.png" width="180" alt="01_clean_v1_numeric.png"> | `QR/01_clean_v1_numeric.png` | clean_v1_numeric_numeric | `0123456789012345` | Version 1 / EC M / Numeric 模式，10px 模块，4 模块静区。 |
+| <img src="QR/02_clean_v2_alnum.png" width="180" alt="02_clean_v2_alnum.png"> | `QR/02_clean_v2_alnum.png` | clean_v2_alnum_alphanumeric | `HELLO-QR-2026` | Version 2 / EC M / Alphanumeric 模式。 |
+| <img src="QR/03_clean_v4_byte_url.png" width="180" alt="03_clean_v4_byte_url.png"> | `QR/03_clean_v4_byte_url.png` | clean_v4_byte_url | `https://example.com/qcore/scan?id=2026` | Version 4 / EC M / Byte 模式 URL。 |
+| <img src="QR/04_clean_v5_utf8_cn.png" width="180" alt="04_clean_v5_utf8_cn.png"> | `QR/04_clean_v5_utf8_cn.png` | clean_v5_utf8_eci | `扫码识别测试-豆包办公-2026` | Version 5 / EC M / UTF-8 Byte 段 + ECI 26 中文文本。 |
+| <img src="QR/05_ecl_L_v3.png" width="180" alt="05_ecl_L_v3.png"> | `QR/05_ecl_L_v3.png` | ecl_l_v3 | `EC-LEVEL-L-2026` | Version 3 / EC L，验证低纠错等级格式信息解析。 |
+| <img src="QR/06_ecl_Q_v6.png" width="180" alt="06_ecl_Q_v6.png"> | `QR/06_ecl_Q_v6.png` | ecl_q_v6 | `EC-LEVEL-Q-2026` | Version 6 / EC Q，验证 Q 等级与版本 6 布局。 |
+| <img src="QR/07_ecl_H_v6.png" width="180" alt="07_ecl_H_v6.png"> | `QR/07_ecl_H_v6.png` | ecl_h_v6 | `EC-LEVEL-H-2026` | Version 6 / EC H，验证 H 等级与版本 6 布局。 |
+| <img src="QR/08_clean_v40_dense.png" width="180" alt="08_clean_v40_dense.png"> | `QR/08_clean_v40_dense.png` | clean_v40_dense | `https://example.com/v40-dense/seg00-abcdefghijklmnopqrstuvwxyz0123456789/seg01-abcdefghijklmnopqrstuvwxyz0123456789/seg02-abcdefghijklmnopqrstuvwxyz0123456789/seg03-abcdefghijklmnopqrstuvwxyz0123456789/seg04-abcdefghijklmnopqrstuvwxyz0123456789/seg05-abcdefghijklmnopqrstuvwxyz0123456789/seg06-abcdefghijklmnopqrstuvwxyz0123456789/seg07-abcdefghijklmnopqrstuvwxyz0123456789/seg08-abcdefghijklmnopqrstuvwxyz0123456789/seg09-abcdefghijklmnopqrstuvwxyz0123456789/seg10-abcdefghijklmnopqrstuvwxyz0123456789/seg11-abcdefghijklmnopqrstuvwxyz0123456789/seg12-abcdefghijklmnopqrstuvwxyz0123456789/seg13-abcdefghijklmnopqrstuvwxyz0123456789/seg14-abcdefghijklmnopqrstuvwxyz0123456789/seg15-abcdefghijklmnopqrstuvwxyz0123456789/seg16-abcdefghijklmnopqrstuvwxyz0123456789/seg17-abcdefghijklmnopqrstuvwxyz0123456789/seg18-abcdefghijklmnopqrstuvwxyz0123456789/seg19-abcdefghijklmnopqrstuvwxyz0123456789/seg20-abcdefghijklmnopqrstuvwxyz0123456789/seg21-abcdefghijklmnopqrstuvwxyz0123456789/seg22-abcdefghijklmnopqrstuvwxyz0123456789/seg23-abcdefghijklmnopqrstuvwxyz0123456789/seg24-abcdefghijklmnopqrstuvwxyz0123456789/` | Version 40（177x177）/ EC M / 高密度 Byte 内容，覆盖最高版本、版本信息区与多块交织。 |
+| <img src="QR/39_clean_emoji_utf8.png" width="180" alt="39_clean_emoji_utf8.png"> | `QR/39_clean_emoji_utf8.png` | clean_utf8_non_bmp_emoji | `扫码😀-QCore-2026` | Version 4 / EC M / UTF-8 ECI 26 中英文与 emoji（非 BMP 代理对）混合文本。 |
 
 ### 1.2 方向与极性
 
 | 图片 | 文件 | 场景 | 预期码值 | 说明 |
 | --- | --- | --- | --- | --- |
-| <img src="09_inverted.png" width="180" alt="09_inverted.png"> | `09_inverted.png` | inverted_dark_bg | `INVERTED-QR-2026` | 暗底亮码（反色），四周静区为深色背景。 |
-| <img src="10_mirrored.png" width="180" alt="10_mirrored.png"> | `10_mirrored.png` | mirrored_horizontal | `MIRRORED-QR-2026` | 水平镜像二维码，验证镜像码字还原。 |
-| <img src="11_rotated_23deg.png" width="180" alt="11_rotated_23deg.png"> | `11_rotated_23deg.png` | rotated_23deg | `ROTATED-23-DEGREES-2026` | 平面二维码顺时针旋转 23 度（双线性/超采样抗锯齿）。 |
-| <img src="12_rotated_180deg.png" width="180" alt="12_rotated_180deg.png"> | `12_rotated_180deg.png` | rotated_180deg | `ROTATED-180-DEGREES` | 倒置 180 度二维码。 |
-| <img src="13_quiet_zone_2.png" width="180" alt="13_quiet_zone_2.png"> | `13_quiet_zone_2.png` | tight_quiet_zone_2 | `TIGHT-QUIET-ZONE-2` | 仅 2 模块静区（低于标准 4 模块），验证近边缘定位图案检测。 |
-| <img src="40_mirrored_v10.png" width="180" alt="40_mirrored_v10.png"> | `40_mirrored_v10.png` | mirrored_version_10 | `MIRRORED-V10-2026` | Version 10 水平镜像，覆盖多块交织 + 版本信息区在镜像方向解码。 |
-| <img src="42_inverted_rotated_23deg.png" width="180" alt="42_inverted_rotated_23deg.png"> | `42_inverted_rotated_23deg.png` | inverted_rotated_23deg | `INVERTED-ROTATED-23-2026` | 暗底亮码顺时针旋转 23 度，验证反色恢复与任意角度采样组合。 |
+| <img src="QR/09_inverted.png" width="180" alt="09_inverted.png"> | `QR/09_inverted.png` | inverted_dark_bg | `INVERTED-QR-2026` | 暗底亮码（反色），四周静区为深色背景。 |
+| <img src="QR/10_mirrored.png" width="180" alt="10_mirrored.png"> | `QR/10_mirrored.png` | mirrored_horizontal | `MIRRORED-QR-2026` | 水平镜像二维码，验证镜像码字还原。 |
+| <img src="QR/11_rotated_23deg.png" width="180" alt="11_rotated_23deg.png"> | `QR/11_rotated_23deg.png` | rotated_23deg | `ROTATED-23-DEGREES-2026` | 平面二维码顺时针旋转 23 度（双线性/超采样抗锯齿）。 |
+| <img src="QR/12_rotated_180deg.png" width="180" alt="12_rotated_180deg.png"> | `QR/12_rotated_180deg.png` | rotated_180deg | `ROTATED-180-DEGREES` | 倒置 180 度二维码。 |
+| <img src="QR/13_quiet_zone_2.png" width="180" alt="13_quiet_zone_2.png"> | `QR/13_quiet_zone_2.png` | tight_quiet_zone_2 | `TIGHT-QUIET-ZONE-2` | 仅 2 模块静区（低于标准 4 模块），验证近边缘定位图案检测。 |
+| <img src="QR/40_mirrored_v10.png" width="180" alt="40_mirrored_v10.png"> | `QR/40_mirrored_v10.png` | mirrored_version_10 | `MIRRORED-V10-2026` | Version 10 水平镜像，覆盖多块交织 + 版本信息区在镜像方向解码。 |
+| <img src="QR/42_inverted_rotated_23deg.png" width="180" alt="42_inverted_rotated_23deg.png"> | `QR/42_inverted_rotated_23deg.png` | inverted_rotated_23deg | `INVERTED-ROTATED-23-2026` | 暗底亮码顺时针旋转 23 度，验证反色恢复与任意角度采样组合。 |
 
 ### 1.3 几何变形
 
 | 图片 | 文件 | 场景 | 预期码值 | 说明 |
 | --- | --- | --- | --- | --- |
-| <img src="14_perspective_oblique.png" width="180" alt="14_perspective_oblique.png"> | `14_perspective_oblique.png` | perspective_oblique | `PERSPECTIVE-OBLIQUE-2026` | 600x520 画幅上的中等强度透视梯形（上边较短，四角定位图案完整）。 |
-| <img src="15_perspective_small.png" width="180" alt="15_perspective_small.png"> | `15_perspective_small.png` | perspective_small | `PERSPECTIVE-SMALL-2026` | 340x280 小画幅 + 强透视 + 倾斜，模拟手机远距离斜拍。 |
-| <img src="16_curved_surface.png" width="180" alt="16_curved_surface.png"> | `16_curved_surface.png` | curved_surface_bow | `CURVED-SURFACE-QR-2026` | 纸张弯曲导致四边向内抛物弯曲（12px 弓形畸变）。 |
-| <img src="43_inverted_perspective_oblique.png" width="180" alt="43_inverted_perspective_oblique.png"> | `43_inverted_perspective_oblique.png` | inverted_perspective_oblique | `INVERTED-PERSPECTIVE-2026` | 600x520 中等透视梯形反色码，验证暗底亮码的透视采样恢复。 |
+| <img src="QR/14_perspective_oblique.png" width="180" alt="14_perspective_oblique.png"> | `QR/14_perspective_oblique.png` | perspective_oblique | `PERSPECTIVE-OBLIQUE-2026` | 600x520 画幅上的中等强度透视梯形（上边较短，四角定位图案完整）。 |
+| <img src="QR/15_perspective_small.png" width="180" alt="15_perspective_small.png"> | `QR/15_perspective_small.png` | perspective_small | `PERSPECTIVE-SMALL-2026` | 340x280 小画幅 + 强透视 + 倾斜，模拟手机远距离斜拍。 |
+| <img src="QR/16_curved_surface.png" width="180" alt="16_curved_surface.png"> | `QR/16_curved_surface.png` | curved_surface_bow | `CURVED-SURFACE-QR-2026` | 纸张弯曲导致四边向内抛物弯曲（12px 弓形畸变）。 |
+| <img src="QR/43_inverted_perspective_oblique.png" width="180" alt="43_inverted_perspective_oblique.png"> | `QR/43_inverted_perspective_oblique.png` | inverted_perspective_oblique | `INVERTED-PERSPECTIVE-2026` | 600x520 中等透视梯形反色码，验证暗底亮码的透视采样恢复。 |
 
 ### 1.4 遮挡与污损
 
 | 图片 | 文件 | 场景 | 预期码值 | 说明 |
 | --- | --- | --- | --- | --- |
-| <img src="17_occlusion_white.png" width="180" alt="17_occlusion_white.png"> | `17_occlusion_white.png` | occlusion_center_white | `OCCLUSION-WHITE-2026` | Version 4 / EC H，中心 16x16 模块不透明白色遮挡（约 23.5% 面积）。 |
-| <img src="18_occlusion_black.png" width="180" alt="18_occlusion_black.png"> | `18_occlusion_black.png` | occlusion_center_black | `OCCLUSION-BLACK-2026` | Version 4 / EC H，中心 16x16 模块不透明黑色遮挡（约 23.5% 面积）。 |
-| <img src="19_shadow_gradient.png" width="180" alt="19_shadow_gradient.png"> | `19_shadow_gradient.png` | shadow_gradient_low_contrast | `SHADOW-GRADIENT-QR-2026` | 从左上到右下递减的强阴影梯度并叠加低对比度压缩，模拟单侧背光。 |
-| <img src="20_lowcontrast_noise_speckle.png" width="180" alt="20_lowcontrast_noise_speckle.png"> | `20_lowcontrast_noise_speckle.png` | lowcontrast_noise_speckle | `LOW-CONTRAST-NOISE-2026` | 低对比度（±12 噪声）+ 约 3% 黑白 3x3 污渍斑点。 |
-| <img src="44_inverted_lowcontrast_noise.png" width="180" alt="44_inverted_lowcontrast_noise.png"> | `44_inverted_lowcontrast_noise.png` | inverted_lowcontrast_noise | `INVERTED-LOW-CONTRAST-2026` | 暗底亮码低对比度（背景 60 / 模块 170）+ ±8 噪声，验证反色低对比度恢复。 |
-| <img src="45_inverted_shadow_gradient.png" width="180" alt="45_inverted_shadow_gradient.png"> | `45_inverted_shadow_gradient.png` | inverted_shadow_gradient | `INVERTED-SHADOW-GRADIENT-2026` | 暗底亮码叠加从左上到右下的阴影梯度，验证反色码在单侧背光下的恢复。 |
-| <img src="46_inverted_occlusion_white.png" width="180" alt="46_inverted_occlusion_white.png"> | `46_inverted_occlusion_white.png` | inverted_occlusion_center_white | `INVERTED-OCCLUSION-WHITE-2026` | Version 4 / EC H 反色码中心 16x16 模块白色遮挡，验证暗底亮码的遮挡擦除恢复。 |
-| <img src="47_inverted_occlusion_black.png" width="180" alt="47_inverted_occlusion_black.png"> | `47_inverted_occlusion_black.png` | inverted_occlusion_center_black | `INVERTED-OCCLUSION-BLACK-2026` | Version 4 / EC H 反色码中心 16x16 模块黑色遮挡，验证暗底亮码的遮挡擦除恢复。 |
+| <img src="QR/17_occlusion_white.png" width="180" alt="17_occlusion_white.png"> | `QR/17_occlusion_white.png` | occlusion_center_white | `OCCLUSION-WHITE-2026` | Version 4 / EC H，中心 16x16 模块不透明白色遮挡（约 23.5% 面积）。 |
+| <img src="QR/18_occlusion_black.png" width="180" alt="18_occlusion_black.png"> | `QR/18_occlusion_black.png` | occlusion_center_black | `OCCLUSION-BLACK-2026` | Version 4 / EC H，中心 16x16 模块不透明黑色遮挡（约 23.5% 面积）。 |
+| <img src="QR/19_shadow_gradient.png" width="180" alt="19_shadow_gradient.png"> | `QR/19_shadow_gradient.png` | shadow_gradient_low_contrast | `SHADOW-GRADIENT-QR-2026` | 从左上到右下递减的强阴影梯度并叠加低对比度压缩，模拟单侧背光。 |
+| <img src="QR/20_lowcontrast_noise_speckle.png" width="180" alt="20_lowcontrast_noise_speckle.png"> | `QR/20_lowcontrast_noise_speckle.png` | lowcontrast_noise_speckle | `LOW-CONTRAST-NOISE-2026` | 低对比度（±12 噪声）+ 约 3% 黑白 3x3 污渍斑点。 |
+| <img src="QR/44_inverted_lowcontrast_noise.png" width="180" alt="44_inverted_lowcontrast_noise.png"> | `QR/44_inverted_lowcontrast_noise.png` | inverted_lowcontrast_noise | `INVERTED-LOW-CONTRAST-2026` | 暗底亮码低对比度（背景 60 / 模块 170）+ ±8 噪声，验证反色低对比度恢复。 |
+| <img src="QR/45_inverted_shadow_gradient.png" width="180" alt="45_inverted_shadow_gradient.png"> | `QR/45_inverted_shadow_gradient.png` | inverted_shadow_gradient | `INVERTED-SHADOW-GRADIENT-2026` | 暗底亮码叠加从左上到右下的阴影梯度，验证反色码在单侧背光下的恢复。 |
+| <img src="QR/46_inverted_occlusion_white.png" width="180" alt="46_inverted_occlusion_white.png"> | `QR/46_inverted_occlusion_white.png` | inverted_occlusion_center_white | `INVERTED-OCCLUSION-WHITE-2026` | Version 4 / EC H 反色码中心 16x16 模块白色遮挡，验证暗底亮码的遮挡擦除恢复。 |
+| <img src="QR/47_inverted_occlusion_black.png" width="180" alt="47_inverted_occlusion_black.png"> | `QR/47_inverted_occlusion_black.png` | inverted_occlusion_center_black | `INVERTED-OCCLUSION-BLACK-2026` | Version 4 / EC H 反色码中心 16x16 模块黑色遮挡，验证暗底亮码的遮挡擦除恢复。 |
 
 ### 1.5 模糊
 
 | 图片 | 文件 | 场景 | 预期码值 | 说明 |
 | --- | --- | --- | --- | --- |
-| <img src="21_defocus_blur.png" width="180" alt="21_defocus_blur.png"> | `21_defocus_blur.png` | defocus_blur_x2 | `DEFOCUS-BLUR-QR-2026` | 3 像素小模块 + 两次 3x3 高斯失焦模糊。 |
-| <img src="22_motion_blur.png" width="180" alt="22_motion_blur.png"> | `22_motion_blur.png` | motion_blur_horizontal_r2 | `MOTION-BLUR-QR-2026` | 水平 5 像素均值运动模糊（模拟手持拍摄抖动）。 |
-| <img src="48_inverted_defocus_blur.png" width="180" alt="48_inverted_defocus_blur.png"> | `48_inverted_defocus_blur.png` | inverted_defocus_blur | `INVERTED-DEFOCUS-BLUR-2026` | 4 像素模块暗底亮码 + 3x3 失焦模糊，验证反色码模糊恢复。 |
+| <img src="QR/21_defocus_blur.png" width="180" alt="21_defocus_blur.png"> | `QR/21_defocus_blur.png` | defocus_blur_x2 | `DEFOCUS-BLUR-QR-2026` | 3 像素小模块 + 两次 3x3 高斯失焦模糊。 |
+| <img src="QR/22_motion_blur.png" width="180" alt="22_motion_blur.png"> | `QR/22_motion_blur.png` | motion_blur_horizontal_r2 | `MOTION-BLUR-QR-2026` | 水平 5 像素均值运动模糊（模拟手持拍摄抖动）。 |
+| <img src="QR/48_inverted_defocus_blur.png" width="180" alt="48_inverted_defocus_blur.png"> | `QR/48_inverted_defocus_blur.png` | inverted_defocus_blur | `INVERTED-DEFOCUS-BLUR-2026` | 4 像素模块暗底亮码 + 3x3 失焦模糊，验证反色码模糊恢复。 |
 
 ### 1.6 反光
 
 | 图片 | 文件 | 场景 | 预期码值 | 说明 |
 | --- | --- | --- | --- | --- |
-| <img src="23_glare_data_balanced.png" width="180" alt="23_glare_data_balanced.png"> | `23_glare_data_balanced.png` | specular_glare_data_area | `SPECULAR-GLARE-DATA-2026` | 数据区局部高光核心（饱和至 253）+ 洗白晕边，覆盖约 1/4 数据区。 |
-| <img src="24_glare_finder_edge_deep.png" width="180" alt="24_glare_finder_edge_deep.png"> | `24_glare_finder_edge_deep.png` | specular_glare_finder_edge | `SPECULAR-GLARE-FINDER-2026` | 高光覆盖左上定位图案边缘，需要 Deep 档增强、开放外圈定位扫描与通道兜底。 |
-| <img src="25_glare_color_channel_deep.png" width="180" alt="25_glare_color_channel_deep.png"> | `25_glare_color_channel_deep.png` | color_channel_fallback | `COLOR-CHANNEL-GLARE-2026` | 彩色反光模拟：亮度通道近似恒定（约 23），红通道保留 0/77 对比，需 Deep 档 CGImage 单通道兜底。；仅 CGImage |
+| <img src="QR/23_glare_data_balanced.png" width="180" alt="23_glare_data_balanced.png"> | `QR/23_glare_data_balanced.png` | specular_glare_data_area | `SPECULAR-GLARE-DATA-2026` | 数据区局部高光核心（饱和至 253）+ 洗白晕边，覆盖约 1/4 数据区。 |
+| <img src="QR/24_glare_finder_edge_deep.png" width="180" alt="24_glare_finder_edge_deep.png"> | `QR/24_glare_finder_edge_deep.png` | specular_glare_finder_edge | `SPECULAR-GLARE-FINDER-2026` | 高光覆盖左上定位图案边缘，需要 Deep 档增强、开放外圈定位扫描与通道兜底。 |
+| <img src="QR/25_glare_color_channel_deep.png" width="180" alt="25_glare_color_channel_deep.png"> | `QR/25_glare_color_channel_deep.png` | color_channel_fallback | `COLOR-CHANNEL-GLARE-2026` | 彩色反光模拟：亮度通道近似恒定（约 23），红通道保留 0/77 对比，需 Deep 档 CGImage 单通道兜底。；仅 CGImage |
 
 ### 1.7 褶皱
 
 | 图片 | 文件 | 场景 | 预期码值 | 说明 |
 | --- | --- | --- | --- | --- |
-| <img src="26_wrinkle_crease_deep.png" width="180" alt="26_wrinkle_crease_deep.png"> | `26_wrinkle_crease_deep.png` | wrinkle_crease_shadow | `WRINKLE-CREASE-ROBUSTNESS-2026` | 正弦褶皱位移场（振幅 0.70 模块）+ 横向折痕阴影（强度 0.55）。 |
+| <img src="QR/26_wrinkle_crease_deep.png" width="180" alt="26_wrinkle_crease_deep.png"> | `QR/26_wrinkle_crease_deep.png` | wrinkle_crease_shadow | `WRINKLE-CREASE-ROBUSTNESS-2026` | 正弦褶皱位移场（振幅 0.70 模块）+ 横向折痕阴影（强度 0.55）。 |
 
 ### 1.8 远距离小码
 
 | 图片 | 文件 | 场景 | 预期码值 | 说明 |
 | --- | --- | --- | --- | --- |
-| <img src="27_far_small_1080p.png" width="180" alt="27_far_small_1080p.png"> | `27_far_small_1080p.png` | far_small_1080p_1_8px | `DISTANT-SMALL-QR-2026` | 1920x1080 画布中央，Version 2、1.8px 模块、±10 噪声。 |
-| <img src="28_far_small_blur_deep.png" width="180" alt="28_far_small_blur_deep.png"> | `28_far_small_blur_deep.png` | far_small_blur_2px | `DISTANT-SMALL-BLUR-2026` | 1920x1080 画布中央，Version 2、2.0px 模块 + 3x3 失焦模糊。 |
-| <img src="29_far_small_multi_2codes.png" width="180" alt="29_far_small_multi_2codes.png"> | `29_far_small_multi_2codes.png` | far_small_multi_two_codes | `FAR-LEFT-2026`<br>`FAR-RIGHT-2026` | 1920x1080 画布左右各一个 Version 2、2.0px 小码 + ±8 噪声，多码模式。 |
-| <img src="51_inverted_far_small_1080p.png" width="180" alt="51_inverted_far_small_1080p.png"> | `51_inverted_far_small_1080p.png` | inverted_far_small_1080p | `FAR-INVERTED-1080P-2026` | 1920x1080 亮色画面中央约 99px 暗底亮码 + ±5 噪声，模拟远距离拍摄反色码。 |
+| <img src="QR/27_far_small_1080p.png" width="180" alt="27_far_small_1080p.png"> | `QR/27_far_small_1080p.png` | far_small_1080p_1_8px | `DISTANT-SMALL-QR-2026` | 1920x1080 画布中央，Version 2、1.8px 模块、±10 噪声。 |
+| <img src="QR/28_far_small_blur_deep.png" width="180" alt="28_far_small_blur_deep.png"> | `QR/28_far_small_blur_deep.png` | far_small_blur_2px | `DISTANT-SMALL-BLUR-2026` | 1920x1080 画布中央，Version 2、2.0px 模块 + 3x3 失焦模糊。 |
+| <img src="QR/29_far_small_multi_2codes.png" width="180" alt="29_far_small_multi_2codes.png"> | `QR/29_far_small_multi_2codes.png` | far_small_multi_two_codes | `FAR-LEFT-2026`<br>`FAR-RIGHT-2026` | 1920x1080 画布左右各一个 Version 2、2.0px 小码 + ±8 噪声，多码模式。 |
+| <img src="QR/51_inverted_far_small_1080p.png" width="180" alt="51_inverted_far_small_1080p.png"> | `QR/51_inverted_far_small_1080p.png` | inverted_far_small_1080p | `FAR-INVERTED-1080P-2026` | 1920x1080 亮色画面中央约 99px 暗底亮码 + ±5 噪声，模拟远距离拍摄反色码。 |
 
 ### 1.9 多码
 
 | 图片 | 文件 | 场景 | 预期码值 | 说明 |
 | --- | --- | --- | --- | --- |
-| <img src="30_multi_4_codes.png" width="180" alt="30_multi_4_codes.png"> | `30_multi_4_codes.png` | multi_four_clean_codes | `MULTI-TL`<br>`MULTI-TR`<br>`MULTI-BR`<br>`MULTI-BL` | 1000x1000 画幅四角各一个 Version 2 清晰码，验证多码检测与排序去重。 |
-| <img src="31_multi_mixed_rotated.png" width="180" alt="31_multi_mixed_rotated.png"> | `31_multi_mixed_rotated.png` | multi_mixed_upright_rotated | `MIXED-UPRIGHT-2026`<br>`MIXED-ROTATED-2026` | 1000x500 画幅左侧正向码 + 右侧旋转 18 度码，验证多码任意方向识别。 |
-| <img src="50_mixed_polarity_multi_2codes.png" width="180" alt="50_mixed_polarity_multi_2codes.png"> | `50_mixed_polarity_multi_2codes.png` | multi_mixed_polarity_two_codes | `MIXED-NORMAL-POLARITY-2026`<br>`MIXED-INVERTED-POLARITY-2026` | 900x420 画幅左侧正向码 + 右侧暗底亮码，验证多码模式同时识别两种极性。 |
+| <img src="QR/30_multi_4_codes.png" width="180" alt="30_multi_4_codes.png"> | `QR/30_multi_4_codes.png` | multi_four_clean_codes | `MULTI-TL`<br>`MULTI-TR`<br>`MULTI-BR`<br>`MULTI-BL` | 1000x1000 画幅四角各一个 Version 2 清晰码，验证多码检测与排序去重。 |
+| <img src="QR/31_multi_mixed_rotated.png" width="180" alt="31_multi_mixed_rotated.png"> | `QR/31_multi_mixed_rotated.png` | multi_mixed_upright_rotated | `MIXED-UPRIGHT-2026`<br>`MIXED-ROTATED-2026` | 1000x500 画幅左侧正向码 + 右侧旋转 18 度码，验证多码任意方向识别。 |
+| <img src="QR/50_mixed_polarity_multi_2codes.png" width="180" alt="50_mixed_polarity_multi_2codes.png"> | `QR/50_mixed_polarity_multi_2codes.png` | multi_mixed_polarity_two_codes | `MIXED-NORMAL-POLARITY-2026`<br>`MIXED-INVERTED-POLARITY-2026` | 900x420 画幅左侧正向码 + 右侧暗底亮码，验证多码模式同时识别两种极性。 |
 
 ### 1.10 负样本
 
 | 图片 | 文件 | 场景 | 预期码值 | 说明 |
 | --- | --- | --- | --- | --- |
-| <img src="32_negative_blank.png" width="180" alt="32_negative_blank.png"> | `32_negative_blank.png` | negative_blank_white | 无（负样本） | 纯白空白图片，不得产生任何检测或解码结果。 |
-| <img src="33_negative_noise.png" width="180" alt="33_negative_noise.png"> | `33_negative_noise.png` | negative_random_noise | 无（负样本） | 400x400 随机灰度噪声，验证不存在二维码误识别。 |
-| <img src="34_negative_1d_barcode.png" width="180" alt="34_negative_1d_barcode.png"> | `34_negative_1d_barcode.png` | negative_1d_barcode | 无（负样本） | 一维条码条纹图案；当前只支持 QR Code，不得误识别为 QR。 |
-| <img src="35_negative_damaged_qr.png" width="180" alt="35_negative_damaged_qr.png"> | `35_negative_damaged_qr.png` | negative_damaged_beyond_rs | 无（负样本） | 定位图案完整但数据区超过 70% 被随机破坏，超出 EC L 纠错能力；不得输出错误解码文本。 |
+| <img src="QR/32_negative_blank.png" width="180" alt="32_negative_blank.png"> | `QR/32_negative_blank.png` | negative_blank_white | 无（负样本） | 纯白空白图片，不得产生任何检测或解码结果。 |
+| <img src="QR/33_negative_noise.png" width="180" alt="33_negative_noise.png"> | `QR/33_negative_noise.png` | negative_random_noise | 无（负样本） | 400x400 随机灰度噪声，验证不存在二维码误识别。 |
+| <img src="QR/34_negative_1d_barcode.png" width="180" alt="34_negative_1d_barcode.png"> | `QR/34_negative_1d_barcode.png` | negative_1d_barcode | 无（负样本） | 一维条码条纹图案；当前只支持 QR Code，不得误识别为 QR。 |
+| <img src="QR/35_negative_damaged_qr.png" width="180" alt="35_negative_damaged_qr.png"> | `QR/35_negative_damaged_qr.png` | negative_damaged_beyond_rs | 无（负样本） | 定位图案完整但数据区超过 70% 被随机破坏，超出 EC L 纠错能力；不得输出错误解码文本。 |
 
 ### 1.11 图片格式
 
 | 图片 | 文件 | 场景 | 预期码值 | 说明 |
 | --- | --- | --- | --- | --- |
-| <img src="36_jpeg_q60_compression.jpg" width="180" alt="36_jpeg_q60_compression.jpg"> | `36_jpeg_q60_compression.jpg` | jpeg_compression_q60 | `JPEG-COMPRESSION-Q60-2026` | Version 4 / 5px 模块 PNG 转 JPEG（质量 0.60），验证有损压缩容忍度。 |
-| <img src="37_jpeg_exif6.jpg" width="180" alt="37_jpeg_exif6.jpg"> | `37_jpeg_exif6.jpg` | jpeg_exif_orientation_6 | `JPEG-EXIF-ORIENTATION-2026` | JPEG 含 EXIF Orientation=6，像素存储为逆时针旋转 90 度，读取时自动校正方向。 |
-| <img src="38_pure_barcode_mode.png" width="180" alt="38_pure_barcode_mode.png"> | `38_pure_barcode_mode.png` | pure_barcode_no_quiet_zone | `PURE-BARCODE-MODE-2026` | 二维码无静区、紧贴四边；需开启 pureBarcode 选项解码。；`pureBarcode=YES` |
-| <img src="49_inverted_jpeg_q60.jpg" width="180" alt="49_inverted_jpeg_q60.jpg"> | `49_inverted_jpeg_q60.jpg` | inverted_jpeg_compression_q60 | `INVERTED-JPEG-Q60-2026` | 暗底亮码 PNG 转 JPEG（质量 0.60），验证反色码有损压缩容忍度。 |
+| <img src="QR/36_jpeg_q60_compression.jpg" width="180" alt="36_jpeg_q60_compression.jpg"> | `QR/36_jpeg_q60_compression.jpg` | jpeg_compression_q60 | `JPEG-COMPRESSION-Q60-2026` | Version 4 / 5px 模块 PNG 转 JPEG（质量 0.60），验证有损压缩容忍度。 |
+| <img src="QR/37_jpeg_exif6.jpg" width="180" alt="37_jpeg_exif6.jpg"> | `QR/37_jpeg_exif6.jpg` | jpeg_exif_orientation_6 | `JPEG-EXIF-ORIENTATION-2026` | JPEG 含 EXIF Orientation=6，像素存储为逆时针旋转 90 度，读取时自动校正方向。 |
+| <img src="QR/38_pure_barcode_mode.png" width="180" alt="38_pure_barcode_mode.png"> | `QR/38_pure_barcode_mode.png` | pure_barcode_no_quiet_zone | `PURE-BARCODE-MODE-2026` | 二维码无静区、紧贴四边；需开启 pureBarcode 选项解码。；`pureBarcode=YES` |
+| <img src="QR/49_inverted_jpeg_q60.jpg" width="180" alt="49_inverted_jpeg_q60.jpg"> | `QR/49_inverted_jpeg_q60.jpg` | inverted_jpeg_compression_q60 | `INVERTED-JPEG-Q60-2026` | 暗底亮码 PNG 转 JPEG（质量 0.60），验证反色码有损压缩容忍度。 |
 
 ### 1.12 真实场景
 
 | 图片 | 文件 | 场景 | 预期码值 | 说明 |
 | --- | --- | --- | --- | --- |
-| <img src="41_inverted_camera_1080p.png" width="180" alt="41_inverted_camera_1080p.png"> | `41_inverted_camera_1080p.png` | inverted_camera_frame_1080p | `INVERTED-CAMERA-1080P-2026` | 1080x1920 白色相机取景画面中央放置暗底亮码（296x296），模拟实时扫描 Auto 升级单码路径。 |
-| <img src="52_normal_on_dark_scene_1080p.png" width="180" alt="52_normal_on_dark_scene_1080p.png"> | `52_normal_on_dark_scene_1080p.png` | normal_qr_on_dark_scene_1080p | `NORMAL-ON-DARK-SCENE-2026` | 1080x1920 暗色环境（背景 30）中放置正常亮底二维码卡片，验证暗场亮码识别。 |
-| <img src="53_real_bridge_photo.jpg" width="180" alt="53_real_bridge_photo.jpg"> | `53_real_bridge_photo.jpg` | real_bridge_photo_album | `http://www.caroltech.cn/BridgeManage/index.html?code=021QPGLS&id=3572` | 用户相册实拍桥梁管理二维码照片（768x1024，iPhone 6 Plus），验证相册选图与真实照片二维码识别耗时。 |
+| <img src="QR/41_inverted_camera_1080p.png" width="180" alt="41_inverted_camera_1080p.png"> | `QR/41_inverted_camera_1080p.png` | inverted_camera_frame_1080p | `INVERTED-CAMERA-1080P-2026` | 1080x1920 白色相机取景画面中央放置暗底亮码（296x296），模拟实时扫描 Auto 升级单码路径。 |
+| <img src="QR/52_normal_on_dark_scene_1080p.png" width="180" alt="52_normal_on_dark_scene_1080p.png"> | `QR/52_normal_on_dark_scene_1080p.png` | normal_qr_on_dark_scene_1080p | `NORMAL-ON-DARK-SCENE-2026` | 1080x1920 暗色环境（背景 30）中放置正常亮底二维码卡片，验证暗场亮码识别。 |
+| <img src="QR/53_real_bridge_photo.jpg" width="180" alt="53_real_bridge_photo.jpg"> | `QR/53_real_bridge_photo.jpg` | real_bridge_photo_album | `http://www.caroltech.cn/BridgeManage/index.html?code=021QPGLS&id=3572` | 用户相册实拍桥梁管理二维码照片（768x1024，iPhone 6 Plus），验证相册选图与真实照片二维码识别耗时。 |
 
 ## 二、一维码（OneD）测试图
 
@@ -304,24 +305,24 @@
 
 | 图片 | 文件 | Mode | 场景 | 预期码值 |
 | --- | --- | --- | --- | --- |
-| <img src="maxicode_mode2.png" width="180" alt="maxicode_mode2"> | `maxicode_mode2.png` | 2 | Mode 2 结构化承运商码 | `Mode2 payload 123` |
-| <img src="maxicode_mode3.png" width="180" alt="maxicode_mode3"> | `maxicode_mode3.png` | 3 | Mode 3 结构化承运商码 | `Mode3 payload` |
-| <img src="maxicode_mode4.png" width="180" alt="maxicode_mode4"> | `maxicode_mode4.png` | 4 | Mode 4 标准 6×6 区块 | `HELLO-MAXICODE-2026` |
-| <img src="maxicode_mode4_rotated180.png" width="180" alt="maxicode_mode4_rotated180"> | `maxicode_mode4_rotated180.png` | 4 | Mode 4 旋转 180° | `HELLO-MAXICODE-2026` |
-| <img src="maxicode_mode5.png" width="180" alt="maxicode_mode5"> | `maxicode_mode5.png` | 5 | Mode 5 全 ECI/扩展编码 | `THE QUICK BROWN FOX JUMPS OVER THE LAZY DOG 0123456789` |
+| <img src="MaxiCode/maxicode_mode2.png" width="180" alt="maxicode_mode2"> | `MaxiCode/maxicode_mode2.png` | 2 | Mode 2 结构化承运商码 | `Mode2 payload 123` |
+| <img src="MaxiCode/maxicode_mode3.png" width="180" alt="maxicode_mode3"> | `MaxiCode/maxicode_mode3.png` | 3 | Mode 3 结构化承运商码 | `Mode3 payload` |
+| <img src="MaxiCode/maxicode_mode4.png" width="180" alt="maxicode_mode4"> | `MaxiCode/maxicode_mode4.png` | 4 | Mode 4 标准 6×6 区块 | `HELLO-MAXICODE-2026` |
+| <img src="MaxiCode/maxicode_mode4_rotated180.png" width="180" alt="maxicode_mode4_rotated180"> | `MaxiCode/maxicode_mode4_rotated180.png` | 4 | Mode 4 旋转 180° | `HELLO-MAXICODE-2026` |
+| <img src="MaxiCode/maxicode_mode5.png" width="180" alt="maxicode_mode5"> | `MaxiCode/maxicode_mode5.png` | 5 | Mode 5 全 ECI/扩展编码 | `THE QUICK BROWN FOX JUMPS OVER THE LAZY DOG 0123456789` |
 
-## 五、水印码测试图
+## 五、水印码测试图（载体样本）
 
 共 2 张，码值由 `QCWatermarkExtract` 实测。
 
 | 图片 | 文件 | 格式 | 预期码值 | 提取置信度 |
 | --- | --- | --- | --- | --- |
-| <img src="watermark_carrier.png" width="180" alt="watermark_carrier"> | `watermark_carrier.png` | PNG 载体 | `bridge-inspect-2026` | 1.00 |
-| <img src="watermark_carrier_jpeg80.jpg" width="180" alt="watermark_carrier_jpeg80"> | `watermark_carrier_jpeg80.jpg` | JPEG（质量 80） | `bridge-inspect-2026` | 1.00 |
+| <img src="Watermark/Carrier/watermark_carrier.png" width="180" alt="watermark_carrier"> | `Watermark/Carrier/watermark_carrier.png` | PNG 载体 | `bridge-inspect-2026` | 1.00 |
+| <img src="Watermark/Carrier/watermark_carrier_jpeg80.jpg" width="180" alt="watermark_carrier_jpeg80"> | `Watermark/Carrier/watermark_carrier_jpeg80.jpg` | JPEG（质量 80） | `bridge-inspect-2026` | 1.00 |
 
 ## 六、使用说明
 
 - 正样本：解码结果应包含表中全部预期码值；多码图不限返回顺序。
 - 负样本（预期不识别）：应返回空结果，不应产生误识别。
 - OneD / TwoD / 混合扫码的完整扫描页支持相册多码识别，默认 `albumMultiCodeEnabled = NO`（仅返回首个有效结果）；需一次返回同图全部码值时设置 `albumMultiCodeEnabled = YES`，数量上限由 `albumMaxResults`（默认 8，范围 1–16）控制。
-- QR 档位建议参考 `manifest.json` 中的 `recommended_efforts`；`pure_barcode = true` 的图片需设置 `opts.pureBarcode = YES`。
+- QR 档位建议参考 `QR/manifest.json` 中的 `recommended_efforts`；`pure_barcode = true` 的图片需设置 `opts.pureBarcode = YES`。

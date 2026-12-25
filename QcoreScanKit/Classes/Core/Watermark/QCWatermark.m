@@ -45,8 +45,11 @@ static const uint8_t QCWatermarkMagic0 = 0x51;
 static const uint8_t QCWatermarkMagic1 = 0x57;
 static const uint8_t QCWatermarkVersionLegacy = 1;
 static const uint8_t QCWatermarkVersion = 2;
-/// 扩展自由水印（version = 4）内部固定使用的抗重编码强度，保证图片经 HEIC/JPEG 有损重编码后仍可纠错恢复。
-static const double QCWatermarkExtendedBlindStrength = 56.0;
+/// 扩展自由水印（version = 4）内部使用的抗重编码强度：仅写亮度通道 Y，
+/// 在 HEIC/JPEG 重编码后仍可通过 RS 纠错恢复，同时控制平滑区域块状痕迹。
+static const double QCWatermarkExtendedBlindStrength = 28.0;
+/// 旧版扩展水印固定强度（三通道，兼容历史已上传图片提取）。
+static const double QCWatermarkExtendedLegacyBlindStrength = 56.0;
 
 /// 8×8 正交 DCT 基矩阵，初始化后只读。
 static double gQCWatermarkBasis[8][8];
@@ -156,6 +159,16 @@ static QCBlindWatermarkOptions QCWatermarkMakeBlindOptions(double strength) {
     QCBlindWatermarkOptions options = QCBlindWatermarkOptionsDefault();
     options.d1 = strength * 1.5;
     options.d2 = strength * (5.0 / 6.0);
+    return options;
+}
+
+/// 扩展自由水印（长载荷）专用选项：仅使用亮度通道 Y 嵌入/提取，避免 U/V 色度被量化后出现肉眼可见的彩色块状痕迹。
+/// 仍保持原有扩展强度以保留抗重编码能力；旧版三通道扩展水印图片可从 Y 通道兼容提取。
+/// @param strength 标准强度（8..64）。
+/// @return 返回仅亮度通道的盲水印选项。
+static QCBlindWatermarkOptions QCWatermarkMakeExtendedBlindOptions(double strength) {
+    QCBlindWatermarkOptions options = QCWatermarkMakeBlindOptions(strength);
+    options.lumaOnly = YES;
     return options;
 }
 
@@ -842,6 +855,7 @@ QCWatermarkOptions QCWatermarkOptionsDefault(void) {
     QCWatermarkOptions options;
     options.strength = 24.0;
     options.algorithm = QCWatermarkAlgorithmDCTDifferential;
+    options.lumaOnly = NO;
     return options;
 }
 
@@ -891,8 +905,8 @@ CGImageRef QCWatermarkEmbedImage(CGImageRef image,
             return NULL;
         }
         (void)extendedStrength;
-        // 扩展帧固定使用抗重编码强度，确保经 HEIC/JPEG 有损重编码后仍能通过 RS 纠错恢复。
-        QCBlindWatermarkOptions blindOptions = QCWatermarkMakeBlindOptions(QCWatermarkExtendedBlindStrength);
+        // 扩展帧固定使用抗重编码强度，确保经 HEIC/JPEG 有损重编码后仍能通过 RS 纠错恢复；仅写亮度通道避免色度块状痕迹。
+        QCBlindWatermarkOptions blindOptions = QCWatermarkMakeExtendedBlindOptions(QCWatermarkExtendedBlindStrength);
         return QCWatermarkEmbedExtendedBlind(image, payloadData, &blindOptions, error);
     }
     uint8_t frame[QCWatermarkFrameBytes];
@@ -910,6 +924,7 @@ CGImageRef QCWatermarkEmbedImage(CGImageRef image,
     }
     if (algorithm == QCWatermarkAlgorithmBlindDWT) {
         QCBlindWatermarkOptions blindOptions = QCWatermarkMakeBlindOptions(strength);
+        blindOptions.lumaOnly = opts ? opts->lumaOnly : NO;
         return QCBlindWatermarkEmbedImage(image, payload, &blindOptions, error);
     }
     size_t width = CGImageGetWidth(image);
@@ -1020,8 +1035,8 @@ CGImageRef QCWatermarkCreateCarrierImage(NSString *payload,
             return NULL;
         }
         (void)extendedStrength;
-        // 扩展帧固定使用抗重编码强度，确保经 HEIC/JPEG 有损重编码后仍能通过 RS 纠错恢复。
-        QCBlindWatermarkOptions extendedBlind = QCWatermarkMakeBlindOptions(QCWatermarkExtendedBlindStrength);
+        // 扩展帧固定使用抗重编码强度，确保经 HEIC/JPEG 有损重编码后仍能通过 RS 纠错恢复；仅写亮度通道避免色度块状痕迹。
+        QCBlindWatermarkOptions extendedBlind = QCWatermarkMakeExtendedBlindOptions(QCWatermarkExtendedBlindStrength);
         return QCWatermarkCreateExtendedCarrier(payloadData, width, height, &extendedBlind, error);
     }
     uint8_t frame[QCWatermarkFrameBytes];
@@ -1040,6 +1055,7 @@ CGImageRef QCWatermarkCreateCarrierImage(NSString *payload,
     }
     if (algorithm == QCWatermarkAlgorithmBlindDWT) {
         QCBlindWatermarkOptions blindOptions = QCWatermarkMakeBlindOptions(strength);
+        blindOptions.lumaOnly = opts ? opts->lumaOnly : NO;
         return QCBlindWatermarkCreateCarrierImage(payload, width, height, &blindOptions, error);
     }
     (void)strength;
@@ -1794,7 +1810,8 @@ static NSString *QCWatermarkParseExtendedBits(NSData *bitData,
 
 /// 提取扩展自由水印（载荷超过 58 字节的抗攻击盲水印）。
 /// 依次尝试原图与 0°/90°/180°/270° 旋转，按图片自身分块数推导 wm_shape = block_num - 1 后解析扩展帧；
-/// 优先使用 version = 4 的抗重编码强度 + RS 纠错，未命中时回退默认强度兼容旧版 version = 3 帧。
+/// 优先使用 version = 4 的当前抗重编码强度（仅亮度通道 Y）+ RS 纠错，
+/// 未命中时依次回退旧版 strength = 56 的三通道扩展帧与默认 strength = 24 的 version = 3 帧，保证历史图片可提取。
 /// 为控制失败回退耗时，超过约 420 万像素的图片仅尝试原方向与当前抗重编码强度，不再尝试多方向旋转与旧版强度回退。
 /// @param image 输入图像。
 /// @return 提取成功返回结果对象；未命中返回 nil。
@@ -1810,18 +1827,25 @@ static QCWatermarkResult *QCWatermarkExtractExtended(CGImageRef image) {
     if (capacityBits < (NSUInteger)QCWatermarkExtendedHeaderBytes * 8u + 8u) {
         return nil;
     }
-    QCBlindWatermarkOptions strongOptions = QCWatermarkMakeBlindOptions(QCWatermarkExtendedBlindStrength);
+    QCBlindWatermarkOptions strongOptions = QCWatermarkMakeExtendedBlindOptions(QCWatermarkExtendedBlindStrength);
+    QCBlindWatermarkOptions legacyStrongOptions = QCWatermarkMakeExtendedBlindOptions(QCWatermarkExtendedLegacyBlindStrength);
     QCBlindWatermarkOptions legacyOptions = QCBlindWatermarkOptionsDefault();
     for (int turns = 0; turns < maxTurns; turns++) {
         CGImageRef candidate = (turns == 0) ? CGImageRetain(image) : QCWatermarkCreateRotatedImage(image, turns);
         if (!candidate) {
             continue;
         }
-        QCBlindWatermarkRawResult *raw = QCBlindWatermarkExtractRawResult(candidate, capacityBits, &strongOptions, NULL);
-        if (!raw && !largeImage) {
-            raw = QCBlindWatermarkExtractRawResult(candidate, capacityBits, &legacyOptions, NULL);
-        }
-        if (raw) {
+        QCBlindWatermarkOptions attemptOptions[3] = {
+            strongOptions,
+            largeImage ? strongOptions : legacyStrongOptions,
+            largeImage ? strongOptions : legacyOptions,
+        };
+        int attemptCount = largeImage ? 1 : 3;
+        for (int attempt = 0; attempt < attemptCount; attempt++) {
+            QCBlindWatermarkRawResult *raw = QCBlindWatermarkExtractRawResult(candidate, capacityBits, &attemptOptions[attempt], NULL);
+            if (!raw) {
+                continue;
+            }
             NSUInteger requiredBits = 0;
             NSString *text = QCWatermarkParseExtendedBits(raw.bits, capacityBits, &requiredBits);
             if (text.length > 0) {
@@ -1832,23 +1856,6 @@ static QCWatermarkResult *QCWatermarkExtractExtended(CGImageRef image) {
                                                     algorithm:QCWatermarkAlgorithmBlindDWT
                                                     frameBits:requiredBits
                                                      extended:YES];
-            }
-            // 抗重编码强度未命中时，兼容旧版默认强度（version = 3）生成的图片；超大图片跳过旧版强度回退以控制耗时。
-            if (!largeImage && (strongOptions.d1 != legacyOptions.d1 || strongOptions.d2 != legacyOptions.d2)) {
-                QCBlindWatermarkRawResult *legacyRaw = QCBlindWatermarkExtractRawResult(candidate, capacityBits, &legacyOptions, NULL);
-                if (legacyRaw) {
-                    NSUInteger legacyRequiredBits = 0;
-                    NSString *legacyText = QCWatermarkParseLegacyExtendedBits(legacyRaw.bits, capacityBits, &legacyRequiredBits);
-                    if (legacyText.length > 0) {
-                        CGImageRelease(candidate);
-                        return [[QCWatermarkResult alloc] initWithText:legacyText
-                                                            confidence:legacyRaw.confidence
-                                                            blockCount:legacyRaw.blockCount
-                                                            algorithm:QCWatermarkAlgorithmBlindDWT
-                                                            frameBits:legacyRequiredBits
-                                                             extended:YES];
-                    }
-                }
             }
         }
         CGImageRelease(candidate);
@@ -1868,16 +1875,31 @@ static QCWatermarkResult *QCWatermarkResultFromBlindResult(QCBlindWatermarkResul
                                          extended:NO];
 }
 
+/// 尝试抗攻击盲水印固定帧提取：先兼容旧版三通道固定帧，再尝试仅亮度固定帧（新上传紧凑模式）。
+/// @param image 输入图像，不能为 NULL。
+/// @return 校验通过返回固定帧结果；均未命中返回 nil。
+static QCBlindWatermarkResult *QCWatermarkExtractFixedBlind(CGImageRef image) {
+    QCBlindWatermarkOptions legacyOptions = QCBlindWatermarkOptionsDefault();
+    QCBlindWatermarkResult *result = QCBlindWatermarkExtract(image, &legacyOptions, NULL);
+    if (result.valid) {
+        return result;
+    }
+    QCBlindWatermarkOptions lumaOptions = legacyOptions;
+    lumaOptions.lumaOnly = YES;
+    result = QCBlindWatermarkExtract(image, &lumaOptions, NULL);
+    return result.valid ? result : nil;
+}
+
 /// 尝试按抗攻击盲水印（固定帧）与扩展自由水印顺序提取，供常规回退与大图路径复用。
-/// 不超过约 420 万像素时保持原顺序：固定帧四方向旋转回退后再尝试扩展自由水印；
+/// 固定帧同时兼容旧版三通道与新版仅亮度紧凑模式；不超过约 420 万像素时保持原顺序：
+/// 固定帧四方向旋转回退后再尝试扩展自由水印；
 /// 更大的图片改为固定帧原方向 → 扩展自由水印原方向 → 固定帧四方向旋转回退（最多支持到 64,000,000 像素），
 /// 避免未旋转的扩展水印大图先做三次昂贵的整图旋转，同时保留既有大图旋转固定帧的提取能力。
 /// @param image 输入图像，不能为 NULL。
 /// @return 命中返回结果对象；未命中返回 nil。
 static QCWatermarkResult *QCWatermarkExtractBlindFallback(CGImageRef image) {
     double pixelCount = (double)CGImageGetWidth(image) * (double)CGImageGetHeight(image);
-    QCBlindWatermarkOptions blindOptions = QCBlindWatermarkOptionsDefault();
-    QCBlindWatermarkResult *blindResult = QCBlindWatermarkExtract(image, &blindOptions, NULL);
+    QCBlindWatermarkResult *blindResult = QCWatermarkExtractFixedBlind(image);
     if (blindResult.valid) {
         return QCWatermarkResultFromBlindResult(blindResult);
     }
@@ -1887,7 +1909,7 @@ static QCWatermarkResult *QCWatermarkExtractBlindFallback(CGImageRef image) {
             if (!rotated) {
                 continue;
             }
-            blindResult = QCBlindWatermarkExtract(rotated, &blindOptions, NULL);
+            blindResult = QCWatermarkExtractFixedBlind(rotated);
             CGImageRelease(rotated);
         }
         if (blindResult.valid) {
@@ -1905,7 +1927,7 @@ static QCWatermarkResult *QCWatermarkExtractBlindFallback(CGImageRef image) {
             if (!rotated) {
                 continue;
             }
-            blindResult = QCBlindWatermarkExtract(rotated, &blindOptions, NULL);
+            blindResult = QCWatermarkExtractFixedBlind(rotated);
             CGImageRelease(rotated);
         }
         if (blindResult.valid) {

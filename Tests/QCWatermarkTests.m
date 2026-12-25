@@ -150,6 +150,172 @@ static CGImageRef QCWatermarkTestTransform(CGImageRef image, int quarterTurns, d
     return output;
 }
 
+
+#pragma mark - 画质验收指标辅助
+
+/// 计算 BT.601 亮度值。
+static double QCWatermarkTestLuma(uint8_t r, uint8_t g, uint8_t b) {
+    return 0.299 * (double)r + 0.587 * (double)g + 0.114 * (double)b;
+}
+
+typedef struct {
+    double psnr;
+    double mae;
+    long long maxDiff;
+    long long maxChromaSpread;
+    NSUInteger smoothBlockCount;
+    double smoothShiftAvg;
+    double smoothShiftMax;
+    double smoothPixelMAE;
+    double smoothSeam;
+} QCWatermarkTestMetrics;
+
+/// 计算整图与平滑区域局部画质指标：用于验收水印在天空、白墙、路面等低方差区域的可见块状痕迹。
+/// 平滑块定义：8×8 对齐分块内亮度极差 ≤ 10；块均值偏移反映量化水印造成的块级亮度跳变。
+static BOOL QCWatermarkTestComputeMetrics(CGImageRef src, CGImageRef dst, QCWatermarkTestMetrics *out) {
+    if (!src || !dst || !out) return NO;
+    size_t width = CGImageGetWidth(src), height = CGImageGetHeight(src);
+    if (CGImageGetWidth(dst) != width || CGImageGetHeight(dst) != height || width < 8 || height < 8) return NO;
+    size_t bytes = width * height * 4u;
+    uint8_t *sp = calloc(bytes, 1);
+    uint8_t *dp = calloc(bytes, 1);
+    if (!sp || !dp) { free(sp); free(dp); return NO; }
+    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+    CGContextRef sc = CGBitmapContextCreate(sp, width, height, 8, width * 4, cs,
+                                            kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+    CGContextRef dc = CGBitmapContextCreate(dp, width, height, 8, width * 4, cs,
+                                            kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+    if (!sc || !dc) {
+        if (sc) CGContextRelease(sc);
+        if (dc) CGContextRelease(dc);
+        CGColorSpaceRelease(cs); free(sp); free(dp); return NO;
+    }
+    CGContextDrawImage(sc, CGRectMake(0, 0, width, height), src);
+    CGContextDrawImage(dc, CGRectMake(0, 0, width, height), dst);
+
+    double mse = 0.0, mae = 0.0;
+    long long maxDiff = 0, maxSpread = 0;
+    for (size_t i = 0; i < width * height; i++) {
+        size_t o = i * 4u;
+        int dr = (int)dp[o] - (int)sp[o];
+        int dg = (int)dp[o + 1] - (int)sp[o + 1];
+        int db = (int)dp[o + 2] - (int)sp[o + 2];
+        mse += (double)(dr * dr + dg * dg + db * db) / 3.0;
+        mae += (fabs((double)dr) + fabs((double)dg) + fabs((double)db)) / 3.0;
+        long long md = MAX(llabs(dr), MAX(llabs(dg), llabs(db)));
+        if (md > maxDiff) maxDiff = md;
+        long long spread = MAX(dr, MAX(dg, db)) - MIN(dr, MIN(dg, db));
+        if (spread > maxSpread) maxSpread = spread;
+    }
+    double mseAvg = mse / (double)(width * height);
+    double psnr = mseAvg > 0.0 ? 10.0 * log10(255.0 * 255.0 / mseAvg) : 99.0;
+    mae /= (double)(width * height);
+
+    NSUInteger smoothCount = 0;
+    double shiftSum = 0.0, shiftMax = 0.0, pixelAbsSum = 0.0, seamSum = 0.0;
+    NSUInteger pixelCount = 0, seamCount = 0;
+    size_t bw = width / 8, bh = height / 8;
+    for (size_t by = 0; by < bh; by++) {
+        for (size_t bx = 0; bx < bw; bx++) {
+            double mn = 255.0, mx = 0.0;
+            for (int y = 0; y < 8; y++) {
+                for (int x = 0; x < 8; x++) {
+                    size_t o = ((by * 8 + y) * width + bx * 8 + x) * 4u;
+                    double L = QCWatermarkTestLuma(sp[o], sp[o + 1], sp[o + 2]);
+                    if (L < mn) mn = L;
+                    if (L > mx) mx = L;
+                }
+            }
+            if (mx - mn > 10.0) continue;
+            double dsum = 0.0;
+            for (int y = 0; y < 8; y++) {
+                for (int x = 0; x < 8; x++) {
+                    size_t o = ((by * 8 + y) * width + bx * 8 + x) * 4u;
+                    double L1 = QCWatermarkTestLuma(sp[o], sp[o + 1], sp[o + 2]);
+                    double L2 = QCWatermarkTestLuma(dp[o], dp[o + 1], dp[o + 2]);
+                    double dl = L2 - L1;
+                    dsum += dl;
+                    pixelAbsSum += fabs(dl);
+                    pixelCount++;
+                    if (x == 0 && bx > 0) {
+                        size_t op = ((by * 8 + y) * width + bx * 8 + x - 1) * 4u;
+                        double a1 = QCWatermarkTestLuma(sp[op], sp[op + 1], sp[op + 2]);
+                        double a2 = QCWatermarkTestLuma(dp[op], dp[op + 1], dp[op + 2]);
+                        seamSum += fabs(dl - (a2 - a1));
+                        seamCount++;
+                    }
+                    if (y == 0 && by > 0) {
+                        size_t op = ((by * 8 + y - 1) * width + bx * 8 + x) * 4u;
+                        double a1 = QCWatermarkTestLuma(sp[op], sp[op + 1], sp[op + 2]);
+                        double a2 = QCWatermarkTestLuma(dp[op], dp[op + 1], dp[op + 2]);
+                        seamSum += fabs(dl - (a2 - a1));
+                        seamCount++;
+                    }
+                }
+            }
+            double shift = fabs(dsum / 64.0);
+            smoothCount++;
+            shiftSum += shift;
+            if (shift > shiftMax) shiftMax = shift;
+        }
+    }
+
+    out->psnr = psnr;
+    out->mae = mae;
+    out->maxDiff = maxDiff;
+    out->maxChromaSpread = maxSpread;
+    out->smoothBlockCount = smoothCount;
+    out->smoothShiftAvg = smoothCount > 0 ? shiftSum / (double)smoothCount : 0.0;
+    out->smoothShiftMax = shiftMax;
+    out->smoothPixelMAE = pixelCount > 0 ? pixelAbsSum / (double)pixelCount : 0.0;
+    out->smoothSeam = seamCount > 0 ? seamSum / (double)seamCount : 0.0;
+
+    CGContextRelease(sc);
+    CGContextRelease(dc);
+    CGColorSpaceRelease(cs);
+    free(sp);
+    free(dp);
+    return YES;
+}
+
+/// 创建平滑区域验收样本：kind 0 天空渐变、1 白墙、2 路面。
+static CGImageRef QCWatermarkTestCreateSmoothRGBImage(int width, int height, int kind) {
+    size_t bytes = (size_t)width * (size_t)height * 4u;
+    uint8_t *pixels = calloc(bytes, 1);
+    if (!pixels) return NULL;
+    for (int y = 0; y < height; y++) {
+        for (int x = 0; x < width; x++) {
+            double r, g, b;
+            if (kind == 0) {
+                double t = (double)y / (double)MAX(height - 1, 1);
+                r = 120.0 + 80.0 * t;
+                g = 145.0 + 70.0 * t;
+                b = 190.0 + 45.0 * t;
+            } else if (kind == 1) {
+                r = g = b = 215.0;
+            } else {
+                double noise = (double)((x * 37 + y * 91) % 7 - 3) * 0.6;
+                r = g = b = 140.0 + noise;
+            }
+            size_t o = ((size_t)y * (size_t)width + (size_t)x) * 4u;
+            pixels[o] = (uint8_t)llround(r);
+            pixels[o + 1] = (uint8_t)llround(g);
+            pixels[o + 2] = (uint8_t)llround(b);
+            pixels[o + 3] = 255;
+        }
+    }
+    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+    CGContextRef ctx = CGBitmapContextCreate(pixels, (size_t)width, (size_t)height, 8,
+                                             (size_t)width * 4u, cs,
+                                             kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+    CGColorSpaceRelease(cs);
+    if (!ctx) { free(pixels); return NULL; }
+    CGImageRef image = CGBitmapContextCreateImage(ctx);
+    CGContextRelease(ctx);
+    free(pixels);
+    return image;
+}
+
 @interface QCWatermarkTests : XCTestCase
 @end
 
@@ -160,6 +326,8 @@ static CGImageRef QCWatermarkTestTransform(CGImageRef image, int quarterTurns, d
 - (void)testDefaultOptionsAndLimits {
     QCWatermarkOptions options = QCWatermarkOptionsDefault();
     XCTAssertEqualWithAccuracy(options.strength, 24.0, 1e-9);
+    XCTAssertEqual(options.algorithm, QCWatermarkAlgorithmDCTDifferential);
+    XCTAssertFalse(options.lumaOnly);
     XCTAssertEqual(QCWatermarkMaxPayloadBytes, 58);
     XCTAssertEqual(QCWatermarkLegacyMaxPayloadBytes, 26);
     XCTAssertEqual(QCWatermarkDefaultCarrierSize, 600);
@@ -621,6 +789,60 @@ static CGImageRef QCWatermarkTestTransform(CGImageRef image, int quarterTurns, d
     CGImageRelease(source);
 }
 
+/// 校验扩展盲水印保持色度通道不变：像素 RGB 增量应一致，不应出现彩色块状失真。
+- (void)testExtendedBlindKeepsChromaUnchanged {
+    NSString *payload = [@"" stringByPaddingToLength:300 withString:@"C" startingAtIndex:0];
+    QCWatermarkOptions options = QCWatermarkOptionsDefault();
+    options.algorithm = QCWatermarkAlgorithmBlindDWT;
+    CGImageRef solid = QCWatermarkTestCreateSolidImage(600, 600, 140);
+    XCTAssertTrue(solid != NULL);
+    NSError *error = nil;
+    CGImageRef embedded = QCWatermarkEmbedImage(solid, payload, &options, &error);
+    XCTAssertTrue(embedded != NULL, @"%@", error);
+    if (!embedded) {
+        CGImageRelease(solid);
+        return;
+    }
+
+    size_t width = 600, height = 600;
+    size_t bytesPerRow = width * 4;
+    uint8_t *srcPixels = calloc(height * bytesPerRow, 1);
+    uint8_t *dstPixels = calloc(height * bytesPerRow, 1);
+    CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
+    CGContextRef srcContext = CGBitmapContextCreate(srcPixels, width, height, 8, bytesPerRow, colorSpace,
+                                                    kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+    CGContextRef dstContext = CGBitmapContextCreate(dstPixels, width, height, 8, bytesPerRow, colorSpace,
+                                                    kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+    XCTAssertTrue(srcContext != NULL && dstContext != NULL);
+    if (srcContext && dstContext) {
+        CGContextDrawImage(srcContext, CGRectMake(0, 0, width, height), solid);
+        CGContextDrawImage(dstContext, CGRectMake(0, 0, width, height), embedded);
+        NSInteger maxSpread = 0;
+        for (size_t i = 0; i < width * height; i++) {
+            size_t offset = i * 4;
+            NSInteger dr = (NSInteger)dstPixels[offset] - (NSInteger)srcPixels[offset];
+            NSInteger dg = (NSInteger)dstPixels[offset + 1] - (NSInteger)srcPixels[offset + 1];
+            NSInteger db = (NSInteger)dstPixels[offset + 2] - (NSInteger)srcPixels[offset + 2];
+            NSInteger spread = MAX(dr, MAX(dg, db)) - MIN(dr, MIN(dg, db));
+            if (spread > maxSpread) {
+                maxSpread = spread;
+            }
+        }
+        XCTAssertLessThanOrEqual(maxSpread, 2, @"扩展水印不应改变色度导致彩色块，RGB 增量差=%ld", (long)maxSpread);
+    }
+    if (srcContext) {
+        CGContextRelease(srcContext);
+    }
+    if (dstContext) {
+        CGContextRelease(dstContext);
+    }
+    CGColorSpaceRelease(colorSpace);
+    free(srcPixels);
+    free(dstPixels);
+    CGImageRelease(embedded);
+    CGImageRelease(solid);
+}
+
 - (void)testExtendedBlindHEICRoundTrip {
     // 模拟相册选图生成后系统按 HEIC 有损保存：扩展自由水印应通过抗重编码强度 + RS 纠错完整恢复。
     NSString *payload = [@"" stringByPaddingToLength:300 withString:@"QcoreScanKit-HEIC-2026-" startingAtIndex:0];
@@ -684,6 +906,227 @@ static CGImageRef QCWatermarkTestTransform(CGImageRef image, int quarterTurns, d
     CGImageRelease(maxHEICImage);
     CGImageRelease(maxImage);
     CGImageRelease(image);
+}
+
+
+#pragma mark - 上传紧凑水印
+
+/// 校验紧凑短载荷 + 仅亮度 + strength=24：固定 256-bit 帧直接提取、JPEG/HEIC 重编码提取与通道稳定性。
+- (void)testCompactBlindLumaOnlyRoundTripAndFormats {
+    NSString *payload = @"W1:AbCdEfGhIjKlMnOpQrStUv";
+    XCTAssertEqual([payload lengthOfBytesUsingEncoding:NSUTF8StringEncoding], (NSUInteger)25);
+    QCWatermarkOptions options = QCWatermarkOptionsDefault();
+    options.algorithm = QCWatermarkAlgorithmBlindDWT;
+    options.strength = 24.0;
+    options.lumaOnly = YES;
+
+    CGImageRef source = QCWatermarkTestCreateSmoothRGBImage(800, 450, 2);
+    XCTAssertTrue(source != NULL);
+    NSError *error = nil;
+    CGImageRef embedded = QCWatermarkEmbedImage(source, payload, &options, &error);
+    XCTAssertTrue(embedded != NULL, @"%@", error);
+    if (!embedded) {
+        CGImageRelease(source);
+        return;
+    }
+
+    QCWatermarkTestMetrics metrics;
+    XCTAssertTrue(QCWatermarkTestComputeMetrics(source, embedded, &metrics));
+    XCTAssertLessThanOrEqual(metrics.maxChromaSpread, 2, @"仅亮度固定帧不应产生彩色块");
+    XCTAssertGreaterThan(metrics.psnr, 39.0);
+    XCTAssertLessThan(metrics.smoothShiftAvg, 2.6);
+    XCTAssertLessThanOrEqual(metrics.smoothShiftMax, 4.5);
+    XCTAssertLessThan(metrics.smoothSeam, 3.2);
+
+    error = nil;
+    QCWatermarkResult *result = QCWatermarkExtract(embedded, &error);
+    XCTAssertNotNil(result, @"%@", error);
+    XCTAssertEqualObjects(result.text, payload);
+    XCTAssertEqual(result.algorithm, QCWatermarkAlgorithmBlindDWT);
+    XCTAssertFalse(result.extended);
+    XCTAssertEqual(result.frameBits, (NSUInteger)256);
+    // 先按旧版三通道尝试时也可能解码成功（Y 通道信号占优），因此仅校验分块数覆盖载体网格。
+    XCTAssertGreaterThanOrEqual(result.blockCount, (NSUInteger)(100u * 56u));
+
+    NSData *jpegData = QCWatermarkTestJPEGData(embedded, 0.85);
+    XCTAssertNotNil(jpegData);
+    CGImageRef jpegImage = QCWatermarkTestImageFromData(jpegData);
+    XCTAssertTrue(jpegImage != NULL);
+    error = nil;
+    QCWatermarkResult *jpegResult = QCWatermarkExtract(jpegImage, &error);
+    XCTAssertNotNil(jpegResult, @"JPEG 紧凑水印提取失败：%@", error);
+    XCTAssertEqualObjects(jpegResult.text, payload);
+
+    NSData *heicData = QCWatermarkTestHEICData(embedded, 0.85);
+    XCTAssertNotNil(heicData);
+    CGImageRef heicImage = QCWatermarkTestImageFromData(heicData);
+    XCTAssertTrue(heicImage != NULL);
+    error = nil;
+    QCWatermarkResult *heicResult = QCWatermarkExtract(heicImage, &error);
+    XCTAssertNotNil(heicResult, @"HEIC 紧凑水印提取失败：%@", error);
+    XCTAssertEqualObjects(heicResult.text, payload);
+
+    CGImageRelease(heicImage);
+    CGImageRelease(jpegImage);
+    CGImageRelease(embedded);
+    CGImageRelease(source);
+}
+
+/// 校验天空、白墙、路面三类平滑样本的局部画质验收阈值，避免仅看整图 PSNR 掩盖块状痕迹。
+- (void)testCompactBlindSmoothSamplesQuality {
+    NSString *payload = @"W1:AbCdEfGhIjKlMnOpQrStUv";
+    QCWatermarkOptions options = QCWatermarkOptionsDefault();
+    options.algorithm = QCWatermarkAlgorithmBlindDWT;
+    options.strength = 24.0;
+    options.lumaOnly = YES;
+    for (int kind = 0; kind < 3; kind++) {
+        CGImageRef source = QCWatermarkTestCreateSmoothRGBImage(800, 450, kind);
+        XCTAssertTrue(source != NULL);
+        NSError *error = nil;
+        CGImageRef embedded = QCWatermarkEmbedImage(source, payload, &options, &error);
+        XCTAssertTrue(embedded != NULL, @"kind=%d %@", kind, error);
+        if (embedded) {
+            QCWatermarkTestMetrics metrics;
+            XCTAssertTrue(QCWatermarkTestComputeMetrics(source, embedded, &metrics));
+            XCTAssertEqual(metrics.smoothBlockCount, (NSUInteger)(100u * 56u));
+            XCTAssertGreaterThan(metrics.psnr, 39.0, @"kind=%d", kind);
+            XCTAssertLessThan(metrics.smoothShiftAvg, 2.6, @"kind=%d", kind);
+            XCTAssertLessThanOrEqual(metrics.smoothShiftMax, 4.5, @"kind=%d", kind);
+            XCTAssertLessThan(metrics.smoothSeam, 3.2, @"kind=%d", kind);
+            CGImageRelease(embedded);
+        }
+        CGImageRelease(source);
+    }
+}
+
+/// 若仓库内存在水印实拍测试图，则抽样校验真实路面照片的画质与重编码提取。
+- (void)testCompactBlindRealPhotoSamplesIfAvailable {
+    NSString *testsDir = [@(__FILE__) stringByDeletingLastPathComponent];
+    NSString *photoDir = [[testsDir stringByDeletingLastPathComponent] stringByAppendingPathComponent:@"TestImages/Watermark/Photos"];
+    if (![[NSFileManager defaultManager] fileExistsAtPath:photoDir]) {
+        return;
+    }
+    NSString *payload = @"W1:AbCdEfGhIjKlMnOpQrStUv";
+    QCWatermarkOptions options = QCWatermarkOptionsDefault();
+    options.algorithm = QCWatermarkAlgorithmBlindDWT;
+    options.strength = 24.0;
+    options.lumaOnly = YES;
+    NSArray<NSString *> *names = @[
+        @"5757127B-7866-4A36-A603-7D0DB0384239.jpeg",
+        @"28166407-1DCD-4F74-8663-3369FF68AC44.jpeg",
+        @"79B88CF0-99AE-4772-9102-97E077A813C0.jpeg",
+    ];
+    for (NSString *name in names) {
+        NSData *data = [NSData dataWithContentsOfFile:[photoDir stringByAppendingPathComponent:name]];
+        CGImageRef source = QCWatermarkTestImageFromData(data);
+        XCTAssertTrue(source != NULL, @"%@", name);
+        if (!source) continue;
+        NSError *error = nil;
+        CGImageRef embedded = QCWatermarkEmbedImage(source, payload, &options, &error);
+        XCTAssertTrue(embedded != NULL, @"%@ %@", name, error);
+        if (embedded) {
+            QCWatermarkTestMetrics metrics;
+            XCTAssertTrue(QCWatermarkTestComputeMetrics(source, embedded, &metrics));
+            XCTAssertGreaterThan(metrics.psnr, 41.0, @"%@", name);
+            XCTAssertLessThan(metrics.smoothShiftAvg, 1.8, @"%@", name);
+            XCTAssertLessThanOrEqual(metrics.smoothShiftMax, 4.0, @"%@", name);
+            XCTAssertLessThan(metrics.smoothSeam, 2.8, @"%@", name);
+            NSData *heic = QCWatermarkTestHEICData(embedded, 0.85);
+            CGImageRef decoded = QCWatermarkTestImageFromData(heic);
+            XCTAssertTrue(decoded != NULL, @"%@", name);
+            error = nil;
+            QCWatermarkResult *res = QCWatermarkExtract(decoded, &error);
+            XCTAssertNotNil(res, @"%@ HEIC 提取失败：%@", name, error);
+            XCTAssertEqualObjects(res.text, payload);
+            if (decoded) CGImageRelease(decoded);
+            CGImageRelease(embedded);
+        }
+        CGImageRelease(source);
+    }
+}
+
+/// 校验 TestImages 分类目录、各分类 manifest 与实际图片文件一致，确保测试图片整理结果可回归。
+- (void)testTestImagesClassificationAndWatermarkManifest {
+    NSString *testsDir = [@(__FILE__) stringByDeletingLastPathComponent];
+    NSString *repoRoot = [testsDir stringByDeletingLastPathComponent];
+    NSString *root = [repoRoot stringByAppendingPathComponent:@"TestImages"];
+    NSFileManager *fm = NSFileManager.defaultManager;
+    XCTAssertFalse([fm fileExistsAtPath:[repoRoot stringByAppendingPathComponent:@"testImage_water"]],
+                   @"testImage_water 应已合并并移除");
+
+    NSDictionary<NSString *, NSNumber *> *manifestCounts = @{
+        @"QR": @53,
+        @"OneD": @32,
+        @"TwoD": @24,
+        @"Watermark": @60,
+    };
+    for (NSString *sub in manifestCounts) {
+        NSString *dir = [root stringByAppendingPathComponent:sub];
+        NSString *manifestPath = [dir stringByAppendingPathComponent:@"manifest.json"];
+        NSData *raw = [NSData dataWithContentsOfFile:manifestPath];
+        XCTAssertNotNil(raw, @"缺少 manifest: %@", manifestPath);
+        if (!raw) continue;
+        NSArray *entries = [NSJSONSerialization JSONObjectWithData:raw options:0 error:nil];
+        XCTAssertTrue([entries isKindOfClass:NSArray.class], @"%@ manifest 非数组", sub);
+        XCTAssertEqual(entries.count, manifestCounts[sub].unsignedIntegerValue, @"%@ manifest 数量", sub);
+        for (NSDictionary *entry in entries) {
+            if (![entry isKindOfClass:NSDictionary.class]) { XCTFail(@"%@ manifest 条目非法", sub); continue; }
+            NSString *rel = entry[@"file"] ?: entry[@"filename"];
+            XCTAssertTrue([rel isKindOfClass:NSString.class] && rel.length > 0, @"%@ manifest 缺少文件名", sub);
+            if (![rel isKindOfClass:NSString.class]) continue;
+            NSString *filePath = [dir stringByAppendingPathComponent:rel];
+            XCTAssertTrue([fm fileExistsAtPath:filePath], @"%@ 图片不存在: %@", sub, rel);
+        }
+    }
+
+    // 水印清单分类数量与尺寸元数据核对。
+    NSString *wmDir = [root stringByAppendingPathComponent:@"Watermark"];
+    NSData *wmRaw = [NSData dataWithContentsOfFile:[wmDir stringByAppendingPathComponent:@"manifest.json"]];
+    NSArray *wmEntries = wmRaw ? [NSJSONSerialization JSONObjectWithData:wmRaw options:0 error:nil] : nil;
+    NSMutableDictionary<NSString *, NSNumber *> *categoryCounts = [NSMutableDictionary dictionary];
+    for (NSDictionary *entry in wmEntries) {
+        NSString *category = entry[@"category"];
+        if ([category isKindOfClass:NSString.class]) {
+            categoryCounts[category] = @(categoryCounts[category].integerValue + 1);
+        }
+        NSString *rel = entry[@"file"];
+        if (![rel isKindOfClass:NSString.class]) continue;
+        NSString *filePath = [wmDir stringByAppendingPathComponent:rel];
+        CGImageRef image = QCWatermarkTestImageFromData([NSData dataWithContentsOfFile:filePath]);
+        XCTAssertTrue(image != NULL, @"水印样本无法读取: %@", rel);
+        if (!image) continue;
+        if ([entry[@"width"] isKindOfClass:NSNumber.class]) {
+            XCTAssertEqual(CGImageGetWidth(image), [entry[@"width"] unsignedLongValue], @"%@ 宽度不一致", rel);
+        }
+        if ([entry[@"height"] isKindOfClass:NSNumber.class]) {
+            XCTAssertEqual(CGImageGetHeight(image), [entry[@"height"] unsignedLongValue], @"%@ 高度不一致", rel);
+        }
+        CGImageRelease(image);
+    }
+    XCTAssertEqualObjects(categoryCounts[@"carrier"], @2);
+    XCTAssertEqualObjects(categoryCounts[@"photo"], @53);
+    XCTAssertEqualObjects(categoryCounts[@"qr_screenshot"], @5);
+
+    // 非 manifest 图片数量核对：QR 53、OneD 32、TwoD 24、MaxiCode 5、水印子目录 2/53/5。
+    NSArray<NSString *> *imageExts = @[@"png", @"jpg", @"jpeg", @"heic"];
+    NSDictionary<NSString *, NSNumber *> *fileCounts = @{
+        @"QR": @53,
+        @"OneD": @32,
+        @"TwoD": @24,
+        @"MaxiCode": @5,
+        @"Watermark/Carrier": @2,
+        @"Watermark/Photos": @53,
+        @"Watermark/QR": @5,
+    };
+    for (NSString *sub in fileCounts) {
+        NSString *dir = [root stringByAppendingPathComponent:sub];
+        NSArray<NSString *> *names = [fm contentsOfDirectoryAtPath:dir error:nil];
+        NSUInteger images = 0;
+        for (NSString *name in names) {
+            if ([imageExts containsObject:name.pathExtension.lowercaseString]) images++;
+        }
+        XCTAssertEqual(images, fileCounts[sub].unsignedIntegerValue, @"%@ 图片数量", sub);
+    }
 }
 
 #pragma mark - 错误语义

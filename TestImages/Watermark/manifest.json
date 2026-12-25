@@ -1,0 +1,602 @@
+[
+  {
+    "file": "Carrier/watermark_carrier.png",
+    "category": "carrier",
+    "format": "png",
+    "width": 600,
+    "height": 600,
+    "size_bytes": 353105,
+    "sha256": "cbed717992ecf9de23c5064f303566adaa84bd8bed88afe1864bdbca66826561",
+    "note": "水印算法合成载体图，用于基础提取回归"
+  },
+  {
+    "file": "Carrier/watermark_carrier_jpeg80.jpg",
+    "category": "carrier",
+    "format": "jpeg",
+    "width": 600,
+    "height": 600,
+    "size_bytes": 31751,
+    "sha256": "7723f7f2e2ff5b7a51d07f4128e4854b289317cd989f6f8f8a237a2e4805ea9f",
+    "note": "水印算法合成载体图，用于基础提取回归"
+  },
+  {
+    "file": "Photos/00694C99-BC39-4E3E-8068-12E415B4861A.jpeg",
+    "category": "photo",
+    "format": "jpeg",
+    "width": 992,
+    "height": 744,
+    "size_bytes": 300732,
+    "sha256": "334808057ff3f064a04f1512a8824cd1513961aff08684b521a383bbe5fa98bc",
+    "note": "实拍照片水印载体样本"
+  },
+  {
+    "file": "Photos/0F0C55E4-A9FD-49F0-94B3-B586B97266B9_1_105_c.jpeg",
+    "category": "photo",
+    "format": "jpeg",
+    "width": 1280,
+    "height": 614,
+    "size_bytes": 342166,
+    "sha256": "b3ae8ded62ae03585fcb0d61757ae195b278c35aa0fbd2274f1d8e8ee1ad402f",
+    "note": "实拍照片水印载体样本"
+  },
+  {
+    "file": "Photos/195F2C52-C48F-47B4-AB26-876D338F64EC_1_105_c.jpeg",
+    "category": "photo",
+    "format": "jpeg",
+    "width": 1182,
+    "height": 665,
+    "size_bytes": 238961,
+    "sha256": "04bee3ec7cfbdfddce4fe39459bd3192d5cdadef1c69b9cce1a598359aa2e385",
+    "note": "实拍照片水印载体样本"
+  },
+  {
+    "file": "Photos/1F6686A2-1E2A-44C3-8DDE-51BDEAD2AB0A.jpeg",
+    "category": "photo",
+    "format": "jpeg",
+    "width": 1872,
+    "height": 4096,
+    "size_bytes": 2912009,
+    "sha256": "10b1ccdb46d1064a4bcf8c294ab1cd12280273c45da1af064c96d883ba9f7f3c",
+    "note": "实拍照片水印载体样本"
+  },
+  {
+    "file": "Photos/27839C0F-37A9-42AD-B9DA-9E9744C38F2A_1_105_c.jpeg",
+    "category": "photo",
+    "format": "jpeg",
+    "width": 665,
+    "height": 1182,
+    "size_bytes": 321045,
+    "sha256": "4000b5ab1f88f5a620b262360cd3cef5b31155fd74648cc2d5080dcb802e4a4a",
+    "note": "实拍照片水印载体样本"
+  },
+  {
+    "file": "Photos/28166407-1DCD-4F74-8663-3369FF68AC44.jpeg",
+    "category": "photo",
+    "format": "jpeg",
+    "width": 800,
+    "height": 450,
+    "size_bytes": 188634,
+    "sha256": "22c090c4bb14598ebc50a6ed0611a60d4f5cc7909b24a933de0cac83190f6df2",
+    "note": "实拍照片水印载体样本"
+  },
+  {
+    "file": "Photos/3B986395-F3FF-4398-AFF4-C58AA6BB92F3_1_105_c.jpeg",
+    "category": "photo",
+    "format": "jpeg",
+    "width": 768,
+    "height": 1024,
+    "size_bytes": 432970,
+    "sha256": "aa963feacad3944c1e8841c6e1bf4cc10851a174a3a6f9e360b28c78e8524c9c",
+    "note": "实拍照片水印载体样本"
+  },
+  {
+    "file": "Photos/44F280FE-8DEF-4337-BB99-0E8BEC73D7AA.jpeg",
+    "category": "photo",
+    "format": "jpeg",
+    "width": 750,
+    "height": 1000,
+    "size_bytes": 204997,
+    "sha256": "830c34ea835acdd37c79750ee411482b191311f7fb88f7b3a337ee0f01f07064",
+    "note": "实拍照片水印载体样本"
+  },
+  {
+    "file": "Photos/48133DBD-74A9-4A1B-AAEC-24BC7ECB4251.jpeg",
+    "category": "photo",
+    "format": "jpeg",
+    "width": 532,
+    "height": 400,
+    "size_bytes": 91003,
+    "sha256": "46a3d81d0f4b0b24372bc7da80c6a5ccf7c0fae4db6a06a9dfe3e2edaf52b1fe",
+    "note": "实拍照片水印载体样本"
+  },
+  {
+    "file": "Photos/51C34654-ED9B-4E43-B5AA-3DCD6B995D50.jpeg",
+    "category": "photo",
+    "format": "jpeg",
+    "width": 1252,
+    "height": 1000,
+    "size_bytes": 171731,
+    "sha256": "661d205366ec1c3df1907ee7fe53400bbc1ecd687c1bb90bb9e27e31b11beb9f",
+    "note": "实拍照片水印载体样本"
+  },
+  {
+    "file": "Photos/54F70205-5F97-4FD7-ABC7-98D6ECBCB248_1_105_c.jpeg",
+    "category": "photo",
+    "format": "jpeg",
+    "width": 768,
+    "height": 1024,
+    "size_bytes": 447254,
+    "sha256": "03739a002b8c40a57ef5b992fe75ccb07dc414f276212a4f93754acda6638e10",
+    "note": "实拍照片水印载体样本"
+  },
+  {
+    "file": "Photos/56EE8302-51BE-42DC-A5C2-8B9598317F87.jpeg",
+    "category": "photo",
+    "format": "jpeg",
+    "width": 750,
+    "height": 1000,
+    "size_bytes": 204997,
+    "sha256": "830c34ea835acdd37c79750ee411482b191311f7fb88f7b3a337ee0f01f07064",
+    "note": "实拍照片水印载体样本"
+  },
+  {
+    "file": "Photos/5757127B-7866-4A36-A603-7D0DB0384239.jpeg",
+    "category": "photo",
+    "format": "jpeg",
+    "width": 800,
+    "height": 450,
+    "size_bytes": 122042,
+    "sha256": "272f7f2196906cb32bd1bc01e83c4a6797e666640e699c0c32f5e451f970c965",
+    "note": "实拍照片水印载体样本"
+  },
+  {
+    "file": "Photos/5C011657-28DF-4C97-AE71-FCDE2CD39279_1_105_c.jpeg",
+    "category": "photo",
+    "format": "jpeg",
+    "width": 1280,
+    "height": 614,
+    "size_bytes": 329112,
+    "sha256": "c8f53690c7cfcddcc7b7e07333c23236a1bd2e2eba5044b1a92e8146deb79e39",
+    "note": "实拍照片水印载体样本"
+  },
+  {
+    "file": "Photos/5DD2AF7A-0FD4-4F22-A8A6-1B0F71A75042.jpeg",
+    "category": "photo",
+    "format": "jpeg",
+    "width": 800,
+    "height": 450,
+    "size_bytes": 186264,
+    "sha256": "85337c693fc5fc057d3aaee6183745c5ffca2806f4193c55cfea9b5b74aff0cc",
+    "note": "实拍照片水印载体样本"
+  },
+  {
+    "file": "Photos/5EBA5DF0-3885-4E61-A8F8-3618647E8E31_1_105_c.jpeg",
+    "category": "photo",
+    "format": "jpeg",
+    "width": 1182,
+    "height": 665,
+    "size_bytes": 235665,
+    "sha256": "2d623a83aef5f3e6f6f662d8102d1817d5f5a69318a0e5a9cbabf1b2a66abc11",
+    "note": "实拍照片水印载体样本"
+  },
+  {
+    "file": "Photos/60D6AF3C-3E7D-4583-A553-9DBBC6671E97_1_105_c.jpeg",
+    "category": "photo",
+    "format": "jpeg",
+    "width": 1024,
+    "height": 768,
+    "size_bytes": 467162,
+    "sha256": "1e09a52f3208767c4f47c15931b2e447ee4d0e9d50288b666104b34896c39374",
+    "note": "实拍照片水印载体样本"
+  },
+  {
+    "file": "Photos/64CFE7AF-A3FA-4D1B-B7DB-1ED1EF6A79AE_1_105_c.jpeg",
+    "category": "photo",
+    "format": "jpeg",
+    "width": 594,
+    "height": 1320,
+    "size_bytes": 475865,
+    "sha256": "79063834515aa439094fc10426ae710cc313772a47b646455c9321a6d013f6b7",
+    "note": "实拍照片水印载体样本"
+  },
+  {
+    "file": "Photos/6525BE8F-9316-47CA-9BAC-433CD8B76A13_1_105_c.jpeg",
+    "category": "photo",
+    "format": "jpeg",
+    "width": 1182,
+    "height": 665,
+    "size_bytes": 201591,
+    "sha256": "e8ab992abf92bc61a9d2fb3437a481df8c07e9a718e0bfbdcaaa5880dd50aac4",
+    "note": "实拍照片水印载体样本"
+  },
+  {
+    "file": "Photos/6BDFAE61-7A09-4177-B999-A90C67A1000B_1_105_c.jpeg",
+    "category": "photo",
+    "format": "jpeg",
+    "width": 1024,
+    "height": 768,
+    "size_bytes": 297559,
+    "sha256": "8e2a0632526baa7033fe247787276d7e7b5f5a93ad8d0965101187def2e61177",
+    "note": "实拍照片水印载体样本"
+  },
+  {
+    "file": "Photos/74741959-AFCB-4F1D-B510-75F1EDD8C483_1_105_c.jpeg",
+    "category": "photo",
+    "format": "jpeg",
+    "width": 768,
+    "height": 1024,
+    "size_bytes": 355241,
+    "sha256": "eec483d205b27d0a4708159cdee788404674bb83c9eb40610126598b75382d60",
+    "note": "实拍照片水印载体样本"
+  },
+  {
+    "file": "Photos/76EA6453-CA69-4C4C-867C-F85AA7E05363_1_105_c.jpeg",
+    "category": "photo",
+    "format": "jpeg",
+    "width": 1182,
+    "height": 665,
+    "size_bytes": 299675,
+    "sha256": "600cecd2e46251dc0cd49512a6ed29fe9ab141992f5d1e38156b5c593ad85394",
+    "note": "实拍照片水印载体样本"
+  },
+  {
+    "file": "Photos/79B88CF0-99AE-4772-9102-97E077A813C0.jpeg",
+    "category": "photo",
+    "format": "jpeg",
+    "width": 800,
+    "height": 600,
+    "size_bytes": 167154,
+    "sha256": "d9f450782eb69ac9fe6ae0542cd88d872c06b323fd9a9aac5d55bcaac6ec58cd",
+    "note": "实拍照片水印载体样本"
+  },
+  {
+    "file": "Photos/7BDE847B-DF8A-452F-93AF-F56CBD64AFBA_1_105_c.jpeg",
+    "category": "photo",
+    "format": "jpeg",
+    "width": 1314,
+    "height": 598,
+    "size_bytes": 195078,
+    "sha256": "6a7b9c4a2e3653b1c3b3aa9b9cef20b32dd504379869416bb73b7fc517103283",
+    "note": "实拍照片水印载体样本"
+  },
+  {
+    "file": "Photos/83DBB647-CCB7-46A4-9C9F-D8C1AD5BF8E3.jpeg",
+    "category": "photo",
+    "format": "jpeg",
+    "width": 533,
+    "height": 400,
+    "size_bytes": 101142,
+    "sha256": "70b9fe9db5d34c3a7796d7e07cc382999c02d67624e69fad41feb879aa339c7a",
+    "note": "实拍照片水印载体样本"
+  },
+  {
+    "file": "Photos/856415F3-4247-4873-AFA2-49D2D2A121E6.jpeg",
+    "category": "photo",
+    "format": "jpeg",
+    "width": 750,
+    "height": 1000,
+    "size_bytes": 204997,
+    "sha256": "830c34ea835acdd37c79750ee411482b191311f7fb88f7b3a337ee0f01f07064",
+    "note": "实拍照片水印载体样本"
+  },
+  {
+    "file": "Photos/87A48FB9-C71B-48AE-B681-590874689C91_1_105_c.jpeg",
+    "category": "photo",
+    "format": "jpeg",
+    "width": 768,
+    "height": 1024,
+    "size_bytes": 392815,
+    "sha256": "79d0222dc7b7599ea7fd82b457e1d59b5d438b205bcd811d5945645d76b6b741",
+    "note": "实拍照片水印载体样本"
+  },
+  {
+    "file": "Photos/8860B1F8-E10F-4C0A-A811-95B6E521920A_1_105_c.jpeg",
+    "category": "photo",
+    "format": "jpeg",
+    "width": 768,
+    "height": 1024,
+    "size_bytes": 344861,
+    "sha256": "bbae884ebdd29d4f73364077410704670c28ea06dbc9b23fb64a770c23acf68b",
+    "note": "实拍照片水印载体样本"
+  },
+  {
+    "file": "Photos/929C89AB-7F90-4D56-9E65-CD72573CD85B.jpeg",
+    "category": "photo",
+    "format": "jpeg",
+    "width": 828,
+    "height": 622,
+    "size_bytes": 264624,
+    "sha256": "61817bb57868856398348f71950af09127ad11dfdd56bf799dc5f91f3e918f14",
+    "note": "实拍照片水印载体样本"
+  },
+  {
+    "file": "Photos/946EFBB0-A5CE-4434-BB7D-F04707A90C11_1_105_c.jpeg",
+    "category": "photo",
+    "format": "jpeg",
+    "width": 1024,
+    "height": 768,
+    "size_bytes": 315019,
+    "sha256": "35d667897c0524df2c49b3fc09ca1f4ea41aaf349d49e079c154c33eb4cd93c2",
+    "note": "实拍照片水印载体样本"
+  },
+  {
+    "file": "Photos/97456F97-E9C6-4214-B056-B3A91DD578AA.jpeg",
+    "category": "photo",
+    "format": "jpeg",
+    "width": 624,
+    "height": 832,
+    "size_bytes": 237679,
+    "sha256": "8365107f22022e979b85e6861e60efca1a5b55ab9e5e556b56b773117a3097b6",
+    "note": "实拍照片水印载体样本"
+  },
+  {
+    "file": "Photos/98E6DA6C-F818-4117-990A-9E222C1B2244_1_105_c.jpeg",
+    "category": "photo",
+    "format": "jpeg",
+    "width": 1182,
+    "height": 664,
+    "size_bytes": 230566,
+    "sha256": "b4c419d241169f98c5f15287f7d49abab3fef62885505d4ff4c866392abb765c",
+    "note": "实拍照片水印载体样本"
+  },
+  {
+    "file": "Photos/993BDC0F-58D0-4B15-A418-4350C0974371_1_105_c.jpeg",
+    "category": "photo",
+    "format": "jpeg",
+    "width": 768,
+    "height": 1024,
+    "size_bytes": 380500,
+    "sha256": "9fc02bf7ed2a968bacc60d7727a5efe6bae30a54da3a65d510974a26fcf8558f",
+    "note": "实拍照片水印载体样本"
+  },
+  {
+    "file": "Photos/9D2C6A3E-E4F5-402D-B697-703570D4BBC8_1_105_c.jpeg",
+    "category": "photo",
+    "format": "jpeg",
+    "width": 768,
+    "height": 1024,
+    "size_bytes": 378720,
+    "sha256": "5a4f228e09b791e9ff0245e6eeee278d658f31f43b19741018372027db7127ba",
+    "note": "实拍照片水印载体样本"
+  },
+  {
+    "file": "Photos/A566DAD9-4EFD-4C86-9EB9-87806686A120.jpeg",
+    "category": "photo",
+    "format": "jpeg",
+    "width": 750,
+    "height": 1000,
+    "size_bytes": 204997,
+    "sha256": "830c34ea835acdd37c79750ee411482b191311f7fb88f7b3a337ee0f01f07064",
+    "note": "实拍照片水印载体样本"
+  },
+  {
+    "file": "Photos/AA4C4805-CA96-4E6D-A846-85D46F243A7A_1_105_c.jpeg",
+    "category": "photo",
+    "format": "jpeg",
+    "width": 1362,
+    "height": 577,
+    "size_bytes": 252426,
+    "sha256": "749ca5f35bf01b171e8bc068ca09f38a794e34d6c3711df65e6f300738e9f9a7",
+    "note": "实拍照片水印载体样本"
+  },
+  {
+    "file": "Photos/AB2DA97B-2832-4EE9-8151-A7BD90610D2A_1_105_c.jpeg",
+    "category": "photo",
+    "format": "jpeg",
+    "width": 768,
+    "height": 1024,
+    "size_bytes": 225499,
+    "sha256": "8869599865e5fbe90afa2e547835a6a3d39be2a12691e3f84cf903f158d8dac9",
+    "note": "实拍照片水印载体样本"
+  },
+  {
+    "file": "Photos/AB94B7F8-4755-4897-9103-768233667E8A_1_105_c.jpeg",
+    "category": "photo",
+    "format": "jpeg",
+    "width": 1024,
+    "height": 768,
+    "size_bytes": 406623,
+    "sha256": "8551a4ef9a566054e3f1d2e8d03064ffdf6beb564bab5ee76a41ccf9f4972870",
+    "note": "实拍照片水印载体样本"
+  },
+  {
+    "file": "Photos/AFC713AC-7433-40E5-BFAD-ABCD91124070.jpeg",
+    "category": "photo",
+    "format": "jpeg",
+    "width": 750,
+    "height": 1000,
+    "size_bytes": 278592,
+    "sha256": "c15b537d143b58296f246308c5903e60de48716ea46539bad214c34c437a6527",
+    "note": "实拍照片水印载体样本"
+  },
+  {
+    "file": "Photos/B011ED52-B40B-4975-8EE2-1643C466E4DC.jpeg",
+    "category": "photo",
+    "format": "jpeg",
+    "width": 750,
+    "height": 1000,
+    "size_bytes": 204997,
+    "sha256": "830c34ea835acdd37c79750ee411482b191311f7fb88f7b3a337ee0f01f07064",
+    "note": "实拍照片水印载体样本"
+  },
+  {
+    "file": "Photos/BBAE6702-B0FD-4787-8A9F-C29EABED92C0_1_105_c.jpeg",
+    "category": "photo",
+    "format": "jpeg",
+    "width": 1258,
+    "height": 625,
+    "size_bytes": 243310,
+    "sha256": "a6af3f86006a0ec1fc332361d96c121866fc9616fec15ac2ff840e4220e280a1",
+    "note": "实拍照片水印载体样本"
+  },
+  {
+    "file": "Photos/C1C11DC4-C6B3-42A1-85D2-4C473CC19F06_1_105_c.jpeg",
+    "category": "photo",
+    "format": "jpeg",
+    "width": 768,
+    "height": 1024,
+    "size_bytes": 368988,
+    "sha256": "cafc5828668e67b0d60b46933a68560ab66732926e8105da2f27bc22270dc1fb",
+    "note": "实拍照片水印载体样本"
+  },
+  {
+    "file": "Photos/C46EAD65-7D67-4E02-A6FB-101B5DCDA227_1_105_c.jpeg",
+    "category": "photo",
+    "format": "jpeg",
+    "width": 1280,
+    "height": 614,
+    "size_bytes": 361909,
+    "sha256": "7f7a8a40c367b17ecd259083c620d638c6b921a0a286febd24e51becd8b32637",
+    "note": "实拍照片水印载体样本"
+  },
+  {
+    "file": "Photos/D0FC2CDB-3F6A-4224-A063-9509F7344697_1_105_c.jpeg",
+    "category": "photo",
+    "format": "jpeg",
+    "width": 1182,
+    "height": 665,
+    "size_bytes": 221569,
+    "sha256": "ffb0bc9f1141ad5e2e0c3cefee994ab3fc7e24126ab1c2f1e4cc1586beb07f1c",
+    "note": "实拍照片水印载体样本"
+  },
+  {
+    "file": "Photos/D4AB6892-4B72-4521-88E7-02187A6D3BDE.jpeg",
+    "category": "photo",
+    "format": "jpeg",
+    "width": 750,
+    "height": 1000,
+    "size_bytes": 204997,
+    "sha256": "830c34ea835acdd37c79750ee411482b191311f7fb88f7b3a337ee0f01f07064",
+    "note": "实拍照片水印载体样本"
+  },
+  {
+    "file": "Photos/D4BE92E0-1E2C-4CB6-8462-D455B2CECCAC_1_105_c.jpeg",
+    "category": "photo",
+    "format": "jpeg",
+    "width": 1024,
+    "height": 768,
+    "size_bytes": 314899,
+    "sha256": "ee4566d9f4c9251065cafceebb1041c59197f6c313e9d922966e87f22366ada5",
+    "note": "实拍照片水印载体样本"
+  },
+  {
+    "file": "Photos/D6C8A02A-0B64-4FBF-BDA0-ACC782F9E281_1_105_c.jpeg",
+    "category": "photo",
+    "format": "jpeg",
+    "width": 768,
+    "height": 1024,
+    "size_bytes": 405774,
+    "sha256": "9284d2099ed2c8a52221624382d096b08a9bdd22232c111948b8a8625ded26c6",
+    "note": "实拍照片水印载体样本"
+  },
+  {
+    "file": "Photos/DA849B23-CC85-440F-A07B-610EA3EE3D7F_1_105_c.jpeg",
+    "category": "photo",
+    "format": "jpeg",
+    "width": 1024,
+    "height": 768,
+    "size_bytes": 416588,
+    "sha256": "5898739aa463fe29b362330448cbd823437479d2468ca8b9bdef5320b4d66fef",
+    "note": "实拍照片水印载体样本"
+  },
+  {
+    "file": "Photos/DD60BEA0-696E-472F-BD09-41A50B0C7114.jpeg",
+    "category": "photo",
+    "format": "jpeg",
+    "width": 853,
+    "height": 640,
+    "size_bytes": 257033,
+    "sha256": "e7e8d00a7a50980b2eab50ac9262fcf74fc1d3528a487eb4db4c1d5aa4a83b66",
+    "note": "实拍照片水印载体样本"
+  },
+  {
+    "file": "Photos/DDAA4417-EEFC-40B2-9B33-674DE3D6D55D.jpeg",
+    "category": "photo",
+    "format": "jpeg",
+    "width": 736,
+    "height": 414,
+    "size_bytes": 124434,
+    "sha256": "a7c1d9fc307db7e73bb92a61454fc9c1c957bf5b05dbe504084471c6f685c25f",
+    "note": "实拍照片水印载体样本"
+  },
+  {
+    "file": "Photos/E30C9A80-523F-49B6-BF69-BA0D31F4CAF1.jpeg",
+    "category": "photo",
+    "format": "jpeg",
+    "width": 828,
+    "height": 622,
+    "size_bytes": 215216,
+    "sha256": "6bfbe43904a5e9dd5abda1b5be067f61b9fa8d75f3f4e9e009b9e0271a6a706c",
+    "note": "实拍照片水印载体样本"
+  },
+  {
+    "file": "Photos/E42A1375-2AB6-4C74-9964-52FDBE388EB8_1_105_c.jpeg",
+    "category": "photo",
+    "format": "jpeg",
+    "width": 665,
+    "height": 1182,
+    "size_bytes": 281282,
+    "sha256": "75a26db9ece7dd24f5830883afc1707126eae1d8ca9acf3478972e9fbacf80d5",
+    "note": "实拍照片水印载体样本"
+  },
+  {
+    "file": "Photos/E9738140-5FE8-46BF-98B3-A41E266E5E43.png",
+    "category": "photo",
+    "format": "png",
+    "width": 711,
+    "height": 400,
+    "size_bytes": 499627,
+    "sha256": "15365f7a17f96e294f31093efa356f2c933fcb2932bcab5a22395d12ab64e301",
+    "note": "实拍照片水印载体样本"
+  },
+  {
+    "file": "QR/13703B00-0433-4578-8A54-9B8A8BCA3A86_1_105_c.jpeg",
+    "category": "qr_screenshot",
+    "format": "jpeg",
+    "width": 886,
+    "height": 886,
+    "size_bytes": 231145,
+    "sha256": "23f26cca6006e325a31ed105415dc14843ff22bf68d4ced8f1d0da1b1a2b8879",
+    "note": "二维码截图，水印载体样本"
+  },
+  {
+    "file": "QR/733AB64B-9D32-40EC-8BD5-E473FE3A4780_4_5005_c.jpeg",
+    "category": "qr_screenshot",
+    "format": "jpeg",
+    "width": 180,
+    "height": 180,
+    "size_bytes": 24927,
+    "sha256": "6d9e8a6bdaa1dcc8797770db3327985b3161fb2377bcf7e033b5075e27aaa26e",
+    "note": "二维码截图，小尺寸边界样本"
+  },
+  {
+    "file": "QR/A3ED3341-1351-4766-A51B-948796BF33D9_1_105_c.jpeg",
+    "category": "qr_screenshot",
+    "format": "jpeg",
+    "width": 886,
+    "height": 886,
+    "size_bytes": 70737,
+    "sha256": "608fa0bee8e850e375c693819a51e02df85405794571b15ac454e83e35c99260",
+    "note": "二维码截图，水印载体样本"
+  },
+  {
+    "file": "QR/B37359D5-574D-4C59-BFA5-D2621EFC4E4D_4_5005_c.jpeg",
+    "category": "qr_screenshot",
+    "format": "jpeg",
+    "width": 180,
+    "height": 180,
+    "size_bytes": 24562,
+    "sha256": "d9561d175a1a25aa4c51218090261f768d077766838f406a9017a67385619e2f",
+    "note": "二维码截图，小尺寸边界样本"
+  },
+  {
+    "file": "QR/E19C1166-C180-4F49-AA8E-ED504D0F4035_4_5005_c.jpeg",
+    "category": "qr_screenshot",
+    "format": "jpeg",
+    "width": 92,
+    "height": 83,
+    "size_bytes": 5335,
+    "sha256": "78fb19c18153bdb59021b27daccc1d3562928a82ac989d0b4742b84c2c756dc8",
+    "note": "二维码截图，极小尺寸（容量不足时跳过）"
+  }
+]

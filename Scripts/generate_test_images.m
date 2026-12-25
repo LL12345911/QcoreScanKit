@@ -2,7 +2,7 @@
 //  generate_test_images.m
 //  QcoreScanKit
 //
-//  生成 TestImages/ 下的测试专用二维码图片与 manifest.json。
+//  生成 TestImages/QR/ 下的测试专用二维码图片与 manifest.json。
 //  覆盖基础编解码、反色/镜像/旋转、透视/曲面、遮挡/污损/阴影、模糊、
 //  反光、褶皱、远距离小码、多码、EXIF/JPEG 以及负样本场景。
 //
@@ -16,7 +16,7 @@
 //      -I QcoreScanKit/Classes/Core/Detector \
 //      -framework Foundation -framework CoreGraphics -framework ImageIO \
 //      -o /tmp/generate_test_images Scripts/generate_test_images.m
-//    /tmp/generate_test_images TestImages
+//    /tmp/generate_test_images TestImages/QR
 //
 
 #import <Foundation/Foundation.h>
@@ -549,7 +549,11 @@ static BOOL QCSaveGray(NSString *file, const uint8_t *pix, int w, int h) {
 int main(int argc, const char *argv[]) {
     @autoreleasepool {
         gOutDir = (argc > 1) ? [NSString stringWithUTF8String:argv[1]]
-                             : @"/Users/mars/Desktop/CarolApp/General-Library/QcoreScanKit/TestImages";
+                             : @"/Users/mars/Desktop/CarolApp/General-Library/QcoreScanKit/TestImages/QR";
+        [[NSFileManager defaultManager] createDirectoryAtPath:gOutDir
+                                  withIntermediateDirectories:YES
+                                                   attributes:nil
+                                                        error:nil];
         gManifest = [NSMutableArray array];
 
         // ---------- 1. 基础编解码 ----------

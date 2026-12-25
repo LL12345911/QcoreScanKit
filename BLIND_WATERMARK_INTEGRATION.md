@@ -114,7 +114,7 @@ qore watermark --recover-placement attacked.png 56 56 389 389 555 555 recovered.
 - 裁剪 + 缩放 + 估计 + 恢复后仍能提取自由比特水印；
 - 高频伪二维码网格与模板大于原图（放大 1.2x）时的裁剪估计（验证抗混叠粗搜索与 `scale < 1`）。
 
-另通过 `qore watermark` 对 `TestImages/08_clean_v40_dense.png`（555×555）验证了多组裁剪/缩放组合（scale 0.5..1.25、含模板大于原图）的估计、恢复与文本水印再提取；Debug 下每次恢复约 1 秒。
+另通过 `qore watermark` 对 `TestImages/QR/08_clean_v40_dense.png`（555×555）验证了多组裁剪/缩放组合（scale 0.5..1.25、含模板大于原图）的估计、恢复与文本水印再提取；Debug 下每次恢复约 1 秒。
 
 ## 行为差异与未迁移项
 

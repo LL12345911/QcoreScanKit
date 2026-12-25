@@ -1126,7 +1126,8 @@ static CGImageRef QCBlindEmbedBitsBanded(CGImageRef image,
                     ? QCBlindBitIndexForBlockCount((int)blockIndex, bitMultiplier, bitOffset, bitCount)
                     : (int)(blockIndex % (size_t)bitCount);
                 int bit = wmBits[bitIndex] & 1;
-                for (int c = 0; c < QCBlindChannelCount; c++) {
+                int channelCount = localOpts.lumaOnly ? 1 : QCBlindChannelCount;
+                for (int c = 0; c < channelCount; c++) {
                     double original[4][4];
                     for (int r = 0; r < 4; r++) {
                         for (int col = 0; col < 4; col++) {
@@ -1279,7 +1280,8 @@ static BOOL QCBlindAccumulateVotes(CGImageRef image,
         for (size_t bj = 0; bj < blockCols; bj++) {
             size_t x0 = bj * 8;
             int blockIndex = (int)(bi * blockCols + bj);
-            for (int channel = 0; channel < QCBlindChannelCount; channel++) {
+            int channelCount = opts->lumaOnly ? 1 : QCBlindChannelCount;
+            for (int channel = 0; channel < channelCount; channel++) {
                 double block[4][4];
                 QCBlindCAFromBandTile(bandPixels, width, height, x0, y0, channel, block);
                 double value = QCBlindExtractBlockValue(block, blockIndex, opts);
@@ -1592,6 +1594,7 @@ QCBlindWatermarkOptions QCBlindWatermarkOptionsDefault(void) {
     options.passwordImage = 1;
     options.passwordWatermark = 1;
     options.fastMode = NO;
+    options.lumaOnly = NO;
     return options;
 }
 
@@ -1934,7 +1937,7 @@ QCBlindWatermarkResult *QCBlindWatermarkExtract(CGImageRef image,
         }
         return nil;
     }
-    NSUInteger totalBlocks = (NSUInteger)blockCount * (NSUInteger)QCBlindChannelCount;
+    NSUInteger totalBlocks = (NSUInteger)blockCount * (resolved.lumaOnly ? 1u : (NSUInteger)QCBlindChannelCount);
     double confidence = 0.0;
     QCBlindWatermarkResult *result = QCBlindDecodeCandidate(sums256, counts256,
                                                             QCBlindLegacyFrameBits,
@@ -2193,7 +2196,8 @@ static double *QCBlindExtractRawAveragesInternal(CGImageRef image,
             size_t x0 = bj * 8;
             int blockIndex = (int)(bi * blockCols + bj);
             int bitIndex = blockIndex % bitCount;
-            for (int channel = 0; channel < QCBlindChannelCount; channel++) {
+            int channelCount = resolved->lumaOnly ? 1 : QCBlindChannelCount;
+            for (int channel = 0; channel < channelCount; channel++) {
                 double block[4][4];
                 QCBlindCAFromBandTile(bandPixels, width, height, x0, y0, channel, block);
                 double value = QCBlindExtractBlockValue(block, blockIndex, resolved);

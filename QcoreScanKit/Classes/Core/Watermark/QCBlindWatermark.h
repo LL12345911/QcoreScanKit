@@ -47,9 +47,12 @@ typedef struct {
     uint32_t passwordWatermark;
     /// YES 时跳过块内系数置乱与第二奇异值，仅量化第一奇异值（接近 blind_watermark 的 fast 模式），默认 NO。
     BOOL fastMode;
+    /// YES 时仅修改/读取亮度通道 Y，保持 U/V 色度不变，避免在平滑或灰色路面上出现彩色块状水印痕迹；
+    /// 默认 NO（YUV 三通道同强度投票）。扩展自由水印模式（长载荷）默认使用 YES，旧三通道图片仍可从 Y 通道兼容提取。
+    BOOL lumaOnly;
 } QCBlindWatermarkOptions;
 
-/// 默认抗攻击盲水印选项：d1 = 36、d2 = 20、passwordImage = 1、passwordWatermark = 1、fastMode = NO。
+/// 默认抗攻击盲水印选项：d1 = 36、d2 = 20、passwordImage = 1、passwordWatermark = 1、fastMode = NO、lumaOnly = NO。
 /// @return 返回初始化后的选项结构体。
 FOUNDATION_EXPORT QCBlindWatermarkOptions QCBlindWatermarkOptionsDefault(void);
 
