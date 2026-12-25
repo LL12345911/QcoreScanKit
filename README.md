@@ -241,7 +241,7 @@ Demo 首页演示了：
 - 通过 `UIImage (QCQRCode)` 生成内置示例二维码图片，再调用图片解码 API 识别，验证生成与解码闭环。
 - 提供「自定义生成码图」入口，源码位于 `Example/QcoreScanKitDemo/Features/Generate/GenerateCodeViewController.h/.m`：可选择 QR Code、EAN-13、UPC-A、Code 128、Code 39、ITF、Codabar、PDF417、Data Matrix、Aztec、MaxiCode、水印码共 12 种码类，输入自定义值后预览生成结果，并通过 Photos 框架保存到系统相册（已配置 `NSPhotoLibraryAddUsageDescription`）。码类枚举、QR 参数映射、码图生成与识别验证拆分在 `Features/Generate/QCDemoGenerateSupport.h/.m`。
 - 新增「混合扫码（全部码类）」入口：单页相机识别 QR / 一维码 / PDF417 / Data Matrix / Aztec / MaxiCode，相册选图额外尝试隐藏水印；源码位于 `QcoreScanKit/Classes/Scanner/QCMixedScannerViewController.h/.m`。
-- 新增「可选模块」分组：「MaxiCode 独立扫描」打开独立相机 / 相册扫描页；「水印码（生成 / 提取）」打开独立页面，默认生成 600×600 抗攻击盲水印图（可切换标准 DCT；≤58 字节固定帧，长文本自动扩展自由水印，600×600 最多 696 字节）、保存到相册，以及从相册选图或相机拍照提取水印文本并展示算法/帧信息；「自定义生成码图」选择水印码时同样生成抗攻击盲水印并支持扩展容量。
+- 新增「可选模块」分组：「MaxiCode 独立扫描」打开独立相机 / 相册扫描页；「水印码（生成 / 提取）」打开独立页面，默认生成 600×600 抗攻击盲水印图（可切换标准 DCT；≤58 字节固定帧，长文本自动扩展自由水印，600×600 最多 600 字节），也可从相册选择图片将水印直接嵌入其中（按图片尺寸计算扩展容量）、保存到相册，以及从相册选图或相机拍照提取水印文本并展示算法/帧信息；「自定义生成码图」选择水印码时同样生成抗攻击盲水印并支持扩展容量。
 - 通过统一 `resultsHandler` 回调接收识别结果与取消事件，单次扫描结束后按进入方式自动 dismiss 或 pop。
 
 ## 扫描页面使用
@@ -1111,7 +1111,7 @@ scanner.modalPresentationStyle = UIModalPresentationFullScreen;
 容量与帧格式：
 
 - 标准 DCT 水印与抗攻击盲水印固定帧：载荷不超过 26 个 UTF-8 字节时使用旧版 256-bit 帧（version = 1），保持对既有水印图与 `TestImages/watermark_carrier*.{png,jpg}` 的完全兼容；27–58 字节自动切换 512-bit 扩容帧（version = 2，中文约 19 字）。
-- 抗攻击盲水印扩展自由水印（version = 3）：载荷超过 58 字节时自动启用，按 blind_watermark 自由水印容量严格对齐 `wm_size < block_num`，可嵌入比特数 = 单通道 4×4 分块数 − 1，其中 7 字节为扩展帧头（magic 2 + version 1 + 长度 2 + CRC16 2），其余全部为载荷。容量随载体尺寸增大：600×600 最多 **696 字节**（约 232 个汉字，较 58 字节提升约 12 倍）、1080×1920 最多 **4042 字节**、2000×2000 最多 **7805 字节**；可用 `QCWatermarkExtendedMaxPayloadBytes(width, height)` 计算。标准 DCT 仍保持 58 字节上限并给出明确提示。
+- 抗攻击盲水印扩展自由水印（version = 4）：载荷超过 58 字节时自动启用，按 blind_watermark 自由水印容量严格对齐 `wm_size < block_num`，可嵌入比特数 = 单通道 4×4 分块数 − 1；帧结构为 7 字节扩展帧头（magic 2 + version 1 + 长度 2 + CRC16 2）+ payload，再按 Reed-Solomon(255, 223) 分块追加 32 字节校验（每 223 字节数据可纠正最多 16 个字节错误），并固定使用抗重编码强度（strength = 56），保证相册生成后经 HEIC/JPEG 有损保存仍能提取恢复；旧版 version = 3 无纠错帧继续兼容解析。容量随载体尺寸增大（已计入 RS 校验开销）：600×600 最多 **600 字节**（约 200 个汉字，较 58 字节提升约 10 倍）、1080×1920 最多 **3530 字节**、2000×2000 最多 **6813 字节**；可用 `QCWatermarkExtendedMaxPayloadBytes(width, height)` 计算。标准 DCT 仍保持 58 字节上限并给出明确提示。
 - 扩展自由水印生成时使用中性灰调载体以减少大容量嵌入的像素截断；提取端按图片自身分块数推导 `wm_shape = block_num − 1`，支持 0°/90°/180°/270° 旋转回退，需保持原图尺寸（缩放/裁剪会改变分块容量）；`QCWatermarkExtract` 对超过约 420 万像素的图片跳过扩展回退以控制失败耗时。
 - 提取端 `QCWatermarkExtract` 依次尝试标准 DCT（原尺寸→旋转→等比缩放）、抗攻击盲水印固定帧（四分旋转）、扩展自由水印（四分旋转）回退，宿主无需判断生成算法；结果对象提供 `algorithm`（命中算法）、`frameBits`（固定帧 256/512；扩展模式为有效帧比特数）与 `extended` 字段，`jsonDictionary` 同步输出 `algorithm`、`frame_bits`、`extended`。
 
@@ -1131,10 +1131,10 @@ NSData *png = QCWatermarkGeneratePNGData(payload, 600, 600, &options, &error);
 NSString *path = [NSTemporaryDirectory() stringByAppendingPathComponent:@"watermark.png"];
 BOOL saved = QCWatermarkWritePNGDataToFile(payload, path, 600, 600, &options, &error);
 
-// 长文本：抗攻击盲水印自动切换扩展自由水印，600×600 最多 696 字节
+// 长文本：抗攻击盲水印自动切换扩展自由水印，600×600 最多 600 字节
 QCWatermarkOptions extendedOptions = QCWatermarkOptionsDefault();
 extendedOptions.algorithm = QCWatermarkAlgorithmBlindDWT;
-NSUInteger extendedMax = QCWatermarkExtendedMaxPayloadBytes(600, 600); // 696
+NSUInteger extendedMax = QCWatermarkExtendedMaxPayloadBytes(600, 600); // 600
 NSLog(@"600×600 扩展容量=%lu 字节", (unsigned long)extendedMax);
 NSString *longText = [@"" stringByPaddingToLength:120 withString:@"水印容量扩展-" startingAtIndex:0];
 NSData *longPNG = QCWatermarkGeneratePNGData(longText, 600, 600, &extendedOptions, &error);
@@ -1367,7 +1367,7 @@ qore watermark --extract --pwd 1234 --wm_shape 111 recovered.png
 qore watermark --help
 ```
 
-- 固定帧载荷上限 58 个 UTF-8 字节（`QCWatermarkMaxPayloadBytes` / `QCBlindWatermarkMaxPayloadBytes`，约 19 个汉字）；不超过 26 字节沿用旧版 256-bit 帧（最小载体：标准 128×128、盲水印 128×128），27–58 字节使用 512-bit 扩容帧（最小载体：标准 192×192、盲水印约 184×184）。抗攻击盲水印超过 58 字节自动启用扩展自由水印（`QCWatermarkExtendedMaxPayloadBytes`），600×600 最多 696 字节、1080×1920 最多 4042 字节、2000×2000 最多 7805 字节；扩展模式需保持原图尺寸提取，不支持缩放后的固定分块容量推导。
+- 固定帧载荷上限 58 个 UTF-8 字节（`QCWatermarkMaxPayloadBytes` / `QCBlindWatermarkMaxPayloadBytes`，约 19 个汉字）；不超过 26 字节沿用旧版 256-bit 帧（最小载体：标准 128×128、盲水印 128×128），27–58 字节使用 512-bit 扩容帧（最小载体：标准 192×192、盲水印约 184×184）。抗攻击盲水印超过 58 字节自动启用扩展自由水印（`QCWatermarkExtendedMaxPayloadBytes`），version = 4 带 Reed-Solomon 纠错并固定抗重编码强度，支持 HEIC/JPEG 有损重编码后提取；600×600 最多 600 字节、1080×1920 最多 3530 字节、2000×2000 最多 6813 字节；扩展模式需保持原图尺寸提取，不支持缩放后的固定分块容量推导。
 - 标准 DCT 水印对 PNG 与 JPEG（实测质量 0.7 以上）稳定；提取时自动尝试 90° 倍数旋转与 0.5x ~ 2.0x 常用等比缩放（8×8 分块）回退。
 - 抗攻击盲水印对 JPEG 质量 0.85、5% 椒盐噪声、约 10% 中心遮挡、亮度 ×0.9 后再还原、90° 旋转还原、0.75x 缩放还原均可提取；支持 `fastMode`、自定义 `passwordImage` / `passwordWatermark` 与 `d1` / `d2` 强度调节。
 - framed 盲水印带 magic + CRC，密码错误时提取端会返回 `NotDetected`；自由水印（str / bit / img）与原版一致没有 CRC，密码错误或未嵌入水印时会返回无意义的比特 / 文本，宿主应结合置信度或业务校验判断。
@@ -1375,7 +1375,7 @@ qore watermark --help
 - 裁剪恢复采用抗锯齿多分辨率粗/中/原分辨率三级搜索，模板大于原图（裁剪后放大）时同样可通过 `scale < 1` 匹配；大图裁剪恢复耗时与图像面积和搜索档位相关，建议在后台队列调用。裁剪区域超出图片或纹理过于单一时可能估计偏差或返回未匹配。
 - 性能参考（Apple Silicon macOS，Debug 单测环境）：600×600 盲水印嵌入并提取合计约 55ms（提取约 25–35ms）；标准 DCT 原尺寸提取约 9ms；555×555 图片裁剪恢复（默认 200 档）约 1 秒。
 - 未迁移 `pool.py` 的多进程 / 线程池调度（当前 C 实现为单线程、无全局状态）；透明图按白底合成后处理，输出 alpha 固定为 255；随机置换使用自有确定性 splitmix64 实现，与 Python blind_watermark 生成的图片不保证位级互通。
-- 独立页面：`QCWatermarkViewController`，支持相册选图提取、相机拍照提取（系统相机拍摄原图后走 `QCWatermarkExtract`，适合实时扫码难以覆盖的高分辨率静态图）、算法分段切换（`标准 DCT` / `抗攻击盲水印`，默认抗攻击盲水印）、输入文本生成、预览与保存到相册；输入框下方实时显示 UTF-8 字节计数与当前算法上限提示（标准 DCT 58 字节；抗攻击盲水印默认 600×600 扩展容量 696 字节，超限标红并给出实际字节数），提取结果展示命中算法、帧比特、置信度与参与分块，并在提取期间禁用重复操作按钮；页面会链接 `AVFoundation` 做相机权限引导，宿主需配置 `NSCameraUsageDescription`。
+- 独立页面：`QCWatermarkViewController`，顶部标题与返回按钮固定在页面上方不随内容滚动，支持相册选图提取、相机拍照提取（系统相机拍摄原图后走 `QCWatermarkExtract`，适合实时扫码难以覆盖的高分辨率静态图）、算法分段切换（`标准 DCT` / `抗攻击盲水印`，默认抗攻击盲水印）、输入文本生成默认 600×600 载体图、**相册选图生成**（从相册选择任意图片，将水印直接嵌入并输出同尺寸图片；后台队列处理，嵌入完成后可保存到相册）、预览与保存到相册；输入框下方实时显示 UTF-8 字节计数与当前算法上限提示（标准 DCT 58 字节；抗攻击盲水印默认 600×600 扩展容量 600 字节，相册选图生成后按实际图片尺寸刷新容量并显示图片容量提示，超限标红并给出实际字节数），提取/生成期间禁用重复操作按钮；超过约 400 万像素的相册图片会自动等比缩小（避免扩展水印提取耗时过长），结果区会明确提示输出尺寸；提取结果展示命中算法、帧比特、置信度与参与分块；页面会链接 `AVFoundation` 做相机权限引导，宿主需配置 `NSCameraUsageDescription`。
 - 测试图位于 `TestImages/watermark_carrier.png` 与 `TestImages/watermark_carrier_jpeg80.jpg`。
 
 ## 资源与图片说明

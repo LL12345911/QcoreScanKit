@@ -60,8 +60,9 @@ FOUNDATION_EXPORT QCWatermarkOptions QCWatermarkOptionsDefault(void);
 /// 当载荷超过 QCWatermarkMaxPayloadBytes（58 字节）且选项为 QCWatermarkAlgorithmBlindDWT 时，
 /// 自动改用扩展自由水印：严格对齐 blind_watermark 原版 `wm_size < block_num` 约束，
 /// 单通道分块数 = floor((width + (width & 1)) / 8) × floor((height + (height & 1)) / 8)，
-/// 可嵌入比特数 = 分块数 - 1；其中 7 字节为扩展帧头（magic 2 + version 1 + 长度 2 + CRC16 2），其余为载荷。
-/// 例如 600×600 为 5625 个分块、最多 696 字节；1080×1920 为 32399 比特、最多 4042 字节；2000×2000 最多 7805 字节。
+/// 可嵌入比特数 = 分块数 - 1；扩展帧（version = 4）包含 7 字节帧头（magic 2 + version 1 + 长度 2 + CRC16 2）与
+/// Reed-Solomon（223 字节数据 + 32 字节校验，每块可纠 16 字节错误）纠错开销，其余为载荷。
+/// 例如 600×600 为 5625 个分块、最多 600 字节（约 200 个汉字）；1080×1920 最多 3530 字节；2000×2000 最多 6813 字节。
 /// @param width 载体宽度（像素），传 0 使用默认 600。
 /// @param height 载体高度（像素），传 0 使用默认 600。
 /// @return 返回最大载荷字节数；尺寸非法或容量不足 8 字节时返回 0。
@@ -117,7 +118,7 @@ FOUNDATION_EXPORT CGImageRef _Nullable QCWatermarkEmbedImage(CGImageRef _Nullabl
 
 /// 生成一张带隐藏水印的默认视觉载体图片。
 /// @param payload 水印文本，不能为空；标准 DCT 最多 58 字节（不超过 26 字节使用 256-bit 帧，27..58 字节使用 512-bit 扩容帧）；
-/// 抗攻击盲水印超过 58 字节时自动使用扩展自由水印，600×600 载体最多可容纳 696 字节。
+/// 抗攻击盲水印超过 58 字节时自动使用扩展自由水印，600×600 载体最多可容纳 600 字节。
 /// @param width 输出图片宽度（像素），默认 600，至少 128。
 /// @param height 输出图片高度（像素），默认 600，至少 128；width*height 需容纳至少 256 个 8×8 分块（扩容帧需至少 512 个）。
 /// @param opts 嵌入选项；传 NULL 使用默认强度。

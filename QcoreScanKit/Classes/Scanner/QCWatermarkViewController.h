@@ -3,7 +3,7 @@
 //  QcoreScanKit
 //
 //  独立的隐藏水印（水印码）页面：支持相册选图或相机拍照提取隐藏水印（自动兼容标准 DCT 与抗攻击盲水印），
-//  也可输入文本选择算法生成带隐藏水印的载体图片；不依赖条码扫码链路，可作为可选模块单独使用。
+//  也可输入文本选择算法生成默认载体图片，或从相册选择图片将隐藏水印直接嵌入其中；不依赖条码扫码链路，可作为可选模块单独使用。
 //
 
 #import <UIKit/UIKit.h>
@@ -23,7 +23,7 @@ typedef void (^QCWatermarkCompletion)(QCWatermarkResult * _Nullable result);
 /// 顶部标题，默认“水印码”；设为空字符串时隐藏。
 @property (nonatomic, copy) NSString *titleText;
 
-/// 顶部提示文案，默认“相册选图或拍照提取隐藏水印，或输入文本生成 600×600 水印图”。
+/// 顶部提示文案，默认“相册选图/拍照提取隐藏水印，输入文本生成默认载体图，或从相册选图嵌入水印”。
 @property (nonatomic, copy) NSString *hintText;
 
 /// 生成水印图时输入框默认文本。

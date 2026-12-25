@@ -7,6 +7,7 @@
 
 #import "QCWatermark.h"
 #import "QCBlindWatermark.h"
+#import "QCWatermarkReedSolomon.h"
 #import <ImageIO/ImageIO.h>
 #import <math.h>
 #import <stdlib.h>
@@ -27,16 +28,22 @@ enum {
     QCWatermarkPayloadBytes = 58,
     QCWatermarkCRCIndex = 62,
     QCWatermarkHeaderBytes = 4,
-    // 扩展自由水印帧（version = 3）：magic 2 + version 1 + payload 长度 2 + CRC16 2。
-    QCWatermarkExtendedVersion = 3,
+    // 扩展自由水印帧（version = 4，带 Reed-Solomon 纠错）：magic 2 + version 1 + payload 长度 2 + payload + CRC16 2，
+    // 原始帧按 223 字节数据 + 32 字节校验（可纠 16 字节错误）分块编码后补齐到载体可用容量；旧版 version = 3 帧继续兼容解析。
+    QCWatermarkExtendedVersion = 4,
+    QCWatermarkExtendedLegacyVersion = 3,
     QCWatermarkExtendedHeaderBytes = 7,
     QCWatermarkExtendedMaxPayloadBytesLimit = 65535,
+    QCWatermarkExtendedParityBytes = 32,
+    QCWatermarkExtendedMaxBlockDataBytes = 255 - QCWatermarkExtendedParityBytes,
 };
 
 static const uint8_t QCWatermarkMagic0 = 0x51;
 static const uint8_t QCWatermarkMagic1 = 0x57;
 static const uint8_t QCWatermarkVersionLegacy = 1;
 static const uint8_t QCWatermarkVersion = 2;
+/// 扩展自由水印（version = 4）内部固定使用的抗重编码强度，保证图片经 HEIC/JPEG 有损重编码后仍可纠错恢复。
+static const double QCWatermarkExtendedBlindStrength = 56.0;
 
 /// 8×8 正交 DCT 基矩阵，初始化后只读。
 static double gQCWatermarkBasis[8][8];
@@ -506,6 +513,30 @@ static NSUInteger QCWatermarkExtendedCapacityBits(int width, int height) {
     return blocks - 1;
 }
 
+/// 计算扩展自由水印在给定可用字节数下的 Reed-Solomon 分块数。
+/// 布局：每块最多 223 字节数据 + 32 字节校验（可纠 16 字节错误）；整帧数据区（含尾部补 0）铺满可用容量扣除校验后的全部字节，
+/// 因此分块数仅由容量即可唯一推导，解码端无需先知道载荷长度。
+/// @param capacityBytes 可嵌入完整字节数（capacityBits / 8）。
+/// @return 返回分块数；容量不足一个校验块时返回 0。
+static NSUInteger QCWatermarkExtendedEncodedBlockCount(NSUInteger capacityBytes) {
+    if (capacityBytes <= (NSUInteger)QCWatermarkExtendedParityBytes) {
+        return 0;
+    }
+    NSUInteger blocks = 1;
+    while (blocks <= capacityBytes) {
+        NSUInteger parityTotal = blocks * (NSUInteger)QCWatermarkExtendedParityBytes;
+        if (capacityBytes <= parityTotal) {
+            return 0;
+        }
+        NSUInteger dataBytes = capacityBytes - parityTotal;
+        if (dataBytes <= blocks * (NSUInteger)QCWatermarkExtendedMaxBlockDataBytes) {
+            return blocks;
+        }
+        blocks++;
+    }
+    return 0;
+}
+
 NSUInteger QCWatermarkExtendedMaxPayloadBytes(int width, int height) {
     int resolvedWidth = (width == 0) ? QCWatermarkDefaultCarrierSize : width;
     int resolvedHeight = (height == 0) ? QCWatermarkDefaultCarrierSize : height;
@@ -514,18 +545,25 @@ NSUInteger QCWatermarkExtendedMaxPayloadBytes(int width, int height) {
     }
     NSUInteger capacityBits = QCWatermarkExtendedCapacityBits(resolvedWidth, resolvedHeight);
     NSUInteger fullBytes = capacityBits / 8u;
-    if (fullBytes <= (NSUInteger)QCWatermarkExtendedHeaderBytes) {
+    NSUInteger blocks = QCWatermarkExtendedEncodedBlockCount(fullBytes);
+    if (blocks == 0) {
         return 0;
     }
-    return fullBytes - (NSUInteger)QCWatermarkExtendedHeaderBytes;
+    NSUInteger dataBytes = fullBytes - blocks * (NSUInteger)QCWatermarkExtendedParityBytes;
+    if (dataBytes <= (NSUInteger)QCWatermarkExtendedHeaderBytes) {
+        return 0;
+    }
+    return dataBytes - (NSUInteger)QCWatermarkExtendedHeaderBytes;
 }
 
-/// 将 UTF-8 载荷封装为扩展自由水印帧，并展开为长度 capacityBits 的 0/1 比特数组（尾部补 0）。
-/// 帧格式：magic "QW"（2 字节）+ version = 3（1 字节）+ payload 长度大端（2 字节）+ payload + CRC16（2 字节，覆盖前 5 字节头与 payload）。
+/// 将 UTF-8 载荷封装为带 Reed-Solomon 纠错的扩展自由水印帧，并展开为长度 capacityBits 的 0/1 比特数组（尾部补 0）。
+/// 帧格式（version = 4）：magic "QW"（2 字节）+ version = 4（1 字节）+ payload 长度大端（2 字节）+ payload + CRC16（2 字节，覆盖前 5 字节头与 payload）；
+/// 随后把帧尾部补 0 到数据区总字节数，按每块 223 字节数据 + 32 字节 RS 校验分块编码（每块可纠正 16 个字节错误），
+/// 再按大端比特顺序写入容量比特数组。旧版 version = 3 无纠错帧仍可被解析兼容。
 /// @param payloadData UTF-8 载荷数据，长度 1..65535。
 /// @param capacityBits 可嵌入比特数（分块数 - 1）。
 /// @param outBits 输出长度 capacityBits、每字节 0/1 的比特数组。
-/// @param outRequiredBits 输出有效帧比特数（(7 + payload.length) × 8）。
+/// @param outRequiredBits 输出有效帧比特数（(7 + payload.length) × 8），可为 NULL。
 /// @param error 失败时写入错误对象，可为 NULL。
 /// @return 封装成功返回 YES；失败返回 NO。
 static BOOL QCWatermarkBuildExtendedBits(NSData *payloadData,
@@ -535,8 +573,11 @@ static BOOL QCWatermarkBuildExtendedBits(NSData *payloadData,
                                          NSError **error) {
     NSUInteger length = payloadData.length;
     NSUInteger fullBytes = capacityBits / 8u;
-    NSUInteger maxPayloadBytes = fullBytes > (NSUInteger)QCWatermarkExtendedHeaderBytes
-        ? fullBytes - (NSUInteger)QCWatermarkExtendedHeaderBytes : 0;
+    NSUInteger blocks = QCWatermarkExtendedEncodedBlockCount(fullBytes);
+    NSUInteger dataBytes = blocks > 0
+        ? fullBytes - blocks * (NSUInteger)QCWatermarkExtendedParityBytes : 0;
+    NSUInteger maxPayloadBytes = dataBytes > (NSUInteger)QCWatermarkExtendedHeaderBytes
+        ? dataBytes - (NSUInteger)QCWatermarkExtendedHeaderBytes : 0;
     if (length == 0 || length > (NSUInteger)QCWatermarkExtendedMaxPayloadBytesLimit || length > maxPayloadBytes) {
         if (error) {
             *error = QCWatermarkMakeError(QCWatermarkErrorInvalidPayload,
@@ -547,23 +588,42 @@ static BOOL QCWatermarkBuildExtendedBits(NSData *payloadData,
         return NO;
     }
     NSUInteger frameBytes = (NSUInteger)QCWatermarkExtendedHeaderBytes + length;
-    NSMutableData *frame = [NSMutableData dataWithLength:frameBytes];
-    uint8_t *framePtr = (uint8_t *)frame.mutableBytes;
-    framePtr[0] = QCWatermarkMagic0;
-    framePtr[1] = QCWatermarkMagic1;
-    framePtr[2] = QCWatermarkExtendedVersion;
-    framePtr[3] = (uint8_t)((length >> 8) & 0xFFu);
-    framePtr[4] = (uint8_t)(length & 0xFFu);
-    memcpy(framePtr + QCWatermarkExtendedHeaderBytes - 2, payloadData.bytes, length);
-    uint16_t crc = QCWatermarkCRC16(framePtr, (int)(QCWatermarkExtendedHeaderBytes - 2 + length));
-    framePtr[QCWatermarkExtendedHeaderBytes - 2 + length] = (uint8_t)(crc >> 8);
-    framePtr[QCWatermarkExtendedHeaderBytes - 1 + length] = (uint8_t)(crc & 0xFFu);
+    NSMutableData *rawData = [NSMutableData dataWithLength:dataBytes];
+    uint8_t *rawPtr = (uint8_t *)rawData.mutableBytes;
+    rawPtr[0] = QCWatermarkMagic0;
+    rawPtr[1] = QCWatermarkMagic1;
+    rawPtr[2] = QCWatermarkExtendedVersion;
+    rawPtr[3] = (uint8_t)((length >> 8) & 0xFFu);
+    rawPtr[4] = (uint8_t)(length & 0xFFu);
+    memcpy(rawPtr + QCWatermarkExtendedHeaderBytes - 2, payloadData.bytes, length);
+    uint16_t crc = QCWatermarkCRC16(rawPtr, (int)(QCWatermarkExtendedHeaderBytes - 2 + length));
+    rawPtr[QCWatermarkExtendedHeaderBytes - 2 + length] = (uint8_t)(crc >> 8);
+    rawPtr[QCWatermarkExtendedHeaderBytes - 1 + length] = (uint8_t)(crc & 0xFFu);
+
+    NSMutableData *encodedData = [NSMutableData dataWithLength:fullBytes];
+    uint8_t *encodedPtr = (uint8_t *)encodedData.mutableBytes;
+    NSUInteger dataOffset = 0;
+    NSUInteger encodedOffset = 0;
+    for (NSUInteger block = 0; block < blocks; block++) {
+        NSUInteger remaining = dataBytes - dataOffset;
+        NSUInteger blockDataBytes = remaining < (NSUInteger)QCWatermarkExtendedMaxBlockDataBytes
+            ? remaining : (NSUInteger)QCWatermarkExtendedMaxBlockDataBytes;
+        const uint8_t *source = rawPtr + dataOffset;
+        memcpy(encodedPtr + encodedOffset, source, blockDataBytes);
+        QCReedSolomonEncodeBlock(source,
+                                 blockDataBytes,
+                                 encodedPtr + encodedOffset + blockDataBytes,
+                                 (size_t)QCWatermarkExtendedParityBytes);
+        dataOffset += blockDataBytes;
+        encodedOffset += blockDataBytes + (NSUInteger)QCWatermarkExtendedParityBytes;
+    }
 
     NSUInteger requiredBits = frameBytes * 8u;
     NSMutableData *bitData = [NSMutableData dataWithLength:capacityBits];
     uint8_t *bits = (uint8_t *)bitData.mutableBytes;
-    for (NSUInteger i = 0; i < requiredBits; i++) {
-        bits[i] = (uint8_t)((framePtr[i / 8u] >> (7u - (i % 8u))) & 1u);
+    NSUInteger encodedBits = fullBytes * 8u;
+    for (NSUInteger i = 0; i < encodedBits && i < capacityBits; i++) {
+        bits[i] = (uint8_t)((encodedPtr[i / 8u] >> (7u - (i % 8u))) & 1u);
     }
     if (outBits) {
         *outBits = [bitData copy];
@@ -698,7 +758,9 @@ CGImageRef QCWatermarkEmbedImage(CGImageRef image,
             }
             return NULL;
         }
-        QCBlindWatermarkOptions blindOptions = QCWatermarkMakeBlindOptions(extendedStrength);
+        (void)extendedStrength;
+        // 扩展帧固定使用抗重编码强度，确保经 HEIC/JPEG 有损重编码后仍能通过 RS 纠错恢复。
+        QCBlindWatermarkOptions blindOptions = QCWatermarkMakeBlindOptions(QCWatermarkExtendedBlindStrength);
         return QCWatermarkEmbedExtendedBlind(image, payloadData, &blindOptions, error);
     }
     uint8_t frame[QCWatermarkFrameBytes];
@@ -825,7 +887,9 @@ CGImageRef QCWatermarkCreateCarrierImage(NSString *payload,
             }
             return NULL;
         }
-        QCBlindWatermarkOptions extendedBlind = QCWatermarkMakeBlindOptions(extendedStrength);
+        (void)extendedStrength;
+        // 扩展帧固定使用抗重编码强度，确保经 HEIC/JPEG 有损重编码后仍能通过 RS 纠错恢复。
+        QCBlindWatermarkOptions extendedBlind = QCWatermarkMakeBlindOptions(QCWatermarkExtendedBlindStrength);
         return QCWatermarkCreateExtendedCarrier(payloadData, width, height, &extendedBlind, error);
     }
     uint8_t frame[QCWatermarkFrameBytes];
@@ -1342,14 +1406,90 @@ static uint8_t QCWatermarkExtendedReadByte(const uint8_t *bits, NSUInteger byteI
     return value;
 }
 
-/// 从扩展自由水印比特流中解析并校验 version = 3 扩展帧。
+/// 从扩展自由水印比特流中解析并校验 version = 4（RS 纠错）扩展帧。
+/// 先按容量推导 RS 分块布局并逐块纠错恢复原始帧字节，再校验 magic、version、长度与 CRC16。
 /// @param bitData 0/1 比特数组（QCBlindWatermarkRawResult.bits）。
 /// @param capacityBits 嵌入/提取使用的比特总数（分块数 - 1）。
 /// @param outRequiredBits 输出有效帧比特数（(7 + payload.length) × 8），可为 NULL。
 /// @return 校验通过返回 UTF-8 文本；失败返回 nil。
-static NSString *QCWatermarkParseExtendedBits(NSData *bitData,
-                                              NSUInteger capacityBits,
-                                              NSUInteger *outRequiredBits) {
+static NSString *QCWatermarkParseExtendedV4Bits(NSData *bitData,
+                                                NSUInteger capacityBits,
+                                                NSUInteger *outRequiredBits) {
+    if (![bitData isKindOfClass:[NSData class]] || bitData.length < capacityBits) {
+        return nil;
+    }
+    NSUInteger fullBytes = capacityBits / 8u;
+    NSUInteger blocks = QCWatermarkExtendedEncodedBlockCount(fullBytes);
+    if (blocks == 0) {
+        return nil;
+    }
+    NSUInteger dataBytes = fullBytes - blocks * (NSUInteger)QCWatermarkExtendedParityBytes;
+    if (dataBytes <= (NSUInteger)QCWatermarkExtendedHeaderBytes || fullBytes > 65535u) {
+        return nil;
+    }
+    const uint8_t *bits = (const uint8_t *)bitData.bytes;
+    NSMutableData *rawData = [NSMutableData dataWithLength:dataBytes];
+    uint8_t *rawPtr = (uint8_t *)rawData.mutableBytes;
+    uint8_t parityBytes[QCWatermarkExtendedParityBytes];
+    NSUInteger dataOffset = 0;
+    NSUInteger encodedOffset = 0;
+    for (NSUInteger block = 0; block < blocks; block++) {
+        NSUInteger remaining = dataBytes - dataOffset;
+        NSUInteger blockDataBytes = remaining < (NSUInteger)QCWatermarkExtendedMaxBlockDataBytes
+            ? remaining : (NSUInteger)QCWatermarkExtendedMaxBlockDataBytes;
+        for (NSUInteger i = 0; i < blockDataBytes; i++) {
+            rawPtr[dataOffset + i] = QCWatermarkExtendedReadByte(bits, encodedOffset + i);
+        }
+        for (NSUInteger i = 0; i < (NSUInteger)QCWatermarkExtendedParityBytes; i++) {
+            parityBytes[i] = QCWatermarkExtendedReadByte(bits, encodedOffset + blockDataBytes + i);
+        }
+        if (!QCReedSolomonDecodeBlock(rawPtr + dataOffset,
+                                      (size_t)blockDataBytes,
+                                      parityBytes,
+                                      (size_t)QCWatermarkExtendedParityBytes)) {
+            return nil;
+        }
+        dataOffset += blockDataBytes;
+        encodedOffset += blockDataBytes + (NSUInteger)QCWatermarkExtendedParityBytes;
+    }
+    uint8_t magic0 = rawPtr[0];
+    uint8_t magic1 = rawPtr[1];
+    uint8_t version = rawPtr[2];
+    if (magic0 != QCWatermarkMagic0 || magic1 != QCWatermarkMagic1 || version != QCWatermarkExtendedVersion) {
+        return nil;
+    }
+    NSUInteger payloadLength = ((NSUInteger)rawPtr[3] << 8) | (NSUInteger)rawPtr[4];
+    NSUInteger maxPayload = dataBytes - (NSUInteger)QCWatermarkExtendedHeaderBytes;
+    if (payloadLength == 0 || payloadLength > maxPayload) {
+        return nil;
+    }
+    NSUInteger frameBytes = (NSUInteger)QCWatermarkExtendedHeaderBytes + payloadLength;
+    uint16_t expectedCRC = (uint16_t)(((uint16_t)rawPtr[frameBytes - 2] << 8) | rawPtr[frameBytes - 1]);
+    uint16_t actualCRC = QCWatermarkCRC16(rawPtr, (int)(frameBytes - 2));
+    if (expectedCRC != actualCRC) {
+        return nil;
+    }
+    uint8_t *payloadPtr = rawPtr + (NSUInteger)QCWatermarkExtendedHeaderBytes - 2;
+    NSString *text = [[NSString alloc] initWithBytes:payloadPtr
+                                              length:payloadLength
+                                            encoding:NSUTF8StringEncoding];
+    if (text.length == 0) {
+        return nil;
+    }
+    if (outRequiredBits) {
+        *outRequiredBits = frameBytes * 8u;
+    }
+    return text;
+}
+
+/// 从扩展自由水印比特流中解析并校验旧版 version = 3 扩展帧（无 RS 纠错，仅用于兼容历史生成图片）。
+/// @param bitData 0/1 比特数组（QCBlindWatermarkRawResult.bits）。
+/// @param capacityBits 嵌入/提取使用的比特总数（分块数 - 1）。
+/// @param outRequiredBits 输出有效帧比特数（(7 + payload.length) × 8），可为 NULL。
+/// @return 校验通过返回 UTF-8 文本；失败返回 nil。
+static NSString *QCWatermarkParseLegacyExtendedBits(NSData *bitData,
+                                                    NSUInteger capacityBits,
+                                                    NSUInteger *outRequiredBits) {
     if (![bitData isKindOfClass:[NSData class]] || bitData.length < capacityBits) {
         return nil;
     }
@@ -1361,7 +1501,7 @@ static NSString *QCWatermarkParseExtendedBits(NSData *bitData,
     uint8_t magic0 = QCWatermarkExtendedReadByte(bits, 0);
     uint8_t magic1 = QCWatermarkExtendedReadByte(bits, 1);
     uint8_t version = QCWatermarkExtendedReadByte(bits, 2);
-    if (magic0 != QCWatermarkMagic0 || magic1 != QCWatermarkMagic1 || version != QCWatermarkExtendedVersion) {
+    if (magic0 != QCWatermarkMagic0 || magic1 != QCWatermarkMagic1 || version != QCWatermarkExtendedLegacyVersion) {
         return nil;
     }
     NSUInteger payloadLength = ((NSUInteger)QCWatermarkExtendedReadByte(bits, 3) << 8) |
@@ -1394,8 +1534,24 @@ static NSString *QCWatermarkParseExtendedBits(NSData *bitData,
     return text;
 }
 
+/// 解析扩展自由水印比特流：优先按 version = 4（RS 纠错）解析，失败后回退兼容 version = 3 旧帧。
+/// @param bitData 0/1 比特数组（QCBlindWatermarkRawResult.bits）。
+/// @param capacityBits 嵌入/提取使用的比特总数（分块数 - 1）。
+/// @param outRequiredBits 输出有效帧比特数，可为 NULL。
+/// @return 解析成功返回 UTF-8 文本；失败返回 nil。
+static NSString *QCWatermarkParseExtendedBits(NSData *bitData,
+                                              NSUInteger capacityBits,
+                                              NSUInteger *outRequiredBits) {
+    NSString *text = QCWatermarkParseExtendedV4Bits(bitData, capacityBits, outRequiredBits);
+    if (text.length > 0) {
+        return text;
+    }
+    return QCWatermarkParseLegacyExtendedBits(bitData, capacityBits, outRequiredBits);
+}
+
 /// 提取扩展自由水印（载荷超过 58 字节的抗攻击盲水印）。
-/// 依次尝试原图与 0°/90°/180°/270° 旋转，按图片自身分块数推导 wm_shape = block_num - 1 后解析 version = 3 帧。
+/// 依次尝试原图与 0°/90°/180°/270° 旋转，按图片自身分块数推导 wm_shape = block_num - 1 后解析扩展帧；
+/// 优先使用 version = 4 的抗重编码强度 + RS 纠错，未命中时回退默认强度兼容旧版 version = 3 帧。
 /// 为控制失败回退耗时，超过约 420 万像素的图片跳过扩展尝试（可正常提取固定帧与标准 DCT）。
 /// @param image 输入图像。
 /// @return 提取成功返回结果对象；未命中返回 nil。
@@ -1409,28 +1565,48 @@ static QCWatermarkResult *QCWatermarkExtractExtended(CGImageRef image) {
     if (capacityBits < (NSUInteger)QCWatermarkExtendedHeaderBytes * 8u + 8u) {
         return nil;
     }
-    QCBlindWatermarkOptions options = QCBlindWatermarkOptionsDefault();
+    QCBlindWatermarkOptions strongOptions = QCWatermarkMakeBlindOptions(QCWatermarkExtendedBlindStrength);
+    QCBlindWatermarkOptions legacyOptions = QCBlindWatermarkOptionsDefault();
     for (int turns = 0; turns < 4; turns++) {
         CGImageRef candidate = (turns == 0) ? CGImageRetain(image) : QCWatermarkCreateRotatedImage(image, turns);
         if (!candidate) {
             continue;
         }
-        QCBlindWatermarkRawResult *raw = QCBlindWatermarkExtractRawResult(candidate, capacityBits, &options, NULL);
-        CGImageRelease(candidate);
+        QCBlindWatermarkRawResult *raw = QCBlindWatermarkExtractRawResult(candidate, capacityBits, &strongOptions, NULL);
         if (!raw) {
-            continue;
+            raw = QCBlindWatermarkExtractRawResult(candidate, capacityBits, &legacyOptions, NULL);
         }
-        NSUInteger requiredBits = 0;
-        NSString *text = QCWatermarkParseExtendedBits(raw.bits, capacityBits, &requiredBits);
-        if (text.length == 0) {
-            continue;
+        if (raw) {
+            NSUInteger requiredBits = 0;
+            NSString *text = QCWatermarkParseExtendedBits(raw.bits, capacityBits, &requiredBits);
+            if (text.length > 0) {
+                CGImageRelease(candidate);
+                return [[QCWatermarkResult alloc] initWithText:text
+                                                    confidence:raw.confidence
+                                                    blockCount:raw.blockCount
+                                                    algorithm:QCWatermarkAlgorithmBlindDWT
+                                                    frameBits:requiredBits
+                                                     extended:YES];
+            }
+            // 抗重编码强度未命中时，兼容旧版默认强度（version = 3）生成的图片。
+            if (strongOptions.d1 != legacyOptions.d1 || strongOptions.d2 != legacyOptions.d2) {
+                QCBlindWatermarkRawResult *legacyRaw = QCBlindWatermarkExtractRawResult(candidate, capacityBits, &legacyOptions, NULL);
+                if (legacyRaw) {
+                    NSUInteger legacyRequiredBits = 0;
+                    NSString *legacyText = QCWatermarkParseLegacyExtendedBits(legacyRaw.bits, capacityBits, &legacyRequiredBits);
+                    if (legacyText.length > 0) {
+                        CGImageRelease(candidate);
+                        return [[QCWatermarkResult alloc] initWithText:legacyText
+                                                            confidence:legacyRaw.confidence
+                                                            blockCount:legacyRaw.blockCount
+                                                            algorithm:QCWatermarkAlgorithmBlindDWT
+                                                            frameBits:legacyRequiredBits
+                                                             extended:YES];
+                    }
+                }
+            }
         }
-        return [[QCWatermarkResult alloc] initWithText:text
-                                            confidence:raw.confidence
-                                            blockCount:raw.blockCount
-                                            algorithm:QCWatermarkAlgorithmBlindDWT
-                                            frameBits:requiredBits
-                                             extended:YES];
+        CGImageRelease(candidate);
     }
     return nil;
 }

@@ -41,6 +41,25 @@ static NSData *QCWatermarkTestJPEGData(CGImageRef image, CGFloat quality) {
     return ok ? [data copy] : nil;
 }
 
+/// 将图片编码为 HEIC 数据（模拟相册/系统保存后的有损重编码）。
+/// @param image 输入图片。
+/// @param quality 压缩质量。
+/// @return 返回 HEIC 数据；编码失败返回 nil。
+static NSData *QCWatermarkTestHEICData(CGImageRef image, CGFloat quality) {
+    NSMutableData *data = [NSMutableData data];
+    CGImageDestinationRef destination = CGImageDestinationCreateWithData((__bridge CFMutableDataRef)data,
+                                                                         CFSTR("public.heic"), 1, NULL);
+    if (!destination) {
+        return nil;
+    }
+    CGImageDestinationAddImage(destination,
+                               image,
+                               (__bridge CFDictionaryRef)@{(id)kCGImageDestinationLossyCompressionQuality: @(quality)});
+    BOOL ok = CGImageDestinationFinalize(destination);
+    CFRelease(destination);
+    return ok ? [data copy] : nil;
+}
+
 /// 从图片数据创建 CGImage。
 /// @param data 图片数据。
 /// @return 返回新图像；调用方释放。
@@ -330,6 +349,28 @@ static CGImageRef QCWatermarkTestTransform(CGImageRef image, int quarterTurns, d
     }
 }
 
+- (void)testBlindEmbedIntoExistingImage {
+    NSString *payload = @"QcoreScanKit-2026";
+    QCWatermarkOptions options = QCWatermarkOptionsDefault();
+    options.algorithm = QCWatermarkAlgorithmBlindDWT;
+    CGImageRef source = QCWatermarkTestCreateSolidImage(600, 600, 200);
+    XCTAssertTrue(source != NULL);
+    NSError *error = nil;
+    CGImageRef embedded = QCWatermarkEmbedImage(source, payload, &options, &error);
+    XCTAssertTrue(embedded != NULL, @"%@", error);
+    if (embedded) {
+        XCTAssertEqual(CGImageGetWidth(embedded), (size_t)600);
+        XCTAssertEqual(CGImageGetHeight(embedded), (size_t)600);
+        QCWatermarkResult *result = QCWatermarkExtract(embedded, &error);
+        XCTAssertNotNil(result, @"%@", error);
+        XCTAssertEqualObjects(result.text, payload);
+        XCTAssertEqual(result.algorithm, QCWatermarkAlgorithmBlindDWT);
+        XCTAssertFalse(result.extended);
+        CGImageRelease(embedded);
+    }
+    CGImageRelease(source);
+}
+
 - (void)testExtendedBlindEmbedIntoExistingImage {
     NSString *payload = [@"" stringByPaddingToLength:300 withString:@"C" startingAtIndex:0];
     QCWatermarkOptions options = QCWatermarkOptionsDefault();
@@ -351,10 +392,10 @@ static CGImageRef QCWatermarkTestTransform(CGImageRef image, int quarterTurns, d
 }
 
 - (void)testExtendedBlindPayloadCapacityAndRoundTrip {
-    XCTAssertEqual(QCWatermarkExtendedMaxPayloadBytes(0, 0), (NSUInteger)696);
-    XCTAssertEqual(QCWatermarkExtendedMaxPayloadBytes(600, 600), (NSUInteger)696);
-    XCTAssertEqual(QCWatermarkExtendedMaxPayloadBytes(1080, 1920), (NSUInteger)4042);
-    XCTAssertEqual(QCWatermarkExtendedMaxPayloadBytes(2000, 2000), (NSUInteger)7805);
+    XCTAssertEqual(QCWatermarkExtendedMaxPayloadBytes(0, 0), (NSUInteger)600);
+    XCTAssertEqual(QCWatermarkExtendedMaxPayloadBytes(600, 600), (NSUInteger)600);
+    XCTAssertEqual(QCWatermarkExtendedMaxPayloadBytes(1080, 1920), (NSUInteger)3530);
+    XCTAssertEqual(QCWatermarkExtendedMaxPayloadBytes(2000, 2000), (NSUInteger)6813);
     XCTAssertEqual(QCWatermarkExtendedMaxPayloadBytes(64, 64), (NSUInteger)0);
 
     NSMutableString *payload = [NSMutableString string];
@@ -363,7 +404,7 @@ static CGImageRef QCWatermarkTestTransform(CGImageRef image, int quarterTurns, d
     }
     NSUInteger payloadBytes = [payload lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
     XCTAssertGreaterThan(payloadBytes, (NSUInteger)58);
-    XCTAssertLessThanOrEqual(payloadBytes, (NSUInteger)696);
+    XCTAssertLessThanOrEqual(payloadBytes, (NSUInteger)600);
 
     QCWatermarkOptions options = QCWatermarkOptionsDefault();
     options.algorithm = QCWatermarkAlgorithmBlindDWT;
@@ -402,7 +443,7 @@ static CGImageRef QCWatermarkTestTransform(CGImageRef image, int quarterTurns, d
     CGImageRelease(jpegImage);
     CGImageRelease(image);
 
-    NSString *maxPayload = [@"" stringByPaddingToLength:696 withString:@"A" startingAtIndex:0];
+    NSString *maxPayload = [@"" stringByPaddingToLength:600 withString:@"A" startingAtIndex:0];
     error = nil;
     NSData *maxPNG = QCWatermarkGeneratePNGData(maxPayload, 0, 0, &options, &error);
     XCTAssertNotNil(maxPNG, @"%@", error);
@@ -414,18 +455,83 @@ static CGImageRef QCWatermarkTestTransform(CGImageRef image, int quarterTurns, d
     XCTAssertTrue(maxResult.extended);
     CGImageRelease(maxImage);
 
-    NSString *tooLong = [@"" stringByPaddingToLength:697 withString:@"B" startingAtIndex:0];
+    NSString *tooLong = [@"" stringByPaddingToLength:601 withString:@"B" startingAtIndex:0];
     error = nil;
     XCTAssertNil(QCWatermarkGeneratePNGData(tooLong, 0, 0, &options, &error));
     XCTAssertEqual(error.code, QCWatermarkErrorInvalidPayload);
-    XCTAssertTrue([error.localizedDescription containsString:@"697"]);
-    XCTAssertTrue([error.localizedDescription containsString:@"696"]);
+    XCTAssertTrue([error.localizedDescription containsString:@"601"]);
+    XCTAssertTrue([error.localizedDescription containsString:@"600"]);
 
     QCWatermarkOptions dct = QCWatermarkOptionsDefault();
     error = nil;
     XCTAssertNil(QCWatermarkGeneratePNGData(tooLong, 0, 0, &dct, &error));
     XCTAssertEqual(error.code, QCWatermarkErrorInvalidPayload);
     XCTAssertTrue([error.localizedDescription containsString:@"标准 DCT 最多 58 字节"]);
+}
+
+- (void)testExtendedBlindHEICRoundTrip {
+    // 模拟相册选图生成后系统按 HEIC 有损保存：扩展自由水印应通过抗重编码强度 + RS 纠错完整恢复。
+    NSString *payload = [@"" stringByPaddingToLength:300 withString:@"QcoreScanKit-HEIC-2026-" startingAtIndex:0];
+    payload = [payload substringToIndex:300];
+    QCWatermarkOptions options = QCWatermarkOptionsDefault();
+    options.algorithm = QCWatermarkAlgorithmBlindDWT;
+    NSError *error = nil;
+    NSData *png = QCWatermarkGeneratePNGData(payload, 0, 0, &options, &error);
+    XCTAssertNotNil(png, @"%@", error);
+    CGImageRef image = QCWatermarkTestImageFromData(png);
+    XCTAssertTrue(image != NULL);
+    NSData *heicData = QCWatermarkTestHEICData(image, 0.85);
+    XCTAssertNotNil(heicData);
+    CGImageRef heicImage = QCWatermarkTestImageFromData(heicData);
+    XCTAssertTrue(heicImage != NULL);
+    error = nil;
+    QCWatermarkResult *result = QCWatermarkExtract(heicImage, &error);
+    XCTAssertNotNil(result, @"HEIC 扩展提取失败：%@", error);
+    XCTAssertEqualObjects(result.text, payload);
+    XCTAssertTrue(result.extended);
+    XCTAssertEqual(result.frameBits, (7u + [payload lengthOfBytesUsingEncoding:NSUTF8StringEncoding]) * 8u);
+    CGImageRelease(heicImage);
+
+    // 载体图嵌入后 HEIC 保存同样可恢复（相册选图生成场景）。
+    CGImageRef solid = QCWatermarkTestCreateSolidImage(600, 600, 140);
+    XCTAssertTrue(solid != NULL);
+    error = nil;
+    CGImageRef embedded = QCWatermarkEmbedImage(solid, payload, &options, &error);
+    XCTAssertTrue(embedded != NULL, @"%@", error);
+    if (embedded) {
+        NSData *embeddedHEIC = QCWatermarkTestHEICData(embedded, 0.85);
+        XCTAssertNotNil(embeddedHEIC);
+        CGImageRef decoded = QCWatermarkTestImageFromData(embeddedHEIC);
+        XCTAssertTrue(decoded != NULL);
+        error = nil;
+        QCWatermarkResult *embeddedResult = QCWatermarkExtract(decoded, &error);
+        XCTAssertNotNil(embeddedResult, @"相册嵌入 HEIC 提取失败：%@", error);
+        XCTAssertEqualObjects(embeddedResult.text, payload);
+        XCTAssertTrue(embeddedResult.extended);
+        CGImageRelease(decoded);
+        CGImageRelease(embedded);
+    }
+    CGImageRelease(solid);
+
+    // 最大载荷 + HEIC 保存仍应完整恢复。
+    NSString *maxPayload = [@"" stringByPaddingToLength:600 withString:@"A" startingAtIndex:0];
+    error = nil;
+    NSData *maxPNG = QCWatermarkGeneratePNGData(maxPayload, 0, 0, &options, &error);
+    XCTAssertNotNil(maxPNG, @"%@", error);
+    CGImageRef maxImage = QCWatermarkTestImageFromData(maxPNG);
+    XCTAssertTrue(maxImage != NULL);
+    NSData *maxHEIC = QCWatermarkTestHEICData(maxImage, 0.85);
+    XCTAssertNotNil(maxHEIC);
+    CGImageRef maxHEICImage = QCWatermarkTestImageFromData(maxHEIC);
+    XCTAssertTrue(maxHEICImage != NULL);
+    error = nil;
+    QCWatermarkResult *maxResult = QCWatermarkExtract(maxHEICImage, &error);
+    XCTAssertNotNil(maxResult, @"最大载荷 HEIC 提取失败：%@", error);
+    XCTAssertEqualObjects(maxResult.text, maxPayload);
+    XCTAssertTrue(maxResult.extended);
+    CGImageRelease(maxHEICImage);
+    CGImageRelease(maxImage);
+    CGImageRelease(image);
 }
 
 #pragma mark - 错误语义
