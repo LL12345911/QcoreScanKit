@@ -3186,6 +3186,26 @@ static QCWatermarkResult *QCBlindCropAutoSearchPhase(const uint8_t *src,
     return found;
 }
 
+/// 计算无原图裁剪搜索的并发工作线程数。
+/// 小图（常见裁剪图）单相位内存占用较低，可按 CPU 核数提升并发度；
+/// 中图保持最多 4 路，大图进一步降低，避免 64 相位画布与网格上下文并发占用过多内存。
+/// @param pixels 输入图像像素总数。
+/// @return 返回至少为 1 的并发工作线程数。
+static size_t QCBlindCropAutoWorkerCount(size_t pixels) {
+    NSInteger cores = NSProcessInfo.processInfo.activeProcessorCount;
+    size_t workers = cores > 1 ? (size_t)MIN((NSInteger)8, cores - 1) : (size_t)1;
+    if (pixels > (size_t)1000000) {
+        workers = MIN(workers, (size_t)(cores > 1 ? MIN((NSInteger)4, cores - 1) : 1));
+    }
+    if (pixels > (size_t)8000000) {
+        workers = MIN(workers, (size_t)2);
+    }
+    if (pixels > (size_t)32000000) {
+        workers = 1;
+    }
+    return workers;
+}
+
 /// 在指定搜索倍率下并行枚举 64 种 8×8 分块相位，任一相位命中后取消其余相位。
 /// @param src 裁剪图 RGBA 像素。
 /// @param srcWidth 裁剪图宽度。
@@ -3209,21 +3229,7 @@ static QCWatermarkResult *QCBlindCropAutoSearchExpansion(const uint8_t *src,
     if (QCBlindCropAutoShouldStop(state)) {
         return nil;
     }
-    size_t pixels = srcWidth * srcHeight;
-    NSInteger cores = NSProcessInfo.processInfo.activeProcessorCount;
-    // 小图（常见裁剪图）单相位内存占用较低，可按 CPU 核数提升并发度；
-    // 中图保持 4 路，大图进一步降低，避免 64 相位画布与网格上下文并发占用过多内存。
-    size_t maxWorkers = cores > 1 ? (size_t)MIN((NSInteger)8, cores - 1) : (size_t)1;
-    size_t workers = maxWorkers;
-    if (pixels > (size_t)1000000) {
-        workers = MIN(workers, (size_t)(cores > 1 ? MIN((NSInteger)4, cores - 1) : 1));
-    }
-    if (pixels > (size_t)8000000) {
-        workers = MIN(workers, (size_t)2);
-    }
-    if (pixels > (size_t)32000000) {
-        workers = 1;
-    }
+    size_t workers = QCBlindCropAutoWorkerCount(srcWidth * srcHeight);
     if (workers <= 1) {
         for (int idx = 0; idx < 64; idx++) {
             if (QCBlindCropAutoShouldStop(state)) {
@@ -3276,6 +3282,117 @@ static QCWatermarkResult *QCBlindCropAutoSearchExpansion(const uint8_t *src,
         });
     }
     dispatch_group_wait(group, DISPATCH_TIME_FOREVER);
+    return foundResult;
+}
+
+/// 在指定搜索倍率下同时枚举 0°/90°/180°/270° 四种无损旋转方向及各自 64 种分块相位。
+/// 任务按「相位优先、方向轮转」交错提交，共享统一并发预算；任一方向相位命中后原子取消其余任务。
+/// 该函数支持“裁剪后叠加 90° 倍数整图旋转”的场景（旋转后宽高互换、不重采样），
+/// 自动把观察图旋转回正并在原方向网格上重建核心重复帧。
+/// @param src 裁剪图 RGBA 像素。
+/// @param srcWidth 裁剪图宽度。
+/// @param srcHeight 裁剪图高度。
+/// @param expansion 原图尺寸相对裁剪图的最大搜索倍数。
+/// @param options 盲水印块提取选项。
+/// @param perm 核心帧置乱排列。
+/// @param invPerm 核心帧逆置换表。
+/// @param header 核心帧固定头部比特。
+/// @param state 共享停止状态。
+/// @return 恢复成功返回水印结果；失败、超时或取消返回 nil。
+static QCWatermarkResult *QCBlindCropAutoSearchExpansionAllTurns(const uint8_t *src,
+                                                                 size_t srcWidth,
+                                                                 size_t srcHeight,
+                                                                 double expansion,
+                                                                 const QCBlindWatermarkOptions *options,
+                                                                 const int *perm,
+                                                                 const int *invPerm,
+                                                                 const uint8_t *header,
+                                                                 QCBlindCropAutoRunState *state) {
+    if (QCBlindCropAutoShouldStop(state)) {
+        return nil;
+    }
+    uint8_t *buffers[4] = { NULL, NULL, NULL, NULL };
+    size_t widths[4] = { srcWidth, 0, 0, 0 };
+    size_t heights[4] = { srcHeight, 0, 0, 0 };
+    buffers[0] = (uint8_t *)src;
+    for (int turn = 1; turn < 4; turn++) {
+        buffers[turn] = QCBlindRecoveryRotate90Pixels(src, srcWidth, srcHeight, turn,
+                                                       &widths[turn], &heights[turn]);
+        if (!buffers[turn]) {
+            for (int t = 1; t < turn; t++) {
+                free(buffers[t]);
+            }
+            return nil;
+        }
+    }
+    size_t workers = QCBlindCropAutoWorkerCount(srcWidth * srcHeight);
+    QCWatermarkResult *foundResult = nil;
+    if (workers <= 1) {
+        for (int idx = 0; idx < 64 && !foundResult; idx++) {
+            if (QCBlindCropAutoShouldStop(state)) {
+                break;
+            }
+            int padY = idx / 8;
+            int padX = idx % 8;
+            for (int turn = 0; turn < 4 && !foundResult; turn++) {
+                if (QCBlindCropAutoShouldStop(state)) {
+                    break;
+                }
+                foundResult = QCBlindCropAutoSearchPhase(buffers[turn], widths[turn], heights[turn],
+                                                         padX, padY, expansion,
+                                                         options, perm, invPerm, header, state);
+            }
+        }
+    } else {
+        dispatch_queue_t queue = dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0);
+        dispatch_group_t group = dispatch_group_create();
+        dispatch_semaphore_t semaphore = dispatch_semaphore_create((long)workers);
+        NSLock *resultLock = [[NSLock alloc] init];
+        __block QCWatermarkResult *sharedResult = nil;
+        for (int idx = 0; idx < 64; idx++) {
+            if (QCBlindCropAutoShouldStop(state)) {
+                break;
+            }
+            int padY = idx / 8;
+            int padX = idx % 8;
+            for (int turn = 0; turn < 4; turn++) {
+                dispatch_semaphore_wait(semaphore, DISPATCH_TIME_FOREVER);
+                if (QCBlindCropAutoShouldStop(state)) {
+                    dispatch_semaphore_signal(semaphore);
+                    break;
+                }
+                const uint8_t *turnPixels = buffers[turn];
+                size_t turnWidth = widths[turn];
+                size_t turnHeight = heights[turn];
+                dispatch_group_async(group, queue, ^{
+                    if (!QCBlindCropAutoShouldStop(state)) {
+                        QCWatermarkResult *result = QCBlindCropAutoSearchPhase(turnPixels,
+                                                                                turnWidth, turnHeight,
+                                                                                padX, padY, expansion,
+                                                                                options, perm, invPerm,
+                                                                                header, state);
+                        if (result) {
+                            [resultLock lock];
+                            if (!sharedResult) {
+                                sharedResult = result;
+                                atomic_store_explicit(&state->cancel, true, memory_order_relaxed);
+                            }
+                            [resultLock unlock];
+                        }
+                    }
+                    dispatch_semaphore_signal(semaphore);
+                });
+            }
+            if (QCBlindCropAutoShouldStop(state)) {
+                break;
+            }
+        }
+        dispatch_group_wait(group, DISPATCH_TIME_FOREVER);
+        foundResult = sharedResult;
+    }
+    for (int turn = 1; turn < 4; turn++) {
+        free(buffers[turn]);
+    }
     return foundResult;
 }
 
@@ -3395,6 +3512,125 @@ QCWatermarkResult *QCBlindWatermarkExtractCropAutoWithTimeout(CGImageRef image,
                                           @"无原图裁剪恢复失败：未检测到核心重复帧水印（当前自动搜索支持纯裁剪且原图宽高不超过裁剪图 2 倍；若裁剪后又缩放、原图更大或使用旧帧格式，请提供原图调用 EstimateCropParameters / RecoverCrop）。");
     }
     return nil;
+}
+
+QCWatermarkResult *QCBlindWatermarkExtractCropAutoRotationAwareWithTimeout(CGImageRef image,
+                                                                               NSTimeInterval timeoutSeconds,
+                                                                               NSError **error) {
+    if (error) {
+        *error = nil;
+    }
+    if (!image) {
+        if (error) {
+            *error = QCBlindRecoveryMakeError(QCBlindWatermarkRecoveryErrorNilImage,
+                                              @"无原图旋转裁剪恢复失败：输入图像为空。");
+        }
+        return nil;
+    }
+    size_t width = CGImageGetWidth(image);
+    size_t height = CGImageGetHeight(image);
+    if (width == 0 || height == 0) {
+        if (error) {
+            *error = QCBlindRecoveryMakeError(QCBlindWatermarkRecoveryErrorInvalidArgument,
+                                              @"无原图旋转裁剪恢复失败：图像尺寸非法。");
+        }
+        return nil;
+    }
+    double deadline = timeoutSeconds > 0.0 ? CFAbsoluteTimeGetCurrent() + timeoutSeconds : 0.0;
+    QCBlindCropAutoRunState state;
+    atomic_init(&state.cancel, false);
+    atomic_init(&state.timedOut, false);
+    state.deadline = deadline;
+    if (QCBlindCropAutoShouldStop(&state)) {
+        if (error) {
+            *error = QCBlindRecoveryMakeError(QCBlindWatermarkRecoveryErrorTimeout,
+                                              @"无原图旋转裁剪恢复失败：超过指定超时时间。");
+        }
+        return nil;
+    }
+    // 1. 原图直接提取（已对齐、未裁剪或仅 JPEG/轻度缩放）。
+    QCWatermarkResult *direct = QCWatermarkExtract(image, NULL);
+    if (direct) {
+        return direct;
+    }
+    if (QCBlindCropAutoShouldStop(&state)) {
+        if (error) {
+            *error = QCBlindRecoveryMakeError(QCBlindWatermarkRecoveryErrorTimeout,
+                                              @"无原图旋转裁剪恢复失败：超过指定超时时间。");
+        }
+        return nil;
+    }
+    // 2. 白色/黑色留白或透视边框：无需原图即可自动检测内容边界。
+    NSError *autoError = nil;
+    CGImageRef borderRecovered = QCBlindWatermarkRecoverPerspectiveAuto(image,
+                                                                         CGSizeMake((CGFloat)width, (CGFloat)height),
+                                                                         NULL,
+                                                                         &autoError);
+    if (borderRecovered) {
+        QCWatermarkResult *borderResult = QCWatermarkExtract(borderRecovered, NULL);
+        CGImageRelease(borderRecovered);
+        if (borderResult) {
+            return borderResult;
+        }
+    }
+    if (QCBlindCropAutoShouldStop(&state)) {
+        if (error) {
+            *error = QCBlindRecoveryMakeError(QCBlindWatermarkRecoveryErrorTimeout,
+                                              @"无原图旋转裁剪恢复失败：超过指定超时时间。");
+        }
+        return nil;
+    }
+    // 3. 无边框纯裁剪 × 0°/90°/180°/270° 无损整图旋转：
+    //    同时枚举四种旋转方向与各自 64 种 8×8 分块相位，按 1.5×、2.0× 两阶段扩大原图尺寸搜索范围。
+    size_t srcWidth = 0;
+    size_t srcHeight = 0;
+    uint8_t *src = QCBlindRecoveryCopyRGBA(image, &srcWidth, &srcHeight, error);
+    if (!src) {
+        return nil;
+    }
+    QCBlindWatermarkOptions options = QCBlindWatermarkOptionsDefault();
+    options.d1 = QCWatermarkCoreBlindStrengthInternal * 1.5;
+    options.d2 = QCWatermarkCoreBlindStrengthInternal * (5.0 / 6.0);
+    options.lumaOnly = YES;
+    options.adaptiveStrength = NO;
+    int perm[QCBlindCropAutoBitCount];
+    int invPerm[QCBlindCropAutoBitCount];
+    uint8_t header[QCBlindCropAutoHeaderBits];
+    QCBlindWatermarkBuildPermutationInternal(1u, perm, QCBlindCropAutoBitCount);
+    for (int i = 0; i < QCBlindCropAutoBitCount; i++) {
+        invPerm[perm[i]] = i;
+    }
+    QCWatermarkGetCoreHeaderBitsInternal(header);
+    QCWatermarkResult *found = nil;
+    const double expansions[] = { 1.5, 2.0 };
+    for (size_t stage = 0; stage < sizeof(expansions) / sizeof(expansions[0]) && !found; stage++) {
+        found = QCBlindCropAutoSearchExpansionAllTurns(src, srcWidth, srcHeight,
+                                                        expansions[stage], &options,
+                                                        perm, invPerm, header, &state);
+        if (found || QCBlindCropAutoShouldStop(&state)) {
+            break;
+        }
+    }
+    free(src);
+    if (found) {
+        return found;
+    }
+    if (atomic_load_explicit(&state.timedOut, memory_order_relaxed)) {
+        if (error) {
+            *error = QCBlindRecoveryMakeError(QCBlindWatermarkRecoveryErrorTimeout,
+                                              @"无原图旋转裁剪恢复失败：超过指定超时时间。");
+        }
+        return nil;
+    }
+    if (error) {
+        *error = QCBlindRecoveryMakeError(QCBlindWatermarkRecoveryErrorNotMatched,
+                                          @"无原图旋转裁剪恢复失败：未检测到核心重复帧水印（当前自动搜索支持纯裁剪且原图宽高不超过裁剪图 2 倍，并可容忍 90°/180°/270° 无损整图旋转；若裁剪后又缩放、原图更大或使用旧帧格式，请提供原图调用 EstimateCropParameters / RecoverCrop）。");
+    }
+    return nil;
+}
+
+QCWatermarkResult *QCBlindWatermarkExtractCropAutoRotationAware(CGImageRef image, NSError **error) {
+    return QCBlindWatermarkExtractCropAutoRotationAwareWithTimeout(image, 0.0, error);
 }
 
 QCWatermarkResult *QCBlindWatermarkExtractCropAuto(CGImageRef image, NSError **error) {

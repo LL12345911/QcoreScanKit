@@ -1181,4 +1181,62 @@ static CGImageRef QCFullLoadImageFile(NSString *path) {
     CGImageRelease(photo);
 }
 
+/// 测试可容忍 90° 倍数无损整图旋转的无原图自动裁剪恢复：裁剪后再旋转 90°/180°/270° 均应恢复完整 JSON。
+- (void)testCropAutoRotationAwareRecovery {
+    NSString *testDir = [NSString stringWithUTF8String:__FILE__].stringByDeletingLastPathComponent;
+    NSString *photoPath = [[testDir.stringByDeletingLastPathComponent
+        stringByAppendingPathComponent:@"TestImages/Watermark/Photos"]
+        stringByAppendingPathComponent:@"27839C0F-37A9-42AD-B9DA-9E9744C38F2A_1_105_c.jpeg"];
+    CGImageRef photo = QCFullLoadImageFile(photoPath);
+    XCTAssertTrue(photo != NULL, @"无法读取测试照片: %@", photoPath);
+    if (!photo) {
+        return;
+    }
+    NSMutableString *payload = [NSMutableString stringWithString:
+        @"{\"traceId\":\"t1234\",\"uploadTime\":\"2026-12-25T16:08:00+08:00\",\"app\":\"CarolKit\"}"];
+    while ([payload lengthOfBytesUsingEncoding:NSUTF8StringEncoding] < 96) {
+        [payload appendString:@" "];
+    }
+    QCWatermarkOptions options = QCWatermarkOptionsDefault();
+    options.algorithm = QCWatermarkAlgorithmBlindDWT;
+    NSError *error = nil;
+    CGImageRef embedded = QCWatermarkEmbedImage(photo, payload, &options, &error);
+    XCTAssertTrue(embedded != NULL, @"%@", error);
+    if (embedded) {
+        size_t width = CGImageGetWidth(embedded);
+        size_t height = CGImageGetHeight(embedded);
+        CGRect rect = CGRectMake(99.0 / (CGFloat)width,
+                                 177.0 / (CGFloat)height,
+                                 466.0 / (CGFloat)width,
+                                 827.0 / (CGFloat)height);
+        CGImageRef cropped = QCBlindWatermarkAttackCrop(embedded, rect, 1.0, &error);
+        XCTAssertTrue(cropped != NULL, @"%@", error);
+        if (cropped) {
+            NSArray<NSNumber *> *angles = @[@90.0, @180.0, @270.0];
+            for (NSNumber *angleValue in angles) {
+                double angle = angleValue.doubleValue;
+                CGSize rotatedSize = (fabs(angle - 180.0) < 1e-6)
+                    ? CGSizeMake(466.0, 827.0)
+                    : CGSizeMake(827.0, 466.0);
+                error = nil;
+                CGImageRef rotated = QCBlindWatermarkRecoverRotation(cropped, angle, rotatedSize, &error);
+                XCTAssertTrue(rotated != NULL, @"angle %@ 旋转裁剪图失败: %@", angleValue, error);
+                if (!rotated) {
+                    continue;
+                }
+                error = nil;
+                QCWatermarkResult *result = (fabs(angle - 90.0) < 1e-6)
+                    ? QCBlindWatermarkExtractCropAutoRotationAwareWithTimeout(rotated, 30.0, &error)
+                    : QCBlindWatermarkExtractCropAutoRotationAware(rotated, &error);
+                XCTAssertNotNil(result, @"angle %@ 旋转感知裁剪恢复失败: %@", angleValue, error);
+                XCTAssertEqualObjects(result.text, payload, @"angle %@", angleValue);
+                CGImageRelease(rotated);
+            }
+            CGImageRelease(cropped);
+        }
+        CGImageRelease(embedded);
+    }
+    CGImageRelease(photo);
+}
+
 @end

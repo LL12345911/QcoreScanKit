@@ -216,4 +216,31 @@ FOUNDATION_EXPORT QCWatermarkResult *_Nullable QCBlindWatermarkExtractCropAutoWi
     NSError *_Nullable *_Nullable error)
     NS_SWIFT_NAME(extractCropAuto(image:timeoutSeconds:error:));
 
+/// 可容忍 90° 倍数整图旋转的无原图自动裁剪恢复（核心重复帧水印）。
+/// 恢复阶段与 QCBlindWatermarkExtractCropAuto 一致（直接提取 → 自动透视/边框 → 64 相位无原图裁剪搜索），
+/// 额外同时枚举 0°/90°/180°/270° 四种无损整图旋转方向，适用于先裁剪、后把整张图片旋转 90°/180°/270°
+/// （宽高互换但不重采样）的攻击；四种方向与各自 64 相位交错并行搜索，任一命中即取消其余任务。
+/// 相比普通自动裁剪恢复耗时会增加，且仅支持 90° 倍数的无损整图旋转；任意小角度旋转或裁剪后再缩放仍建议使用
+/// QCBlindWatermarkRecoverRotationAuto / QCBlindWatermarkExtractCropTemplate 或保留原图恢复。
+/// @param image 经过裁剪并可能叠加 90° 倍数无损旋转的图片，不能为 NULL。
+/// @param error 参数非法、图像过大或未检测到有效水印时写入错误对象；成功时可为 NULL。
+/// @return 命中返回水印结果；未命中返回 nil（错误信息写入 error）。
+FOUNDATION_EXPORT QCWatermarkResult *_Nullable QCBlindWatermarkExtractCropAutoRotationAware(
+    CGImageRef _Nullable image,
+    NSError *_Nullable *_Nullable error)
+    NS_SWIFT_NAME(extractCropAutoRotationAware(image:error:));
+
+/// 带超时的可容忍 90° 倍数整图旋转的无原图自动裁剪恢复（核心重复帧水印）。
+/// 与 QCBlindWatermarkExtractCropAutoRotationAware 执行同一套搜索流程，但允许调用方限制总耗时；
+/// 会在阶段边界、分块相位、旋转方向与候选循环中检查超时并尽快停止。
+/// @param image 经过裁剪并可能叠加 90° 倍数无损旋转的图片，不能为 NULL。
+/// @param timeoutSeconds 最大耗时秒数；小于等于 0 表示不限制。
+/// @param error 参数非法、图像过大、未检测到有效水印或超时写入错误对象；成功时可为 NULL。
+/// @return 命中返回水印结果；未命中或超时返回 nil（错误信息写入 error，超时错误码为 QCBlindWatermarkRecoveryErrorTimeout）。
+FOUNDATION_EXPORT QCWatermarkResult *_Nullable QCBlindWatermarkExtractCropAutoRotationAwareWithTimeout(
+    CGImageRef _Nullable image,
+    NSTimeInterval timeoutSeconds,
+    NSError *_Nullable *_Nullable error)
+    NS_SWIFT_NAME(extractCropAutoRotationAware(image:timeoutSeconds:error:));
+
 NS_ASSUME_NONNULL_END

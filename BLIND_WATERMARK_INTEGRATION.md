@@ -119,6 +119,7 @@ qore watermark --recover-placement attacked.png 56 56 389 389 555 555 recovered.
 - 核心重复帧在白色截屏留白（内容 90%，整体缩放 0.85）与非轴对齐黑色背景透视四边形下的 `QCBlindWatermarkRecoverPerspectiveAuto` 自动边框检测与恢复提取。
 - 核心重复帧在 665×1182 真实照片裁剪 466×827 后无原图调用 `QCBlindWatermarkExtractCropAuto`，通过 64 相位与 (B0, row0, col0) 候选头部筛选重建分块序号并恢复完整 96 字节 JSON（搜索上限为原图宽高不超过裁剪图 2 倍）；
 - 无原图裁剪恢复超时 `QCBlindWatermarkExtractCropAutoWithTimeout` 在极小超时下返回 `QCBlindWatermarkRecoveryErrorTimeout`，跳过后续裁剪搜索。
+- 旋转感知无原图裁剪恢复 `QCBlindWatermarkExtractCropAutoRotationAware` / `QCBlindWatermarkExtractCropAutoRotationAwareWithTimeout`：裁剪后再经 90°/180°/270° 无损整图旋转的图片可自动恢复完整 JSON。
 
 另通过 `qore watermark` 对 `TestImages/QR/08_clean_v40_dense.png`（555×555）验证了多组裁剪/缩放组合（scale 0.5..1.25、含模板大于原图）的估计、恢复与文本水印再提取；Debug 下每次恢复约 1 秒。
 
@@ -131,7 +132,7 @@ qore watermark --recover-placement attacked.png 56 56 389 389 555 555 recovered.
 - 裁剪恢复在粗/中/原分辨率搜索后增加缩放整数像素与独立目标宽高 ±2 像素精修，修复估计偏差 1 像素导致的 DWT 分块相位错位，核心重复帧在 25% 面积裁剪恢复后可提取；裁剪叠加 0.9..0.75 倍缩放时通过 `QCBlindWatermarkExtractCropTemplate` 的边界残缺分块屏蔽 + 多核/亚像素软投票融合恢复可提取，0.7 倍及以下仍受重采样信息损失限制，过小裁剪区域或强周期纹理也可能因重复分块不足失败。
 - 裁剪恢复采用多分辨率近似搜索（原版为全分辨率穷举 `search_num` 档两轮），以降低大图耗时；实测常见裁剪与缩放下位置误差约 0–2 像素，但纹理极度单一、强重复纹理或严重几何变形时仍可能估计偏差或返回 `NotMatched`。
 - 裁剪恢复性能优化：双三次/Lanczos3 权重按行列预计算、模板匹配点积改用 Accelerate `vDSP_dotpr`、粗扫搜索步长改为 2，665×1182 真实照片裁剪参数估计约 1.02s→0.41s、裁剪+缩放 0.8 模板多候选恢复约 1.67s→0.63s（Debug 探测），恢复结果与优化前一致。
-- 无原图裁剪恢复性能优化：64 种 8×8 分块相位按最多 4 并发并行搜索（大图自动降到 2/1 并发控制内存），命中后原子取消其余相位；头部映射由每余数 4 槽简化为首个有效分块单槽；逐块解调改用仅计算前两个奇异值的 4×4 单边 Jacobi 实现（算法与 `QCBlindSVD` 一致）。Debug 探测 665×1182 真实照片裁剪 333×471 约 27s→8s、333×591 约 35s→12s、466×827 单测约 6s；新增 `QCBlindWatermarkExtractCropAutoWithTimeout` 支持超时（错误码 `QCBlindWatermarkRecoveryErrorTimeout`），超时检查覆盖阶段边界、分块相位与候选循环。
+- 无原图裁剪恢复性能优化：64 种 8×8 分块相位并行搜索，小图（≤100 万像素）按 CPU 核数最多 8 并发、中图最多 4 并发、大图自动降到 2/1 并发控制内存，命中后原子取消其余相位；头部映射由每余数 4 槽简化为首个有效分块单槽；逐块解调改用仅计算前两个奇异值的 4×4 单边 Jacobi 实现（算法与 `QCBlindSVD` 一致）。Debug 探测 665×1182 真实照片裁剪 333×471 约 27s→8s、333×591 约 35s→12s；小图并发提升后 466×827/532×945/665×827 约 5.9s/3.6s/3.0s；新增 `QCBlindWatermarkExtractCropAutoWithTimeout` 支持超时（错误码 `QCBlindWatermarkRecoveryErrorTimeout`），超时检查覆盖阶段边界、分块相位、旋转方向与候选循环。
 
 ## 依赖与许可证
 
