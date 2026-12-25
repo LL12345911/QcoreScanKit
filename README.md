@@ -239,7 +239,7 @@ Demo 首页演示了：
 - 首页内容支持上下滚动；结果区为可选中、可滚动的 `UITextView`；存在解码结果时「复制解码结果」按钮高亮可用，点击复制最近一次结果或连续扫描累计的全部结果。
 - 提供「自定义扫描页」入口，源码位于 `Example/QcoreScanKitDemo/Features/Scanner/CustomScannerViewController.h/.m`，演示主题色、取景框尺寸、按钮文案/颜色、自定义返回图片与二次确认关闭，以及安全区内叠加自定义控件。
 - 通过 `UIImage (QCQRCode)` 生成内置示例二维码图片，再调用图片解码 API 识别，验证生成与解码闭环。
-- 提供「自定义生成码图」入口，源码位于 `Example/QcoreScanKitDemo/Features/Generate/GenerateCodeViewController.h/.m`：可选择 QR Code、EAN-13、UPC-A、Code 128、Code 39、ITF、Codabar、PDF417、Data Matrix、Aztec、MaxiCode、水印码共 12 种码类，输入自定义值后预览生成结果，并通过 Photos 框架保存到系统相册（已配置 `NSPhotoLibraryAddUsageDescription`）。码类枚举、QR 参数映射、码图生成与识别验证拆分在 `Features/Generate/QCDemoGenerateSupport.h/.m`。
+- 提供「自定义生成码图」入口，源码位于 `Example/QcoreScanKitDemo/Features/Generate/GenerateCodeViewController.h/.m`：可选择 QR Code、EAN-13、UPC-A、Code 128、Code 39、ITF、Codabar、PDF417、Data Matrix、Aztec、MaxiCode、水印码共 12 种码类，输入自定义值后预览生成结果，并通过 Photos 框架保存到系统相册（已配置 `NSPhotoLibraryAddUsageDescription`）。QR Code 支持 6 种花式样式与相册 Logo 选择（见「花式二维码生成」）。码类枚举、QR 参数映射、码图生成与识别验证拆分在 `Features/Generate/QCDemoGenerateSupport.h/.m`。
 - 新增「混合扫码（全部码类）」入口：单页相机识别 QR / 一维码 / PDF417 / Data Matrix / Aztec / MaxiCode，相册选图额外尝试隐藏水印；源码位于 `QcoreScanKit/Classes/Scanner/QCMixedScannerViewController.h/.m`。
 - 新增「可选模块」分组：「MaxiCode 独立扫描」打开独立相机 / 相册扫描页；「水印码（生成 / 提取）」打开独立页面，默认生成 600×600 抗攻击盲水印图（可切换标准 DCT；≤58 字节固定帧，长文本自动扩展自由水印，600×600 最多 600 字节），也可从相册选择图片将水印直接嵌入其中（按图片尺寸计算扩展容量）、保存到相册，以及从相册选图或相机拍照提取水印文本并展示算法/帧信息；「自定义生成码图」选择水印码时同样生成抗攻击盲水印并支持扩展容量。
 - 通过统一 `resultsHandler` 回调接收识别结果与取消事件，单次扫描结束后按进入方式自动 dismiss 或 pop。
@@ -1667,6 +1667,43 @@ if (qrImage != nil) {
 - 参数非法（版本、静区、尺寸、纠错等级越界或文件路径为空）返回 `QCoreErrorInvalidArgument`。
 - 文件写入失败返回 `QCoreErrorImageWrite`。
 - 非 ASCII 文本自动使用 UTF-8 Byte 段并写入 ECI 26，可被本库解码器及其他支持 ECI 的扫码器还原为原文本。
+
+### 花式二维码生成（6 种样式）
+
+参考 ZXingGenerator 的 6 种花式二维码外观整理为 `QCQRImageStyle`，通过 `QCQRCreateStyleImage` 生成；样式 2–6 由库内自动使用 H 级纠错，`logoImage` 传入用于填充 / 底纹 / 中心贴图的 Logo 位图：
+
+| 枚举 | 索引 | 外观说明 |
+| --- | --- | --- |
+| `QCQRImageStyleClassic` | 0 | 标准黑白二维码，与 `QCQRCreateImage` 输出一致，不需要 Logo |
+| `QCQRImageStyleLogoModules` | 1 | 白色背景，所有黑色模块用 Logo 对应位置的像素填充 |
+| `QCQRImageStyleRedWithLogoBackground` | 2 | 黑色模块为红色 `#F92736`，白色区域叠加 40% 透明度 Logo 底纹 |
+| `QCQRImageStyleAlternatingLogoModules` | 3 | 黑色模块按像素逐个交替纯黑与 Logo 像素，白色保持纯白 |
+| `QCQRImageStyleTealWithCenterLogo` | 4 | 黑色模块为青绿色 `#37B19E`，中心 20% 区域直接叠加 Logo |
+| `QCQRImageStyleCornerAccentWithCenterLogo` | 5 | 黑色模块为深灰 `#111111`，左上 / 右上 / 左下三个定位角区域为红色 `#F92736`，中心 20% 区域叠加 Logo |
+
+```objc
+NSError *error = nil;
+QCQRGenerateOptions options = QCQRGenerateOptionsDefault();
+options.pixelSize = 600;          // 样式 2–6 自动使用 H 级纠错
+options.quietZone = 4;
+
+// 准备 Logo 位图：建议使用不透明、整体偏深色的正方形图片，便于扫码器稳定识别。
+UIImage *logo = [UIImage imageNamed:@"my_logo"];
+CGImageRef styled = QCQRCreateStyleImage(@"https://example.com/fancy",
+                                         &options,
+                                         QCQRImageStyleCornerAccentWithCenterLogo,
+                                         logo.CGImage,
+                                         &error);
+if (styled != NULL) {
+    UIImage *image = [UIImage imageWithCGImage:styled];
+    UIImageWriteToSavedPhotosAlbum(image, nil, nil, nil);
+    CGImageRelease(styled);
+}
+```
+
+- 样式 2–6 缺少 `logoImage` 时返回 `QCoreErrorInvalidArgument`；非法样式枚举同样返回参数错误。
+- Logo 采用最近邻缩放；样式 2/4 的透明像素与黑色底合成以保留黑色模块对比度，其余样式的透明像素与白色背景合成。样式 2/4 直接用 Logo 像素替换黑色模块，建议选择整体深色、不透明的 Logo 并配合生成页「识别验证」确认可读性。
+- Demo「生成码图」页选中 QR Code 后提供「花式样式」分段选择（经典 / 图案 / 红底 / 交替 / 青绿 / 红角）与「选择 Logo」相册选图入口，默认使用内置深色渐变 Logo；选择花式样式时纠错等级固定显示为 H。
 
 生成后回读校验、保存到系统相册（宿主需配置 `NSPhotoLibraryAddUsageDescription`）：
 

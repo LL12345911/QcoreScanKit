@@ -785,6 +785,269 @@ static inline CGImageRef QCQRRasterizeMatrix(const bool *mat, int dim, int quiet
     return image;
 }
 
+#pragma mark - 花式二维码光栅化
+
+/// 将一个预乘 RGBA 的 Logo 像素按指定不透明度叠加到白色背景，输出不透明 RGB 颜色。
+/// @param src Logo 的预乘 RGBA 像素（R、G、B 已乘以 alpha）。
+/// @param strengthPercent Logo 不透明度百分比（0..100）；100 表示完全使用 Logo 像素，40 对应参考实现的 0x66 透明度底纹。
+/// @param outRGB 输出 RGB 三通道（0..255）。
+static inline void QCQRBlendLogoOverWhite(const uint8_t *src, int strengthPercent, uint8_t outRGB[3]) {
+    int strength = strengthPercent < 0 ? 0 : (strengthPercent > 100 ? 100 : strengthPercent);
+    // 预乘 RGB 乘以强度后即为叠加部分的颜色贡献；未覆盖部分由白色补齐。
+    int effectiveAlpha = (src[3] * strength + 50) / 100;
+    int whiteWeight = 255 - effectiveAlpha;
+    int whiteContribution = (255 * whiteWeight + 127) / 255;
+    for (int i = 0; i < 3; i++) {
+        int value = (src[i] * strength + 50) / 100 + whiteContribution;
+        outRGB[i] = (uint8_t)(value > 255 ? 255 : value);
+    }
+}
+
+/// 把 Logo 位图按最近邻方式缩放到目标像素尺寸，并解码为顶行优先的预乘 RGBA 缓冲。
+/// @param logoImage 原始 Logo 位图，宽高必须大于 0。
+/// @param targetWidth 缩放后的像素宽度（> 0）。
+/// @param targetHeight 缩放后的像素高度（> 0）。
+/// @param outPixels 输出：新分配的 RGBA 缓冲（调用方 free）；失败时不修改。
+/// @param error 失败时写入错误对象。
+/// @return 解码成功返回 YES；内存或位图上下文创建失败返回 NO。
+static inline BOOL QCQRDecodeScaledLogo(CGImageRef logoImage, int targetWidth, int targetHeight,
+                                        uint8_t **outPixels, NSError **error) {
+    if (!logoImage || targetWidth <= 0 || targetHeight <= 0 || !outPixels) {
+        if (error) { *error = QCQRCodecError(QCoreErrorInvalidArgument, @"qore: invalid logo image"); }
+        return NO;
+    }
+    *outPixels = NULL;
+    size_t bytesPerRow = (size_t)targetWidth * 4;
+    uint8_t *buffer = (uint8_t *)calloc((size_t)targetHeight, bytesPerRow);
+    if (!buffer) {
+        if (error) { *error = QCQRCodecError(QCoreErrorImageWrite, @"qore: failed to allocate logo buffer"); }
+        return NO;
+    }
+    CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
+    CGContextRef context = CGBitmapContextCreate(buffer, (size_t)targetWidth, (size_t)targetHeight, 8,
+                                                 bytesPerRow, colorSpace,
+                                                 ((CGBitmapInfo)kCGImageAlphaPremultipliedLast |
+                                                  (CGBitmapInfo)kCGBitmapByteOrder32Big));
+    CGColorSpaceRelease(colorSpace);
+    if (!context) {
+        free(buffer);
+        if (error) { *error = QCQRCodecError(QCoreErrorImageWrite, @"qore: failed to create logo context"); }
+        return NO;
+    }
+    // 关闭插值与抗锯齿，保持参考实现 createScaledBitmap(..., false) 的最近邻缩放效果。
+    CGContextSetInterpolationQuality(context, kCGInterpolationNone);
+    CGContextSetShouldAntialias(context, false);
+    CGContextTranslateCTM(context, 0.0, (CGFloat)targetHeight);
+    CGContextScaleCTM(context, 1.0, -1.0);
+    CGContextDrawImage(context, CGRectMake(0.0, 0.0, (CGFloat)targetWidth, (CGFloat)targetHeight), logoImage);
+    CGContextRelease(context);
+    *outPixels = buffer;
+    return YES;
+}
+
+/// 将 Logo 按最近邻缩放并叠加到已分配的 RGBA 画布缓冲上（样式 2–4 共用，避免额外分配整张 Logo 画布）。
+/// @param pixels 输出 RGBA 缓冲（预乘 alpha，应已初始化为不透明底色：样式 2/4 为黑底，样式 3 为白底）。
+/// @param width 画布像素宽度（> 0）。
+/// @param height 画布像素高度（> 0）。
+/// @param bytesPerRow 每行字节数（至少 width * 4）。
+/// @param logoImage 原始 Logo 位图。
+/// @param alpha 绘制 Logo 时使用的全局不透明度（0..1）；样式 3 使用 0.4，其余使用 1.0。
+/// @param error 失败时写入错误对象。
+/// @return 绘制成功返回 YES；位图上下文创建失败返回 NO。
+static inline BOOL QCQRDrawLogoOverBuffer(uint8_t *pixels, int width, int height,
+                                          size_t bytesPerRow, CGImageRef logoImage,
+                                          CGFloat alpha, NSError **error) {
+    CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
+    CGContextRef context = CGBitmapContextCreate(pixels, (size_t)width, (size_t)height, 8,
+                                                 bytesPerRow, colorSpace,
+                                                 ((CGBitmapInfo)kCGImageAlphaPremultipliedLast |
+                                                  (CGBitmapInfo)kCGBitmapByteOrder32Big));
+    CGColorSpaceRelease(colorSpace);
+    if (!context) {
+        if (error) { *error = QCQRCodecError(QCoreErrorImageWrite, @"qore: failed to create logo context"); }
+        return NO;
+    }
+    // 关闭插值与抗锯齿，保持参考实现 createScaledBitmap(..., false) 的最近邻缩放效果。
+    CGContextSetInterpolationQuality(context, kCGInterpolationNone);
+    CGContextSetShouldAntialias(context, false);
+    CGContextSetAlpha(context, alpha);
+    CGContextTranslateCTM(context, 0.0, (CGFloat)height);
+    CGContextScaleCTM(context, 1.0, -1.0);
+    CGContextDrawImage(context, CGRectMake(0.0, 0.0, (CGFloat)width, (CGFloat)height), logoImage);
+    CGContextRelease(context);
+    return YES;
+}
+
+/// 将模块矩阵渲染为花式二维码位图（样式 2–6）。
+/// @param mat 行优先模块矩阵（true = 黑）。
+/// @param dim 模块矩阵边长。
+/// @param quietZone 静区宽度（模块）。
+/// @param pixelSize 目标边长（像素）。
+/// @param style 花式样式（QCQRImageStyleLogoModules 至 QCQRImageStyleCornerAccentWithCenterLogo）。
+/// @param logoImage 用于填充 / 底纹 / 中心贴图的 Logo 位图。
+/// @param error 失败时写入错误对象。
+/// @return 新创建的 CGImageRef（调用方需 CGImageRelease）；失败返回 NULL。
+static inline CGImageRef QCQRRasterizeStyledMatrix(const bool *mat, int dim, int quietZone,
+                                                   int pixelSize, QCQRImageStyle style,
+                                                   CGImageRef logoImage,
+                                                   NSError **error) CF_RETURNS_RETAINED {
+    int totalModules = dim + quietZone * 2;
+    int scale = pixelSize / totalModules;
+    if (scale < 1) { scale = 1; }
+    int contentSize = totalModules * scale;
+    int side = contentSize > pixelSize ? contentSize : pixelSize;
+    int offset = (side - contentSize) / 2;
+
+    size_t bytesPerRow = (size_t)side * 4;
+    size_t totalBytes = (size_t)side * bytesPerRow;
+    uint8_t *pixels = (uint8_t *)malloc(totalBytes);
+    if (!pixels) {
+        if (error) { *error = QCQRCodecError(QCoreErrorImageWrite, @"qore: failed to allocate image buffer"); }
+        return NULL;
+    }
+    // 样式 2/4 的黑色模块由 Logo 替换：先铺不透明黑色底，透明 Logo 区域在合成后仍保持黑色模块对比度；
+    // 其余样式铺不透明白底，Logo 透明区域保持浅色背景。
+    if (style == QCQRImageStyleLogoModules || style == QCQRImageStyleAlternatingLogoModules) {
+        for (size_t offsetBytes = 0; offsetBytes < totalBytes; offsetBytes += 4) {
+            pixels[offsetBytes] = 0;
+            pixels[offsetBytes + 1] = 0;
+            pixels[offsetBytes + 2] = 0;
+            pixels[offsetBytes + 3] = 255;
+        }
+    } else {
+        memset(pixels, 0xFF, totalBytes);
+    }
+
+    // 样式 5/6 的中心 Logo 边长为画布边长的 20%（对应参考实现 IMAGE_HALFWIDTH = size / 10）。
+    int logoHalf = side / 10;
+    int centerLogoSide = logoHalf > 0 ? logoHalf * 2 : 2;
+    int centerLogoOrigin = (side - centerLogoSide) / 2;
+    BOOL needsCenterLogo = (style == QCQRImageStyleTealWithCenterLogo ||
+                            style == QCQRImageStyleCornerAccentWithCenterLogo);
+
+    if (needsCenterLogo) {
+        // 仅解码中心小尺寸 Logo，避免大尺寸输出时再分配一整张画布大小的 Logo 缓冲。
+        uint8_t *logoPixels = NULL;
+        if (!QCQRDecodeScaledLogo(logoImage, centerLogoSide, centerLogoSide, &logoPixels, error)) {
+            free(pixels);
+            return NULL;
+        }
+        for (int ly = 0; ly < centerLogoSide; ly++) {
+            int dy = centerLogoOrigin + ly;
+            if (dy < 0 || dy >= side) { continue; }
+            const uint8_t *logoRow = logoPixels + (size_t)ly * (size_t)centerLogoSide * 4;
+            uint8_t *dstRow = pixels + (size_t)dy * bytesPerRow;
+            for (int lx = 0; lx < centerLogoSide; lx++) {
+                int dx = centerLogoOrigin + lx;
+                if (dx < 0 || dx >= side) { continue; }
+                uint8_t rgb[3];
+                QCQRBlendLogoOverWhite(logoRow + (size_t)lx * 4, 100, rgb);
+                uint8_t *dst = dstRow + (size_t)dx * 4;
+                dst[0] = rgb[0];
+                dst[1] = rgb[1];
+                dst[2] = rgb[2];
+                dst[3] = 255;
+            }
+        }
+        free(logoPixels);
+    } else {
+        // 样式 2–4 直接把整张 Logo 以最近邻方式绘制到已有的输出缓冲上：
+        // 样式 3 使用 40% 透明度作为底纹（叠加于白底）；样式 2/4 使用 100% 透明度叠加于黑底，
+        // 使不透明 Logo 正常显示、透明区域仍保持黑色模块。
+        CGFloat logoAlpha = (style == QCQRImageStyleRedWithLogoBackground) ? 0.4 : 1.0;
+        if (!QCQRDrawLogoOverBuffer(pixels, side, side, bytesPerRow, logoImage, logoAlpha, error)) {
+            free(pixels);
+            return NULL;
+        }
+    }
+
+    int matrixX0 = offset + quietZone * scale;
+    int matrixY0 = offset + quietZone * scale;
+    int matrixPixelSize = dim * scale;
+    // 样式 6 三个定位角染色区域：与参考实现 x < 115（在 500px 画布下）等比例换算为画布边长的 23%。
+    int cornerSize = (side * 115 + 250) / 500;
+    BOOL alternateLogo = YES; // 样式 4：按像素遍历到黑色模块时在黑 / Logo 之间交替。
+    const uint8_t white[3] = { 0xFF, 0xFF, 0xFF };
+    const uint8_t red[3] = { 0xF9, 0x27, 0x36 };
+    const uint8_t teal[3] = { 0x37, 0xB1, 0x9E };
+    const uint8_t dark[3] = { 0x11, 0x11, 0x11 };
+    const uint8_t black[3] = { 0x00, 0x00, 0x00 };
+
+    for (int y = 0; y < side; y++) {
+        uint8_t *row = pixels + (size_t)y * bytesPerRow;
+        BOOL inMatrixY = (y >= matrixY0 && y < matrixY0 + matrixPixelSize);
+        int mr = inMatrixY ? (y - matrixY0) / scale : -1;
+        for (int x = 0; x < side; x++) {
+            uint8_t *dst = row + (size_t)x * 4;
+            BOOL inMatrixX = (x >= matrixX0 && x < matrixX0 + matrixPixelSize);
+            int mc = inMatrixX ? (x - matrixX0) / scale : -1;
+            BOOL darkModule = (inMatrixY && inMatrixX && mr < dim && mc < dim && mat[mr * dim + mc]);
+
+            if (style == QCQRImageStyleLogoModules) {
+                // 样式 2：黑色模块保留已绘制的 Logo 像素，白色模块恢复纯白。
+                if (!darkModule) {
+                    dst[0] = white[0]; dst[1] = white[1]; dst[2] = white[2]; dst[3] = 255;
+                }
+            } else if (style == QCQRImageStyleRedWithLogoBackground) {
+                // 样式 3：黑色模块统一红色，其余区域保留 40% 透明度 Logo 底纹。
+                if (darkModule) {
+                    dst[0] = red[0]; dst[1] = red[1]; dst[2] = red[2]; dst[3] = 255;
+                }
+            } else if (style == QCQRImageStyleAlternatingLogoModules) {
+                // 样式 4：黑色模块按像素逐个交替纯黑与 Logo 像素，白色模块保持纯白。
+                if (!darkModule) {
+                    dst[0] = white[0]; dst[1] = white[1]; dst[2] = white[2]; dst[3] = 255;
+                } else {
+                    if (alternateLogo) {
+                        dst[0] = black[0]; dst[1] = black[1]; dst[2] = black[2]; dst[3] = 255;
+                    }
+                    alternateLogo = !alternateLogo;
+                }
+            } else if (style == QCQRImageStyleTealWithCenterLogo) {
+                // 样式 5：中心区域已贴 Logo，其余模块为青绿色 / 白色。
+                BOOL inCenterLogo = (x >= centerLogoOrigin && x < centerLogoOrigin + centerLogoSide &&
+                                     y >= centerLogoOrigin && y < centerLogoOrigin + centerLogoSide);
+                if (!inCenterLogo && darkModule) {
+                    dst[0] = teal[0]; dst[1] = teal[1]; dst[2] = teal[2]; dst[3] = 255;
+                }
+            } else if (style == QCQRImageStyleCornerAccentWithCenterLogo) {
+                // 样式 6：中心区域已贴 Logo，其余模块为深灰，三个定位角区域为红色。
+                BOOL inCenterLogo = (x >= centerLogoOrigin && x < centerLogoOrigin + centerLogoSide &&
+                                     y >= centerLogoOrigin && y < centerLogoOrigin + centerLogoSide);
+                if (!inCenterLogo && darkModule) {
+                    BOOL inTop = (y < cornerSize);
+                    BOOL inBottom = (y >= side - cornerSize);
+                    BOOL inLeft = (x < cornerSize);
+                    BOOL inRight = (x >= side - cornerSize);
+                    BOOL accent = ((inLeft && (inTop || inBottom)) || (inTop && inRight));
+                    const uint8_t *color = accent ? red : dark;
+                    dst[0] = color[0]; dst[1] = color[1]; dst[2] = color[2]; dst[3] = 255;
+                }
+            }
+        }
+    }
+
+    CGDataProviderRef provider = CGDataProviderCreateWithData(NULL, pixels,
+                                                               (size_t)side * bytesPerRow,
+                                                               QCQRReleasePixelData);
+    if (!provider) {
+        free(pixels);
+        if (error) { *error = QCQRCodecError(QCoreErrorImageWrite, @"qore: failed to create image provider"); }
+        return NULL;
+    }
+    CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
+    CGImageRef image = CGImageCreate((size_t)side, (size_t)side, 8, 32, bytesPerRow, colorSpace,
+                                     ((CGBitmapInfo)kCGImageAlphaPremultipliedLast |
+                                      (CGBitmapInfo)kCGBitmapByteOrder32Big),
+                                     provider, NULL, false, kCGRenderingIntentDefault);
+    CGColorSpaceRelease(colorSpace);
+    CGDataProviderRelease(provider);
+    if (!image) {
+        if (error) { *error = QCQRCodecError(QCoreErrorImageWrite, @"qore: failed to create image"); }
+    }
+    return image;
+}
+
 #pragma mark - 公开入口
 
 /// 默认生成选项：纠错等级 M、版本自动、静区 4 模块、输出边长 300 像素。
@@ -964,15 +1227,33 @@ NSArray<QCQRResult *> *QCQRDecodeAllData(NSData *data, const QCQROptions *opts, 
     return res;
 }
 
-/// 根据文本生成 QR Code 位图。
+/// 按指定花式样式生成 QR Code 位图的内部实现，供 QCQRCreateImage / QCQRCreateStyleImage 复用。
 /// @param text 待编码文本。
 /// @param opts 生成选项；可为 NULL 使用默认选项。
+/// @param style 花式样式。
+/// @param logoImage 样式 2–6 使用的 Logo 位图；经典样式可为 NULL。
 /// @param error 失败时写入错误对象。
 /// @return 新创建的 CGImageRef（调用方需 CGImageRelease）；失败返回 NULL。
-CGImageRef QCQRCreateImage(NSString *text, const QCQRGenerateOptions *opts, NSError **error) {
+static inline CGImageRef QCQRCreateStyledImageInternal(NSString *text,
+                                                        const QCQRGenerateOptions *opts,
+                                                        QCQRImageStyle style,
+                                                        CGImageRef logoImage,
+                                                        NSError **error) CF_RETURNS_RETAINED {
+    if (style < QCQRImageStyleClassic || style > QCQRImageStyleCornerAccentWithCenterLogo) {
+        if (error) {
+            *error = QCQRCodecError(QCoreErrorInvalidArgument, @"qore: invalid QR image style");
+        }
+        return NULL;
+    }
     if (text == nil || text.length == 0) {
         if (error) {
             *error = QCQRCodecError(QCoreErrorInvalidArgument, @"qore: text must not be empty");
+        }
+        return NULL;
+    }
+    if (style != QCQRImageStyleClassic && logoImage == NULL) {
+        if (error) {
+            *error = QCQRCodecError(QCoreErrorInvalidArgument, @"qore: logo image is required for fancy QR style");
         }
         return NULL;
     }
@@ -984,6 +1265,11 @@ CGImageRef QCQRCreateImage(NSString *text, const QCQRGenerateOptions *opts, NSEr
             *error = QCQRCodecError(QCoreErrorInvalidArgument, @"qore: invalid error correction level");
         }
         return NULL;
+    }
+    // 样式 2–6 参考 ZXingGenerator 统一使用 H 级纠错，为 Logo 覆盖区域预留纠错余量。
+    if (style != QCQRImageStyleClassic) {
+        options.errorCorrectionLevel = QCQRErrorCorrectionLevelH;
+        ecValue = QCECLevelH;
     }
     if (options.version < 0 || options.version > 40) {
         if (error) {
@@ -1249,9 +1535,39 @@ CGImageRef QCQRCreateImage(NSString *text, const QCQRGenerateOptions *opts, NSEr
         return NULL;
     }
 
-    CGImageRef image = QCQRRasterizeMatrix(bestMatrix, dim, options.quietZone, options.pixelSize, error);
+    CGImageRef image = NULL;
+    if (style == QCQRImageStyleClassic) {
+        image = QCQRRasterizeMatrix(bestMatrix, dim, options.quietZone, options.pixelSize, error);
+    } else {
+        image = QCQRRasterizeStyledMatrix(bestMatrix, dim, options.quietZone, options.pixelSize,
+                                          style, logoImage, error);
+    }
     free(bestMatrix);
     return image;
+}
+
+/// 根据文本生成标准黑白 QR Code 位图。
+/// @param text 待编码文本。
+/// @param opts 生成选项；可为 NULL 使用默认选项。
+/// @param error 失败时写入错误对象。
+/// @return 新创建的 CGImageRef（调用方需 CGImageRelease）；失败返回 NULL。
+CGImageRef QCQRCreateImage(NSString *text, const QCQRGenerateOptions *opts, NSError **error) {
+    return QCQRCreateStyledImageInternal(text, opts, QCQRImageStyleClassic, NULL, error);
+}
+
+/// 根据文本生成指定花式样式的 QR Code 位图。
+/// @param text 待编码文本。
+/// @param opts 生成选项；可为 NULL 使用默认选项。
+/// @param style 花式样式。
+/// @param logoImage 样式 2–6 使用的 Logo 位图；经典样式可传 NULL。
+/// @param error 失败时写入错误对象。
+/// @return 新创建的 CGImageRef（调用方需 CGImageRelease）；失败返回 NULL。
+CGImageRef _Nullable QCQRCreateStyleImage(NSString * _Nonnull text,
+                                          const QCQRGenerateOptions * _Nullable opts,
+                                          QCQRImageStyle style,
+                                          CGImageRef _Nullable logoImage,
+                                          NSError * _Nullable * _Nullable error) {
+    return QCQRCreateStyledImageInternal(text, opts, style, logoImage, error);
 }
 
 /// 根据文本生成 QR Code 的 PNG 图片数据。

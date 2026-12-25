@@ -6,6 +6,7 @@
 //
 
 #import <XCTest/XCTest.h>
+#import <stdlib.h>
 #import "QCQRCodec.h"
 
 @interface QCQRCodecTests : XCTestCase
@@ -306,6 +307,231 @@
     opts.maxVersion = 4;
     NSError *error = nil;
     CGImageRef image = QCQRCreateImage(@"x", &opts, &error);
+    XCTAssertTrue(image == NULL);
+    if (image) { CGImageRelease(image); }
+    XCTAssertEqual(error.code, QCoreErrorInvalidArgument);
+}
+
+/// 释放测试位图数据缓冲。
+/// @param info 未使用的上下文。
+/// @param data 像素数据指针。
+/// @param size 数据长度（未使用）。
+static void QCTestReleasePixelData(void *info, const void *data, size_t size) {
+    (void)info;
+    (void)size;
+    free((void *)data);
+}
+
+/// 创建供花式二维码测试使用的深色马赛克 Logo 位图。
+/// @return 新创建的 64×64 CGImageRef（调用方需 CGImageRelease）。
+static CGImageRef QCTestCreateLogoImage(void) CF_RETURNS_RETAINED {
+    int side = 64;
+    size_t bytesPerRow = (size_t)side * 4;
+    uint8_t *pixels = (uint8_t *)calloc((size_t)side, bytesPerRow);
+    if (!pixels) { return NULL; }
+    const uint8_t palette[5][3] = {
+        { 20, 31, 71 },
+        { 26, 82, 51 },
+        { 89, 26, 31 },
+        { 38, 38, 38 },
+        { 24, 54, 96 },
+    };
+    for (int y = 0; y < side; y++) {
+        for (int x = 0; x < side; x++) {
+            int block = ((x / 16) + (y / 16) * 2) % 5;
+            const uint8_t *color = palette[block];
+            // 中心绘制一个白色 Q 形状的简化亮块，模拟真实 Logo 的局部高亮区域。
+            BOOL highlight = (x >= 26 && x < 38 && y >= 20 && y < 44 && (x < 30 || x >= 34 || y < 24 || y >= 40)) ||
+                             (x >= 26 && x < 38 && y >= 40 && y < 44);
+            uint8_t *p = pixels + (size_t)y * bytesPerRow + (size_t)x * 4;
+            p[0] = highlight ? 255 : color[0];
+            p[1] = highlight ? 255 : color[1];
+            p[2] = highlight ? 255 : color[2];
+            p[3] = 255;
+        }
+    }
+    CGDataProviderRef provider = CGDataProviderCreateWithData(NULL, pixels,
+                                                               (size_t)side * bytesPerRow,
+                                                               QCTestReleasePixelData);
+    if (!provider) {
+        free(pixels);
+        return NULL;
+    }
+    CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
+    CGImageRef image = CGImageCreate((size_t)side, (size_t)side, 8, 32, bytesPerRow, colorSpace,
+                                     ((CGBitmapInfo)kCGImageAlphaPremultipliedLast |
+                                      (CGBitmapInfo)kCGBitmapByteOrder32Big),
+                                     provider, NULL, false, kCGRenderingIntentDefault);
+    CGColorSpaceRelease(colorSpace);
+    CGDataProviderRelease(provider);
+    return image;
+}
+
+/// 创建 1×1 全透明 Logo 位图，用于验证透明 Logo 不会导致生成流程崩溃。
+/// @return 新创建的 1×1 CGImageRef（调用方需 CGImageRelease）。
+static CGImageRef QCTestCreateTransparentLogoImage(void) CF_RETURNS_RETAINED {
+    uint8_t *pixel = (uint8_t *)calloc(4, 1);
+    if (!pixel) { return NULL; }
+    CGDataProviderRef provider = CGDataProviderCreateWithData(NULL, pixel, 4, QCTestReleasePixelData);
+    if (!provider) {
+        free(pixel);
+        return NULL;
+    }
+    CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
+    CGImageRef image = CGImageCreate(1, 1, 8, 32, 4, colorSpace,
+                                     ((CGBitmapInfo)kCGImageAlphaPremultipliedLast |
+                                      (CGBitmapInfo)kCGBitmapByteOrder32Big),
+                                     provider, NULL, false, kCGRenderingIntentDefault);
+    CGColorSpaceRelease(colorSpace);
+    CGDataProviderRelease(provider);
+    return image;
+}
+
+- (void)testFancyQRStylesRoundTrip {
+    NSString *text = @"https://example.com/qcore-fancy-2026";
+    CGImageRef logo = QCTestCreateLogoImage();
+    XCTAssertTrue(logo != NULL);
+    if (logo == NULL) { return; }
+    for (NSInteger rawStyle = QCQRImageStyleClassic;
+         rawStyle <= QCQRImageStyleCornerAccentWithCenterLogo; rawStyle++) {
+        QCQRImageStyle style = (QCQRImageStyle)rawStyle;
+        QCQRGenerateOptions opts = QCQRGenerateOptionsDefault();
+        opts.errorCorrectionLevel = QCQRErrorCorrectionLevelL; // 样式 2–6 应由库内强制提升到 H
+        opts.pixelSize = 900;
+        NSError *error = nil;
+        CGImageRef image = QCQRCreateStyleImage(text, &opts, style, logo, &error);
+        XCTAssertTrue(image != NULL, @"style=%ld error=%@", (long)style, error);
+        if (image == NULL) { continue; }
+        XCTAssertEqual(CGImageGetWidth(image), (size_t)900, @"style=%ld", (long)style);
+        XCTAssertEqual(CGImageGetHeight(image), (size_t)900, @"style=%ld", (long)style);
+        NSError *decodeError = nil;
+        QCQRResult *result = QCQRDecode(image, NULL, &decodeError);
+        XCTAssertNotNil(result, @"style=%ld decode error=%@", (long)style, decodeError);
+        XCTAssertTrue(result.decoded, @"style=%ld", (long)style);
+        XCTAssertEqualObjects(result.text, text, @"style=%ld", (long)style);
+        if (style != QCQRImageStyleClassic) {
+            XCTAssertEqualObjects(result.ecLevel, @"H", @"style=%ld should force H", (long)style);
+        }
+        CGImageRelease(image);
+    }
+    CGImageRelease(logo);
+}
+
+- (void)testFancyQRStyleValidation {
+    CGImageRef logo = QCTestCreateLogoImage();
+    XCTAssertTrue(logo != NULL);
+    if (logo == NULL) { return; }
+    QCQRGenerateOptions opts = QCQRGenerateOptionsDefault();
+    opts.pixelSize = 600;
+
+    // 非经典样式缺少 Logo 必须失败并返回参数错误。
+    NSError *error = nil;
+    CGImageRef missingLogo = QCQRCreateStyleImage(@"FANCY-QR", &opts, QCQRImageStyleLogoModules, NULL, &error);
+    XCTAssertTrue(missingLogo == NULL);
+    if (missingLogo) { CGImageRelease(missingLogo); }
+    XCTAssertEqual(error.code, QCoreErrorInvalidArgument);
+
+    // 非法样式枚举必须被拒绝。
+    error = nil;
+    CGImageRef invalidStyle = QCQRCreateStyleImage(@"FANCY-QR", &opts, (QCQRImageStyle)99, logo, &error);
+    XCTAssertTrue(invalidStyle == NULL);
+    if (invalidStyle) { CGImageRelease(invalidStyle); }
+    XCTAssertEqual(error.code, QCoreErrorInvalidArgument);
+
+    // 经典样式允许不传 Logo，行为与 QCQRCreateImage 一致。
+    error = nil;
+    CGImageRef classic = QCQRCreateStyleImage(@"FANCY-QR", &opts, QCQRImageStyleClassic, NULL, &error);
+    XCTAssertTrue(classic != NULL, @"error=%@", error);
+    if (classic) { CGImageRelease(classic); }
+    CGImageRelease(logo);
+}
+
+- (void)testFancyQRStylesFixedVersionUnicodeAndLargeCanvas {
+    CGImageRef logo = QCTestCreateLogoImage();
+    XCTAssertTrue(logo != NULL);
+    if (logo == NULL) { return; }
+
+    // 固定版本、非 ASCII 文本与低纠错输入：花式样式应保持指定版本、强制 H 纠错并正确回读中文。
+    NSString *unicodeText = @"订单 2026-FANCY";
+    QCQRGenerateOptions opts = QCQRGenerateOptionsDefault();
+    opts.version = 5;
+    opts.errorCorrectionLevel = QCQRErrorCorrectionLevelL;
+    opts.pixelSize = 900;
+    NSError *error = nil;
+    CGImageRef image = QCQRCreateStyleImage(unicodeText, &opts, QCQRImageStyleTealWithCenterLogo, logo, &error);
+    XCTAssertTrue(image != NULL, @"error=%@", error);
+    if (image != NULL) {
+        QCQRResult *result = QCQRDecode(image, NULL, NULL);
+        XCTAssertTrue(result.decoded);
+        XCTAssertEqualObjects(result.text, unicodeText);
+        XCTAssertEqual(result.version, 5);
+        XCTAssertEqualObjects(result.ecLevel, @"H");
+        CGImageRelease(image);
+    }
+
+    // 2048 像素输出验证大画布渲染路径（仅分配一份输出缓冲，不应因额外 Logo 缓冲失败）。
+    opts = QCQRGenerateOptionsDefault();
+    opts.pixelSize = 2048;
+    error = nil;
+    image = QCQRCreateStyleImage(@"https://example.com/qcore-large-fancy", &opts,
+                                 QCQRImageStyleLogoModules, logo, &error);
+    XCTAssertTrue(image != NULL, @"error=%@", error);
+    if (image != NULL) {
+        XCTAssertEqual(CGImageGetWidth(image), (size_t)2048);
+        XCTAssertEqual(CGImageGetHeight(image), (size_t)2048);
+        CGImageRelease(image);
+    }
+
+    // 极小画布与静区边界：保持生成成功且输出尺寸不小于请求边长。
+    for (NSInteger rawStyle = QCQRImageStyleLogoModules;
+         rawStyle <= QCQRImageStyleCornerAccentWithCenterLogo; rawStyle++) {
+        QCQRGenerateOptions edge = QCQRGenerateOptionsDefault();
+        edge.pixelSize = 1;
+        edge.quietZone = 0;
+        error = nil;
+        image = QCQRCreateStyleImage(@"EDGE", &edge, (QCQRImageStyle)rawStyle, logo, &error);
+        XCTAssertTrue(image != NULL, @"style=%ld error=%@", (long)rawStyle, error);
+        if (image != NULL) {
+            XCTAssertGreaterThanOrEqual(CGImageGetWidth(image), (size_t)1);
+            CGImageRelease(image);
+        }
+        edge.quietZone = 64;
+        error = nil;
+        image = QCQRCreateStyleImage(@"EDGE-QUIET", &edge, (QCQRImageStyle)rawStyle, logo, &error);
+        XCTAssertTrue(image != NULL, @"style=%ld error=%@", (long)rawStyle, error);
+        if (image != NULL) { CGImageRelease(image); }
+    }
+    CGImageRelease(logo);
+}
+
+- (void)testFancyQRStylesWithTransparentAndInvalidLogo {
+    CGImageRef transparentLogo = QCTestCreateTransparentLogoImage();
+    XCTAssertTrue(transparentLogo != NULL);
+    if (transparentLogo == NULL) { return; }
+    for (NSInteger rawStyle = QCQRImageStyleLogoModules;
+         rawStyle <= QCQRImageStyleCornerAccentWithCenterLogo; rawStyle++) {
+        QCQRGenerateOptions opts = QCQRGenerateOptionsDefault();
+        opts.pixelSize = 600;
+        NSError *error = nil;
+        CGImageRef image = QCQRCreateStyleImage(@"TRANSPARENT-LOGO", &opts,
+                                                (QCQRImageStyle)rawStyle, transparentLogo, &error);
+        XCTAssertTrue(image != NULL, @"style=%ld error=%@", (long)rawStyle, error);
+        if (image != NULL) {
+            XCTAssertEqual(CGImageGetWidth(image), (size_t)600);
+            XCTAssertEqual(CGImageGetHeight(image), (size_t)600);
+            // 透明 Logo 不应破坏黑色模块：样式 2/4 透明区域保持黑色模块，全透明 Logo 下全部样式仍应可回读。
+            QCQRResult *result = QCQRDecode(image, NULL, NULL);
+            XCTAssertTrue(result.decoded, @"style=%ld transparent logo should stay decodable", (long)rawStyle);
+            XCTAssertEqualObjects(result.text, @"TRANSPARENT-LOGO", @"style=%ld", (long)rawStyle);
+            CGImageRelease(image);
+        }
+    }
+    CGImageRelease(transparentLogo);
+
+    // 空文本与空 Logo 同时出现时应优先返回参数错误而非崩溃。
+    QCQRGenerateOptions opts = QCQRGenerateOptionsDefault();
+    NSError *error = nil;
+    CGImageRef image = QCQRCreateStyleImage(@"", &opts, QCQRImageStyleLogoModules, NULL, &error);
     XCTAssertTrue(image == NULL);
     if (image) { CGImageRelease(image); }
     XCTAssertEqual(error.code, QCoreErrorInvalidArgument);
