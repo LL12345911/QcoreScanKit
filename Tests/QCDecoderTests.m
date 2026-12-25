@@ -54,6 +54,37 @@ static bool *QCTransposeBoolMatrix(const bool *m, int dim) {
     return out;
 }
 
+/// 向测试位缓冲写入指定长度比特。
+/// @param bytes 目标字节缓冲。
+/// @param bitPos 当前位偏移（读写）。
+/// @param value 待写入值。
+/// @param count 写入比特数。
+static void QCDecoderAppendBits(uint8_t *bytes, int *bitPos, uint32_t value, int count) {
+    for (int i = count - 1; i >= 0; i--) {
+        if (((value >> i) & 1u) != 0) {
+            bytes[*bitPos >> 3] |= (uint8_t)(0x80u >> (*bitPos & 7));
+        }
+        (*bitPos)++;
+    }
+}
+
+/// 构造带单个 ECI 头与 Byte 段的二维码数据位流，用于验证字符集解码。
+/// @param eci ECI 编号。
+/// @param payload 字节段内容。
+/// @param length 字节段长度。
+/// @return 打包后的位流数据。
+static NSData *QCDecoderECIByteStream(int eci, const uint8_t *payload, int length) {
+    uint8_t bytes[256] = {0};
+    int bitPos = 0;
+    QCDecoderAppendBits(bytes, &bitPos, 0x7u, 4);
+    QCDecoderAppendBits(bytes, &bitPos, (uint32_t)eci, 8);
+    QCDecoderAppendBits(bytes, &bitPos, 0x4u, 4);
+    QCDecoderAppendBits(bytes, &bitPos, (uint32_t)length, 8);
+    for (int i = 0; i < length; i++) { QCDecoderAppendBits(bytes, &bitPos, payload[i], 8); }
+    QCDecoderAppendBits(bytes, &bitPos, 0x0u, 4);
+    return [NSData dataWithBytes:bytes length:(NSUInteger)((bitPos + 7) / 8)];
+}
+
 @interface QCDecoderTests : XCTestCase
 @end
 
@@ -636,6 +667,92 @@ static bool *QCTransposeBoolMatrix(const bool *m, int dim) {
             free(mat);
         }
     }
+}
+
+#pragma mark - ZXing ECI 字符集与编码猜测
+
+/// 验证 ECI 3 ISO-8859-1 字节段按 Latin-1 解码。
+- (void)testECIISO88591 {
+    const uint8_t payload[] = { 'c', 'a', 'f', 0xE9 };
+    NSData *data = QCDecoderECIByteStream(3, payload, 4);
+    NSString *text = nil; NSData *raw = nil; NSError *err = nil;
+    XCTAssertTrue(QCDecodeBitstream(data.bytes, (int)data.length, 1, &text, &raw, &err), @"%@", err);
+    XCTAssertEqualObjects(text, @"caf\u00E9");
+}
+
+/// 验证 ECI 23 windows-1252 的欧元符号解码。
+- (void)testECIWindows1252 {
+    const uint8_t payload[] = { '1', '0', 0x80 };
+    NSData *data = QCDecoderECIByteStream(23, payload, 3);
+    NSString *text = nil; NSError *err = nil;
+    XCTAssertTrue(QCDecodeBitstream(data.bytes, (int)data.length, 1, &text, NULL, &err), @"%@", err);
+    XCTAssertEqualObjects(text, @"10\u20AC");
+}
+
+/// 验证 ECI 29 GB18030 中文字符集解码。
+- (void)testECIGB18030 {
+    const uint8_t payload[] = { 0xD6, 0xD0, 0xCE, 0xC4 };
+    NSData *data = QCDecoderECIByteStream(29, payload, 4);
+    NSString *text = nil; NSError *err = nil;
+    XCTAssertTrue(QCDecodeBitstream(data.bytes, (int)data.length, 1, &text, NULL, &err), @"%@", err);
+    XCTAssertEqualObjects(text, @"中文");
+}
+
+/// 验证 ECI 28 Big5 中文字符集解码。
+- (void)testECIBig5 {
+    const uint8_t payload[] = { 0xA4, 0xA4, 0xA4, 0xE5 };
+    NSData *data = QCDecoderECIByteStream(28, payload, 4);
+    NSString *text = nil; NSError *err = nil;
+    XCTAssertTrue(QCDecodeBitstream(data.bytes, (int)data.length, 1, &text, NULL, &err), @"%@", err);
+    XCTAssertEqualObjects(text, @"中文");
+}
+
+/// 验证 ECI 25 UTF-16BE 解码。
+- (void)testECIUTF16BE {
+    const uint8_t payload[] = { 0x00, 0x41, 0x4E, 0x2D };
+    NSData *data = QCDecoderECIByteStream(25, payload, 4);
+    NSString *text = nil; NSError *err = nil;
+    XCTAssertTrue(QCDecodeBitstream(data.bytes, (int)data.length, 1, &text, NULL, &err), @"%@", err);
+    XCTAssertEqualObjects(text, @"A中");
+}
+
+/// 验证 ECI 2 CP437 解码（0x82 = é）。
+- (void)testECICP437 {
+    const uint8_t payload[] = { 0x82 };
+    NSData *data = QCDecoderECIByteStream(2, payload, 1);
+    NSString *text = nil; NSError *err = nil;
+    XCTAssertTrue(QCDecodeBitstream(data.bytes, (int)data.length, 1, &text, NULL, &err), @"%@", err);
+    XCTAssertEqualObjects(text, @"\u00E9");
+}
+
+/// 验证无 ECI 时 ZXing 启发式：单个 Latin-1 高位字节不误判为 Shift_JIS。
+- (void)testNoECILatin1Heuristic {
+    uint8_t bytes[16] = {0};
+    int bitPos = 0;
+    QCDecoderAppendBits(bytes, &bitPos, 0x4u, 4);
+    QCDecoderAppendBits(bytes, &bitPos, 1u, 8);
+    QCDecoderAppendBits(bytes, &bitPos, 0xE9u, 8);
+    QCDecoderAppendBits(bytes, &bitPos, 0x0u, 4);
+    NSData *plain = [NSData dataWithBytes:bytes length:(NSUInteger)((bitPos + 7) / 8)];
+    NSString *text = nil; NSError *err = nil;
+    XCTAssertTrue(QCDecodeBitstream(plain.bytes, (int)plain.length, 1, &text, NULL, &err), @"%@", err);
+    XCTAssertEqualObjects(text, @"\u00E9");
+}
+
+/// 验证无 ECI 时 ZXing 启发式：连续片假名 Shift_JIS 字节按 Shift_JIS 解码。
+- (void)testNoECIShiftJISHeuristic {
+    uint8_t bytes[16] = {0};
+    int bitPos = 0;
+    QCDecoderAppendBits(bytes, &bitPos, 0x4u, 4);
+    QCDecoderAppendBits(bytes, &bitPos, 3u, 8);
+    QCDecoderAppendBits(bytes, &bitPos, 0xB1u, 8);
+    QCDecoderAppendBits(bytes, &bitPos, 0xB2u, 8);
+    QCDecoderAppendBits(bytes, &bitPos, 0xB3u, 8);
+    QCDecoderAppendBits(bytes, &bitPos, 0x0u, 4);
+    NSData *plain = [NSData dataWithBytes:bytes length:(NSUInteger)((bitPos + 7) / 8)];
+    NSString *text = nil; NSError *err = nil;
+    XCTAssertTrue(QCDecodeBitstream(plain.bytes, (int)plain.length, 1, &text, NULL, &err), @"%@", err);
+    XCTAssertEqualObjects(text, @"ｱｲｳ");
 }
 
 @end

@@ -17,6 +17,7 @@
 		51E3B83C32833E1241785867 /* QC1D.m in Sources */ = {isa = PBXBuildFile; fileRef = F5B46C1A56FDB1907A92F48C /* QC1D.m */; settings = {ATTRIBUTES = (); }; };
 		FC57D780654A802034A88F8D /* QC1DEncode.m in Sources */ = {isa = PBXBuildFile; fileRef = 67C0C28154063F345A55650D /* QC1DEncode.m */; settings = {ATTRIBUTES = (); }; };
 		48218A52560D4686FA821AA9 /* QC2D.m in Sources */ = {isa = PBXBuildFile; fileRef = 712FC319DE1064AF85BB7EDE /* QC2D.m */; settings = {ATTRIBUTES = (); }; };
+		C1C1E4F0B2D84E7D9A2F5C6087B1E4D5 /* QCDMZXDetector.m in Sources */ = {isa = PBXBuildFile; fileRef = A7C1E4F0B2D84E7D9A2F5C6087B1E4D3 /* QCDMZXDetector.m */; settings = {ATTRIBUTES = (); }; };
 		6FB4730C9987C06D58EEB428 /* QC2DEncode.h in Sources */ = {isa = PBXBuildFile; fileRef = FB6A7E770B5D5F714468FB03 /* QC2DEncode.h */; settings = {ATTRIBUTES = (); }; };
 		E0A74650A1ECDE5A186EFD98 /* QCMaxiCode.m in Sources */ = {isa = PBXBuildFile; fileRef = 6A0B2AE6149AEA77996758CD /* QCMaxiCode.m */; settings = {ATTRIBUTES = (); }; };
 		1B6CCA77B99418432C670C13 /* QCWatermark.m in Sources */ = {isa = PBXBuildFile; fileRef = EFE2AF5B68C4887BC1ED75D8 /* QCWatermark.m */; settings = {ATTRIBUTES = (); }; };
@@ -72,6 +73,7 @@
 		C73598101307FC1550CF3A64 /* QC1D.m in Sources */ = {isa = PBXBuildFile; fileRef = F5B46C1A56FDB1907A92F48C /* QC1D.m */; settings = {ATTRIBUTES = (); }; };
 		E3E1E0005216E0AFF53B637A /* QC1DEncode.m in Sources */ = {isa = PBXBuildFile; fileRef = 67C0C28154063F345A55650D /* QC1DEncode.m */; settings = {ATTRIBUTES = (); }; };
 		8CDAB1A0BC52280AFEBD5EB2 /* QC2D.m in Sources */ = {isa = PBXBuildFile; fileRef = 712FC319DE1064AF85BB7EDE /* QC2D.m */; settings = {ATTRIBUTES = (); }; };
+		D2C1E4F0B2D84E7D9A2F5C6087B1E4D6 /* QCDMZXDetector.m in Sources */ = {isa = PBXBuildFile; fileRef = A7C1E4F0B2D84E7D9A2F5C6087B1E4D3 /* QCDMZXDetector.m */; settings = {ATTRIBUTES = (); }; };
 		8651F227E01DDA6F9112480A /* QC2DEncode.h in Sources */ = {isa = PBXBuildFile; fileRef = FB6A7E770B5D5F714468FB03 /* QC2DEncode.h */; settings = {ATTRIBUTES = (); }; };
 		6C62E8863F4876DD14F17E82 /* QCMaxiCode.m in Sources */ = {isa = PBXBuildFile; fileRef = 6A0B2AE6149AEA77996758CD /* QCMaxiCode.m */; settings = {ATTRIBUTES = (); }; };
 		FABA09F2C4A05514E4960419 /* QCWatermark.m in Sources */ = {isa = PBXBuildFile; fileRef = EFE2AF5B68C4887BC1ED75D8 /* QCWatermark.m */; settings = {ATTRIBUTES = (); }; };
@@ -143,6 +145,7 @@
 		886D6AD94868028113C0A6AE /* QC1D.m in Sources */ = {isa = PBXBuildFile; fileRef = F5B46C1A56FDB1907A92F48C /* QC1D.m */; settings = {ATTRIBUTES = (); }; };
 		99477F9B9C8322BCD5E7CEF1 /* QC1DEncode.m in Sources */ = {isa = PBXBuildFile; fileRef = 67C0C28154063F345A55650D /* QC1DEncode.m */; settings = {ATTRIBUTES = (); }; };
 		46DF32FBCD555930E5E7DCE1 /* QC2D.m in Sources */ = {isa = PBXBuildFile; fileRef = 712FC319DE1064AF85BB7EDE /* QC2D.m */; settings = {ATTRIBUTES = (); }; };
+		E3C1E4F0B2D84E7D9A2F5C6087B1E4D7 /* QCDMZXDetector.m in Sources */ = {isa = PBXBuildFile; fileRef = A7C1E4F0B2D84E7D9A2F5C6087B1E4D3 /* QCDMZXDetector.m */; settings = {ATTRIBUTES = (); }; };
 		87334DCDABF82773A9BF95FE /* QC2DEncode.h in Sources */ = {isa = PBXBuildFile; fileRef = FB6A7E770B5D5F714468FB03 /* QC2DEncode.h */; settings = {ATTRIBUTES = (); }; };
 		28B91FB8706293F19C333CAE /* QCMaxiCode.m in Sources */ = {isa = PBXBuildFile; fileRef = 6A0B2AE6149AEA77996758CD /* QCMaxiCode.m */; settings = {ATTRIBUTES = (); }; };
 		FBC55434AEFCF4E8E57035DF /* QCWatermark.m in Sources */ = {isa = PBXBuildFile; fileRef = EFE2AF5B68C4887BC1ED75D8 /* QCWatermark.m */; settings = {ATTRIBUTES = (); }; };
@@ -296,6 +299,8 @@
 		E9E468C3734C4359C9F49CEC /* QC2D.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = "QC2D.h"; path = "QcoreScanKit/Classes/Core/TwoD/QC2D.h"; sourceTree = SOURCE_ROOT; };
 		712FC319DE1064AF85BB7EDE /* QC2D.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = "QC2D.m"; path = "QcoreScanKit/Classes/Core/TwoD/QC2D.m"; sourceTree = SOURCE_ROOT; };
 		FB6A7E770B5D5F714468FB03 /* QC2DEncode.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = "QC2DEncode.h"; path = "QcoreScanKit/Classes/Core/TwoD/QC2DEncode.h"; sourceTree = SOURCE_ROOT; };
+		A7C1E4F0B2D84E7D9A2F5C6087B1E4D3 /* QCDMZXDetector.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = QCDMZXDetector.m; path = "QcoreScanKit/Classes/Core/TwoD/QCDMZXDetector.m"; sourceTree = SOURCE_ROOT; };
+		B7C1E4F0B2D84E7D9A2F5C6087B1E4D4 /* QCDMZXDetector.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = QCDMZXDetector.h; path = "QcoreScanKit/Classes/Core/TwoD/QCDMZXDetector.h"; sourceTree = SOURCE_ROOT; };
 		4B4DAFA6C98FEF089546B85A /* QCWatermark.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = "QCWatermark.h"; path = "QcoreScanKit/Classes/Core/Watermark/QCWatermark.h"; sourceTree = SOURCE_ROOT; };
 		EFE2AF5B68C4887BC1ED75D8 /* QCWatermark.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = "QCWatermark.m"; path = "QcoreScanKit/Classes/Core/Watermark/QCWatermark.m"; sourceTree = SOURCE_ROOT; };
 		D82395B70C34F077A9FDD6A9 /* QC1DScannerViewController.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = "QC1DScannerViewController.h"; path = "QcoreScanKit/Classes/Scanner/QC1DScannerViewController.h"; sourceTree = SOURCE_ROOT; };
@@ -545,6 +550,8 @@
 				E9E468C3734C4359C9F49CEC,
 				712FC319DE1064AF85BB7EDE,
 				FB6A7E770B5D5F714468FB03,
+				B7C1E4F0B2D84E7D9A2F5C6087B1E4D4,
+				A7C1E4F0B2D84E7D9A2F5C6087B1E4D3,
 			);
 			path = "QcoreScanKit/Classes/Core/TwoD";
 			sourceTree = "<group>";
@@ -1019,6 +1026,7 @@
 				51E3B83C32833E1241785867,
 				FC57D780654A802034A88F8D,
 				48218A52560D4686FA821AA9,
+				C1C1E4F0B2D84E7D9A2F5C6087B1E4D5,
 				6FB4730C9987C06D58EEB428,
 				E0A74650A1ECDE5A186EFD98,
 				1B6CCA77B99418432C670C13,
@@ -1040,6 +1048,7 @@
 				C73598101307FC1550CF3A64,
 				E3E1E0005216E0AFF53B637A,
 				8CDAB1A0BC52280AFEBD5EB2,
+				D2C1E4F0B2D84E7D9A2F5C6087B1E4D6,
 				8651F227E01DDA6F9112480A,
 				6C62E8863F4876DD14F17E82,
 				FABA09F2C4A05514E4960419,
@@ -1097,6 +1106,7 @@
 				886D6AD94868028113C0A6AE,
 				99477F9B9C8322BCD5E7CEF1,
 				46DF32FBCD555930E5E7DCE1,
+				E3C1E4F0B2D84E7D9A2F5C6087B1E4D7,
 				87334DCDABF82773A9BF95FE,
 				28B91FB8706293F19C333CAE,
 				FBC55434AEFCF4E8E57035DF,

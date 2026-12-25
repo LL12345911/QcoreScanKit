@@ -203,7 +203,177 @@ static inline void QCDecodeLatin1Append(const uint8_t *seg, int len, NSMutableDa
     }
 }
 
+/// 将 ZXing CharacterSetECI 的 ECI 编号映射为 Foundation 字符集名称。
+/// 对应 ZXing `common/CharacterSetECI.java`（Apache-2.0）中的 ECI 值表。
+/// @param eci ECI 编号。
+/// @return 返回 IANA 字符集名称；未知 ECI 返回 nil。
+static inline NSString *QCCharsetNameForECI(int eci) {
+    switch (eci) {
+        case 0: case 2: return @"IBM437";
+        case 1: case 3: return @"ISO-8859-1";
+        case 4: return @"ISO-8859-2";
+        case 5: return @"ISO-8859-3";
+        case 6: return @"ISO-8859-4";
+        case 7: return @"ISO-8859-5";
+        case 8: return @"ISO-8859-6";
+        case 9: return @"ISO-8859-7";
+        case 10: return @"ISO-8859-8";
+        case 11: return @"ISO-8859-9";
+        case 12: return @"ISO-8859-10";
+        case 13: return @"ISO-8859-11";
+        case 15: return @"ISO-8859-13";
+        case 16: return @"ISO-8859-14";
+        case 17: return @"ISO-8859-15";
+        case 18: return @"ISO-8859-16";
+        case 20: return @"Shift_JIS";
+        case 21: return @"windows-1250";
+        case 22: return @"windows-1251";
+        case 23: return @"windows-1252";
+        case 24: return @"windows-1256";
+        case 25: return @"UTF-16BE";
+        case 26: return @"UTF-8";
+        case 27: case 170: return @"US-ASCII";
+        case 28: return @"Big5";
+        case 29: return @"GB18030";
+        case 30: return @"EUC-KR";
+        default: return nil;
+    }
+}
+
+/// 使用指定 NSStringEncoding 严格解码字节并追加为 UTF-8 文本。
+/// @param seg 原始字节。
+/// @param len 字节长度。
+/// @param encoding Foundation 字符串编码。
+/// @param out 输出 UTF-8 缓冲。
+/// @return YES 表示解码成功, NO 表示字节不符合该编码。
+static inline BOOL QCAppendBytesWithEncoding(const uint8_t *seg, int len, NSStringEncoding encoding, NSMutableData *out) {
+    if (len <= 0) { return YES; }
+    if (encoding == 0) { return NO; }
+    NSData *data = [NSData dataWithBytes:seg length:(NSUInteger)len];
+    NSString *decoded = [[NSString alloc] initWithData:data encoding:encoding];
+    if (!decoded) { return NO; }
+    NSData *utf8 = [decoded dataUsingEncoding:NSUTF8StringEncoding];
+    if (!utf8) { return NO; }
+    [out appendData:utf8];
+    return YES;
+}
+
+/// 使用 IANA 字符集名称解码并追加 UTF-8 文本。
+/// @param seg 原始字节。
+/// @param len 字节长度。
+/// @param name IANA 字符集名称。
+/// @param out 输出 UTF-8 缓冲。
+/// @return YES 表示解码成功。
+static inline BOOL QCAppendBytesWithCharsetName(const uint8_t *seg, int len, NSString *name, NSMutableData *out) {
+    if (!name || len <= 0) { return len <= 0; }
+    CFStringEncoding cf = CFStringConvertIANACharSetNameToEncoding((__bridge CFStringRef)name);
+    if (cf == kCFStringEncodingInvalidId) { return NO; }
+    NSStringEncoding encoding = CFStringConvertEncodingToNSStringEncoding(cf);
+    return QCAppendBytesWithEncoding(seg, len, encoding, out);
+}
+
+/// 字节段无 ECI 时的字符集猜测，移植自 ZXing `common/StringUtils.java` 的 `guessCharset`（Apache-2.0）。
+/// 保持原有优先级：合法 UTF-8 优先；否则按 ZXing 的统计启发式在 Shift_JIS 与 ISO-8859-1 之间选择，最后兜底 Latin-1。
+/// @param bytes 输入字节。
+/// @param len 字节长度。
+/// @return 0 表示 UTF-8，1 表示 Shift_JIS，2 表示 ISO-8859-1。
+static inline int QCGuessByteEncoding(const uint8_t *bytes, int len) {
+    BOOL canBeISO88591 = YES;
+    BOOL canBeShiftJIS = YES;
+    BOOL canBeUTF8 = YES;
+    int utf8BytesLeft = 0;
+    int utf2BytesChars = 0;
+    int utf3BytesChars = 0;
+    int utf4BytesChars = 0;
+    int sjisBytesLeft = 0;
+    int sjisKatakanaChars = 0;
+    int sjisCurKatakanaWordLength = 0;
+    int sjisCurDoubleBytesWordLength = 0;
+    int sjisMaxKatakanaWordLength = 0;
+    int sjisMaxDoubleBytesWordLength = 0;
+    int isoHighOther = 0;
+    BOOL utf8bom = (len > 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF);
+    for (int i = 0; i < len && (canBeISO88591 || canBeShiftJIS || canBeUTF8); i++) {
+        int value = bytes[i] & 0xFF;
+        if (canBeUTF8) {
+            if (utf8BytesLeft > 0) {
+                if ((value & 0xC0) != 0x80) { canBeUTF8 = NO; }
+                else { utf8BytesLeft--; }
+            } else if ((value & 0x80) != 0) {
+                if ((value & 0x40) == 0) {
+                    canBeUTF8 = NO;
+                } else {
+                    utf8BytesLeft++;
+                    if ((value & 0x20) == 0) {
+                        utf2BytesChars++;
+                    } else {
+                        utf8BytesLeft++;
+                        if ((value & 0x10) == 0) {
+                            utf3BytesChars++;
+                        } else {
+                            utf8BytesLeft++;
+                            if ((value & 0x08) == 0) {
+                                utf4BytesChars++;
+                            } else {
+                                canBeUTF8 = NO;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (canBeISO88591) {
+            if (value > 0x7F && value < 0xA0) {
+                canBeISO88591 = NO;
+            } else if (value > 0x9F && (value < 0xC0 || value == 0xD7 || value == 0xF7)) {
+                isoHighOther++;
+            }
+        }
+        if (canBeShiftJIS) {
+            if (sjisBytesLeft > 0) {
+                if (value < 0x40 || value == 0x7F || value > 0xFC) { canBeShiftJIS = NO; }
+                else { sjisBytesLeft--; }
+            } else if (value == 0x80 || value == 0xA0 || value > 0xEF) {
+                canBeShiftJIS = NO;
+            } else if (value > 0xA0 && value < 0xE0) {
+                sjisKatakanaChars++;
+                sjisCurDoubleBytesWordLength = 0;
+                sjisCurKatakanaWordLength++;
+                if (sjisCurKatakanaWordLength > sjisMaxKatakanaWordLength) {
+                    sjisMaxKatakanaWordLength = sjisCurKatakanaWordLength;
+                }
+            } else if (value > 0x7F) {
+                sjisBytesLeft++;
+                sjisCurKatakanaWordLength = 0;
+                sjisCurDoubleBytesWordLength++;
+                if (sjisCurDoubleBytesWordLength > sjisMaxDoubleBytesWordLength) {
+                    sjisMaxDoubleBytesWordLength = sjisCurDoubleBytesWordLength;
+                }
+            } else {
+                sjisCurKatakanaWordLength = 0;
+                sjisCurDoubleBytesWordLength = 0;
+            }
+        }
+    }
+    if (canBeUTF8 && utf8BytesLeft > 0) { canBeUTF8 = NO; }
+    if (canBeShiftJIS && sjisBytesLeft > 0) { canBeShiftJIS = NO; }
+    if (canBeUTF8 && (utf8bom || utf2BytesChars + utf3BytesChars + utf4BytesChars > 0)) {
+        return 0;
+    }
+    if (canBeShiftJIS && (sjisMaxKatakanaWordLength >= 3 || sjisMaxDoubleBytesWordLength >= 3)) {
+        return 1;
+    }
+    if (canBeISO88591 && canBeShiftJIS) {
+        return ((sjisMaxKatakanaWordLength == 2 && sjisKatakanaChars == 2) || isoHighOther * 10 >= len) ? 1 : 2;
+    }
+    if (canBeISO88591) { return 2; }
+    if (canBeShiftJIS) { return 1; }
+    if (canBeUTF8) { return 0; }
+    return 2;
+}
+
 /// 解码字节段并把 UTF-8 文本追加到 out。
+/// 支持 ZXing CharacterSetECI 定义的常见 ECI 字符集，并在无 ECI 时使用 ZXing 字符集启发式。
 /// @param seg 参数 seg，用于控制当前方法的处理逻辑。
 /// @param len 数据长度。
 /// @param eci 参数 eci，用于控制当前方法的处理逻辑。
@@ -220,36 +390,54 @@ static inline BOOL QCDecodeByteSegment(const uint8_t *seg, int len, int eci, NSM
             if (len > 0) { [out appendBytes:seg length:(NSUInteger)len]; }
             return YES;
         }
-        case 20: { // Shift-JIS
+        case 20: { // Shift-JIS（使用内置映射表，保证与既有 Kanji 路径一致）
             if (!QCTryDecodeShiftJIS(seg, len, out)) {
                 if (outError) { *outError = QCBitError(@"bitstream: invalid segment data: invalid Shift-JIS in ECI 20 segment"); }
                 return NO;
             }
             return YES;
         }
-        case 0:
-        case 1:
-        case 2:
-        case 3: // CP437 / ISO-8859-1 -> Latin-1
-            QCDecodeLatin1Append(seg, len, out);
-            return YES;
-        case -1:
+        case -1: {
+            // 无 ECI：保留原有 UTF-8 优先逻辑；非 UTF-8 时采用 ZXing StringUtils 的编码猜测启发式。
             if (QCIsValidUTF8(seg, len)) {
                 if (len > 0) { [out appendBytes:seg length:(NSUInteger)len]; }
                 return YES;
             }
-            if (QCTryDecodeShiftJIS(seg, len, out)) {
+            if (len >= 2 && ((seg[0] == 0xFE && seg[1] == 0xFF) || (seg[0] == 0xFF && seg[1] == 0xFE))) {
+                BOOL be = (seg[0] == 0xFE);
+                if (QCAppendBytesWithEncoding(seg, len, be ? NSUTF16BigEndianStringEncoding : NSUTF16LittleEndianStringEncoding, out)) {
+                    return YES;
+                }
+            }
+            int guessed = QCGuessByteEncoding(seg, len);
+            if (guessed == 1 && QCTryDecodeShiftJIS(seg, len, out)) {
                 return YES;
             }
             QCDecodeLatin1Append(seg, len, out);
             return YES;
-        default:
+        }
+        default: {
+            NSString *charsetName = QCCharsetNameForECI(eci);
+            if (charsetName != nil) {
+                if (QCAppendBytesWithCharsetName(seg, len, charsetName, out)) {
+                    return YES;
+                }
+                // 兼容旧实现：字符集解码失败时回退到 UTF-8 优先 / Latin-1，确保不削弱历史可解码码值。
+                if (QCIsValidUTF8(seg, len)) {
+                    if (len > 0) { [out appendBytes:seg length:(NSUInteger)len]; }
+                    return YES;
+                }
+                QCDecodeLatin1Append(seg, len, out);
+                return YES;
+            }
+            // 未知 ECI：沿用原有兼容策略（合法 UTF-8 优先，其次 Latin-1）。
             if (QCIsValidUTF8(seg, len)) {
                 if (len > 0) { [out appendBytes:seg length:(NSUInteger)len]; }
                 return YES;
             }
             QCDecodeLatin1Append(seg, len, out);
             return YES;
+        }
     }
 }
 

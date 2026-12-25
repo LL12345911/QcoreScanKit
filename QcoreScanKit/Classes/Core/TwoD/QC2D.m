@@ -8,6 +8,7 @@
 
 #import "QC2D.h"
 #import "QC2DEncode.h"
+#import "QCDMZXDetector.h"
 #import <Vision/Vision.h>
 #import <math.h>
 
@@ -267,6 +268,7 @@ static NSArray<QC2DResult *> *QC2DDecodeImageAll(CGImageRef image,
         maxResults = QC2DMaxResultsLimit;
     }
 
+    CFAbsoluteTime startTime = CFAbsoluteTimeGetCurrent();
     VNDetectBarcodesRequest *request = [[VNDetectBarcodesRequest alloc] init];
     request.symbologies = QC2DVisionSymbologies(mask);
     NSError *executeError = nil;
@@ -308,6 +310,102 @@ static NSArray<QC2DResult *> *QC2DDecodeImageAll(CGImageRef image,
                                                          quad:quad
                                                   orientation:QC2DNormalizeDegrees(angle)];
         [results addObject:result];
+    }
+
+    // ZXing Data Matrix 检测兜底：仅当启用 DataMatrix 且当前结果未达到上限时执行。
+    // 透视校正图交给 Vision 再次校验，只有 Vision 成功解码才接受结果，不引入新的误识别。
+    BOOL dataMatrixEnabled = (mask & QC2DBarcodeTypeMaskDataMatrix) != 0;
+    if (dataMatrixEnabled && results.count < (NSUInteger)maxResults) {
+        double remainingBudget = resolved.timeBudgetMs > 0.0
+            ? resolved.timeBudgetMs - (CFAbsoluteTimeGetCurrent() - startTime) * 1000.0
+            : 0.0;
+        BOOL budgetAllowsFallback = resolved.timeBudgetMs <= 0.0 || remainingBudget > 1.0;
+        if (budgetAllowsFallback) {
+            QCDMZXDataMatrixDetection detection;
+            memset(&detection, 0, sizeof(detection));
+            CGImageRef rectified = QCDMZXCreateRectifiedDataMatrixImage(image, &detection);
+            // 检测与校正本身会消耗时间，进入兜底 Vision 前重新计算剩余预算，避免总耗时突破 timeBudgetMs。
+            remainingBudget = resolved.timeBudgetMs > 0.0
+                ? resolved.timeBudgetMs - (CFAbsoluteTimeGetCurrent() - startTime) * 1000.0
+                : 0.0;
+            if (rectified && (resolved.timeBudgetMs <= 0.0 || remainingBudget > 1.0)) {
+                VNDetectBarcodesRequest *dmRequest = [[VNDetectBarcodesRequest alloc] init];
+                dmRequest.symbologies = @[VNBarcodeSymbologyDataMatrix];
+                NSError *dmError = nil;
+                double fallbackBudget = resolved.timeBudgetMs > 0.0 ? remainingBudget : 0.0;
+                NSArray<VNBarcodeObservation *> *dmObservations =
+                    QC2DExecuteRequest(rectified, dmRequest, fallbackBudget, &dmError);
+                size_t rectWidth = CGImageGetWidth(rectified);
+                size_t rectHeight = CGImageGetHeight(rectified);
+                CGImageRelease(rectified);
+                for (id item in dmObservations) {
+                    if (![item isKindOfClass:[VNBarcodeObservation class]] || results.count >= (NSUInteger)maxResults) {
+                        break;
+                    }
+                    VNBarcodeObservation *observation = (VNBarcodeObservation *)item;
+                    if (![observation.symbology isEqualToString:VNBarcodeSymbologyDataMatrix]) {
+                        continue;
+                    }
+                    NSString *text = QC2DNormalizePayloadString(observation.payloadStringValue ?: @"");
+                    // Vision 点在校正图上的归一化坐标（原点左下），先转校正图像素再逆映射回原图。
+                    CGPoint pTL = { observation.topLeft.x * (double)rectWidth,
+                                    (1.0 - observation.topLeft.y) * (double)rectHeight };
+                    CGPoint pTR = { observation.topRight.x * (double)rectWidth,
+                                    (1.0 - observation.topRight.y) * (double)rectHeight };
+                    CGPoint pBR = { observation.bottomRight.x * (double)rectWidth,
+                                    (1.0 - observation.bottomRight.y) * (double)rectHeight };
+                    CGPoint pBL = { observation.bottomLeft.x * (double)rectWidth,
+                                    (1.0 - observation.bottomLeft.y) * (double)rectHeight };
+                    QCDMZXPoint sTL = QCDMZXRectifiedPointToSource(pTL, &detection);
+                    QCDMZXPoint sTR = QCDMZXRectifiedPointToSource(pTR, &detection);
+                    QCDMZXPoint sBR = QCDMZXRectifiedPointToSource(pBR, &detection);
+                    QCDMZXPoint sBL = QCDMZXRectifiedPointToSource(pBL, &detection);
+                    QC2DQuad quad = {
+                        .topLeft = { sTL.x, sTL.y },
+                        .topRight = { sTR.x, sTR.y },
+                        .bottomRight = { sBR.x, sBR.y },
+                        .bottomLeft = { sBL.x, sBL.y },
+                    };
+                    // 仅当码值与空间位置都重叠时才视为主检测已返回的同一码；
+                    // 避免把画面中两个码值相同但位置不同的 Data Matrix 误去重。
+                    BOOL duplicate = NO;
+                    QC2DPoint candCenter = { (quad.topLeft.x + quad.topRight.x + quad.bottomRight.x + quad.bottomLeft.x) * 0.25,
+                                             (quad.topLeft.y + quad.topRight.y + quad.bottomRight.y + quad.bottomLeft.y) * 0.25 };
+                    double candEdge1 = hypot(quad.topRight.x - quad.topLeft.x, quad.topRight.y - quad.topLeft.y);
+                    double candEdge2 = hypot(quad.bottomRight.x - quad.topRight.x, quad.bottomRight.y - quad.topRight.y);
+                    double candSpan = fmax(fmax(candEdge1, candEdge2), 4.0);
+                    for (QC2DResult *existing in results) {
+                        if (existing.symbology != QC2DBarcodeTypeDataMatrix || ![existing.text isEqualToString:text]) {
+                            continue;
+                        }
+                        QC2DQuad eq = existing.quad;
+                        QC2DPoint existCenter = { (eq.topLeft.x + eq.topRight.x + eq.bottomRight.x + eq.bottomLeft.x) * 0.25,
+                                                  (eq.topLeft.y + eq.topRight.y + eq.bottomRight.y + eq.bottomLeft.y) * 0.25 };
+                        double dx = candCenter.x - existCenter.x;
+                        double dy = candCenter.y - existCenter.y;
+                        double dist = hypot(dx, dy);
+                        if (dist <= 0.25 * candSpan) {
+                            duplicate = YES;
+                            break;
+                        }
+                    }
+                    if (duplicate) {
+                        continue;
+                    }
+                    double angle = atan2(quad.topRight.y - quad.topLeft.y,
+                                         quad.topRight.x - quad.topLeft.x) * 180.0 / M_PI;
+                    NSData *rawBytes = [text dataUsingEncoding:NSUTF8StringEncoding];
+                    QC2DResult *result = [[QC2DResult alloc] initWithText:text
+                                                                 rawBytes:rawBytes
+                                                                symbology:QC2DBarcodeTypeDataMatrix
+                                                                     quad:quad
+                                                              orientation:QC2DNormalizeDegrees(angle)];
+                    [results addObject:result];
+                }
+            } else if (rectified) {
+                CGImageRelease(rectified);
+            }
+        }
     }
 
     // 统一为从上到下、从左到右的阅读顺序，多码输出稳定可复现。

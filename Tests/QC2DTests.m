@@ -11,6 +11,7 @@
 #import <stdlib.h>
 #import <string.h>
 #import "QC2D.h"
+#import "QCDMZXDetector.h"
 
 /// 使用 16x16 Data Matrix 模块矩阵构造带 4 模块白色静区的 96x96 灰度图。
 /// @param outWidth 输出图像宽度。
@@ -60,6 +61,79 @@ static uint8_t *QCTestCreateDataMatrixGray(int *outWidth, int *outHeight) {
     *outWidth = size;
     *outHeight = size;
     return pixels;
+}
+
+
+/// 将灰度图按四角点做透视映射，生成带白色背景的目标图；用于验证 ZXing 检测器的几何校正。
+/// @param src 源灰度图。
+/// @param sw 源宽。
+/// @param sh 源高。
+/// @param quad 目标图像中的四个角点（左上、右上、右下、左下）。
+/// @param dw 目标宽。
+/// @param dh 目标高。
+/// @return 返回 malloc 分配的目标灰度图；失败返回 NULL。
+static uint8_t *QCTestWarpGrayToQuad(const uint8_t *src, int sw, int sh,
+                                     const double quad[4][2], int dw, int dh) {
+    double A[8][9] = {{0}};
+    const double srcPts[4][2] = {{0, 0}, {(double)sw, 0}, {(double)sw, (double)sh}, {0, (double)sh}};
+    for (int i = 0; i < 4; i++) {
+        double x = quad[i][0], y = quad[i][1];
+        double u = srcPts[i][0], v = srcPts[i][1];
+        A[2 * i][0] = x; A[2 * i][1] = y; A[2 * i][2] = 1; A[2 * i][6] = -x * u; A[2 * i][7] = -y * u; A[2 * i][8] = u;
+        A[2 * i + 1][3] = x; A[2 * i + 1][4] = y; A[2 * i + 1][5] = 1; A[2 * i + 1][6] = -x * v; A[2 * i + 1][7] = -y * v; A[2 * i + 1][8] = v;
+    }
+    for (int col = 0; col < 8; col++) {
+        int pivot = col;
+        for (int r = col + 1; r < 8; r++) {
+            if (fabs(A[r][col]) > fabs(A[pivot][col])) { pivot = r; }
+        }
+        if (fabs(A[pivot][col]) < 1e-12) { return NULL; }
+        if (pivot != col) {
+            for (int c = col; c <= 8; c++) {
+                double t = A[col][c]; A[col][c] = A[pivot][c]; A[pivot][c] = t;
+            }
+        }
+        double d = A[col][col];
+        for (int c = col; c <= 8; c++) { A[col][c] /= d; }
+        for (int r = 0; r < 8; r++) {
+            if (r == col) { continue; }
+            double f = A[r][col];
+            for (int c = col; c <= 8; c++) { A[r][c] -= f * A[col][c]; }
+        }
+    }
+    double m[9];
+    for (int i = 0; i < 8; i++) { m[i] = A[i][8]; }
+    m[8] = 1.0;
+    uint8_t *out = (uint8_t *)malloc((size_t)dw * (size_t)dh);
+    if (!out) { return NULL; }
+    memset(out, 255, (size_t)dw * (size_t)dh);
+    for (int y = 0; y < dh; y++) {
+        for (int x = 0; x < dw; x++) {
+            double px = x + 0.5, py = y + 0.5;
+            int inside = 0;
+            for (int i = 0; i < 4; i++) {
+                double ax = quad[i][0], ay = quad[i][1];
+                double bx = quad[(i + 1) % 4][0], by = quad[(i + 1) % 4][1];
+                if (((ay > py) != (by > py)) && (px < (bx - ax) * (py - ay) / (by - ay) + ax)) {
+                    inside ^= 1;
+                }
+            }
+            if (!inside) { continue; }
+            double den = m[6] * px + m[7] * py + m[8];
+            double sx = (m[0] * px + m[1] * py + m[2]) / den;
+            double sy = (m[3] * px + m[4] * py + m[5]) / den;
+            if (sx < 0) { sx = 0; } else if (sx > sw - 1) { sx = sw - 1; }
+            if (sy < 0) { sy = 0; } else if (sy > sh - 1) { sy = sh - 1; }
+            int x0 = (int)floor(sx), y0 = (int)floor(sy);
+            int x1 = x0 + 1 < sw ? x0 + 1 : x0;
+            int y1 = y0 + 1 < sh ? y0 + 1 : y0;
+            double fx = sx - x0, fy = sy - y0;
+            double v = (src[y0 * sw + x0] * (1 - fx) + src[y0 * sw + x1] * fx) * (1 - fy) +
+                       (src[y1 * sw + x0] * (1 - fx) + src[y1 * sw + x1] * fx) * fy;
+            out[y * dw + x] = (uint8_t)(v + 0.5);
+        }
+    }
+    return out;
 }
 
 /// 由灰度缓冲区创建 CGImage；调用方释放返回的图像。
@@ -293,6 +367,72 @@ static NSString *QCTestTypeName(QC2DBarcodeType type) {
         XCTAssertEqual(error.code, QC2DErrorNotFound);
         CGImageRelease(aztec);
     }
+}
+
+- (void)testDataMatrixZXDetectorOnPerspectiveImage {
+    int width = 0;
+    int height = 0;
+    uint8_t *gray = QCTestCreateDataMatrixGray(&width, &height);
+    XCTAssertNotEqual(gray, NULL);
+    if (!gray) {
+        return;
+    }
+    const double quad[4][2] = {{40, 30}, {250, 78}, {228, 272}, {28, 218}};
+    const int dw = 300, dh = 300;
+    uint8_t *warped = QCTestWarpGrayToQuad(gray, width, height, quad, dw, dh);
+    XCTAssertNotEqual(warped, NULL);
+    if (!warped) {
+        free(gray);
+        return;
+    }
+    CGImageRef image = QCTestCreateCGImageFromGray(warped, dw, dh);
+    XCTAssertTrue(image != NULL);
+    if (image) {
+        QCDMZXDataMatrixDetection detection;
+        memset(&detection, 0, sizeof(detection));
+        XCTAssertTrue(QCDMZXDetectDataMatrix(image, &detection));
+        XCTAssertEqual(detection.moduleColumns, 16);
+        XCTAssertEqual(detection.moduleRows, 16);
+        for (int i = 0; i < 4; i++) {
+            XCTAssertTrue(isfinite(detection.corners[i].x) && isfinite(detection.corners[i].y));
+            XCTAssertGreaterThanOrEqual(detection.corners[i].x, -2.0);
+            XCTAssertLessThanOrEqual(detection.corners[i].x, dw + 2.0);
+            XCTAssertGreaterThanOrEqual(detection.corners[i].y, -2.0);
+            XCTAssertLessThanOrEqual(detection.corners[i].y, dh + 2.0);
+        }
+        CGImageRef rectified = QCDMZXCreateRectifiedDataMatrixImage(image, NULL);
+        XCTAssertTrue(rectified != NULL);
+        if (rectified) {
+            CGImageRelease(rectified);
+        }
+        NSError *error = nil;
+        QC2DResult *result = QC2DDecode(image, NULL, &error);
+        XCTAssertNotNil(result);
+        XCTAssertEqualObjects(result.text, @"DM-TEST-2026");
+        XCTAssertEqual(result.symbology, QC2DBarcodeTypeDataMatrix);
+        CGImageRelease(image);
+    }
+    free(warped);
+    free(gray);
+}
+
+- (void)testDataMatrixZXDetectorRejectsBlankImage {
+    uint8_t *blank = (uint8_t *)malloc(64 * 64);
+    XCTAssertNotEqual(blank, NULL);
+    if (!blank) {
+        return;
+    }
+    memset(blank, 255, 64 * 64);
+    CGImageRef image = QCTestCreateCGImageFromGray(blank, 64, 64);
+    XCTAssertTrue(image != NULL);
+    if (image) {
+        QCDMZXDataMatrixDetection detection;
+        memset(&detection, 0, sizeof(detection));
+        XCTAssertFalse(QCDMZXDetectDataMatrix(image, &detection));
+        XCTAssertTrue(QCDMZXCreateRectifiedDataMatrixImage(image, NULL) == NULL);
+        CGImageRelease(image);
+    }
+    free(blank);
 }
 
 @end

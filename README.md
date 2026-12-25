@@ -22,7 +22,7 @@ QcoreScanKit/
 │   │   │   ├── Decoder/
 │   │   │   ├── Detector/
 │   │   │   ├── OneD/                   # 一维码独立模块（header-only C + QC1D.m）
-│   │   │   ├── TwoD/                   # 二维码独立模块（PDF417 / Data Matrix / Aztec，基于 Vision；QC2DEncode.h 为内部 header-only 生成实现）
+│   │   │   ├── TwoD/                   # 二维码独立模块（PDF417 / Data Matrix / Aztec，Vision 识别 + ZXing 风格 Data Matrix 几何校正兜底；QC2DEncode.h 为内部 header-only 生成实现）
 │   │   │   ├── MaxiCode/               # 可选模块：MaxiCode 编解码（默认不参与热路径）
 │   │   │   ├── Watermark/              # 可选模块：隐藏式 DCT 数字水印生成/提取
 │   │   │   └── Public/                 # QCore.h / QCQR.h / QCQRCodec.h
@@ -195,10 +195,10 @@ QR 核心（`QCQRDecode*` / `QCQRGenerate*`）支持 QR Code（Model 2，ISO/IEC
 | --- | --- |
 | 支持码制（QR 核心） | QR Code（Model 2） |
 | 支持码制（OneD 模块） | EAN-13、UPC-A（首位 0 自动识别并输出 12 位）、Code 128（A/B/C 字符集与校验位）、Code 39（43 字符、起止符 `*`、宽窄比 2/3）、ITF / ITF-14（偶数位数字，14 位校验）、Codabar（A/B/C/D 起止符）；EAN-13/UPC-A 自动解析 2/5 位附加码 |
-| 支持码制（TwoD 模块） | PDF417（堆叠式二维码）、Data Matrix（ECC 200）、Aztec；基于系统 Vision，支持旋转、多码与单码识别 |
+| 支持码制（TwoD 模块） | PDF417（堆叠式二维码）、Data Matrix（ECC 200）、Aztec；Vision 识别，Data Matrix 增加 ZXing 风格几何检测与透视校正兜底，支持旋转、多码与单码识别 |
 | QR 版本 | 版本 1–40（模块边长 21×21 至 177×177），生成时自动选择最小可容纳版本，也可显式指定 1–40 |
 | 纠错等级 | L（约 7%）、M（约 15%）、Q（约 25%）、H（约 30%） |
-| 解码内容模式 | Numeric、Alphanumeric、Byte、Kanji（Shift-JIS）、ECI（含 ECI 26 UTF-8 / ECI 20 Shift-JIS）、FNC1、结构化追加 |
+| 解码内容模式 | Numeric、Alphanumeric、Byte、Kanji（Shift-JIS）、ECI（0–170 字符集映射，含 UTF-8 / Shift-JIS / GB18030 / Big5 / Latin 系列等）、FNC1、结构化追加 |
 | 解码场景 | 单码 / 多码、旋转、镜像、透视 / 倾斜、模糊、小码、曲面、带 EXIF Orientation 的 JPEG |
 | 图片输入 | `CGImageRef`、内存图片数据 `NSData`（PNG / JPEG / GIF 等 ImageIO 支持格式）、文件路径、`QCGrayImage`、`UIImage` |
 | 一维码输入 | `CGImageRef`、8 位灰度缓冲区；支持多角度扫描线、水平/旋转/轻度模糊静态图与多码返回 |
