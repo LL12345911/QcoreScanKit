@@ -180,6 +180,9 @@ typedef struct {
     double smoothShiftAvg;
     double smoothShiftMax;
     double smoothSeam;
+    double smoothSeamMax;
+    double smoothLumaMax;
+    double smoothLocalPsnr;
 } QCMetrics;
 
 /// 计算整图 PSNR/MAE 与 8×8 平滑块均值偏移、块边界接缝，用于观察水印可见块状痕迹。
@@ -224,8 +227,9 @@ static BOOL QCComputeMetrics(CGImageRef src, CGImageRef dst, QCMetrics *out) {
     mae /= (double)(width * height);
 
     NSUInteger smoothCount = 0;
-    double shiftSum = 0.0, shiftMax = 0.0, seamSum = 0.0;
-    NSUInteger seamCount = 0;
+    double shiftSum = 0.0, shiftMax = 0.0, seamSum = 0.0, seamMax = 0.0;
+    double smoothLumaMax = 0.0, smoothLumaSqSum = 0.0;
+    NSUInteger seamCount = 0, smoothPixelCount = 0;
     size_t bw = width / 8, bh = height / 8;
     for (size_t by = 0; by < bh; by++) {
         for (size_t bx = 0; bx < bw; bx++) {
@@ -247,18 +251,25 @@ static BOOL QCComputeMetrics(CGImageRef src, CGImageRef dst, QCMetrics *out) {
                     double L2 = QCLuma(dp[o], dp[o + 1], dp[o + 2]);
                     double dl = L2 - L1;
                     dsum += dl;
+                    smoothLumaSqSum += dl * dl;
+                    smoothPixelCount++;
+                    if (fabs(dl) > smoothLumaMax) smoothLumaMax = fabs(dl);
                     if (x == 0 && bx > 0) {
                         size_t op = ((by * 8 + y) * width + bx * 8 + x - 1) * 4u;
                         double a1 = QCLuma(sp[op], sp[op + 1], sp[op + 2]);
                         double a2 = QCLuma(dp[op], dp[op + 1], dp[op + 2]);
-                        seamSum += fabs(dl - (a2 - a1));
+                        double seamDelta = fabs(dl - (a2 - a1));
+                        seamSum += seamDelta;
+                        if (seamDelta > seamMax) seamMax = seamDelta;
                         seamCount++;
                     }
                     if (y == 0 && by > 0) {
                         size_t op = ((by * 8 + y - 1) * width + bx * 8 + x) * 4u;
                         double a1 = QCLuma(sp[op], sp[op + 1], sp[op + 2]);
                         double a2 = QCLuma(dp[op], dp[op + 1], dp[op + 2]);
-                        seamSum += fabs(dl - (a2 - a1));
+                        double seamDelta = fabs(dl - (a2 - a1));
+                        seamSum += seamDelta;
+                        if (seamDelta > seamMax) seamMax = seamDelta;
                         seamCount++;
                     }
                 }
@@ -277,6 +288,11 @@ static BOOL QCComputeMetrics(CGImageRef src, CGImageRef dst, QCMetrics *out) {
     out->smoothShiftAvg = smoothCount > 0 ? shiftSum / (double)smoothCount : 0.0;
     out->smoothShiftMax = shiftMax;
     out->smoothSeam = seamCount > 0 ? seamSum / (double)seamCount : 0.0;
+    out->smoothSeamMax = seamMax;
+    out->smoothLumaMax = smoothLumaMax;
+    out->smoothLocalPsnr = smoothPixelCount > 0
+        ? (smoothLumaSqSum > 0.0 ? 10.0 * log10(255.0 * 255.0 / (smoothLumaSqSum / (double)smoothPixelCount)) : 99.0)
+        : 99.0;
 
     CGContextRelease(sc);
     CGContextRelease(dc);
@@ -532,7 +548,17 @@ static NSDictionary *QCRunOne(NSString *watermarkDir,
             @"smooth_shift_avg": @(metrics.smoothShiftAvg),
             @"smooth_shift_max": @(metrics.smoothShiftMax),
             @"smooth_seam": @(metrics.smoothSeam),
+            @"smooth_seam_max": @(metrics.smoothSeamMax),
+            @"smooth_luma_abs_max": @(metrics.smoothLumaMax),
+            @"smooth_local_psnr_db": @(metrics.smoothLocalPsnr),
         };
+        // 严格平滑区域验收：除整图 PSNR 外，低方差 8×8 块内亮度误差、块均值偏移与块边界接缝需同时受限，
+        // 避免“整图 PSNR 达标但天空/白墙/路面仍有可见块状痕迹”。
+        BOOL smoothOK = metrics.smoothBlockCount == 0 ||
+                        (metrics.smoothShiftMax <= 6.0 && metrics.smoothSeam <= 4.0 &&
+                         metrics.smoothSeamMax <= 16.0 && metrics.smoothLumaMax <= 24.0 &&
+                         metrics.smoothLocalPsnr >= 30.0);
+        item[@"smooth_quality_ok"] = @(smoothOK);
         counters[0]++;
         if (metrics.psnr >= 35.0) counters[1]++;
         item[@"quality_ok"] = @(metrics.psnr >= 35.0);
@@ -631,6 +657,8 @@ int main(int argc, const char *argv[]) {
         NSUInteger counters[2] = {0, 0};
         NSUInteger embeddedCount = 0, skippedCount = 0;
         NSUInteger jpegPass = 0, heicPass = 0, directPass = 0;
+        NSUInteger smoothPass = 0, smoothTotal = 0;
+        double smoothPsnrMin = 99.0, smoothShiftWorst = 0.0, smoothSeamWorst = 0.0, smoothLumaWorst = 0.0;
         NSMutableArray<NSNumber *> *psnrValues = [NSMutableArray array];
 
         for (NSDictionary *entry in manifest) {
@@ -647,6 +675,19 @@ int main(int argc, const char *argv[]) {
                     if ([item[@"heic85"][@"ok"] boolValue]) heicPass++;
                     NSNumber *psnr = item[@"quality"][@"psnr_db"];
                     if (psnr) [psnrValues addObject:psnr];
+                    NSDictionary *quality = item[@"quality"];
+                    if ([quality isKindOfClass:NSDictionary.class] && quality[@"smooth_block_count"]) {
+                        smoothTotal++;
+                        if ([item[@"smooth_quality_ok"] boolValue]) smoothPass++;
+                        double localPsnr = [quality[@"smooth_local_psnr_db"] doubleValue];
+                        double shift = [quality[@"smooth_shift_max"] doubleValue];
+                        double seam = [quality[@"smooth_seam"] doubleValue];
+                        double luma = [quality[@"smooth_luma_abs_max"] doubleValue];
+                        if (localPsnr < smoothPsnrMin) smoothPsnrMin = localPsnr;
+                        if (shift > smoothShiftWorst) smoothShiftWorst = shift;
+                        if (seam > smoothSeamWorst) smoothSeamWorst = seam;
+                        if (luma > smoothLumaWorst) smoothLumaWorst = luma;
+                    }
                 }
             }
         }
@@ -673,6 +714,12 @@ int main(int argc, const char *argv[]) {
         summary[@"heic85_pass"] = @(heicPass);
         summary[@"psnr_min_db"] = @(psnrMin);
         summary[@"psnr_avg_db"] = @(psnrAvg);
+        summary[@"smooth_quality_pass"] = @(smoothPass);
+        summary[@"smooth_quality_total"] = @(smoothTotal);
+        summary[@"smooth_local_psnr_min_db"] = @(smoothPsnrMin);
+        summary[@"smooth_shift_max_worst"] = @(smoothShiftWorst);
+        summary[@"smooth_seam_worst"] = @(smoothSeamWorst);
+        summary[@"smooth_luma_abs_max_worst"] = @(smoothLumaWorst);
         summary[@"total_checks"] = @(counters[0]);
         summary[@"passed_checks"] = @(counters[1]);
         summary[@"failed_checks"] = @(counters[0] - counters[1]);
@@ -686,7 +733,7 @@ int main(int argc, const char *argv[]) {
         }
         QCPrintJSON(summary);
         fprintf(stderr,
-                "watermark test: manifest=%lu embedded=%lu skipped=%lu direct=%lu jpeg85=%lu heic85=%lu psnr_min=%.2f checks=%lu/%lu\n"
+                "watermark test: manifest=%lu embedded=%lu skipped=%lu direct=%lu jpeg85=%lu heic85=%lu psnr_min=%.2f checks=%lu/%lu smooth=%lu/%lu smooth_psnr_min=%.2f smooth_shift_max=%.2f smooth_seam=%.2f smooth_luma_max=%.2f\n"
                 "outputs -> %s (watermarked.png / diff_x20.png / result.json)\n",
                 (unsigned long)manifest.count,
                 (unsigned long)embeddedCount,
@@ -697,6 +744,12 @@ int main(int argc, const char *argv[]) {
                 psnrMin,
                 (unsigned long)counters[1],
                 (unsigned long)counters[0],
+                (unsigned long)smoothPass,
+                (unsigned long)smoothTotal,
+                smoothPsnrMin,
+                smoothShiftWorst,
+                smoothSeamWorst,
+                smoothLumaWorst,
                 outDir.UTF8String);
         return (counters[1] == counters[0]) ? 0 : 1;
     }

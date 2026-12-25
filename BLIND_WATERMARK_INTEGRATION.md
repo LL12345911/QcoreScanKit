@@ -116,9 +116,10 @@ qore watermark --recover-placement attacked.png 56 56 389 389 555 555 recovered.
 - 高频伪二维码网格与模板大于原图（放大 1.2x）时的裁剪估计（验证抗混叠粗搜索与 `scale < 1`）；
 - 核心重复帧在精确/估计裁剪区域叠加 0.9 / 0.8 / 0.75 缩放后的 `QCBlindWatermarkExtractCropTemplate` 多候选融合恢复；
 - 核心重复帧在 90° 倍数无损旋转与 15° / -20° / 60° / -120° 旋转后的 `QCBlindWatermarkRecoverRotationAuto` 自动角度恢复与提取（全 360° 搜索，按离 0° 由近到远按 5° 粗扫并按 1°/0.25° 细化）；
-- 核心重复帧在白色截屏留白（内容 90%，整体缩放 0.85）与非轴对齐黑色背景透视四边形下的 `QCBlindWatermarkRecoverPerspectiveAuto` 自动边框检测与恢复提取。
+- 核心重复帧在白色截屏留白（内容 90%，整体缩放 0.85）、非轴对齐黑色背景透视四边形，以及内容约 98%、仅四角残留背景三角区的满屏透视下的 `QCBlindWatermarkRecoverPerspectiveAuto` 自动边框检测与恢复提取。
 - 核心重复帧在 665×1182 真实照片裁剪 466×827 后无原图调用 `QCBlindWatermarkExtractCropAuto`，通过 64 相位与 (B0, row0, col0) 候选头部筛选重建分块序号并恢复完整 96 字节 JSON（搜索上限为原图宽高不超过裁剪图 2 倍）；
 - 无原图裁剪恢复超时 `QCBlindWatermarkExtractCropAutoWithTimeout` 在极小超时下返回 `QCBlindWatermarkRecoveryErrorTimeout`，跳过后续裁剪搜索。
+- 全量样本验收脚本除了整图 PSNR 外，还对 8×8 低方差平滑块输出 `smooth_local_psnr_db`、`smooth_shift_max`、`smooth_seam`/`smooth_seam_max`、`smooth_luma_abs_max` 并生成 `smooth_quality_ok`，summary 汇总最差值，避免整图 PSNR 掩盖天空/白墙/路面等平滑区的局部可见块状痕迹。
 - 旋转感知无原图裁剪恢复 `QCBlindWatermarkExtractCropAutoRotationAware` / `QCBlindWatermarkExtractCropAutoRotationAwareWithTimeout`：裁剪后再经 90°/180°/270° 无损整图旋转的图片可自动恢复完整 JSON。
 
 另通过 `qore watermark` 对 `TestImages/QR/08_clean_v40_dense.png`（555×555）验证了多组裁剪/缩放组合（scale 0.5..1.25、含模板大于原图）的估计、恢复与文本水印再提取；Debug 下每次恢复约 1 秒。

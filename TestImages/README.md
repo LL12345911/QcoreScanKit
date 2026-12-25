@@ -77,7 +77,7 @@ clang -fobjc-arc -fmodules -isysroot "$(xcrun --show-sdk-path)" \
 - `out/Carrier|Photos|QR/<文件名>_watermarked.png`：嵌入水印后的原尺寸无损 PNG，可直接与源图对比观感；
 - `out/Carrier|Photos|QR/<文件名>_diff_x20.png`：原图与水印图的亮度差异放大 20 倍灰度图，便于定位水印改动区域与块状痕迹；
 - `out/Carrier|Photos|QR/<文件名>_skipped_original.png`：容量不足被跳过或嵌入失败时输出的原图，便于核对未加水印的样本；
-- `out/result.json`：完整校验结果（与 stdout 输出的 JSON 相同，包含每张图的载荷、容量、PSNR、平滑区偏移、提取结果及 `outputs` 相对路径）。
+- `out/result.json`：完整校验结果（与 stdout 输出的 JSON 相同，包含每张图的载荷、容量、PSNR、平滑区偏移/局部 PSNR/最大亮度误差/块边界接缝、`smooth_quality_ok`、提取结果及 `outputs` 相对路径；summary 同时给出 `smooth_quality_pass/total` 与各项平滑指标最差值）。
 
 `result.json` 中每条记录的 `outputs.watermarked`、`outputs.diff_x20` 或 `outputs.original` 均相对于输出目录（默认 `TestImages/Watermark/out/`），可直接按路径打开查看。
 
