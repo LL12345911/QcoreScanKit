@@ -2911,6 +2911,7 @@ static BOOL QCBlindCropAutoCheckHeader(QCBlindWatermarkGridContextRef context,
                                        int *outMismatch,
                                        double *outMargin) {
     int mismatch = 0;
+    int known = 0;
     double margin = 0.0;
     for (int j = 0; j < QCBlindCropAutoHeaderBits; j++) {
         int target = invPerm[j] - base;
@@ -2932,9 +2933,10 @@ static BOOL QCBlindCropAutoCheckHeader(QCBlindWatermarkGridContextRef context,
                 break;
             }
         }
-        if (isnan(value)) {
-            mismatch++;
-        } else {
+        // 小裁剪区域每个余数位置可能没有任何完整可见分块，此时该头部比特视为“未知”，
+        // 不计入不匹配；只要已知比特足够多且不匹配/边距满足约束，就交给 RS 解码验证。
+        if (!isnan(value)) {
+            known++;
             int bit = value > 0.5 ? 1 : 0;
             if (bit != (int)header[j]) {
                 mismatch++;
@@ -2955,8 +2957,11 @@ static BOOL QCBlindCropAutoCheckHeader(QCBlindWatermarkGridContextRef context,
     }
     if (outMismatch) *outMismatch = mismatch;
     if (outMargin) *outMargin = margin;
-    // 头部 2 bit 容错以外还要求足够高的软判决边距，错误候选边距通常接近 0。
-    return mismatch <= 2 && margin > 1.5;
+    // 至少需要 24 个已知头部比特、已知比特不匹配不超过 2 个，并按已知比例要求足够高的软判决边距。
+    if (known < 24 || mismatch > 2) {
+        return NO;
+    }
+    return margin > 1.5 * (double)known / (double)QCBlindCropAutoHeaderBits;
 }
 
 /// 在已对齐的填充画布上按重建后的原图分块序号聚合 2040 bit 并尝试核心帧解码。
@@ -3100,6 +3105,9 @@ static QCWatermarkResult *QCBlindCropAutoSearchPhase(const uint8_t *src,
         memset(cursor, 0, sizeof(cursor));
         for (int r = rowStart; r < rowEnd; r++) {
             for (int c = colStart; c < colEnd; c++) {
+                if (!QCBlindWatermarkGridContextBlockIsValid(context, r, c)) {
+                    continue;
+                }
                 int q0 = (r * stride + c) % QCBlindCropAutoBitCount;
                 if (q0 < 0) {
                     q0 += QCBlindCropAutoBitCount;

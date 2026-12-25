@@ -3171,6 +3171,15 @@ int QCBlindWatermarkGridContextBlockRows(QCBlindWatermarkGridContextRef context)
     return context ? context->blockRows : 0;
 }
 
+BOOL QCBlindWatermarkGridContextBlockIsValid(QCBlindWatermarkGridContextRef context,
+                                              int bi,
+                                              int bj) {
+    if (!context || bi < 0 || bj < 0 || bi >= context->blockRows || bj >= context->blockCols) {
+        return NO;
+    }
+    return context->valid[(size_t)bi * (size_t)context->blockCols + (size_t)bj] != 0;
+}
+
 double QCBlindWatermarkGridContextEvaluateBlock(QCBlindWatermarkGridContextRef context,
                                                 int bi,
                                                 int bj,

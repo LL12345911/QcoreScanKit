@@ -71,6 +71,15 @@ FOUNDATION_EXPORT int QCBlindWatermarkGridContextBlockCols(QCBlindWatermarkGridC
 /// @return 返回分块行数。
 FOUNDATION_EXPORT int QCBlindWatermarkGridContextBlockRows(QCBlindWatermarkGridContextRef context);
 
+/// 判断指定图像分块是否有效（非纯色填充）。
+/// @param context 网格提取上下文。
+/// @param bi 图像内分块行号。
+/// @param bj 图像内分块列号。
+/// @return 有效返回 YES；越界、上下文为空或纯色填充返回 NO。
+FOUNDATION_EXPORT BOOL QCBlindWatermarkGridContextBlockIsValid(QCBlindWatermarkGridContextRef context,
+                                                               int bi,
+                                                               int bj);
+
 /// 按指定虚拟分块序号计算单个分块的软投票值。
 /// @param context 网格提取上下文。
 /// @param bi 图像内分块行号。
