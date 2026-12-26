@@ -123,6 +123,74 @@ class WatermarkTests(unittest.TestCase):
         self.assertEqual(watermark.extract(restored).text, payload)
         self.assertEqual(recovery.extract_crop_auto(shot).text, payload)
 
+
+    def test_pure_crop_auto_recovery(self):
+        """无原图纯裁剪：非 8×8 对齐裁剪偏移命中 64 相位搜索（1.5× 范围）。"""
+        payload = "CROPAUTO-" + "K" * 56
+        original = watermark.create_carrier_image(payload, 800, 800,
+                                                  watermark.WatermarkOptions(algorithm=1))
+        cropped = original.crop((17, 16, 657, 656))  # padX=1, padY=0，裁剪后 640×640
+        result = recovery.extract_crop_auto(cropped)
+        self.assertEqual(result.text, payload)
+        self.assertEqual(result.frame_bits, 2040)
+
+    def test_pure_crop_auto_rotation_aware(self):
+        """纯裁剪后叠加 90° 无损整图旋转，rotation-aware 入口可恢复。"""
+        payload = "CROPROT-" + "K" * 56
+        original = watermark.create_carrier_image(payload, 800, 800,
+                                                  watermark.WatermarkOptions(algorithm=1))
+        cropped = original.crop((16, 16, 656, 656))  # 8×8 对齐裁剪
+        rotated = attack.rotate(cropped, 90)
+        result = recovery.extract_crop_auto_rotation_aware(rotated)
+        self.assertEqual(result.text, payload)
+
+    def test_pure_crop_auto_expansion_two_times(self):
+        """无原图纯裁剪原图宽高在裁剪图 1.5×~2.0× 之间时进入 2.0× 搜索阶段。"""
+        payload = "CROP2X-" + "K" * 57
+        original = watermark.create_carrier_image(payload, 1000, 1000,
+                                                  watermark.WatermarkOptions(algorithm=1))
+        cropped = original.crop((16, 16, 656, 656))  # 1000/640 = 1.5625
+        result = recovery.extract_crop_auto(cropped)
+        self.assertEqual(result.text, payload)
+
+    def test_border_white_and_black_auto(self):
+        """白边、黑边留白均能自动定位内容并恢复。"""
+        payload = "BORDER-" + "K" * 66
+        original = watermark.create_carrier_image(payload, 600, 600,
+                                                  watermark.WatermarkOptions(algorithm=1))
+        rgba = load_image(original)
+        for bg in (255, 0):
+            canvas = np.full((700, 700, 4), 255, dtype=np.uint8)
+            canvas[:, :, :3] = bg
+            canvas[50:650, 50:650, :] = rgba
+            bordered = Image.fromarray(canvas, "RGBA")
+            restored, _quad = recovery.recover_perspective_auto(bordered, (600, 600))
+            self.assertEqual(watermark.extract(restored).text, payload)
+            self.assertEqual(recovery.extract_crop_auto(bordered).text, payload)
+
+    def test_crop_auto_timeout_errors(self):
+        """超时入口按 iOS 错误码 7 抛出，并区分普通裁剪与旋转裁剪提示。"""
+        payload = "TIMEOUT-" + "K" * 60
+        original = watermark.create_carrier_image(payload, 600, 600,
+                                                  watermark.WatermarkOptions(algorithm=1))
+        cropped = original.crop((0, 0, 300, 300))
+        with self.assertRaises(Exception) as ctx:
+            recovery.extract_crop_auto_with_timeout(cropped, 0.001)
+        self.assertEqual(ctx.exception.code, 7)
+        self.assertIn("无原图裁剪恢复失败：超过指定超时时间", str(ctx.exception))
+        with self.assertRaises(Exception) as ctx2:
+            recovery.extract_crop_auto_rotation_aware_with_timeout(cropped, 0.001)
+        self.assertEqual(ctx2.exception.code, 7)
+        self.assertIn("无原图旋转裁剪恢复失败：超过指定超时时间", str(ctx2.exception))
+
+    def test_fixed_frame_direct_auto_crop(self):
+        """固定帧在未裁剪时由自动裁剪入口直接提取，不进入核心帧搜索。"""
+        payload = "FIXED-AUTO-" + "K" * 32
+        image = blind.create_carrier_image(payload, 600, 600)
+        result = recovery.extract_crop_auto(image)
+        self.assertEqual(result.text, payload)
+        self.assertEqual(result.frame_bits, 512)
+
     def test_errors(self):
         with self.assertRaises(Exception):
             watermark.create_carrier_image("x" * 60, 300, 300)  # DCT 超过 58 字节且未切盲水印

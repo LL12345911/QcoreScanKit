@@ -133,9 +133,25 @@ print(angle, watermark.extract(restored).text)
 
 shot = attack.cut_screenshot(original, (0.1, 0.1, 0.8, 0.8), 0.6)
 print(recovery.extract_crop_auto(shot).text)
+
+# 无原图纯裁剪：8×8 相位未对齐、原图宽高不超过裁剪图 2 倍
+original8 = watermark.create_carrier_image("CROPAUTO-" + "K" * 56, 800, 800,
+                                           watermark.WatermarkOptions(algorithm=1))
+cropped = original8.crop((17, 16, 657, 656))
+print(recovery.extract_crop_auto(cropped).text)
+# 裁剪后叠加 90° 无损旋转时使用 rotation-aware 入口
+print(recovery.extract_crop_auto_rotation_aware(attack.rotate(cropped, 90)).text)
 ```
 
 恢复接口：`estimate_crop_parameters`、`recover_crop`、`extract_crop_template`、`recover_perspective`、`recover_rotation`、`recover_rotation_auto`、`recover_perspective_auto`、`extract_crop_auto`、`extract_crop_auto_with_timeout`、`extract_crop_auto_rotation_aware`、`extract_crop_auto_rotation_aware_with_timeout`。
+
+`extract_crop_auto*` 与 iOS 流程一致：
+
+1. 原图直接提取；
+2. 白边/黑边留白、截屏边框或透视边框自动恢复（`recover_perspective_auto`，并在内容尺寸与画布尺寸不一致时回退内容尺寸恢复）；
+3. 无边框纯裁剪核心重复帧搜索：64 种 8×8 分块相位、4 个旋转方向（`rotation_aware` 时）、原图宽高 1.5×~2.0× 范围、32 bit 核心帧头部快速预筛 + 2040 bit 软投票 + RS 解码；
+4. 兼容扩展：常见缩放比例候选恢复；
+5. 支持超时中止，超时抛出恢复错误码 7，普通/旋转入口错误文案与 iOS 一致。
 
 > 说明：与 iOS 原版一致，`recover_rotation_auto` 采用 90° 快速通道 + 5° 粗扫 + 1°/0.25° 细化；因此 5° 整数倍角度可稳定自动命中（如 5°、10°），任意非 5° 倍数角度（如 12°）与 iOS 原版行为相同，需先用 `recover_rotation` 传入估计角度。
 
@@ -213,7 +229,7 @@ cd Python
 python3 -m unittest tests.test_watermark -v
 ```
 
-当前 14 项自测覆盖：DCT legacy/512-bit/JPEG/旋转/缩放、盲水印固定帧与攻击、自由水印文本与图片、核心重复帧、扩展帧、紧凑 JSON 裁剪、容量、裁剪恢复、旋转自动恢复、截屏留白恢复、错误参数校验。
+当前 20 项自测覆盖：DCT legacy/512-bit/JPEG/旋转/缩放、盲水印固定帧与攻击、自由水印文本与图片、核心重复帧、扩展帧、紧凑 JSON 裁剪、容量、裁剪恢复、旋转自动恢复、截屏留白恢复、无原图纯裁剪（64 相位、旋转感知、2.0× 搜索范围）、白/黑边自动恢复、超时错误码、固定帧直接提取、错误参数校验。
 
 ## 目录结构
 

@@ -229,49 +229,51 @@ def svd4_batch(a: np.ndarray) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
 
 def singular_values4_batch(a: np.ndarray) -> np.ndarray:
     """只计算 4×4 矩阵按降序排列的 4 个奇异值，与 QCBlindSingularValues4x4 一致。"""
-    a = np.asarray(a, dtype=np.float64)
-    squeeze = a.ndim == 2
+    arr = np.asarray(a, dtype=np.float64)
+    squeeze = arr.ndim == 2
     if squeeze:
-        a = a[None, :, :]
-    n = a.shape[0]
-    b = a.copy()
+        arr = arr[None, :, :]
+    n = arr.shape[0]
+    # 将 4×4 矩阵拆为 16 个一维列向量，避免三维花式索引与 axis 归约开销；
+    # 运算顺序、阈值与 QCBlindSingularValues4x4 完全一致。
+    b = [[arr[:, r, c].copy() for c in range(4)] for r in range(4)]
     for _sweep in range(20):
         off = 0.0
         for p in range(4):
             for q in range(p + 1, 4):
-                col_p = b[:, :, p]
-                col_q = b[:, :, q]
-                alpha = np.sum(col_p * col_p, axis=1)
-                beta = np.sum(col_q * col_q, axis=1)
-                gamma = np.sum(col_p * col_q, axis=1)
+                cp0, cp1, cp2, cp3 = b[0][p], b[1][p], b[2][p], b[3][p]
+                cq0, cq1, cq2, cq3 = b[0][q], b[1][q], b[2][q], b[3][q]
+                alpha = cp0 * cp0 + cp1 * cp1 + cp2 * cp2 + cp3 * cp3
+                beta = cq0 * cq0 + cq1 * cq1 + cq2 * cq2 + cq3 * cq3
+                gamma = cp0 * cq0 + cp1 * cq1 + cp2 * cq2 + cp3 * cq3
                 denom = np.sqrt(alpha * beta)
-                ratio = np.zeros(n, dtype=np.float64)
-                valid_denom = denom > 1e-18
-                ratio[valid_denom] = np.abs(gamma[valid_denom]) / denom[valid_denom]
-                off += float(np.sum(ratio[valid_denom] ** 2))
-                rot = valid_denom & (ratio > 1e-15)
+                valid = denom > 1e-18
+                abs_gamma = np.abs(gamma)
+                ratio = np.where(valid, abs_gamma / np.where(valid, denom, 1.0), 0.0)
+                off += float(np.sum(np.where(valid, ratio * ratio, 0.0)))
+                rot = valid & (ratio > 1e-15)
                 if not np.any(rot):
                     continue
-                idx = np.nonzero(rot)[0]
-                al = alpha[idx]
-                be = beta[idx]
-                ga = gamma[idx]
-                zeta = (be - al) / (2.0 * ga)
+                safe_gamma = np.where(rot, gamma, 1.0)
+                zeta = np.where(rot, (beta - alpha) / (2.0 * safe_gamma), 0.0)
                 sign = np.where(zeta >= 0.0, 1.0, -1.0)
-                t = sign / (np.abs(zeta) + np.sqrt(1.0 + zeta * zeta))
+                t = np.where(rot, sign / (np.abs(zeta) + np.sqrt(1.0 + zeta * zeta)), 0.0)
                 c = 1.0 / np.sqrt(1.0 + t * t)
                 s = c * t
-                bp = b[idx, :, p].copy()
-                bq = b[idx, :, q].copy()
-                b[idx, :, p] = c[:, None] * bp - s[:, None] * bq
-                b[idx, :, q] = s[:, None] * bp + c[:, None] * bq
+                for r in range(4):
+                    bp = b[r][p]
+                    bq = b[r][q]
+                    b[r][p] = c * bp - s * bq
+                    b[r][q] = s * bp + c * bq
         if off <= 1e-24:
             break
-    norms = np.sqrt(np.sum(b * b, axis=1))
+    norms = np.stack([
+        np.sqrt(b[0][c] * b[0][c] + b[1][c] * b[1][c] + b[2][c] * b[2][c] + b[3][c] * b[3][c])
+        for c in range(4)
+    ], axis=1)
     order = np.argsort(-norms, axis=1, kind="stable")
     result = np.take_along_axis(norms, order, axis=1)
     return result[0] if squeeze else result
-
 
 def quantize_sigma(sigma: float, d: float, bit: int) -> float:
     base = math.floor(sigma / d)

@@ -1120,35 +1120,63 @@ def _crop_auto_search_expansion(src: np.ndarray,
 def _crop_auto_search_pure_crop(rgba: np.ndarray,
                                 rotation_aware: bool,
                                 deadline: Optional[float]) -> Optional[WatermarkResult]:
-    """无边框纯裁剪核心重复帧自动恢复：1.5×/2.0× 两阶段扩展。"""
+    """无边框纯裁剪核心重复帧自动恢复：1.5×~2.0× 范围（等价 iOS 两阶段扩展，合并为单次相位遍历）。"""
     src_h, src_w = rgba.shape[:2]
     if ((src_w + 7) // 8) * ((src_h + 7) // 8) <= CROP_AUTO_BIT_COUNT:
         return None
     options = _crop_auto_search_options()
-    for expansion in (1.5, 2.0):
-        _crop_auto_check_deadline(deadline, rotation_aware)
-        result = _crop_auto_search_expansion(rgba, expansion, options,
-                                             rotation_aware, deadline)
-        if result is not None:
-            return result
-    return None
+    # iOS 先 1.5× 再 2.0× 遍历 64 相位；每相位的候选步长升序检查，合并 2.0× 范围
+    # 与两阶段的结果集合完全一致，但避免搜索 2.0× 时重复遍历前 64 个相位。
+    _crop_auto_check_deadline(deadline, rotation_aware)
+    return _crop_auto_search_expansion(rgba, 2.0, options, rotation_aware, deadline)
 
 
 def _try_border_auto_crop(rgba: np.ndarray, deadline: Optional[float],
                           rotation_aware: bool) -> Optional[WatermarkResult]:
     """步骤 2：白/黑留白、截屏边框或透视边框自动恢复。"""
     h, w = rgba.shape[:2]
-    try:
-        recovered, _quad = recover_perspective_auto(create_image(rgba), (w, h))
-        result = _extract_recovered(load_image(recovered))
-        if result is not None:
-            return result
-    except QCWatermarkError as exc:
-        if exc.code == 7 and deadline is not None and time.monotonic() > deadline:
-            _crop_auto_raise_timeout(rotation_aware)
+    detection = _detect_content_quad(rgba)
+    border_result = None
+    if detection is not None:
+        bbox, quad = detection
+        axis_aligned = (abs(quad.top_left[1] - quad.top_right[1]) < 4
+                        and abs(quad.bottom_left[1] - quad.bottom_right[1]) < 4
+                        and abs(quad.top_left[0] - quad.bottom_left[0]) < 4
+                        and abs(quad.top_right[0] - quad.bottom_right[0]) < 4)
+        if axis_aligned:
+            # 画布网格与截屏留白原图一致时，直接屏蔽边界残块解码，避免整图重采样。
+            result = _try_masked_core(rgba, bbox)
+            if result is not None:
+                return result
+            x1, y1, x2, y2 = [int(round(v)) for v in bbox]
+            content = rgba[max(0, y1):min(h, y2), max(0, x1):min(w, x2)]
+            if content.size > 0:
+                result = _extract_recovered(content.copy())
+                if result is not None:
+                    return result
+    _crop_auto_check_deadline(deadline, rotation_aware)
+    # 与 iOS 一致：优先按输入画布尺寸调用自动透视恢复；恢复后仍可回退到内容尺寸。
+    for size in ((w, h), None):
+        try:
+            if size is None:
+                if detection is None:
+                    break
+                bbox, _quad = detection
+                x1, y1, x2, y2 = [int(round(v)) for v in bbox]
+                cw, ch = max(8, x2 - x1), max(8, y2 - y1)
+                if (cw, ch) == (w, h):
+                    break
+                recovered = recover_perspective(create_image(rgba), detection[1], (cw, ch))
+            else:
+                recovered, _quad = recover_perspective_auto(create_image(rgba), size)
+            result = _extract_recovered(load_image(recovered))
+            if result is not None:
+                return result
+        except QCWatermarkError as exc:
+            if exc.code == 7 and deadline is not None and time.monotonic() > deadline:
+                _crop_auto_raise_timeout(rotation_aware)
     _crop_auto_check_deadline(deadline, rotation_aware)
     return None
-
 
 def _extract_crop_auto_impl(rgba: np.ndarray,
                             timeout_seconds: Optional[float],
