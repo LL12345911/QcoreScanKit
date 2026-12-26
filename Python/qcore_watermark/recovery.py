@@ -18,6 +18,7 @@ from . import blind, watermark
 from ._image import create_image, load_gray_float, load_image, resize_rgba_bilinear
 from ._numeric import clamp_pixel_c
 from .errors import (
+    BlindWatermarkOptions,
     ERR_NOT_DETECTED,
     ERR_INVALID_ARGUMENT,
     ERR_NIL_IMAGE,
@@ -26,6 +27,7 @@ from .errors import (
     RECOVERY_ERROR_DOMAIN,
     WatermarkResult,
 )
+from ._numeric import build_watermark_permutation
 
 RECOVERY_MAX_SIDE = 16384
 RECOVERY_MAX_PIXELS = 200000000
@@ -876,60 +878,340 @@ def _try_scale_candidates(rgba: np.ndarray, timeout_deadline: Optional[float]) -
     return None
 
 
-def extract_crop_auto(image) -> WatermarkResult:
-    """无原图自动裁剪恢复：直接提取 → 自动检测留白/截图边框 → 常见缩放候选。"""
-    rgba = _rgba_from(image)
+# ---------------------------------------------------------------------------
+# 无原图纯裁剪核心帧搜索（对齐 QCBlindCropAutoSearchExpansionAllTurns）
+# ---------------------------------------------------------------------------
+
+CROP_AUTO_BIT_COUNT = 2040
+CROP_AUTO_HEADER_BITS = 32
+CROP_AUTO_CORE_HEADER = bytes((0x51, 0x57, 6, 0))
+_CROP_AUTO_PERM = build_watermark_permutation(1, CROP_AUTO_BIT_COUNT).astype(np.int64)
+_CROP_AUTO_INV_PERM = np.empty(CROP_AUTO_BIT_COUNT, dtype=np.int64)
+_CROP_AUTO_INV_PERM[_CROP_AUTO_PERM] = np.arange(CROP_AUTO_BIT_COUNT, dtype=np.int64)
+_CROP_AUTO_HEADER_BITS_ARR = np.unpackbits(np.frombuffer(CROP_AUTO_CORE_HEADER, dtype=np.uint8)).astype(np.uint8)
+
+
+def _crop_auto_search_options() -> BlindWatermarkOptions:
+    """构造 iOS 无原图纯裁剪搜索使用的核心帧盲水印选项。"""
+    strength = watermark.EXTENDED_BLIND_STRENGTH
+    opts = BlindWatermarkOptions()
+    opts.d1 = strength * 1.5
+    opts.d2 = strength * (5.0 / 6.0)
+    opts.password_image = 1
+    opts.password_watermark = 1
+    opts.fast_mode = False
+    opts.luma_only = True
+    opts.adaptive_strength = False
+    return opts
+
+
+def _crop_auto_raise_timeout(rotation_aware: bool) -> None:
+    scene = "无原图旋转裁剪恢复" if rotation_aware else "无原图裁剪恢复"
+    raise _error(7, f"{scene}失败：超过指定超时时间。")
+
+
+def _crop_auto_check_deadline(deadline: Optional[float], rotation_aware: bool) -> None:
+    if deadline is not None and time.monotonic() > deadline:
+        _crop_auto_raise_timeout(rotation_aware)
+
+
+def _crop_auto_header_survivors(grid: blind.GridContext,
+                                stride: int,
+                                bases: np.ndarray,
+                                map_r: np.ndarray,
+                                map_c: np.ndarray,
+                                deadline: Optional[float],
+                                rotation_aware: bool) -> list[int]:
+    """对单个 B0 候选起始块序号做 32 bit 头部预筛，返回通过软边距约束的 base 列表。"""
+    survivors: list[int] = []
+    if bases.size == 0:
+        return survivors
+    header = _CROP_AUTO_HEADER_BITS_ARR
+    block_cols = grid.block_cols
+    chunk_size = 2048
+    for offset in range(0, int(bases.size), chunk_size):
+        _crop_auto_check_deadline(deadline, rotation_aware)
+        base = bases[offset:offset + chunk_size].astype(np.int64, copy=False)
+        n = int(base.size)
+        mismatch = np.zeros(n, dtype=np.int16)
+        known = np.zeros(n, dtype=np.int16)
+        margin = np.zeros(n, dtype=np.float64)
+        active = np.arange(n, dtype=np.int64)
+        for j in range(CROP_AUTO_HEADER_BITS):
+            if active.size == 0:
+                break
+            if (j & 3) == 0:
+                _crop_auto_check_deadline(deadline, rotation_aware)
+            b = base[active]
+            target = (int(_CROP_AUTO_INV_PERM[j]) - b) % CROP_AUTO_BIT_COUNT
+            r = map_r[target]
+            c = map_c[target]
+            valid = r >= 0
+            values = np.full(active.size, np.nan, dtype=np.float64)
+            if np.any(valid):
+                rr = r[valid]
+                cc = c[valid]
+                bb = b[valid]
+                flat = rr * block_cols + cc
+                virtual = bb + rr * stride + cc
+                values[valid] = grid.evaluate_blocks(flat, virtual)
+            value_known = ~np.isnan(values)
+            bit = (values > 0.5).astype(np.int16)
+            hbit = int(header[j])
+            new_mismatch = mismatch[active] + (value_known & (bit != hbit)).astype(np.int16)
+            new_known = known[active] + value_known.astype(np.int16)
+            delta = np.where(hbit == 1, values - 0.5, 0.5 - values)
+            new_margin = margin[active] + np.where(value_known, delta, 0.0)
+            mismatch[active] = new_mismatch
+            known[active] = new_known
+            margin[active] = new_margin
+            keep = new_mismatch <= 2
+            if j == 7:
+                keep &= new_mismatch <= 1
+            active = active[keep]
+        if active.size > 0:
+            known_a = known[active]
+            mismatch_a = mismatch[active]
+            margin_a = margin[active]
+            ok = ((known_a >= 24) & (mismatch_a <= 2) &
+                  (margin_a > 1.5 * known_a.astype(np.float64) / float(CROP_AUTO_HEADER_BITS)))
+            survivors.extend(int(v) for v in base[active[ok]])
+    return survivors
+
+
+def _crop_auto_decode_candidate(grid: blind.GridContext,
+                                stride: int,
+                                base: int,
+                                row_start: int,
+                                row_end: int,
+                                col_start: int,
+                                col_end: int) -> Optional[WatermarkResult]:
+    """按候选 (B0, base) 聚合核心帧 2040 bit 软投票并尝试 RS 解码。"""
+    rows = np.arange(row_start, row_end, dtype=np.int64)
+    cols = np.arange(col_start, col_end, dtype=np.int64)
+    if rows.size == 0 or cols.size == 0:
+        return None
+    rr = np.repeat(rows, cols.size)
+    cc = np.tile(cols, rows.size)
+    flat = rr * grid.block_cols + cc
+    virtual = int(base) + rr * int(stride) + cc
+    values = grid.evaluate_blocks(flat, virtual)
+    ok = ~np.isnan(values)
+    if not np.any(ok):
+        return None
+    q = virtual[ok] % CROP_AUTO_BIT_COUNT
+    sums = np.bincount(q, weights=values[ok], minlength=CROP_AUTO_BIT_COUNT)
+    counts = np.bincount(q, minlength=CROP_AUTO_BIT_COUNT)
+    averages = np.where(counts > 0, sums / np.maximum(counts, 1), 0.5)
+    ordered = averages[_CROP_AUTO_INV_PERM]
+    return watermark._decode_core_vote_values(ordered, CROP_AUTO_BIT_COUNT)
+
+
+def _crop_auto_search_phase(src: np.ndarray,
+                            src_w: int,
+                            src_h: int,
+                            pad_x: int,
+                            pad_y: int,
+                            expansion: float,
+                            grid_options: BlindWatermarkOptions,
+                            deadline: Optional[float],
+                            rotation_aware: bool) -> Optional[WatermarkResult]:
+    """在指定 8×8 对齐相位与搜索倍率内枚举 B0、row0、col0 恢复纯裁剪核心帧。"""
+    padded_w = ((src_w + pad_x + 7) // 8) * 8
+    padded_h = ((src_h + pad_y + 7) // 8) * 8
+    block_cols = padded_w // 8
+    block_rows = padded_h // 8
+    total_blocks = block_cols * block_rows
+    if total_blocks < CROP_AUTO_BIT_COUNT + 1 or total_blocks > 100000:
+        return None
+    col_start = 0 if pad_x == 0 else 1
+    col_end = min((pad_x + src_w) // 8, block_cols)
+    row_start = 0 if pad_y == 0 else 1
+    row_end = min((pad_y + src_h) // 8, block_rows)
+    if col_end - col_start < 4 or row_end - row_start < 4:
+        return None
+    canvas = np.zeros((padded_h, padded_w, 4), dtype=np.uint8)
+    canvas[:, :, 3] = 255
+    canvas[pad_y:pad_y + src_h, pad_x:pad_x + src_w, :] = src
+    try:
+        grid = blind.GridContext(canvas, grid_options)
+    except QCWatermarkError:
+        return None
+    if grid.block_cols != block_cols:
+        return None
+    min_b0 = (src_w + (src_w & 1)) // 8
+    if min_b0 < 1:
+        min_b0 = 1
+    max_b0 = int(math.ceil(float(src_w) * expansion / 8.0))
+    max_orig_rows = int(math.ceil(float(src_h) * expansion / 8.0))
+    if max_b0 < min_b0:
+        max_b0 = min_b0
+    map_r = np.full(CROP_AUTO_BIT_COUNT, -1, dtype=np.int64)
+    map_c = np.full(CROP_AUTO_BIT_COUNT, -1, dtype=np.int64)
+    for stride in range(min_b0, max_b0 + 1):
+        _crop_auto_check_deadline(deadline, rotation_aware)
+        map_r.fill(-1)
+        map_c.fill(-1)
+        for r in range(row_start, row_end):
+            for c in range(col_start, col_end):
+                if not grid.block_is_valid(r, c):
+                    continue
+                q0 = (r * stride + c) % CROP_AUTO_BIT_COUNT
+                if map_r[q0] < 0:
+                    map_r[q0] = r
+                    map_c[q0] = c
+        # C 整数除法向零截断，这里显式 int(/8) 保持一致。
+        col0_max = int((8 * stride + 1 - pad_x - src_w) / 8)
+        if col0_max < 0:
+            continue
+        if col0_max > stride:
+            col0_max = stride
+        row0_max = int((8 * max_orig_rows + 1 - pad_y - src_h) / 8)
+        if row0_max < 0:
+            continue
+        if row0_max > max_orig_rows:
+            row0_max = max_orig_rows
+        row0s = np.arange(row0_max + 1, dtype=np.int64)
+        col0s = np.arange(col0_max + 1, dtype=np.int64)
+        bases = (row0s[:, None] * stride + col0s[None, :]).reshape(-1)
+        bases = np.unique(bases)
+        survivors = _crop_auto_header_survivors(grid, stride, bases, map_r, map_c,
+                                                deadline, rotation_aware)
+        for base in survivors:
+            _crop_auto_check_deadline(deadline, rotation_aware)
+            result = _crop_auto_decode_candidate(grid, stride, base,
+                                                 row_start, row_end, col_start, col_end)
+            if result is not None:
+                return result
+    return None
+
+
+def _crop_auto_search_expansion(src: np.ndarray,
+                                expansion: float,
+                                grid_options: BlindWatermarkOptions,
+                                rotation_aware: bool,
+                                deadline: Optional[float]) -> Optional[WatermarkResult]:
+    """按倍率枚举 4 个旋转方向（可选）与 64 种 8×8 分块相位。"""
+    src_h, src_w = src.shape[:2]
+    turns_range = range(4) if rotation_aware else (0,)
+    turned = {}
+    for turns in turns_range:
+        if turns == 0:
+            turned[turns] = src
+        else:
+            candidate = watermark.rotate_quarter_rgba(src, turns)
+            turned[turns] = candidate
+    # 相位优先、方向轮转，与 iOS 的交错提交顺序一致。
+    for idx in range(64):
+        pad_y = idx // 8
+        pad_x = idx % 8
+        for turns in turns_range:
+            _crop_auto_check_deadline(deadline, rotation_aware)
+            candidate = turned[turns]
+            ch, cw = candidate.shape[:2]
+            result = _crop_auto_search_phase(candidate, cw, ch, pad_x, pad_y,
+                                             expansion, grid_options, deadline,
+                                             rotation_aware)
+            if result is not None:
+                return result
+    return None
+
+
+def _crop_auto_search_pure_crop(rgba: np.ndarray,
+                                rotation_aware: bool,
+                                deadline: Optional[float]) -> Optional[WatermarkResult]:
+    """无边框纯裁剪核心重复帧自动恢复：1.5×/2.0× 两阶段扩展。"""
+    src_h, src_w = rgba.shape[:2]
+    if ((src_w + 7) // 8) * ((src_h + 7) // 8) <= CROP_AUTO_BIT_COUNT:
+        return None
+    options = _crop_auto_search_options()
+    for expansion in (1.5, 2.0):
+        _crop_auto_check_deadline(deadline, rotation_aware)
+        result = _crop_auto_search_expansion(rgba, expansion, options,
+                                             rotation_aware, deadline)
+        if result is not None:
+            return result
+    return None
+
+
+def _try_border_auto_crop(rgba: np.ndarray, deadline: Optional[float],
+                          rotation_aware: bool) -> Optional[WatermarkResult]:
+    """步骤 2：白/黑留白、截屏边框或透视边框自动恢复。"""
+    h, w = rgba.shape[:2]
+    try:
+        recovered, _quad = recover_perspective_auto(create_image(rgba), (w, h))
+        result = _extract_recovered(load_image(recovered))
+        if result is not None:
+            return result
+    except QCWatermarkError as exc:
+        if exc.code == 7 and deadline is not None and time.monotonic() > deadline:
+            _crop_auto_raise_timeout(rotation_aware)
+    _crop_auto_check_deadline(deadline, rotation_aware)
+    return None
+
+
+def _extract_crop_auto_impl(rgba: np.ndarray,
+                            timeout_seconds: Optional[float],
+                            rotation_aware: bool) -> WatermarkResult:
+    """无原图自动裁剪恢复主流程（与 iOS 顺序一致）。"""
+    deadline = (time.monotonic() + float(timeout_seconds)
+                if timeout_seconds is not None and timeout_seconds > 0 else None)
+    _crop_auto_check_deadline(deadline, rotation_aware)
+    # 1) 原图直接提取
     direct = _extract_recovered(rgba)
     if direct is not None:
         return direct
-    result = _try_scale_candidates(rgba, None)
-    if result is not None:
-        return result
-    raise _error(ERR_NOT_DETECTED, "无原图自动裁剪恢复失败：未检测到有效水印。")
+    _crop_auto_check_deadline(deadline, rotation_aware)
+    # 2) 白/黑留白或透视边框
+    border_result = _try_border_auto_crop(rgba, deadline, rotation_aware)
+    if border_result is not None:
+        return border_result
+    _crop_auto_check_deadline(deadline, rotation_aware)
+    # 3) 无边框纯裁剪：64 相位 × 1.5×/2.0×（rotation_aware 时再乘 4 方向）
+    pure_result = _crop_auto_search_pure_crop(rgba, rotation_aware, deadline)
+    if pure_result is not None:
+        return pure_result
+    _crop_auto_check_deadline(deadline, rotation_aware)
+    # 4) 兼容扩展：裁剪后又缩放的小范围候选（不改变 iOS 原流程结果）
+    try:
+        scale_result = _try_scale_candidates(rgba, deadline)
+    except QCWatermarkError as exc:
+        if exc.code == 7:
+            _crop_auto_raise_timeout(rotation_aware)
+        scale_result = None
+    if scale_result is not None:
+        return scale_result
+    _crop_auto_check_deadline(deadline, rotation_aware)
+    scene = "无原图旋转裁剪恢复" if rotation_aware else "无原图裁剪恢复"
+    if rotation_aware:
+        raise _error(ERR_NOT_DETECTED,
+                     f"{scene}失败：未检测到核心重复帧水印（当前自动搜索支持纯裁剪且原图宽高不超过裁剪图 2 倍，"
+                     "并可容忍 90°/180°/270° 无损整图旋转；若裁剪后又缩放、原图更大或使用旧帧格式，"
+                     "请提供原图调用 estimate_crop_parameters / recover_crop）。")
+    raise _error(ERR_NOT_DETECTED,
+                 f"{scene}失败：未检测到核心重复帧水印（当前自动搜索支持纯裁剪且原图宽高不超过裁剪图 2 倍；"
+                 "若裁剪后又缩放、原图更大或使用旧帧格式，请提供原图调用 estimate_crop_parameters / recover_crop）。")
+
+
+def extract_crop_auto(image) -> WatermarkResult:
+    """无原图自动裁剪恢复：直接提取 → 自动检测留白/截图边框 → 纯裁剪核心帧搜索 → 缩放候选。"""
+    rgba = _rgba_from(image)
+    return _extract_crop_auto_impl(rgba, None, False)
 
 
 def extract_crop_auto_with_timeout(image, timeout_seconds: float) -> WatermarkResult:
+    """带超时的无原图自动裁剪恢复；超时抛出恢复错误码 7。"""
     rgba = _rgba_from(image)
-    deadline = time.monotonic() + timeout_seconds if (timeout_seconds is not None and timeout_seconds > 0) else None
-    direct = _extract_recovered(rgba)
-    if direct is not None:
-        return direct
-    result = _try_scale_candidates(rgba, deadline)
-    if result is not None:
-        return result
-    raise _error(ERR_NOT_DETECTED, "无原图自动裁剪恢复失败：未检测到有效水印。")
+    return _extract_crop_auto_impl(rgba, timeout_seconds, False)
 
 
 def extract_crop_auto_rotation_aware(image) -> WatermarkResult:
     """容忍 0/90/180/270 无损整图旋转的无原图自动裁剪恢复。"""
     rgba = _rgba_from(image)
-    for turns in range(4):
-        candidate = watermark.rotate_quarter_rgba(rgba, turns) if turns else rgba
-        try:
-            result = extract_crop_auto(create_image(candidate))
-            if result is not None:
-                return result
-        except QCWatermarkError:
-            continue
-    raise _error(ERR_NOT_DETECTED, "无原图自动裁剪恢复失败：未检测到有效水印。")
+    return _extract_crop_auto_impl(rgba, None, True)
 
 
 def extract_crop_auto_rotation_aware_with_timeout(image, timeout_seconds: float) -> WatermarkResult:
+    """带超时且容忍 0/90/180/270 无损整图旋转的无原图自动裁剪恢复。"""
     rgba = _rgba_from(image)
-    deadline = time.monotonic() + timeout_seconds if (timeout_seconds is not None and timeout_seconds > 0) else None
-    for turns in range(4):
-        if deadline is not None and time.monotonic() > deadline:
-            raise _error(7, "无原图自动裁剪恢复失败：操作超时。")
-        candidate = watermark.rotate_quarter_rgba(rgba, turns) if turns else rgba
-        direct = _extract_recovered(candidate)
-        if direct is not None:
-            return direct
-        try:
-            result = _try_scale_candidates(candidate, deadline)
-        except QCWatermarkError as exc:
-            if exc.code == 7:
-                raise
-            result = None
-        if result is not None:
-            return result
-    raise _error(ERR_NOT_DETECTED, "无原图自动裁剪恢复失败：未检测到有效水印。")
+    return _extract_crop_auto_impl(rgba, timeout_seconds, True)

@@ -34,6 +34,37 @@ def build_block_permutation(password_image: int, block_index: int) -> list[int]:
     return perm
 
 
+def _mix64_array(x: np.ndarray) -> np.ndarray:
+    """向量化 splitmix64（uint64），与 mix64 逐位一致。"""
+    x = (x + np.uint64(0x9E3779B97F4A7C15)) & np.uint64(MASK64)
+    x = ((x ^ (x >> np.uint64(30))) * np.uint64(0xBF58476D1CE4E5B9)) & np.uint64(MASK64)
+    x = ((x ^ (x >> np.uint64(27))) * np.uint64(0x94D049BB133111EB)) & np.uint64(MASK64)
+    return (x ^ (x >> np.uint64(31))) & np.uint64(MASK64)
+
+
+def build_block_permutations(password_image: int, block_indices: np.ndarray) -> np.ndarray:
+    """批量生成块内系数置换，返回 (N,16) int64；与 build_block_permutation 逐项一致。"""
+    idx = np.asarray(block_indices, dtype=np.uint64).reshape(-1)
+    n = int(idx.size)
+    if n == 0:
+        return np.empty((0, 16), dtype=np.int64)
+    pwd = np.uint64(int(password_image) & 0xFFFFFFFF)
+    state = ((pwd << np.uint64(32)) ^
+             ((idx & np.uint64(0xFFFFFFFF)) * np.uint64(0x9E3779B97F4A7C15) & np.uint64(MASK64)) ^
+             np.uint64(0x51B10C4D3E2A7F19))
+    state = _mix64_array(state)
+    perm = np.tile(np.arange(16, dtype=np.int64), (n, 1))
+    rows = np.arange(n, dtype=np.int64)
+    golden = np.uint64(0x9E3779B97F4A7C15)
+    for i in range(15, 0, -1):
+        state = _mix64_array((state + golden) & np.uint64(MASK64))
+        j = (state % np.uint64(i + 1)).astype(np.int64)
+        tmp = perm[:, i].copy()
+        perm[:, i] = perm[rows, j]
+        perm[rows, j] = tmp
+    return perm
+
+
 def build_watermark_permutation(password_watermark: int, frame_bits: int) -> np.ndarray:
     perm = np.arange(frame_bits, dtype=np.int64)
     state = ((password_watermark & 0xFFFFFFFF) << 32) ^ (frame_bits & 0xFFFFFFFF) ^ 0x2C7A5E13D9B4F081

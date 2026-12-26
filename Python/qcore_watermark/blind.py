@@ -19,6 +19,7 @@ from ._image import (
 )
 from ._numeric import (
     build_block_permutation,
+    build_block_permutations,
     build_watermark_permutation,
     clamp_pixel_c,
     dct4_forward,
@@ -1014,32 +1015,35 @@ class GridContext:
         self.coefs = np.zeros((count, 4, 4), dtype=np.float64)
         self.scales = np.ones(count, dtype=np.float64)
         self.valid = np.zeros(count, dtype=bool)
-        column_tiles = math.ceil(width / 8)
-        for bi in range(self.block_rows):
-            y0 = bi * 8
-            rows = min(8, height - y0)
-            tile_rgba = np.zeros((column_tiles, 8, 8, 4), dtype=np.uint8)
-            band = rgba[y0:y0 + rows]
-            for bj in range(column_tiles):
-                x0 = bj * 8
-                cols = min(8, width - x0)
-                tile_rgba[bj, :rows, :cols, :] = band[:, x0:x0 + cols, :]
-            channels = _zero_out_of_bounds(_rgba_to_yuv_band(tile_rgba), rows, width)
-            if self.block_cols == 0:
-                continue
-            valid = channels[:self.block_cols]
-            block = (0.5 * (valid[:, 0, 0::2, 0::2].astype(np.float64) +
-                            valid[:, 0, 0::2, 1::2].astype(np.float64) +
-                            valid[:, 0, 1::2, 0::2].astype(np.float64) +
-                            valid[:, 0, 1::2, 1::2].astype(np.float64))).astype(np.float32).astype(np.float64)
-            ok = ~_block_is_uniform_fill(block)
-            if not np.any(ok):
-                continue
-            indices = bi * self.block_cols + np.nonzero(ok)[0]
-            self.coefs[indices] = dct4_forward(block[ok])
-            scales = _adaptive_strength_scale(valid[:, 0].astype(np.float64), resolved)
-            self.scales[indices] = scales[ok] if resolved.adaptive_strength else scales[ok]
-            self.valid[indices] = True
+        if count == 0:
+            return
+        # 一次把整图亮度平面按 8×8 分块，避免逐行 Python 循环；算术顺序与原逐块实现一致。
+        eff_w = self.block_cols * 8
+        eff_h = self.block_rows * 8
+        work = np.zeros((eff_h, eff_w, 4), dtype=np.uint8)
+        copy_h = min(height, eff_h)
+        copy_w = min(width, eff_w)
+        work[:copy_h, :copy_w, :] = rgba[:copy_h, :copy_w, :]
+        r = work[:, :, 0].astype(np.float64)
+        g = work[:, :, 1].astype(np.float64)
+        b = work[:, :, 2].astype(np.float64)
+        y32 = (0.299 * r + 0.587 * g + 0.114 * b).astype(np.float32)
+        y = y32.reshape(self.block_rows, 8, self.block_cols, 8)
+        c0 = y[:, 0::2, :, 0::2].astype(np.float64)
+        c1 = y[:, 0::2, :, 1::2].astype(np.float64)
+        c2 = y[:, 1::2, :, 0::2].astype(np.float64)
+        c3 = y[:, 1::2, :, 1::2].astype(np.float64)
+        ca = (0.5 * (c0 + c1 + c2 + c3)).astype(np.float32).astype(np.float64)
+        ca = np.transpose(ca, (0, 2, 1, 3)).reshape(count, 4, 4)
+        ok = ~_block_is_uniform_fill(ca)
+        if not np.any(ok):
+            return
+        self.coefs[ok] = dct4_forward(ca[ok])
+        if resolved.adaptive_strength:
+            tiles = np.transpose(y, (0, 2, 1, 3)).reshape(count, 8, 8).astype(np.float64)
+            scales = _adaptive_strength_scale(tiles, resolved)
+            self.scales[ok] = scales[ok]
+        self.valid[ok] = True
 
     def block_is_valid(self, bi: int, bj: int) -> bool:
         if bi < 0 or bj < 0 or bi >= self.block_rows or bj >= self.block_cols:
@@ -1067,3 +1071,34 @@ class GridContext:
             second = float(demodulate_sigma(np.array([sigma[1]]), d2)[0])
             value = (value * 3.0 + second) / 4.0
         return float(np.clip(value, 0.0, 1.0))
+
+    def evaluate_blocks(self, block_indices: np.ndarray, virtual_indices: np.ndarray) -> np.ndarray:
+        """批量评估指定分块在给定虚拟分块序号下的软投票值；无效或越界返回 NaN。"""
+        block_indices = np.asarray(block_indices, dtype=np.int64).reshape(-1)
+        virtual_indices = np.asarray(virtual_indices, dtype=np.int64).reshape(-1)
+        n = int(block_indices.size)
+        out = np.full(n, np.nan, dtype=np.float64)
+        if n == 0:
+            return out
+        in_range = (block_indices >= 0) & (block_indices < self.valid.size)
+        valid = np.zeros(n, dtype=bool)
+        valid[in_range] = self.valid[block_indices[in_range]]
+        if not np.any(valid):
+            return out
+        idx = block_indices[valid]
+        coefs = self.coefs[idx].reshape(-1, 16)
+        if self.options.fast_mode:
+            shuffled = coefs.reshape(-1, 4, 4)
+        else:
+            perms = build_block_permutations(self.options.password_image, virtual_indices[valid])
+            shuffled = np.take_along_axis(coefs, perms, axis=1).reshape(-1, 4, 4)
+        sigma = singular_values4_batch(shuffled)
+        scales = self.scales[idx]
+        d1 = self.options.d1 * scales
+        d2 = self.options.d2 * scales
+        value = demodulate_sigma(sigma[:, 0], d1)
+        if not self.options.fast_mode and np.any(d2 > 0.0):
+            second = demodulate_sigma(sigma[:, 1], np.where(d2 > 0.0, d2, 1.0))
+            value = np.where(d2 > 0.0, (value * 3.0 + second) / 4.0, value)
+        out[valid] = np.clip(value, 0.0, 1.0)
+        return out

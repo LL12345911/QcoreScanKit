@@ -363,9 +363,11 @@ def _parse_core_candidates(raw: Optional[BlindWatermarkRawResult]) -> Optional[s
 
 
 def _decode_core_vote_values(values: Optional[Sequence[float]], block_count: int) -> Optional[WatermarkResult]:
-    if not values or len(values) < CORE_ENCODED_BITS:
+    if values is None:
         return None
-    arr = np.asarray(values, dtype=np.float64)
+    arr = np.asarray(values, dtype=np.float64).reshape(-1)
+    if arr.size < CORE_ENCODED_BITS:
+        return None
     thresholds = (0.5, 0.48, 0.52, 0.45, 0.55, 0.42, 0.58, 0.4, 0.6, 0.38, 0.62, 0.35, 0.65)
     for threshold in thresholds:
         bits = (arr > threshold).astype(np.uint8)
