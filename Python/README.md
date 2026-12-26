@@ -8,6 +8,7 @@
 - 固定帧（256/512 bit）、核心重复帧（2040 bit）、扩展自由水印帧（version 3/4/5）
 - 标准 DCT 中频水印（legacy / 512-bit）
 - 攻击模拟与几何恢复（裁剪、缩放、亮度、遮挡、椒盐、旋转、截屏留白等）
+- 确定性载体渲染：Python `_carrier.py` 与 iOS `QCCarrierRender.h` 使用同一套整数定点 + 4×4 子采样算法，三种载体像素逐字节一致
 
 ## 环境要求
 
@@ -229,7 +230,7 @@ cd Python
 python3 -m unittest tests.test_watermark -v
 ```
 
-当前 20 项自测覆盖：DCT legacy/512-bit/JPEG/旋转/缩放、盲水印固定帧与攻击、自由水印文本与图片、核心重复帧、扩展帧、紧凑 JSON 裁剪、容量、裁剪恢复、旋转自动恢复、截屏留白恢复、无原图纯裁剪（64 相位、旋转感知、2.0× 搜索范围）、白/黑边自动恢复、超时错误码、固定帧直接提取、错误参数校验。
+当前 21 项自测覆盖：DCT legacy/512-bit/JPEG/旋转/缩放、盲水印固定帧与攻击、自由水印文本与图片、核心重复帧、扩展帧、紧凑 JSON 裁剪、容量、裁剪恢复、旋转自动恢复、截屏留白恢复、无原图纯裁剪（64 相位、旋转感知、2.0× 搜索范围）、白/黑边自动恢复、超时错误码、固定帧直接提取、确定性载体像素哈希基线、错误参数校验。
 
 ## 目录结构
 
@@ -241,6 +242,7 @@ Python/
 │   ├── errors.py              # 错误码、错误域与结果/选项数据类
 │   ├── _numeric.py            # DCT8 / DCT4 / Haar / 4x4 SVD / 双线性采样等数值内核
 │   ├── _image.py              # 图片编解码与 RGBA 读取
+│   ├── _carrier.py            # 与 iOS QCCarrierRender.h 逐字节一致的确定性载体渲染
 │   ├── reed_solomon.py        # GF(256) RS 编解码
 │   ├── blind.py               # 抗攻击盲水印（固定/核心/扩展/自由水印）
 │   ├── watermark.py           # 高层水印 API（DCT + 自动回退）
@@ -249,6 +251,10 @@ Python/
 │   └── cli.py                 # 命令行实现
 ├── tests/
 │   └── test_watermark.py      # 自测
+├── tools/
+│   └── ios_watermark_harness.m # macOS 跨端验证 Objective-C 驱动
+├── scripts/
+│   └── verify_ios_parity.py   # iOS ↔ Python 跨端一致性验证脚本
 ├── pyproject.toml
 └── README.md
 ```

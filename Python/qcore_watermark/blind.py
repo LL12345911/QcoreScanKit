@@ -6,8 +6,9 @@ import math
 from typing import Optional, Tuple, Union
 
 import numpy as np
-from PIL import Image, ImageDraw
+from PIL import Image
 
+from . import _carrier
 from ._image import (
     create_gray_image,
     create_image,
@@ -660,86 +661,13 @@ def _extract_raw_result(rgba: np.ndarray, bit_count: int,
 
 
 # ---------------------------------------------------------------------------
-# 载体绘制（视觉近似 iOS 默认载体；不影响水印位级兼容）
+# 载体绘制（与 iOS QCCarrierRender.h 逐字节一致的确定性渲染）
 # ---------------------------------------------------------------------------
 
-def _gradient_background(width: int, height: int, c0: Tuple[float, float, float],
-                         c1: Tuple[float, float, float], c2: Tuple[float, float, float]) -> Image.Image:
-    """生成 CGContextDrawLinearGradient(start=(0,h), end=(w,0)) 等价渐变。"""
-    yy, xx = np.mgrid[0:height, 0:width].astype(np.float64)
-    # 位图内存顶部对应 CG y = height - 1 - row；投影到由 bottom-left 到 top-right 的方向
-    cg_y = (height - 1) - yy
-    t = (xx / max(width - 1, 1) + (height - 1 - cg_y) / max(height - 1, 1)) * 0.5
-    # 实际起点 (0, h)、终点 (w, 0)：t = (x + (h - cg_y)) / (w + h)
-    t = (xx + (height - 1 - cg_y)) / float(width + height)
-    t = np.clip(t, 0.0, 1.0)
-    out = np.zeros((height, width, 3), dtype=np.float64)
-    for c in range(3):
-        out[:, :, c] = np.where(
-            t < 0.5,
-            c0[c] + (c1[c] - c0[c]) * (t / 0.5),
-            c1[c] + (c2[c] - c1[c]) * ((t - 0.5) / 0.5),
-        )
-    arr = np.empty((height, width, 4), dtype=np.uint8)
-    arr[:, :, :3] = np.clip(np.floor(out * 255.0 + 0.5), 0, 255).astype(np.uint8)
-    arr[:, :, 3] = 255
-    return Image.fromarray(arr, mode="RGBA")
-
-
-def _draw_ellipse(img: Image.Image, box: Tuple[float, float, float, float], color: Tuple[int, int, int, int]) -> None:
-    layer = Image.new("RGBA", img.size, (0, 0, 0, 0))
-    ImageDraw.Draw(layer).ellipse([box[0], img.size[1] - box[3], box[2], img.size[1] - box[1]],
-                                  fill=color)
-    img.alpha_composite(layer)
-
-
-def _draw_round_rect(img: Image.Image, box: Tuple[float, float, float, float], radius: float,
-                     fill: Optional[Tuple[int, int, int, int]] = None,
-                     outline: Optional[Tuple[int, int, int, int]] = None, width: int = 1) -> None:
-    layer = Image.new("RGBA", img.size, (0, 0, 0, 0))
-    h = img.size[1]
-    rect = [box[0], h - box[3], box[2], h - box[1]]
-    ImageDraw.Draw(layer).rounded_rectangle(rect, radius=radius, fill=fill, outline=outline, width=width)
-    img.alpha_composite(layer)
-
-
 def create_carrier_pixels(width: int, height: int, neutral: bool = False) -> Image.Image:
-    if neutral:
-        img = _gradient_background(width, height, (0.36, 0.42, 0.50), (0.47, 0.51, 0.57), (0.41, 0.46, 0.54))
-        _draw_ellipse(img, (width * 0.10, height * 0.14, width * 0.52, height * 0.14 + width * 0.42),
-                      (158, 168, 184, 56))
-        _draw_ellipse(img, (width * 0.56, height * 0.55, width * 0.92, height * 0.55 + width * 0.36),
-                      (163, 153, 184, 51))
-        box = (width * 0.15, height * 0.28, width * 0.85, height * 0.68)
-        radius = min(width, height) * 0.045
-        _draw_round_rect(img, box, radius, fill=(153, 161, 173, 140),
-                         outline=(179, 186, 199, 140), width=max(1, int(round(max(1.5, min(width, height) * 0.004)))))
-        return img
-    img = _gradient_background(width, height, (0.87, 0.92, 0.99), (0.96, 0.97, 0.99), (0.91, 0.89, 0.99))
-    _draw_ellipse(img, (width * 0.10, height * 0.14, width * 0.52, height * 0.14 + width * 0.42),
-                  (255, 255, 255, 97))
-    _draw_ellipse(img, (width * 0.56, height * 0.55, width * 0.92, height * 0.55 + width * 0.36),
-                  (255, 255, 255, 97))
-    box = (width * 0.12, height * 0.30, width * 0.88, height * 0.64)
-    radius = min(width, height) * 0.045
-    _draw_round_rect(img, box, radius, fill=(255, 255, 255, 219))
-    # 图标圆点与两条横线（近似）
-    layer = Image.new("RGBA", img.size, (0, 0, 0, 0))
-    draw = ImageDraw.Draw(layer)
-    h = height
-    cx = (box[0] + box[2]) * 0.5
-    icon_r = min(width, height) * 0.075
-    icon_y_cg = box[1] + height * 0.075 + icon_r
-    draw.ellipse([cx - icon_r, h - (icon_y_cg + icon_r), cx + icon_r, h - (icon_y_cg - icon_r)],
-                 fill=(41, 82, 143, 224))
-    mid_y_cg = (box[1] + box[3]) * 0.5
-    for dy, half_w, line_h, alpha in ((0.02, 0.18, 0.014, 184), (0.06, 0.12, 0.010, 184)):
-        yc = height - (mid_y_cg + height * dy)
-        lh = max(2.0, height * line_h)
-        draw.rectangle([cx - width * half_w, yc - lh / 2, cx + width * half_w, yc + lh / 2],
-                       fill=(46, 87, 148, alpha))
-    img.alpha_composite(layer)
-    return img
+    """生成盲水印载体图像，像素与 iOS `QCCarrierRenderPixels` 输出一致。"""
+    rgba = _carrier.render_carrier_pixels(width, height, 1 if neutral else 0)
+    return Image.fromarray(rgba, mode="RGBA")
 
 
 # ---------------------------------------------------------------------------

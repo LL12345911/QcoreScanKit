@@ -16,6 +16,7 @@
 
 #import "QCBlindWatermark.h"
 #import "QCBlindWatermarkInternal.h"
+#import "QCCarrierRender.h"
 #import <ImageIO/ImageIO.h>
 #import <math.h>
 #import <stdlib.h>
@@ -1681,81 +1682,8 @@ static uint8_t *QCBlindCreateCarrierPixels(int width, int height, NSError **erro
         }
         return NULL;
     }
-    CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
-    CGContextRef context = CGBitmapContextCreate(pixels,
-                                                 w,
-                                                 h,
-                                                 8,
-                                                 w * 4,
-                                                 colorSpace,
-                                                 ((CGBitmapInfo)kCGImageAlphaPremultipliedLast |
-                                                  kCGBitmapByteOrder32Big));
-    CGColorSpaceRelease(colorSpace);
-    if (!context) {
-        free(pixels);
-        if (error) {
-            *error = QCBlindMakeError(QCBlindWatermarkErrorImageRead,
-                                      @"盲水印载体生成失败：无法创建位图上下文。");
-        }
-        return NULL;
-    }
-
-    CGFloat colors[12] = {
-        0.87, 0.92, 0.99, 1.0,
-        0.96, 0.97, 0.99, 1.0,
-        0.91, 0.89, 0.99, 1.0
-    };
-    CGFloat locations[3] = {0.0, 0.5, 1.0};
-    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
-    CGGradientRef gradient = CGGradientCreateWithColorComponents(space, colors, locations, 3);
-    CGContextDrawLinearGradient(context,
-                                gradient,
-                                CGPointMake(0.0, (CGFloat)h),
-                                CGPointMake((CGFloat)w, 0.0),
-                                (CGGradientDrawingOptions)0);
-    CGGradientRelease(gradient);
-    CGColorSpaceRelease(space);
-
-    CGColorRef translucentWhite = CGColorCreateGenericRGB(1.0, 1.0, 1.0, 0.38);
-    CGContextSetFillColorWithColor(context, translucentWhite);
-    CGColorRelease(translucentWhite);
-    CGContextFillEllipseInRect(context,
-                               CGRectMake((CGFloat)w * 0.10, (CGFloat)h * 0.14,
-                                          (CGFloat)w * 0.42, (CGFloat)w * 0.42));
-    CGContextFillEllipseInRect(context,
-                               CGRectMake((CGFloat)w * 0.56, (CGFloat)h * 0.55,
-                                          (CGFloat)w * 0.36, (CGFloat)w * 0.36));
-
-    CGColorRef cardColor = CGColorCreateGenericRGB(1.0, 1.0, 1.0, 0.86);
-    CGContextSetFillColorWithColor(context, cardColor);
-    CGColorRelease(cardColor);
-    CGRect card = CGRectMake((CGFloat)w * 0.12, (CGFloat)h * 0.30,
-                             (CGFloat)w * 0.76, (CGFloat)h * 0.34);
-    CGFloat cornerRadius = (CGFloat)MIN(w, h) * 0.045;
-    CGPathRef cardPath = CGPathCreateWithRoundedRect(card, cornerRadius, cornerRadius, NULL);
-    CGContextAddPath(context, cardPath);
-    CGContextFillPath(context);
-    CGPathRelease(cardPath);
-
-    CGColorRef iconColor = CGColorCreateGenericRGB(0.16, 0.32, 0.56, 0.88);
-    CGContextSetFillColorWithColor(context, iconColor);
-    CGColorRelease(iconColor);
-    CGContextFillEllipseInRect(context,
-                               CGRectMake(CGRectGetMidX(card) - (CGFloat)MIN(w, h) * 0.075,
-                                          CGRectGetMinY(card) + (CGFloat)h * 0.075,
-                                          (CGFloat)MIN(w, h) * 0.15,
-                                          (CGFloat)MIN(w, h) * 0.15));
-    CGColorRef lineColor = CGColorCreateGenericRGB(0.18, 0.34, 0.58, 0.72);
-    CGContextSetFillColorWithColor(context, lineColor);
-    CGColorRelease(lineColor);
-    CGContextFillRect(context, CGRectMake(CGRectGetMidX(card) - (CGFloat)w * 0.18,
-                                          CGRectGetMidY(card) + (CGFloat)h * 0.02,
-                                          (CGFloat)w * 0.36, (CGFloat)MAX(2.0, h * 0.014)));
-    CGContextFillRect(context, CGRectMake(CGRectGetMidX(card) - (CGFloat)w * 0.12,
-                                          CGRectGetMidY(card) + (CGFloat)h * 0.06,
-                                          (CGFloat)w * 0.24, (CGFloat)MAX(2.0, h * 0.010)));
-
-    CGContextRelease(context);
+    // 使用跨平台确定性渲染器，保证与 Python 端载体像素逐字节一致。
+    QCCarrierRenderPixels(width, height, QCCarrierKindDefault, pixels);
     return pixels;
 }
 
@@ -1858,66 +1786,8 @@ static uint8_t *QCBlindCreateNeutralCarrierPixels(int width, int height, NSError
         }
         return NULL;
     }
-    CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
-    CGContextRef context = CGBitmapContextCreate(pixels,
-                                                 w,
-                                                 h,
-                                                 8,
-                                                 w * 4,
-                                                 colorSpace,
-                                                 ((CGBitmapInfo)kCGImageAlphaPremultipliedLast |
-                                                  kCGBitmapByteOrder32Big));
-    CGColorSpaceRelease(colorSpace);
-    if (!context) {
-        free(pixels);
-        if (error) {
-            *error = QCBlindMakeError(QCBlindWatermarkErrorImageWrite,
-                                      @"盲水印载体生成失败：无法创建位图上下文。");
-        }
-        return NULL;
-    }
-    CGFloat colors[12] = {
-        0.36, 0.42, 0.50, 1.0,
-        0.47, 0.51, 0.57, 1.0,
-        0.41, 0.46, 0.54, 1.0
-    };
-    CGFloat locations[3] = {0.0, 0.5, 1.0};
-    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
-    CGGradientRef gradient = CGGradientCreateWithColorComponents(space, colors, locations, 3);
-    if (gradient) {
-        CGContextDrawLinearGradient(context,
-                                    gradient,
-                                    CGPointMake(0.0, (CGFloat)h),
-                                    CGPointMake((CGFloat)w, 0.0),
-                                    (CGGradientDrawingOptions)0);
-        CGGradientRelease(gradient);
-    }
-    CGColorSpaceRelease(space);
-
-    // 柔和椭圆与卡片仅作为视觉装饰，整体亮度控制在中间调，避免水印嵌入后像素截断。
-    CGContextSetRGBFillColor(context, 0.62, 0.66, 0.72, 0.22);
-    CGContextFillEllipseInRect(context,
-                               CGRectMake((CGFloat)w * 0.10, (CGFloat)h * 0.14,
-                                          (CGFloat)w * 0.42, (CGFloat)w * 0.42));
-    CGContextSetRGBFillColor(context, 0.64, 0.60, 0.72, 0.20);
-    CGContextFillEllipseInRect(context,
-                               CGRectMake((CGFloat)w * 0.56, (CGFloat)h * 0.55,
-                                          (CGFloat)w * 0.36, (CGFloat)w * 0.36));
-
-    CGRect card = CGRectMake((CGFloat)w * 0.15, (CGFloat)h * 0.28,
-                             (CGFloat)w * 0.70, (CGFloat)h * 0.40);
-    CGFloat cornerRadius = (CGFloat)MIN(w, h) * 0.045;
-    CGPathRef cardPath = CGPathCreateWithRoundedRect(card, cornerRadius, cornerRadius, NULL);
-    CGContextSetRGBFillColor(context, 0.60, 0.63, 0.68, 0.55);
-    CGContextAddPath(context, cardPath);
-    CGContextFillPath(context);
-    CGContextSetRGBStrokeColor(context, 0.70, 0.73, 0.78, 0.55);
-    CGContextSetLineWidth(context, MAX(1.5, (CGFloat)MIN(w, h) * 0.004));
-    CGContextAddPath(context, cardPath);
-    CGContextStrokePath(context);
-    CGPathRelease(cardPath);
-
-    CGContextRelease(context);
+    // 使用跨平台确定性渲染器，保证与 Python 端载体像素逐字节一致。
+    QCCarrierRenderPixels(width, height, QCCarrierKindNeutral, pixels);
     return pixels;
 }
 

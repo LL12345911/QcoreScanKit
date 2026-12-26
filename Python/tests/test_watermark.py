@@ -1,5 +1,6 @@
 """QcoreScanKit Python 水印实现自测（与 iOS 端帧格式/算法兼容）。"""
 
+import hashlib
 import io
 import json
 import math
@@ -190,6 +191,21 @@ class WatermarkTests(unittest.TestCase):
         result = recovery.extract_crop_auto(image)
         self.assertEqual(result.text, payload)
         self.assertEqual(result.frame_bits, 512)
+
+    def test_deterministic_carrier_pixel_hashes(self):
+        """载体渲染与 iOS `QCCarrierRender.h` 逐字节一致（固定 SHA-256 基线）。"""
+        from qcore_watermark import _carrier
+        expected = {
+            (320, 240, 0): "8428f5418a9ef8488429d9d55335bf4ef361e8b4de4cc045bf777a0ae9f7c028",
+            (320, 240, 1): "358afe32a56b144dfdd29ed439753d6e4bf34f8dd17b4949b7dcfa979066e8a1",
+            (320, 240, 2): "71118f00eb6a70f80f5cb7f8d14dd08176ea770d9d1abb275eb69c4c5102515b",
+            (600, 600, 0): "5aedfdbe7e779c9931ddc929c5db6288c4c2f2cb908bf2f0ddf1aea916b367da",
+            (600, 600, 1): "951f1669928e4ad32c0373868c688721838a6438b3be9abf1fca00a65691dd1c",
+            (600, 600, 2): "b6c47e50d0aa84806c41e27c90cd58ff75eb7e40d86db24b532dc37af876c564",
+        }
+        for (w, h, kind), digest in expected.items():
+            raw = _carrier.render_carrier_pixels(w, h, kind).tobytes()
+            self.assertEqual(hashlib.sha256(raw).hexdigest(), digest)
 
     def test_errors(self):
         with self.assertRaises(Exception):

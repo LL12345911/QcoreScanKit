@@ -10,9 +10,10 @@ import math
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
-from PIL import Image, ImageDraw
+from PIL import Image
 
 from . import blind
+from . import _carrier
 from ._image import (
     create_image,
     encode_image,
@@ -938,45 +939,13 @@ def _extract_blind_fallback(rgba: np.ndarray) -> Optional[WatermarkResult]:
 
 
 # ---------------------------------------------------------------------------
-# 标准 DCT 载体绘制（近似 iOS 版视觉）
+# 标准 DCT 载体绘制（与 iOS QCCarrierRender.h 逐字节一致的确定性渲染）
 # ---------------------------------------------------------------------------
 
 def _create_dct_carrier_pixels(width: int, height: int) -> Image.Image:
-    yy, xx = np.mgrid[0:height, 0:width].astype(np.float64)
-    cg_y = (height - 1) - yy
-    t = np.clip((xx + (height - 1 - cg_y)) / float(width + height), 0.0, 1.0)
-    top = (0.87, 0.92, 0.99)
-    mid = (0.96, 0.97, 0.99)
-    bottom = (0.91, 0.89, 0.99)
-    # CG 渐变 locations 0/0.52/1.0，起点 (0,h)，终点 (w,0)
-    out = np.zeros((height, width, 3), dtype=np.float64)
-    for c in range(3):
-        out[:, :, c] = np.where(
-            t < 0.52,
-            top[c] + (mid[c] - top[c]) * (t / 0.52),
-            mid[c] + (bottom[c] - mid[c]) * ((t - 0.52) / 0.48),
-        )
-    arr = np.empty((height, width, 4), dtype=np.uint8)
-    arr[:, :, :3] = np.clip(np.floor(out * 255.0 + 0.5), 0, 255).astype(np.uint8)
-    arr[:, :, 3] = 255
-    img = Image.fromarray(arr, mode="RGBA")
-    layer = Image.new("RGBA", img.size, (0, 0, 0, 0))
-    draw = ImageDraw.Draw(layer)
-    draw.ellipse([width * 0.58, height - (height * 0.56 + width * 0.52), width * 1.10, height - height * 0.56],
-                 fill=(194, 214, 252, 115))
-    draw.ellipse([-width * 0.18, height - (height * 0.06 + width * 0.55), width * 0.37, height - height * 0.06],
-                 fill=(219, 204, 252, 102))
-    draw.ellipse([width * 0.36, height - (height * 0.68 + width * 0.38), width * 0.74, height - height * 0.68],
-                 fill=(255, 255, 255, 97))
-    card = [width * 0.20, height - height * 0.76, width * 0.80, height - height * 0.24]
-    draw.rounded_rectangle(card, radius=28.0, fill=(255, 255, 255, 140), outline=(184, 204, 245, 191), width=2)
-    for i in range(4):
-        ty = (i + 1) / 5.0
-        y = card[1] + (card[3] - card[1]) * ty
-        inset = (card[2] - card[0]) * 0.14
-        draw.line([card[0] + inset, y, card[2] - inset, y], fill=(179, 199, 242, 89), width=2)
-    img.alpha_composite(layer)
-    return img
+    """生成标准 DCT 水印载体图像，像素与 iOS `QCCarrierKindDCT` 输出一致。"""
+    rgba = _carrier.render_carrier_pixels(width, height, 2)
+    return Image.fromarray(rgba, mode="RGBA")
 
 
 # ---------------------------------------------------------------------------

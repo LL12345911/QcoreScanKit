@@ -1,0 +1,189 @@
+//
+//  ios_watermark_harness.m
+//  QcoreScanKit Python 跨端一致性验证用 Objective-C 命令行驱动（macOS）。
+//
+//  由 Python/scripts/verify_ios_parity.py 自动编译与调用，不属于库目标源文件。
+//  支持命令：
+//  - carrier <kind> <width> <height> <outRaw>       输出确定性载体 RGBA 原始字节
+//  - bblank <width> <height> <outPng>               输出中性灰空白载体 PNG
+//  - wgen <payloadFile> <outPng> <w> <h> <algo> <luma>  生成 QCWatermark 载体图片
+//  - wextract <inImage>                             提取 QCWatermark 载荷并输出 Base64
+//  - bgen <payloadFile> <outPng> <w> <h> <luma>     生成 QCBlindWatermark 载体图片
+//  - bextract <inImage>                             提取盲水印载荷并输出 Base64
+//
+
+#import <Foundation/Foundation.h>
+#import <CoreGraphics/CoreGraphics.h>
+#import <ImageIO/ImageIO.h>
+#import "QCWatermark.h"
+#import "QCBlindWatermark.h"
+#import "QCCarrierRender.h"
+
+static CGImageRef QCHarnessLoadImage(NSString *path) {
+    CGImageSourceRef source = CGImageSourceCreateWithURL((__bridge CFURLRef)[NSURL fileURLWithPath:path], NULL);
+    if (!source) {
+        return NULL;
+    }
+    CGImageRef image = CGImageSourceCreateImageAtIndex(source, 0, NULL);
+    CFRelease(source);
+    return image;
+}
+
+static BOOL QCHarnessSavePNG(CGImageRef image, NSString *path) {
+    if (!image) {
+        return NO;
+    }
+    CGImageDestinationRef dest = CGImageDestinationCreateWithURL((__bridge CFURLRef)[NSURL fileURLWithPath:path],
+                                                                 CFSTR("public.png"), 1, NULL);
+    if (!dest) {
+        return NO;
+    }
+    CGImageDestinationAddImage(dest, image, NULL);
+    BOOL ok = CGImageDestinationFinalize(dest);
+    CFRelease(dest);
+    return ok;
+}
+
+static NSString *QCHarnessReadPayload(NSString *path) {
+    NSData *data = [NSData dataWithContentsOfFile:path];
+    if (!data) {
+        return nil;
+    }
+    return [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+}
+
+static void QCHarnessPrintBase64(NSData *data) {
+    if (!data) {
+        return;
+    }
+    printf("%s\n", [data base64EncodedStringWithOptions:0].UTF8String);
+}
+
+int main(int argc, const char *argv[]) {
+    @autoreleasepool {
+        if (argc < 2) {
+            fprintf(stderr, "usage: ios_watermark_harness <command> ...\n");
+            return 2;
+        }
+        NSString *cmd = [NSString stringWithUTF8String:argv[1]];
+        if ([cmd isEqualToString:@"carrier"]) {
+            if (argc < 6) return 2;
+            int kind = atoi(argv[2]);
+            int w = atoi(argv[3]);
+            int h = atoi(argv[4]);
+            NSString *out = [NSString stringWithUTF8String:argv[5]];
+            if (w <= 0 || h <= 0) return 2;
+            uint8_t *pixels = (uint8_t *)calloc((size_t)h, (size_t)w * 4);
+            if (!pixels) return 1;
+            QCCarrierRenderPixels(w, h, kind, pixels);
+            NSData *data = [NSData dataWithBytes:pixels length:(size_t)h * (size_t)w * 4];
+            free(pixels);
+            if (![data writeToFile:out atomically:YES]) {
+                fprintf(stderr, "write raw failed\n");
+                return 1;
+            }
+            printf("OK\n");
+            return 0;
+        }
+        if ([cmd isEqualToString:@"bblank"]) {
+            if (argc < 5) return 2;
+            int w = atoi(argv[2]);
+            int h = atoi(argv[3]);
+            NSString *out = [NSString stringWithUTF8String:argv[4]];
+            NSError *err = nil;
+            CGImageRef img = QCBlindWatermarkCreateBlankCarrierImage(w, h, &err);
+            if (!img) {
+                fprintf(stderr, "bblank fail: %s\n", err.localizedDescription.UTF8String);
+                return 1;
+            }
+            BOOL ok = QCHarnessSavePNG(img, out);
+            CGImageRelease(img);
+            if (!ok) return 1;
+            printf("OK\n");
+            return 0;
+        }
+        if ([cmd isEqualToString:@"wgen"]) {
+            if (argc < 8) return 2;
+            NSString *payload = QCHarnessReadPayload([NSString stringWithUTF8String:argv[2]]);
+            NSString *out = [NSString stringWithUTF8String:argv[3]];
+            int w = atoi(argv[4]);
+            int h = atoi(argv[5]);
+            int algo = atoi(argv[6]);
+            int luma = atoi(argv[7]);
+            if (!payload) return 1;
+            QCWatermarkOptions opts = QCWatermarkOptionsDefault();
+            opts.algorithm = (QCWatermarkAlgorithm)algo;
+            opts.lumaOnly = luma ? YES : NO;
+            NSError *err = nil;
+            CGImageRef img = QCWatermarkCreateCarrierImage(payload, w, h, &opts, &err);
+            if (!img) {
+                fprintf(stderr, "wgen fail: %s\n", err.localizedDescription.UTF8String);
+                return 1;
+            }
+            BOOL ok = QCHarnessSavePNG(img, out);
+            CGImageRelease(img);
+            if (!ok) return 1;
+            printf("OK\n");
+            return 0;
+        }
+        if ([cmd isEqualToString:@"wextract"]) {
+            if (argc < 3) return 2;
+            CGImageRef img = QCHarnessLoadImage([NSString stringWithUTF8String:argv[2]]);
+            if (!img) {
+                fprintf(stderr, "load failed\n");
+                return 1;
+            }
+            NSError *err = nil;
+            QCWatermarkResult *result = QCWatermarkExtract(img, &err);
+            CGImageRelease(img);
+            if (!result) {
+                fprintf(stderr, "wextract fail: %s\n", err.localizedDescription.UTF8String);
+                return 1;
+            }
+            NSData *data = [result.text dataUsingEncoding:NSUTF8StringEncoding];
+            QCHarnessPrintBase64(data);
+            return 0;
+        }
+        if ([cmd isEqualToString:@"bgen"]) {
+            if (argc < 7) return 2;
+            NSString *payload = QCHarnessReadPayload([NSString stringWithUTF8String:argv[2]]);
+            NSString *out = [NSString stringWithUTF8String:argv[3]];
+            int w = atoi(argv[4]);
+            int h = atoi(argv[5]);
+            int luma = atoi(argv[6]);
+            if (!payload) return 1;
+            QCBlindWatermarkOptions opts = QCBlindWatermarkOptionsDefault();
+            opts.lumaOnly = luma ? YES : NO;
+            NSError *err = nil;
+            CGImageRef img = QCBlindWatermarkCreateCarrierImage(payload, w, h, &opts, &err);
+            if (!img) {
+                fprintf(stderr, "bgen fail: %s\n", err.localizedDescription.UTF8String);
+                return 1;
+            }
+            BOOL ok = QCHarnessSavePNG(img, out);
+            CGImageRelease(img);
+            if (!ok) return 1;
+            printf("OK\n");
+            return 0;
+        }
+        if ([cmd isEqualToString:@"bextract"]) {
+            if (argc < 3) return 2;
+            CGImageRef img = QCHarnessLoadImage([NSString stringWithUTF8String:argv[2]]);
+            if (!img) {
+                fprintf(stderr, "load failed\n");
+                return 1;
+            }
+            NSError *err = nil;
+            QCBlindWatermarkResult *result = QCBlindWatermarkExtract(img, NULL, &err);
+            CGImageRelease(img);
+            if (!result) {
+                fprintf(stderr, "bextract fail: %s\n", err.localizedDescription.UTF8String);
+                return 1;
+            }
+            QCHarnessPrintBase64(result.payloadData);
+            return 0;
+        }
+        fprintf(stderr, "unknown command\n");
+        return 2;
+    }
+}

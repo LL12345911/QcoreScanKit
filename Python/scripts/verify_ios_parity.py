@@ -1,0 +1,265 @@
+#!/usr/bin/env python3
+"""QcoreScanKit 水印 iOS ↔ Python 跨端一致性验证脚本。
+
+用途：
+1. 校验 Objective-C `QCCarrierRender.h` 与 Python `qcore_watermark/_carrier.py`
+   生成的三种载体像素逐字节一致；
+2. 在 macOS 上自动编译 `Python/tools/ios_watermark_harness.m`，验证标准 DCT、
+   盲水印固定帧、扩展自由帧、JPEG 重编码在 iOS → Python 与 Python → iOS
+   两个方向都能完整生成并提取。
+
+用法：
+    python3 Python/scripts/verify_ios_parity.py
+    python3 Python/scripts/verify_ios_parity.py --keep-temp   # 保留临时产物便于排查
+
+非 macOS 或找不到 clang 时脚本会提示并跳过（退出码 0）。
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import json
+import platform
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+from typing import Optional
+
+import numpy as np
+from PIL import Image
+
+PYTHON_ROOT = Path(__file__).resolve().parents[1]
+REPO_ROOT = PYTHON_ROOT.parent
+WATERMARK_DIR = REPO_ROOT / "QcoreScanKit" / "Classes" / "Core" / "Watermark"
+HARNESS_SOURCE = PYTHON_ROOT / "tools" / "ios_watermark_harness.m"
+sys.path.insert(0, str(PYTHON_ROOT))
+
+from qcore_watermark import _carrier, blind, watermark  # noqa: E402
+from qcore_watermark.errors import BlindWatermarkOptions, WatermarkOptions  # noqa: E402
+
+
+def _log(message: str) -> None:
+    print(message, flush=True)
+
+
+def _run(cmd: list[str], *, capture: bool = True) -> str:
+    proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    if proc.returncode != 0:
+        raise RuntimeError(
+            f"命令失败（退出码 {proc.returncode}）：{' '.join(cmd)}\nstdout: {proc.stdout}\nstderr: {proc.stderr}"
+        )
+    return proc.stdout.strip() if capture else ""
+
+
+def _compile_harness(workdir: Path) -> Path:
+    binary = workdir / "ios_watermark_harness"
+    sources = [
+        HARNESS_SOURCE,
+        WATERMARK_DIR / "QCBlindWatermark.m",
+        WATERMARK_DIR / "QCBlindWatermarkAttack.m",
+        WATERMARK_DIR / "QCBlindWatermarkRecovery.m",
+        WATERMARK_DIR / "QCWatermark.m",
+    ]
+    cmd = [
+        "clang", "-fobjc-arc", "-O2",
+        "-I", str(WATERMARK_DIR),
+        "-framework", "Foundation",
+        "-framework", "CoreGraphics",
+        "-framework", "ImageIO",
+        "-framework", "Accelerate",
+        *[str(s) for s in sources],
+        "-o", str(binary),
+    ]
+    _log(f"[编译] Objective-C 跨端验证驱动 -> {binary}")
+    _run(cmd)
+    return binary
+
+
+def _write_payload(workdir: Path, name: str, payload: str) -> Path:
+    path = workdir / f"{name}.txt"
+    path.write_text(payload, encoding="utf-8")
+    return path
+
+
+def _rgba_pixels(path: Path) -> np.ndarray:
+    return np.asarray(Image.open(path).convert("RGBA"), dtype=np.uint8)
+
+
+def check_carrier_parity(harness: Path, workdir: Path) -> None:
+    """校验三种载体像素及空白载体图片逐字节一致。"""
+    for width, height in ((320, 240), (600, 600), (257, 193)):
+        for kind in (0, 1, 2):
+            raw_path = workdir / f"carrier_{kind}_{width}x{height}.raw"
+            _run([str(harness), "carrier", str(kind), str(width), str(height), str(raw_path)])
+            c_pixels = np.frombuffer(raw_path.read_bytes(), dtype=np.uint8).reshape(height, width, 4)
+            py_pixels = _carrier.render_carrier_pixels(width, height, kind)
+            if not np.array_equal(c_pixels, py_pixels):
+                diff = np.abs(c_pixels.astype(np.int16) - py_pixels.astype(np.int16))
+                raise AssertionError(
+                    f"载体像素不一致 kind={kind} size={width}x{height}: "
+                    f"差异像素={int(np.count_nonzero(diff))}, 最大通道差={int(diff.max())}"
+                )
+    _log("[通过] 三种载体像素逐字节一致（320x240 / 600x600 / 257x193）")
+
+    blank_path = workdir / "ios_blank.png"
+    _run([str(harness), "bblank", "320", "240", str(blank_path)])
+    i_pixels = _rgba_pixels(blank_path)
+    py_blank = np.asarray(blind.create_blank_carrier_image(320, 240).convert("RGBA"), dtype=np.uint8)
+    if not np.array_equal(i_pixels, py_blank):
+        raise AssertionError("iOS 空白载体 PNG 与 Python 空白载体像素不一致")
+    _log("[通过] 空白载体 PNG 像素逐字节一致（320x240）")
+
+
+def _ios_wgen(harness: Path, workdir: Path, name: str, payload: str,
+              width: int, height: int, algorithm: int, luma: int = 0) -> Path:
+    payload_path = _write_payload(workdir, name, payload)
+    out_path = workdir / f"ios_{name}.png"
+    _run([str(harness), "wgen", str(payload_path), str(out_path),
+          str(width), str(height), str(algorithm), str(luma)])
+    return out_path
+
+
+def _ios_bgen(harness: Path, workdir: Path, name: str, payload: str,
+              width: int, height: int, luma: int = 0) -> Path:
+    payload_path = _write_payload(workdir, name, payload)
+    out_path = workdir / f"ios_{name}.png"
+    _run([str(harness), "bgen", str(payload_path), str(out_path),
+          str(width), str(height), str(luma)])
+    return out_path
+
+
+def _ios_wextract(harness: Path, image_path: Path) -> bytes:
+    out = _run([str(harness), "wextract", str(image_path)])
+    return base64.b64decode(out)
+
+
+def _ios_bextract(harness: Path, image_path: Path) -> bytes:
+    out = _run([str(harness), "bextract", str(image_path)])
+    return base64.b64decode(out)
+
+
+def check_dct_cross(harness: Path, workdir: Path) -> None:
+    payloads = [
+        ("dct_short", "Qcore-水印-P2"),
+        ("dct_512", "QcoreScanKit-DCT-512-跨端验证-2026-12-26"),
+    ]
+    for name, payload in payloads:
+        expected = payload.encode("utf-8")
+        # iOS 生成 → Python 提取
+        ios_path = _ios_wgen(harness, workdir, name, payload, 600, 600, 0)
+        py_result = watermark.extract(Image.open(ios_path))
+        if py_result is None or py_result.text != payload:
+            raise AssertionError(f"DCT iOS→Python 提取失败 {name}: {py_result}")
+        # Python 生成 → iOS 提取
+        py_img = watermark.create_carrier_image(payload, 600, 600, WatermarkOptions())
+        py_path = workdir / f"py_{name}.png"
+        py_img.save(py_path, format="PNG")
+        ios_text = _ios_wextract(harness, py_path)
+        if ios_text != expected:
+            raise AssertionError(f"DCT Python→iOS 提取失败 {name}: {ios_text!r} != {expected!r}")
+    _log("[通过] 标准 DCT 双端双向生成/提取（256-bit 兼容帧 + 512-bit 扩容帧）")
+
+
+def check_blind_fixed_cross(harness: Path, workdir: Path) -> None:
+    payload = "Qcore-盲水印-一致性"
+    expected = payload.encode("utf-8")
+    ios_path = _ios_bgen(harness, workdir, "blind_fixed", payload, 600, 600)
+    py_result = blind.extract(Image.open(ios_path))
+    if py_result is None or py_result.payload_data != expected:
+        raise AssertionError(f"盲水印固定帧 iOS→Python 提取失败: {py_result}")
+    py_img = blind.create_carrier_image(payload, 600, 600, BlindWatermarkOptions())
+    py_path = workdir / "py_blind_fixed.png"
+    py_img.save(py_path, format="PNG")
+    ios_payload = _ios_bextract(harness, py_path)
+    if ios_payload != expected:
+        raise AssertionError(f"盲水印固定帧 Python→iOS 提取失败: {ios_payload!r}")
+    _log("[通过] 抗攻击盲水印固定帧双端双向生成/提取（600x600）")
+
+
+def check_blind_extended_cross(harness: Path, workdir: Path) -> None:
+    metadata = {
+        "traceId": "p2-parity-20261226",
+        "uploadTime": "2026-12-26T12:00:00+08:00",
+        "folder": "uploads/2026/12/parity",
+        "note": "跨端水印一致性验证：中文 JSON 紧凑载荷",
+    }
+    payload = json.dumps(metadata, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
+    assert len(payload.encode("utf-8")) > 58
+    expected = payload.encode("utf-8")
+    ios_path = _ios_wgen(harness, workdir, "blind_extended", payload, 600, 600, 1)
+    py_result = watermark.extract(Image.open(ios_path))
+    if py_result is None or py_result.text != payload:
+        raise AssertionError(f"盲水印扩展帧 iOS→Python 提取失败: {py_result}")
+    py_img = watermark.create_carrier_image(payload, 600, 600, WatermarkOptions(algorithm=1))
+    py_path = workdir / "py_blind_extended.png"
+    py_img.save(py_path, format="PNG")
+    ios_payload = _ios_wextract(harness, py_path)
+    if ios_payload != expected:
+        raise AssertionError(f"盲水印扩展帧 Python→iOS 提取失败: {ios_payload!r}")
+    _log("[通过] 盲水印扩展自由帧双端双向生成/提取（中文 JSON，>58 字节）")
+
+
+def check_jpeg_cross(harness: Path, workdir: Path) -> None:
+    payload = "Qcore-盲水印-JPEG-跨端"
+    expected = payload.encode("utf-8")
+    ios_path = _ios_bgen(harness, workdir, "jpeg_blind", payload, 600, 600)
+    jpeg_from_ios = workdir / "ios_blind_q90.jpg"
+    Image.open(ios_path).convert("RGB").save(jpeg_from_ios, format="JPEG", quality=90)
+    py_result = blind.extract(Image.open(jpeg_from_ios))
+    if py_result is None or py_result.payload_data != expected:
+        raise AssertionError(f"JPEG 重编码后 Python 提取失败: {py_result}")
+    ios_payload = _ios_bextract(harness, jpeg_from_ios)
+    if ios_payload != expected:
+        raise AssertionError(f"JPEG 重编码后 iOS 提取失败: {ios_payload!r}")
+
+    py_img = blind.create_carrier_image(payload, 600, 600, BlindWatermarkOptions())
+    py_png = workdir / "py_jpeg_blind.png"
+    py_img.save(py_png, format="PNG")
+    jpeg_from_py = workdir / "py_blind_q90.jpg"
+    py_img.convert("RGB").save(jpeg_from_py, format="JPEG", quality=90)
+    ios_payload2 = _ios_bextract(harness, jpeg_from_py)
+    if ios_payload2 != expected:
+        raise AssertionError(f"Python 生成经 JPEG 后 iOS 提取失败: {ios_payload2!r}")
+    py_result2 = blind.extract(Image.open(jpeg_from_py))
+    if py_result2 is None or py_result2.payload_data != expected:
+        raise AssertionError(f"Python 生成经 JPEG 后 Python 提取失败: {py_result2}")
+    _log("[通过] JPEG quality=90 重编码后双端双向提取")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="QcoreScanKit iOS ↔ Python 水印跨端一致性验证")
+    parser.add_argument("--keep-temp", action="store_true", help="保留临时工作目录")
+    args = parser.parse_args()
+
+    if platform.system() != "Darwin" or shutil.which("clang") is None:
+        _log("[跳过] 当前环境不是 macOS 或未安装 clang，无法编译 Objective-C 跨端验证驱动。")
+        return 0
+
+    started = time.time()
+    workdir = Path(tempfile.mkdtemp(prefix="qcore_ios_parity_"))
+    try:
+        harness = _compile_harness(workdir)
+        check_carrier_parity(harness, workdir)
+        check_dct_cross(harness, workdir)
+        check_blind_fixed_cross(harness, workdir)
+        check_blind_extended_cross(harness, workdir)
+        check_jpeg_cross(harness, workdir)
+        _log(f"全部跨端一致性验证通过，用时 {time.time() - started:.1f}s")
+        return 0
+    except Exception as exc:  # noqa: BLE001
+        _log(f"[失败] {exc}")
+        _log(f"临时产物目录：{workdir}")
+        if args.keep_temp:
+            return 1
+        return 1
+    finally:
+        if not args.keep_temp and 'workdir' in locals():
+            shutil.rmtree(workdir, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
