@@ -1,0 +1,1069 @@
+"""抗攻击盲水印（Haar DWT + 4×4 DCT + SVD 奇异值量化）—— QCBlindWatermark 的 Python 对齐实现。"""
+
+from __future__ import annotations
+
+import math
+from typing import Optional, Tuple, Union
+
+import numpy as np
+from PIL import Image, ImageDraw
+
+from ._image import (
+    create_gray_image,
+    create_image,
+    encode_image,
+    load_gray_u8,
+    load_image,
+    resize_rgba_bilinear,
+    save_image,
+)
+from ._numeric import (
+    build_block_permutation,
+    build_watermark_permutation,
+    clamp_pixel_c,
+    dct4_forward,
+    dct4_inverse,
+    demodulate_sigma,
+    prepare_bit_mapping,
+    quantize_sigma,
+    singular_values4_batch,
+    svd4_batch,
+)
+from .errors import (
+    BLIND_ERROR_DOMAIN,
+    ERR_IMAGE_READ,
+    ERR_IMAGE_TOO_SMALL,
+    ERR_IMAGE_WRITE,
+    ERR_INVALID_ARGUMENT,
+    ERR_INVALID_PAYLOAD,
+    ERR_NIL_IMAGE,
+    ERR_NOT_DETECTED,
+    BlindWatermarkOptions,
+    BlindWatermarkRawResult,
+    BlindWatermarkResult,
+    QCWatermarkError,
+)
+
+# 常量（与 QCBlindWatermark.h / .m 一致）
+BLIND_MAX_PAYLOAD_BYTES = 58
+BLIND_LEGACY_MAX_PAYLOAD_BYTES = 26
+BLIND_DEFAULT_CARRIER_SIZE = 600
+BLIND_BLOCK_SIZE = 4
+BLIND_LEGACY_FRAME_BITS = 256
+BLIND_LEGACY_FRAME_BYTES = 32
+BLIND_LEGACY_PAYLOAD_BYTES = 26
+BLIND_FRAME_BITS = 512
+BLIND_FRAME_BYTES = 64
+BLIND_PAYLOAD_BYTES = 58
+BLIND_HEADER_BYTES = 4
+BLIND_CHANNEL_COUNT = 3
+BLIND_IMAGE_MAX_SIDE = 16384
+BLIND_IMAGE_MAX_PIXELS = 200000000
+
+MAGIC0 = 0x51
+MAGIC1 = 0x57
+VERSION_LEGACY = 1
+VERSION = 2
+
+
+def _error(code: int, message: str) -> QCWatermarkError:
+    return QCWatermarkError(code, message, BLIND_ERROR_DOMAIN)
+
+
+def default_options() -> BlindWatermarkOptions:
+    return BlindWatermarkOptions()
+
+
+def _resolve_options(opts: Optional[BlindWatermarkOptions]) -> BlindWatermarkOptions:
+    resolved = opts if opts is not None else default_options()
+    if not math.isfinite(resolved.d1) or resolved.d1 < 8.0 or resolved.d1 > 128.0:
+        raise _error(ERR_INVALID_ARGUMENT, "盲水印选项非法：d1 需在 8..128。")
+    if not math.isfinite(resolved.d2) or resolved.d2 < 0.0 or resolved.d2 > 64.0:
+        raise _error(ERR_INVALID_ARGUMENT, "盲水印选项非法：d2 需在 0..64。")
+    return resolved
+
+
+def _crc16(data: bytes) -> int:
+    crc = 0xFFFF
+    for byte in data:
+        crc ^= byte << 8
+        for _ in range(8):
+            if crc & 0x8000:
+                crc = ((crc << 1) ^ 0x1021) & 0xFFFF
+            else:
+                crc = (crc << 1) & 0xFFFF
+    return crc
+
+
+def _frame_to_bits(frame: bytes) -> np.ndarray:
+    arr = np.frombuffer(frame, dtype=np.uint8)
+    return np.unpackbits(arr).astype(np.uint8)
+
+
+def _build_frame(payload: bytes) -> Tuple[bytes, int]:
+    if not payload:
+        raise _error(ERR_INVALID_PAYLOAD, "盲水印生成失败：载荷不能为空。")
+    if len(payload) > BLIND_PAYLOAD_BYTES:
+        raise _error(ERR_INVALID_PAYLOAD, "盲水印生成失败：载荷不能超过 58 字节（UTF-8 编码后）。")
+    legacy = len(payload) <= BLIND_LEGACY_PAYLOAD_BYTES
+    frame_bytes = BLIND_LEGACY_FRAME_BYTES if legacy else BLIND_FRAME_BYTES
+    frame_bits = BLIND_LEGACY_FRAME_BITS if legacy else BLIND_FRAME_BITS
+    crc_index = frame_bytes - 2
+    frame = bytearray(frame_bytes)
+    frame[0] = MAGIC0
+    frame[1] = MAGIC1
+    frame[2] = VERSION_LEGACY if legacy else VERSION
+    frame[3] = len(payload)
+    frame[4:4 + len(payload)] = payload
+    crc = _crc16(bytes(frame[:crc_index]))
+    frame[crc_index] = (crc >> 8) & 0xFF
+    frame[crc_index + 1] = crc & 0xFF
+    return bytes(frame), frame_bits
+
+
+def _parse_frame(frame: bytes, frame_bytes: int) -> Optional[bytes]:
+    if frame_bytes not in (BLIND_LEGACY_FRAME_BYTES, BLIND_FRAME_BYTES):
+        return None
+    legacy_version = VERSION_LEGACY if frame_bytes == BLIND_LEGACY_FRAME_BYTES else VERSION
+    if len(frame) < frame_bytes or frame[0] != MAGIC0 or frame[1] != MAGIC1 or frame[2] != legacy_version:
+        return None
+    max_payload = BLIND_LEGACY_PAYLOAD_BYTES if frame_bytes == BLIND_LEGACY_FRAME_BYTES else BLIND_PAYLOAD_BYTES
+    length = frame[3]
+    if length == 0 or length > max_payload:
+        return None
+    crc_index = frame_bytes - 2
+    expected = (frame[crc_index] << 8) | frame[crc_index + 1]
+    if _crc16(frame[:crc_index]) != expected:
+        return None
+    return bytes(frame[4:4 + length])
+
+
+def _size_supported(width: int, height: int) -> bool:
+    return (width > 0 and height > 0 and width <= BLIND_IMAGE_MAX_SIDE
+            and height <= BLIND_IMAGE_MAX_SIDE and width * height <= BLIND_IMAGE_MAX_PIXELS)
+
+
+def _block_count_for_size(width: int, height: int) -> int:
+    padded_width = width + (width & 1)
+    padded_height = height + (height & 1)
+    ca_width = padded_width // 2
+    ca_height = padded_height // 2
+    return (ca_width // BLIND_BLOCK_SIZE) * (ca_height // BLIND_BLOCK_SIZE)
+
+
+def _validate_image_size(width: int, height: int, frame_bits: int) -> None:
+    blocks = _block_count_for_size(width, height)
+    if blocks < frame_bits:
+        minimum = "128×128" if frame_bits == BLIND_LEGACY_FRAME_BITS else "约 184×184"
+        raise _error(ERR_IMAGE_TOO_SMALL,
+                     f"盲水印处理失败：图片至少需要 {minimum} 像素（256-bit 帧需 256 个分块，512-bit 帧需 512 个分块）。")
+
+
+# ---------------------------------------------------------------------------
+# 像素/通道计算
+# ---------------------------------------------------------------------------
+
+def _rgba_to_yuv_band(tile_rgba: np.ndarray) -> np.ndarray:
+    """tile_rgba: (...,8,8,4) uint8，返回 (...,3,8,8) float32 YUV；越界像素 rgb=0, a=0 处也按 0 处理。"""
+    r = tile_rgba[..., 0].astype(np.float64)
+    g = tile_rgba[..., 1].astype(np.float64)
+    b = tile_rgba[..., 2].astype(np.float64)
+    y = 0.299 * r + 0.587 * g + 0.114 * b
+    u = -0.168736 * r - 0.331264 * g + 0.5 * b + 128.0
+    v = 0.5 * r - 0.418688 * g - 0.081312 * b + 128.0
+    # 先按 C 的 float 平面存储精度舍入
+    return np.stack([y.astype(np.float32), u.astype(np.float32), v.astype(np.float32)], axis=-3)
+
+
+
+def _zero_out_of_bounds(channels: np.ndarray, rows: int, width: int) -> np.ndarray:
+    """把 8×8 瓦片中超出图像范围的像素通道清零（C 中 outValues 初始为 0，不参与 YUV 转换）。"""
+    col_tiles = channels.shape[0]
+    mask = np.zeros((col_tiles, 8, 8), dtype=bool)
+    for bj in range(col_tiles):
+        cols = min(8, width - bj * 8)
+        if cols > 0 and rows > 0:
+            mask[bj, :rows, :cols] = True
+    return np.where(mask[:, None, :, :], channels, 0.0).astype(np.float32)
+
+
+def _yuv_band_to_rgba(channels: np.ndarray) -> np.ndarray:
+    """channels: (...,3,8,8) float32 -> (...,8,8,4) uint8。"""
+    yy = channels[..., 0, :, :].astype(np.float64)
+    uu = channels[..., 1, :, :].astype(np.float64) - 128.0
+    vv = channels[..., 2, :, :].astype(np.float64) - 128.0
+    r = yy + 1.402 * vv
+    g = yy - 0.344136 * uu - 0.714136 * vv
+    b = yy + 1.772 * uu
+    out = np.empty(channels.shape[:-3] + channels.shape[-2:] + (4,), dtype=np.uint8)
+    out[..., 0] = clamp_pixel_c(r)
+    out[..., 1] = clamp_pixel_c(g)
+    out[..., 2] = clamp_pixel_c(b)
+    out[..., 3] = 255
+    return out
+
+
+def _adaptive_strength_scale(tiles: np.ndarray, opts: BlindWatermarkOptions) -> np.ndarray:
+    """按 8×8 亮度瓦片计算自适应强度缩放（支持批量）。tiles: (N,8,8) float64。"""
+    n = tiles.shape[0]
+    if not opts.adaptive_strength or opts.d1 <= 0.0:
+        return np.ones(n, dtype=np.float64)
+    base_strength = opts.d1 / 1.5
+    if base_strength <= 0.0:
+        return np.ones(n, dtype=np.float64)
+    a = tiles[:, 0::2, 0::2]
+    b = tiles[:, 0::2, 1::2]
+    c = tiles[:, 1::2, 0::2]
+    d = tiles[:, 1::2, 1::2]
+    detail = (np.abs(a - b) + np.abs(c - d) + np.abs(a - c) + np.abs(b - d)) * 0.25
+    metric = np.mean(detail, axis=(1, 2))
+    t = np.clip((metric - 2.0) / 22.0, 0.0, 1.0)
+    high_strength = 34.0 if base_strength < 34.0 else base_strength * (34.0 / 28.0)
+    target = base_strength + (high_strength - base_strength) * t
+    scale = target / base_strength
+    return np.clip(scale, 1.0, 1.5)
+
+
+def _block_is_uniform_fill(block: np.ndarray) -> np.ndarray:
+    """block: (...,4,4) float64 -> bool。"""
+    mean = np.mean(block, axis=(-2, -1))
+    variance = np.mean(block * block, axis=(-2, -1)) - mean * mean
+    mean_y = mean * 0.5
+    return (variance < 1.0) & ((mean_y < 2.0) | (mean_y > 253.0))
+
+
+def _block_vote_weight(block: np.ndarray, value: np.ndarray) -> np.ndarray:
+    mean = np.mean(block, axis=(-2, -1))
+    variance = np.mean(block * block, axis=(-2, -1)) - mean * mean
+    variance = np.maximum(variance, 0.0)
+    mean_y = mean * 0.5
+    clip_weight = np.ones_like(mean)
+    clip_weight = np.where(mean_y > 235.0, (255.0 - mean_y) / 20.0, clip_weight)
+    clip_weight = np.where(mean_y < 20.0, mean_y / 20.0, clip_weight)
+    clip_weight = np.clip(clip_weight, 0.05, 1.0)
+    texture = np.clip(variance / 400.0, 0.0, None)
+    texture_weight = 0.35 + 0.65 * np.minimum(texture, 1.0)
+    confidence = np.clip(np.abs(value - 0.5) * 2.0, 0.0, 1.0)
+    confidence_weight = 0.5 + 0.5 * confidence
+    return clip_weight * texture_weight * confidence_weight
+
+
+# ---------------------------------------------------------------------------
+# 块级嵌入 / 提取（批量，严格复刻 C 单块运算顺序）
+# ---------------------------------------------------------------------------
+
+def _embed_blocks(original: np.ndarray, block_indices: np.ndarray, bits: np.ndarray,
+                  opts: BlindWatermarkOptions, strength_scales: np.ndarray) -> np.ndarray:
+    """original: (N,4,4) float64；返回 delta (N,4,4) float64。"""
+    n = original.shape[0]
+    coef = dct4_forward(original)
+    if n == 0:
+        return np.zeros_like(original)
+    if opts.fast_mode:
+        shuffled = coef
+        perm_arr = None
+    else:
+        perm_arr = np.array([build_block_permutation(opts.password_image, int(idx))
+                             for idx in block_indices], dtype=np.int64)
+        flat = coef.reshape(n, 16)
+        shuffled = np.take_along_axis(flat, perm_arr, axis=1).reshape(n, 4, 4)
+    u, sigma, v = svd4_batch(shuffled)
+    d1 = opts.d1 * strength_scales
+    d2 = opts.d2 * strength_scales
+    base = np.floor(sigma[:, 0] / d1)
+    new0 = (base + 0.25 + 0.5 * bits.astype(np.float64)) * d1
+    modified = shuffled + (new0 - sigma[:, 0])[:, None, None] * u[:, :, 0][:, :, None] * v[:, :, 0][:, None, :]
+    if not opts.fast_mode and np.any(d2 > 0.0):
+        use_second = d2 > 0.0
+        if np.any(use_second):
+            base1 = np.floor(sigma[:, 1] / np.where(use_second, d2, 1.0))
+            new1 = (base1 + 0.25 + 0.5 * bits.astype(np.float64)) * d2
+            delta1 = np.where(use_second, new1 - sigma[:, 1], 0.0)
+            modified = modified + delta1[:, None, None] * u[:, :, 1][:, :, None] * v[:, :, 1][:, None, :]
+    if opts.fast_mode:
+        restored = modified
+    else:
+        inv_perm = np.argsort(perm_arr, axis=1)
+        restored = np.take_along_axis(modified.reshape(n, 16), inv_perm, axis=1).reshape(n, 4, 4)
+    new_block = dct4_inverse(restored)
+    return (new_block - original) * 0.5
+
+
+def _extract_block_values(blocks: np.ndarray, block_indices: np.ndarray,
+                          opts: BlindWatermarkOptions, strength_scales: np.ndarray) -> np.ndarray:
+    """blocks: (N,4,4) float64；返回 0..1 软投票值 (N,)。"""
+    n = blocks.shape[0]
+    if n == 0:
+        return np.zeros(0, dtype=np.float64)
+    coef = dct4_forward(blocks)
+    if opts.fast_mode:
+        shuffled = coef
+    else:
+        perm_arr = np.array([build_block_permutation(opts.password_image, int(idx))
+                             for idx in block_indices], dtype=np.int64)
+        flat = coef.reshape(n, 16)
+        shuffled = np.take_along_axis(flat, perm_arr, axis=1).reshape(n, 4, 4)
+    sigma = singular_values4_batch(shuffled)
+    d1 = opts.d1 * strength_scales
+    d2 = opts.d2 * strength_scales
+    value = demodulate_sigma(sigma[:, 0], d1)
+    if not opts.fast_mode and np.any(d2 > 0.0):
+        second = demodulate_sigma(sigma[:, 1], np.where(d2 > 0.0, d2, 1.0))
+        value = np.where(d2 > 0.0, (value * 3.0 + second) / 4.0, value)
+    return np.clip(value, 0.0, 1.0)
+
+
+def _embed_bits_pixels(rgba: np.ndarray, wm_bits: np.ndarray, bit_count: int,
+                       affine_mapping: bool, opts: BlindWatermarkOptions) -> np.ndarray:
+    """逐 8×8 瓦片嵌入比特，返回新 RGBA8。"""
+    height, width = rgba.shape[:2]
+    if not _size_supported(width, height):
+        raise _error(ERR_INVALID_ARGUMENT, "盲水印图像尺寸非法：宽高需在 1..16384 且总像素不超过 200,000,000。")
+    padded_width = width + (width & 1)
+    padded_height = height + (height & 1)
+    block_cols = (padded_width // 2) // BLIND_BLOCK_SIZE
+    block_rows = (padded_height // 2) // BLIND_BLOCK_SIZE
+    if affine_mapping:
+        multiplier, offset = prepare_bit_mapping(opts.password_image, bit_count)
+    else:
+        multiplier, offset = 1, 0
+
+    output = np.empty_like(rgba)
+    band_count = math.ceil(height / 8)
+    column_tiles = math.ceil(width / 8)
+    channel_count = 1 if opts.luma_only else BLIND_CHANNEL_COUNT
+
+    for bi in range(band_count):
+        y0 = bi * 8
+        rows = min(8, height - y0)
+        tile_rgba = np.zeros((column_tiles, 8, 8, 4), dtype=np.uint8)
+        band_src = rgba[y0:y0 + rows, :, :]
+        # 平铺到 8×8 瓦片，超出宽度/高度保持 0（与 C 中 memset 0 后读取一致）
+        for bj in range(column_tiles):
+            x0 = bj * 8
+            cols = min(8, width - x0)
+            tile_rgba[bj, :rows, :cols, :] = band_src[:, x0:x0 + cols, :]
+        channels = _zero_out_of_bounds(_rgba_to_yuv_band(tile_rgba), rows, width)  # (colTiles,3,8,8) float32
+
+        if bi < block_rows:
+            valid_cols = min(block_cols, column_tiles)
+            if valid_cols > 0:
+                valid_tiles = channels[:valid_cols]  # (V,3,8,8)
+                # 计算各通道 4×4 cA：C 中先以 float32 求 2×2 和的一半再转 double
+                c0 = valid_tiles[:, :, 0::2, 0::2].astype(np.float64)
+                c1 = valid_tiles[:, :, 0::2, 1::2].astype(np.float64)
+                c2 = valid_tiles[:, :, 1::2, 0::2].astype(np.float64)
+                c3 = valid_tiles[:, :, 1::2, 1::2].astype(np.float64)
+                original_ca = (0.5 * (c0 + c1 + c2 + c3)).astype(np.float32).astype(np.float64)
+                block_indices = np.arange(bi * block_cols, bi * block_cols + valid_cols, dtype=np.int64)
+                # wmBits 下标
+                if affine_mapping:
+                    bit_idx = ((block_indices * multiplier + offset) % bit_count).astype(np.int64)
+                else:
+                    bit_idx = (block_indices % bit_count).astype(np.int64)
+                bits = wm_bits[bit_idx] & 1
+                if opts.adaptive_strength:
+                    luma_tiles = valid_tiles[:, 0, :, :].astype(np.float64)
+                    scales = _adaptive_strength_scale(luma_tiles, opts)
+                else:
+                    scales = np.ones(valid_cols, dtype=np.float64)
+                for c in range(channel_count):
+                    orig = original_ca[:, c, :, :]
+                    delta = _embed_blocks(orig, block_indices, bits, opts, scales)
+                    for dy in range(2):
+                        for dx in range(2):
+                            # (V,4,4) 广播到 2×2 子块
+                            sub = valid_tiles[:, c, dy::2, dx::2].astype(np.float64)
+                            valid_tiles[:, c, dy::2, dx::2] = (sub + delta).astype(np.float32)
+                channels[:valid_cols] = valid_tiles
+
+        out_tiles = _yuv_band_to_rgba(channels)  # (colTiles,8,8,4)
+        for bj in range(column_tiles):
+            x0 = bj * 8
+            cols = min(8, width - x0)
+            output[y0:y0 + rows, x0:x0 + cols, :] = out_tiles[bj, :rows, :cols, :]
+    return output
+
+
+# ---------------------------------------------------------------------------
+# 投票、k-means 与帧解码
+# ---------------------------------------------------------------------------
+
+def _kmeans_bits(values: np.ndarray) -> Optional[np.ndarray]:
+    count = len(values)
+    if count == 0:
+        return np.zeros(0, dtype=np.uint8)
+    min_v = float(np.min(values))
+    max_v = float(np.max(values))
+    if max_v - min_v < 1e-9:
+        return None
+    threshold = (min_v + max_v) * 0.5
+    for _ in range(300):
+        above = values > threshold
+        count1 = int(np.sum(above))
+        count0 = count - count1
+        if count0 == 0 or count1 == 0:
+            return None
+        new0 = float(np.sum(values[~above])) / count0
+        new1 = float(np.sum(values[above])) / count1
+        new_threshold = (new0 + new1) * 0.5
+        if abs(new_threshold - threshold) < 1e-7:
+            threshold = new_threshold
+            break
+        threshold = new_threshold
+    return (values > threshold).astype(np.uint8)
+
+
+def _decode_with_threshold(averages: np.ndarray, frame_bits: int, use_kmeans: bool,
+                           fixed_threshold: float, block_count: int) -> Optional[BlindWatermarkResult]:
+    if use_kmeans:
+        bits = _kmeans_bits(averages)
+        if bits is None:
+            return None
+    else:
+        bits = (averages > fixed_threshold).astype(np.uint8)
+    frame_bytes = frame_bits // 8
+    frame = np.packbits(bits).tobytes()[:frame_bytes]
+    payload = _parse_frame(frame, frame_bytes)
+    if payload is None:
+        return None
+    ideal = np.where(bits.astype(bool), 0.75, 0.25)
+    agree = np.clip(1.0 - np.abs(averages - ideal) * 2.0, 0.0, 1.0)
+    confidence = float(np.mean(agree))
+    text = payload.decode("utf-8", errors="strict") if payload else ""
+    return BlindWatermarkResult(payload_data=payload, text=text, valid=True,
+                                confidence=confidence, block_count=block_count,
+                                frame_bits=frame_bits)
+
+
+def _decode_candidate(sums: np.ndarray, counts: np.ndarray, frame_bits: int,
+                      opts: BlindWatermarkOptions, block_count: int) -> Optional[BlindWatermarkResult]:
+    raw = np.where(counts > 0, sums / np.maximum(counts, 1), 0.5)
+    perm = build_watermark_permutation(opts.password_watermark, frame_bits)
+    averages = np.zeros(frame_bits, dtype=np.float64)
+    averages[perm] = raw
+    result = _decode_with_threshold(averages, frame_bits, True, 0.5, block_count)
+    if result is not None:
+        return result
+    result = _decode_with_threshold(averages, frame_bits, False, 0.5, block_count)
+    if result is not None:
+        return result
+    for threshold in (0.45, 0.55, 0.4, 0.6, 0.35, 0.65):
+        result = _decode_with_threshold(averages, frame_bits, False, threshold, block_count)
+        if result is not None:
+            return result
+    return None
+
+
+def _accumulate_frame_votes(rgba: np.ndarray, opts: BlindWatermarkOptions,
+                            frame_bits: int) -> Tuple[np.ndarray, np.ndarray, int]:
+    height, width = rgba.shape[:2]
+    padded_width = width + (width & 1)
+    padded_height = height + (height & 1)
+    block_cols = (padded_width // 2) // BLIND_BLOCK_SIZE
+    block_rows = (padded_height // 2) // BLIND_BLOCK_SIZE
+    sums = np.zeros(frame_bits, dtype=np.float64)
+    counts = np.zeros(frame_bits, dtype=np.uint32)
+    multiplier, offset = prepare_bit_mapping(opts.password_image, frame_bits)
+    channel_count = 1 if opts.luma_only else BLIND_CHANNEL_COUNT
+    column_tiles = math.ceil(width / 8)
+    for bi in range(block_rows):
+        y0 = bi * 8
+        rows = min(8, height - y0)
+        tile_rgba = np.zeros((column_tiles, 8, 8, 4), dtype=np.uint8)
+        band = rgba[y0:y0 + rows, :, :]
+        for bj in range(column_tiles):
+            x0 = bj * 8
+            cols = min(8, width - x0)
+            tile_rgba[bj, :rows, :cols, :] = band[:, x0:x0 + cols, :]
+        channels = _zero_out_of_bounds(_rgba_to_yuv_band(tile_rgba), rows, width)
+        if block_cols > 0:
+            valid = channels[:block_cols]  # (blockCols,3,8,8)
+            c0 = valid[:, :, 0::2, 0::2].astype(np.float64)
+            c1 = valid[:, :, 0::2, 1::2].astype(np.float64)
+            c2 = valid[:, :, 1::2, 0::2].astype(np.float64)
+            c3 = valid[:, :, 1::2, 1::2].astype(np.float64)
+            ca = (0.5 * (c0 + c1 + c2 + c3)).astype(np.float32).astype(np.float64)
+            block_indices = np.arange(bi * block_cols, (bi + 1) * block_cols, dtype=np.int64)
+            if opts.adaptive_strength:
+                scales = _adaptive_strength_scale(valid[:, 0].astype(np.float64), opts)
+            else:
+                scales = np.ones(block_cols, dtype=np.float64)
+            for c in range(channel_count):
+                values = _extract_block_values(ca[:, c], block_indices, opts, scales)
+                idx = ((block_indices * multiplier + offset) % frame_bits).astype(np.int64)
+                np.add.at(sums, idx, values)
+                np.add.at(counts, idx, 1)
+    return sums, counts, block_rows * block_cols
+
+
+def _decode_pixel_frame(rgba: np.ndarray, opts: BlindWatermarkOptions) -> Optional[BlindWatermarkResult]:
+    width, height = rgba.shape[1], rgba.shape[0]
+    block_count = _block_count_for_size(width, height)
+    if block_count < BLIND_LEGACY_FRAME_BITS:
+        raise _error(ERR_IMAGE_TOO_SMALL, "盲水印处理失败：图片至少需要 128×128 像素（256-bit 帧需 256 个分块，512-bit 帧需 512 个分块）。")
+    sums256, counts256, blocks = _accumulate_frame_votes(rgba, opts, BLIND_LEGACY_FRAME_BITS)
+    total_blocks = blocks * (1 if opts.luma_only else BLIND_CHANNEL_COUNT)
+    result = _decode_candidate(sums256, counts256, BLIND_LEGACY_FRAME_BITS, opts, total_blocks)
+    if result is None and blocks >= BLIND_FRAME_BITS:
+        sums512, counts512, _ = _accumulate_frame_votes(rgba, opts, BLIND_FRAME_BITS)
+        result = _decode_candidate(sums512, counts512, BLIND_FRAME_BITS, opts, total_blocks)
+    return result
+
+
+# ---------------------------------------------------------------------------
+# 自由水印
+# ---------------------------------------------------------------------------
+
+def raw_bits_from_string(text: Optional[str]) -> Tuple[np.ndarray, int]:
+    if not text:
+        raise _error(ERR_INVALID_PAYLOAD, "自由水印生成失败：文本不能为空。")
+    data = text.encode("utf-8")
+    if not data:
+        raise _error(ERR_INVALID_PAYLOAD, "自由水印生成失败：文本无法按 UTF-8 编码。")
+    first = 0
+    while first < len(data) and data[first] == 0:
+        first += 1
+    if first == len(data):
+        return np.zeros(1, dtype=np.uint8), 1
+    first_byte = data[first]
+    leading_zeros = 8 - first_byte.bit_length()
+    bits = np.unpackbits(np.frombuffer(data[first:], dtype=np.uint8))
+    bits = bits[leading_zeros:].astype(np.uint8)
+    return bits, int(len(bits))
+
+
+def raw_string_bit_count(text: Optional[str]) -> int:
+    if not text:
+        return 0
+    try:
+        _, count = raw_bits_from_string(text)
+        return count
+    except QCWatermarkError:
+        return 0
+
+
+def _embed_raw_bits(rgba: np.ndarray, original_bits: np.ndarray, bit_count: int,
+                    resolved: BlindWatermarkOptions) -> np.ndarray:
+    width, height = rgba.shape[1], rgba.shape[0]
+    if not _size_supported(width, height):
+        raise _error(ERR_INVALID_ARGUMENT, "盲水印图像尺寸非法：宽高需在 1..16384 且总像素不超过 200,000,000。")
+    capacity = _block_count_for_size(width, height)
+    if bit_count <= 0 or capacity <= bit_count:
+        raise _error(ERR_IMAGE_TOO_SMALL,
+                     f"自由水印生成失败：图片最多容纳 {max(capacity - 1, 0)} 个比特，当前水印需要 {bit_count} 个比特。")
+    perm = build_watermark_permutation(resolved.password_watermark, bit_count)
+    shuffled_bits = (original_bits[perm] & 1).astype(np.uint8)
+    return _embed_bits_pixels(rgba, shuffled_bits, bit_count, False, resolved)
+
+
+def _extract_raw_averages(rgba: np.ndarray, bit_count: int,
+                          resolved: BlindWatermarkOptions,
+                          block_mask: Optional[np.ndarray] = None) -> Tuple[np.ndarray, np.ndarray, int]:
+    height, width = rgba.shape[:2]
+    capacity = _block_count_for_size(width, height)
+    if bit_count <= 0 or capacity <= bit_count:
+        raise _error(ERR_IMAGE_TOO_SMALL,
+                     f"自由水印提取失败：图片最多容纳 {max(capacity - 1, 0)} 个比特，当前需要 {bit_count} 个比特。")
+    sums = np.zeros(bit_count, dtype=np.float64)
+    counts = np.zeros(bit_count, dtype=np.uint32)
+    w_sums = np.zeros(bit_count, dtype=np.float64)
+    w_counts = np.zeros(bit_count, dtype=np.float64)
+    padded_width = width + (width & 1)
+    padded_height = height + (height & 1)
+    block_cols = (padded_width // 2) // BLIND_BLOCK_SIZE
+    block_rows = (padded_height // 2) // BLIND_BLOCK_SIZE
+    per_channel_blocks = block_rows * block_cols
+    channel_count = 1 if resolved.luma_only else BLIND_CHANNEL_COUNT
+    column_tiles = math.ceil(width / 8)
+    for bi in range(block_rows):
+        y0 = bi * 8
+        rows = min(8, height - y0)
+        tile_rgba = np.zeros((column_tiles, 8, 8, 4), dtype=np.uint8)
+        band = rgba[y0:y0 + rows]
+        for bj in range(column_tiles):
+            x0 = bj * 8
+            cols = min(8, width - x0)
+            tile_rgba[bj, :rows, :cols, :] = band[:, x0:x0 + cols, :]
+        channels = _zero_out_of_bounds(_rgba_to_yuv_band(tile_rgba), rows, width)
+        if block_cols == 0:
+            continue
+        valid = channels[:block_cols]
+        c0 = valid[:, :, 0::2, 0::2].astype(np.float64)
+        c1 = valid[:, :, 0::2, 1::2].astype(np.float64)
+        c2 = valid[:, :, 1::2, 0::2].astype(np.float64)
+        c3 = valid[:, :, 1::2, 1::2].astype(np.float64)
+        ca = (0.5 * (c0 + c1 + c2 + c3)).astype(np.float32).astype(np.float64)
+        block_indices = np.arange(bi * block_cols, (bi + 1) * block_cols, dtype=np.int64)
+        bit_indices = block_indices % bit_count
+        if resolved.adaptive_strength:
+            scales = _adaptive_strength_scale(valid[:, 0].astype(np.float64), resolved)
+        else:
+            scales = np.ones(block_cols, dtype=np.float64)
+        for c in range(channel_count):
+            blocks = ca[:, c]
+            valid_mask = ~_block_is_uniform_fill(blocks)
+            if block_mask is not None:
+                valid_mask = valid_mask & block_mask[bi, :block_cols]
+            if not np.any(valid_mask):
+                continue
+            values = np.zeros(block_cols, dtype=np.float64)
+            values[valid_mask] = _extract_block_values(blocks[valid_mask], block_indices[valid_mask],
+                                                       resolved, scales[valid_mask])
+            weights = _block_vote_weight(blocks[valid_mask], values[valid_mask])
+            idx = bit_indices[valid_mask]
+            np.add.at(sums, idx, values[valid_mask])
+            np.add.at(counts, idx, 1)
+            np.add.at(w_sums, idx, values[valid_mask] * weights)
+            np.add.at(w_counts, idx, weights)
+    averages = np.where(counts > 0, sums / np.maximum(counts, 1), 0.5)
+    weighted = np.where(w_counts > 1e-12, w_sums / np.maximum(w_counts, 1e-12), averages)
+    perm = build_watermark_permutation(resolved.password_watermark, bit_count)
+    decrypted = np.zeros(bit_count, dtype=np.float64)
+    weighted_decrypted = np.zeros(bit_count, dtype=np.float64)
+    decrypted[perm] = averages
+    weighted_decrypted[perm] = weighted
+    total_blocks = per_channel_blocks * BLIND_CHANNEL_COUNT
+    return decrypted, weighted_decrypted, total_blocks
+
+
+def _extract_raw_result(rgba: np.ndarray, bit_count: int,
+                        opts: Optional[BlindWatermarkOptions],
+                        block_mask: Optional[np.ndarray] = None) -> BlindWatermarkRawResult:
+    if bit_count <= 0:
+        raise _error(ERR_INVALID_ARGUMENT, "自由水印提取失败：bitCount 必须大于 0。")
+    resolved = _resolve_options(opts)
+    averages, weighted, total_blocks = _extract_raw_averages(rgba, bit_count, resolved, block_mask)
+    bits = _kmeans_bits(averages)
+    if bits is None:
+        bits = (averages > 0.5).astype(np.uint8)
+    ideal = bits.astype(np.float64)
+    agreement = np.sum(np.clip(1.0 - np.abs(averages - ideal), 0.0, 1.0))
+    bit_data = bits.astype(np.uint8).tobytes()
+    byte_count = (bit_count + 7) // 8
+    padding = byte_count * 8 - bit_count
+    packed = np.zeros(byte_count, dtype=np.uint8)
+    for i in range(bit_count):
+        if bits[i]:
+            pos = padding + i
+            packed[pos // 8] |= 1 << (7 - (pos % 8))
+    byte_data = packed.tobytes()
+    try:
+        text = byte_data.decode("utf-8", errors="strict")
+    except UnicodeDecodeError:
+        text = None
+    return BlindWatermarkRawResult(averages=averages.tolist(), weighted_averages=weighted.tolist(),
+                                   bits=bit_data, byte_data=byte_data, text=text,
+                                   bit_count=bit_count, confidence=float(agreement / bit_count),
+                                   block_count=total_blocks)
+
+
+# ---------------------------------------------------------------------------
+# 载体绘制（视觉近似 iOS 默认载体；不影响水印位级兼容）
+# ---------------------------------------------------------------------------
+
+def _gradient_background(width: int, height: int, c0: Tuple[float, float, float],
+                         c1: Tuple[float, float, float], c2: Tuple[float, float, float]) -> Image.Image:
+    """生成 CGContextDrawLinearGradient(start=(0,h), end=(w,0)) 等价渐变。"""
+    yy, xx = np.mgrid[0:height, 0:width].astype(np.float64)
+    # 位图内存顶部对应 CG y = height - 1 - row；投影到由 bottom-left 到 top-right 的方向
+    cg_y = (height - 1) - yy
+    t = (xx / max(width - 1, 1) + (height - 1 - cg_y) / max(height - 1, 1)) * 0.5
+    # 实际起点 (0, h)、终点 (w, 0)：t = (x + (h - cg_y)) / (w + h)
+    t = (xx + (height - 1 - cg_y)) / float(width + height)
+    t = np.clip(t, 0.0, 1.0)
+    out = np.zeros((height, width, 3), dtype=np.float64)
+    for c in range(3):
+        out[:, :, c] = np.where(
+            t < 0.5,
+            c0[c] + (c1[c] - c0[c]) * (t / 0.5),
+            c1[c] + (c2[c] - c1[c]) * ((t - 0.5) / 0.5),
+        )
+    arr = np.empty((height, width, 4), dtype=np.uint8)
+    arr[:, :, :3] = np.clip(np.floor(out * 255.0 + 0.5), 0, 255).astype(np.uint8)
+    arr[:, :, 3] = 255
+    return Image.fromarray(arr, mode="RGBA")
+
+
+def _draw_ellipse(img: Image.Image, box: Tuple[float, float, float, float], color: Tuple[int, int, int, int]) -> None:
+    layer = Image.new("RGBA", img.size, (0, 0, 0, 0))
+    ImageDraw.Draw(layer).ellipse([box[0], img.size[1] - box[3], box[2], img.size[1] - box[1]],
+                                  fill=color)
+    img.alpha_composite(layer)
+
+
+def _draw_round_rect(img: Image.Image, box: Tuple[float, float, float, float], radius: float,
+                     fill: Optional[Tuple[int, int, int, int]] = None,
+                     outline: Optional[Tuple[int, int, int, int]] = None, width: int = 1) -> None:
+    layer = Image.new("RGBA", img.size, (0, 0, 0, 0))
+    h = img.size[1]
+    rect = [box[0], h - box[3], box[2], h - box[1]]
+    ImageDraw.Draw(layer).rounded_rectangle(rect, radius=radius, fill=fill, outline=outline, width=width)
+    img.alpha_composite(layer)
+
+
+def create_carrier_pixels(width: int, height: int, neutral: bool = False) -> Image.Image:
+    if neutral:
+        img = _gradient_background(width, height, (0.36, 0.42, 0.50), (0.47, 0.51, 0.57), (0.41, 0.46, 0.54))
+        _draw_ellipse(img, (width * 0.10, height * 0.14, width * 0.52, height * 0.14 + width * 0.42),
+                      (158, 168, 184, 56))
+        _draw_ellipse(img, (width * 0.56, height * 0.55, width * 0.92, height * 0.55 + width * 0.36),
+                      (163, 153, 184, 51))
+        box = (width * 0.15, height * 0.28, width * 0.85, height * 0.68)
+        radius = min(width, height) * 0.045
+        _draw_round_rect(img, box, radius, fill=(153, 161, 173, 140),
+                         outline=(179, 186, 199, 140), width=max(1, int(round(max(1.5, min(width, height) * 0.004)))))
+        return img
+    img = _gradient_background(width, height, (0.87, 0.92, 0.99), (0.96, 0.97, 0.99), (0.91, 0.89, 0.99))
+    _draw_ellipse(img, (width * 0.10, height * 0.14, width * 0.52, height * 0.14 + width * 0.42),
+                  (255, 255, 255, 97))
+    _draw_ellipse(img, (width * 0.56, height * 0.55, width * 0.92, height * 0.55 + width * 0.36),
+                  (255, 255, 255, 97))
+    box = (width * 0.12, height * 0.30, width * 0.88, height * 0.64)
+    radius = min(width, height) * 0.045
+    _draw_round_rect(img, box, radius, fill=(255, 255, 255, 219))
+    # 图标圆点与两条横线（近似）
+    layer = Image.new("RGBA", img.size, (0, 0, 0, 0))
+    draw = ImageDraw.Draw(layer)
+    h = height
+    cx = (box[0] + box[2]) * 0.5
+    icon_r = min(width, height) * 0.075
+    icon_y_cg = box[1] + height * 0.075 + icon_r
+    draw.ellipse([cx - icon_r, h - (icon_y_cg + icon_r), cx + icon_r, h - (icon_y_cg - icon_r)],
+                 fill=(41, 82, 143, 224))
+    mid_y_cg = (box[1] + box[3]) * 0.5
+    for dy, half_w, line_h, alpha in ((0.02, 0.18, 0.014, 184), (0.06, 0.12, 0.010, 184)):
+        yc = height - (mid_y_cg + height * dy)
+        lh = max(2.0, height * line_h)
+        draw.rectangle([cx - width * half_w, yc - lh / 2, cx + width * half_w, yc + lh / 2],
+                       fill=(46, 87, 148, alpha))
+    img.alpha_composite(layer)
+    return img
+
+
+# ---------------------------------------------------------------------------
+# 公开 API（对应 QCBlindWatermark.h）
+# ---------------------------------------------------------------------------
+
+def embed_image_data(image, payload_data: bytes,
+                     opts: Optional[BlindWatermarkOptions] = None) -> Image.Image:
+    if image is None:
+        raise _error(ERR_NIL_IMAGE, "盲水印生成失败：输入图像为空。")
+    rgba = load_image(image)
+    resolved = _resolve_options(opts)
+    frame, frame_bits = _build_frame(payload_data)
+    height, width = rgba.shape[:2]
+    _validate_image_size(width, height, frame_bits)
+    frame_bits_arr = _frame_to_bits(frame)
+    wm_perm = build_watermark_permutation(resolved.password_watermark, frame_bits)
+    shuffled = (frame_bits_arr[wm_perm] & 1).astype(np.uint8)
+    out = _embed_bits_pixels(rgba, shuffled, frame_bits, True, resolved)
+    return create_image(out)
+
+
+def embed_image(image, payload: str,
+                opts: Optional[BlindWatermarkOptions] = None) -> Image.Image:
+    if not payload:
+        raise _error(ERR_INVALID_PAYLOAD, "盲水印生成失败：载荷不能为空。")
+    return embed_image_data(image, payload.encode("utf-8"), opts)
+
+
+def create_blank_carrier_image(width: int = 0, height: int = 0) -> Image.Image:
+    resolved_width = BLIND_DEFAULT_CARRIER_SIZE if width == 0 else width
+    resolved_height = BLIND_DEFAULT_CARRIER_SIZE if height == 0 else height
+    if resolved_width <= 0 or resolved_height <= 0 or not _size_supported(resolved_width, resolved_height):
+        raise _error(ERR_INVALID_ARGUMENT, "盲水印载体生成失败：尺寸需在 1..16384 且总像素不超过 200,000,000。")
+    return create_carrier_pixels(resolved_width, resolved_height, neutral=True)
+
+
+def create_carrier_image(payload: str, width: int = 0, height: int = 0,
+                         opts: Optional[BlindWatermarkOptions] = None) -> Image.Image:
+    if not payload:
+        raise _error(ERR_INVALID_PAYLOAD, "盲水印载体生成失败：载荷不能为空。")
+    data = payload.encode("utf-8")
+    frame, frame_bits = _build_frame(data)
+    resolved = _resolve_options(opts)
+    resolved_width = BLIND_DEFAULT_CARRIER_SIZE if width == 0 else width
+    resolved_height = BLIND_DEFAULT_CARRIER_SIZE if height == 0 else height
+    if resolved_width <= 0 or resolved_height <= 0 or not _size_supported(resolved_width, resolved_height):
+        raise _error(ERR_INVALID_ARGUMENT, "盲水印载体生成失败：尺寸需在 1..16384 且总像素不超过 200,000,000。")
+    _validate_image_size(resolved_width, resolved_height, frame_bits)
+    carrier = create_carrier_pixels(resolved_width, resolved_height, neutral=False)
+    return embed_image_data(carrier, data, resolved)
+
+
+def generate_png_data(payload: str, width: int = 0, height: int = 0,
+                      opts: Optional[BlindWatermarkOptions] = None) -> bytes:
+    img = create_carrier_image(payload, width, height, opts)
+    return encode_image(img, "public.png", 1.0)
+
+
+def write_png_data_to_file(payload: str, file_path: str, width: int = 0, height: int = 0,
+                           opts: Optional[BlindWatermarkOptions] = None) -> None:
+    if not file_path:
+        raise _error(ERR_INVALID_ARGUMENT, "盲水印保存失败：输出路径为空。")
+    data = generate_png_data(payload, width, height, opts)
+    try:
+        with open(file_path, "wb") as f:
+            f.write(data)
+    except OSError as exc:
+        raise _error(ERR_IMAGE_WRITE, str(exc) or "盲水印文件写入失败。")
+
+
+def extract(image, opts: Optional[BlindWatermarkOptions] = None) -> Optional[BlindWatermarkResult]:
+    if image is None:
+        raise _error(ERR_NIL_IMAGE, "盲水印提取失败：输入图像为空。")
+    resolved = _resolve_options(opts)
+    rgba = load_image(image)
+    height, width = rgba.shape[:2]
+    _validate_image_size(width, height, BLIND_LEGACY_FRAME_BITS)
+    return _decode_pixel_frame(rgba, resolved)
+
+
+def embed_bits(image, bit_bytes: Union[bytes, bytearray, np.ndarray],
+               opts: Optional[BlindWatermarkOptions] = None) -> Image.Image:
+    if image is None:
+        raise _error(ERR_NIL_IMAGE, "自由水印生成失败：输入图像为空。")
+    if bit_bytes is None or len(bit_bytes) == 0:
+        raise _error(ERR_INVALID_PAYLOAD, "自由水印生成失败：比特数组不能为空。")
+    resolved = _resolve_options(opts)
+    rgba = load_image(image)
+    if not _size_supported(rgba.shape[1], rgba.shape[0]):
+        raise _error(ERR_INVALID_ARGUMENT, "盲水印图像尺寸非法：宽高需在 1..16384 且总像素不超过 200,000,000。")
+    bits = (np.frombuffer(bytes(bit_bytes), dtype=np.uint8) if not isinstance(bit_bytes, np.ndarray)
+            else bit_bytes.astype(np.uint8)) & 1
+    out = _embed_raw_bits(rgba, bits, len(bits), resolved)
+    return create_image(out)
+
+
+def embed_raw_string(image, text: str,
+                     opts: Optional[BlindWatermarkOptions] = None) -> Image.Image:
+    if image is None:
+        raise _error(ERR_NIL_IMAGE, "自由水印生成失败：输入图像为空。")
+    bits, bit_count = raw_bits_from_string(text)
+    resolved = _resolve_options(opts)
+    rgba = load_image(image)
+    if not _size_supported(rgba.shape[1], rgba.shape[0]):
+        raise _error(ERR_INVALID_ARGUMENT, "盲水印图像尺寸非法：宽高需在 1..16384 且总像素不超过 200,000,000。")
+    out = _embed_raw_bits(rgba, bits, bit_count, resolved)
+    return create_image(out)
+
+
+def embed_watermark_image(image, watermark_image,
+                          opts: Optional[BlindWatermarkOptions] = None) -> Image.Image:
+    if image is None or watermark_image is None:
+        raise _error(ERR_NIL_IMAGE, "自由水印生成失败：载体图像或水印图片为空。")
+    resolved = _resolve_options(opts)
+    rgba = load_image(image)
+    wm_gray = load_gray_u8(watermark_image)
+    if not _size_supported(wm_gray.shape[1], wm_gray.shape[0]):
+        raise _error(ERR_INVALID_ARGUMENT, "水印图片尺寸非法：宽高需在 1..16384 且总像素不超过 200,000,000。")
+    if not _size_supported(rgba.shape[1], rgba.shape[0]):
+        raise _error(ERR_INVALID_ARGUMENT, "盲水印图像尺寸非法：宽高需在 1..16384 且总像素不超过 200,000,000。")
+    bits = (wm_gray.reshape(-1) > 128).astype(np.uint8)
+    bit_count = int(bits.size)
+    out = _embed_raw_bits(rgba, bits, bit_count, resolved)
+    return create_image(out)
+
+
+def extract_raw_result(image, bit_count: int,
+                       opts: Optional[BlindWatermarkOptions] = None) -> BlindWatermarkRawResult:
+    if image is None:
+        raise _error(ERR_NIL_IMAGE, "自由水印提取失败：输入图像为空。")
+    if bit_count <= 0:
+        raise _error(ERR_INVALID_ARGUMENT, "自由水印提取失败：bitCount 必须大于 0。")
+    rgba = load_image(image)
+    return _extract_raw_result(rgba, int(bit_count), opts)
+
+
+def extract_raw_string(image, bit_count: int,
+                       opts: Optional[BlindWatermarkOptions] = None) -> str:
+    result = extract_raw_result(image, bit_count, opts)
+    if result.text is None:
+        raise _error(ERR_INVALID_PAYLOAD, "自由水印提取失败：提取到的比特流不是合法 UTF-8 文本。")
+    return result.text
+
+
+def extract_raw_bits(image, bit_count: int,
+                     opts: Optional[BlindWatermarkOptions] = None) -> bytes:
+    result = extract_raw_result(image, bit_count, opts)
+    return result.bits
+
+
+def extract_watermark_image(image, width: int, height: int,
+                            opts: Optional[BlindWatermarkOptions] = None) -> Image.Image:
+    if width <= 0 or height <= 0:
+        raise _error(ERR_INVALID_ARGUMENT, "自由水印提取失败：水印图片宽高必须大于 0。")
+    result = extract_raw_result(image, width * height, opts)
+    gray = clamp_pixel_c(np.asarray(result.averages, dtype=np.float64) * 255.0)
+    gray = gray.reshape(height, width)
+    return create_gray_image(gray)
+
+
+def create_image_with_data(data: bytes) -> Image.Image:
+    if not data:
+        raise _error(ERR_INVALID_ARGUMENT, "图片读取失败：图片数据为空。")
+    try:
+        return create_image(load_image(data))
+    except Exception as exc:
+        raise _error(ERR_IMAGE_READ, f"图片读取失败：无法解析或解码图片数据。{exc}")
+
+
+def create_image_with_contents_of_file(file_path: str) -> Image.Image:
+    if not file_path:
+        raise _error(ERR_INVALID_ARGUMENT, "图片读取失败：文件路径为空。")
+    try:
+        with open(file_path, "rb") as f:
+            data = f.read()
+    except OSError as exc:
+        raise _error(ERR_IMAGE_READ, f"图片读取失败：无法打开 {file_path}。{exc}")
+    return create_image_with_data(data)
+
+
+def encode_image_data(image, type_identifier: str = "public.png", quality: float = 0.9) -> bytes:
+    if image is None:
+        raise _error(ERR_NIL_IMAGE, "图片编码失败：输入图像为空。")
+    if type_identifier not in ("public.png", "public.jpeg"):
+        raise _error(ERR_INVALID_ARGUMENT, "图片编码失败：仅支持 public.png 与 public.jpeg。")
+    img = image if isinstance(image, Image.Image) else create_image(np.asarray(image, dtype=np.uint8))
+    return encode_image(img, type_identifier, quality)
+
+
+def write_image_to_file(image, file_path: str, quality: float = 0.9) -> None:
+    if not file_path:
+        raise _error(ERR_INVALID_ARGUMENT, "图片保存失败：输出路径为空。")
+    if image is None:
+        raise _error(ERR_NIL_IMAGE, "图片保存失败：输入图像为空。")
+    img = image if isinstance(image, Image.Image) else create_image(np.asarray(image, dtype=np.uint8))
+    try:
+        save_image(img, file_path, quality)
+    except Exception as exc:
+        raise _error(ERR_IMAGE_WRITE, str(exc) or "图片文件写入失败。")
+
+
+def extract_grid_values_internal(image, opts: Optional[BlindWatermarkOptions],
+                                 block_index_stride: int, block_index_base: int):
+    """对应 QCBlindWatermarkExtractGridValuesInternal；返回 (values, block_cols, block_rows)。
+
+    values 为行优先 float64 数组，纯色填充块为 NaN。
+    """
+    if image is None or block_index_stride <= 0:
+        return None
+    resolved = _resolve_options(opts)
+    rgba = load_image(image)
+    height, width = rgba.shape[:2]
+    if not _size_supported(width, height):
+        raise _error(ERR_INVALID_ARGUMENT, "水印图片尺寸非法：宽高需在 1..16384 且总像素不超过 200,000,000。")
+    padded_width = width + (width & 1)
+    padded_height = height + (height & 1)
+    block_cols = (padded_width // 2) // BLIND_BLOCK_SIZE
+    block_rows = (padded_height // 2) // BLIND_BLOCK_SIZE
+    values = np.full((block_rows, block_cols), np.nan, dtype=np.float64)
+    channel_count = 1 if resolved.luma_only else BLIND_CHANNEL_COUNT
+    column_tiles = math.ceil(width / 8)
+    for bi in range(block_rows):
+        y0 = bi * 8
+        rows = min(8, height - y0)
+        tile_rgba = np.zeros((column_tiles, 8, 8, 4), dtype=np.uint8)
+        band = rgba[y0:y0 + rows]
+        for bj in range(column_tiles):
+            x0 = bj * 8
+            cols = min(8, width - x0)
+            tile_rgba[bj, :rows, :cols, :] = band[:, x0:x0 + cols, :]
+        channels = _zero_out_of_bounds(_rgba_to_yuv_band(tile_rgba), rows, width)
+        if block_cols == 0:
+            continue
+        valid = channels[:block_cols]
+        c0 = valid[:, :, 0::2, 0::2].astype(np.float64)
+        c1 = valid[:, :, 0::2, 1::2].astype(np.float64)
+        c2 = valid[:, :, 1::2, 0::2].astype(np.float64)
+        c3 = valid[:, :, 1::2, 1::2].astype(np.float64)
+        ca = (0.5 * (c0 + c1 + c2 + c3)).astype(np.float32).astype(np.float64)
+        block_indices = block_index_base + bi * block_index_stride + np.arange(block_cols, dtype=np.int64)
+        if resolved.adaptive_strength:
+            scales = _adaptive_strength_scale(valid[:, 0].astype(np.float64), resolved)
+        else:
+            scales = np.ones(block_cols, dtype=np.float64)
+        for c in range(channel_count):
+            blocks = ca[:, c]
+            valid_mask = ~_block_is_uniform_fill(blocks)
+            if np.any(valid_mask):
+                vals = _extract_block_values(blocks[valid_mask], block_indices[valid_mask],
+                                             resolved, scales[valid_mask])
+                values[bi, valid_mask] = vals
+    return values, block_cols, block_rows
+
+
+class GridContext:
+    """逐块网格提取上下文（对应 QCBlindWatermarkGridContextCreate）。"""
+
+    def __init__(self, image, opts: Optional[BlindWatermarkOptions]):
+        resolved = _resolve_options(opts)
+        if not resolved.luma_only:
+            raise _error(ERR_INVALID_ARGUMENT, "网格提取上下文仅支持 lumaOnly = True。")
+        rgba = load_image(image)
+        height, width = rgba.shape[:2]
+        if not _size_supported(width, height):
+            raise _error(ERR_INVALID_ARGUMENT, "水印图片尺寸非法：宽高需在 1..16384 且总像素不超过 200,000,000。")
+        self.options = resolved
+        padded_width = width + (width & 1)
+        padded_height = height + (height & 1)
+        self.block_cols = (padded_width // 2) // BLIND_BLOCK_SIZE
+        self.block_rows = (padded_height // 2) // BLIND_BLOCK_SIZE
+        count = self.block_rows * self.block_cols
+        self.coefs = np.zeros((count, 4, 4), dtype=np.float64)
+        self.scales = np.ones(count, dtype=np.float64)
+        self.valid = np.zeros(count, dtype=bool)
+        column_tiles = math.ceil(width / 8)
+        for bi in range(self.block_rows):
+            y0 = bi * 8
+            rows = min(8, height - y0)
+            tile_rgba = np.zeros((column_tiles, 8, 8, 4), dtype=np.uint8)
+            band = rgba[y0:y0 + rows]
+            for bj in range(column_tiles):
+                x0 = bj * 8
+                cols = min(8, width - x0)
+                tile_rgba[bj, :rows, :cols, :] = band[:, x0:x0 + cols, :]
+            channels = _zero_out_of_bounds(_rgba_to_yuv_band(tile_rgba), rows, width)
+            if self.block_cols == 0:
+                continue
+            valid = channels[:self.block_cols]
+            block = (0.5 * (valid[:, 0, 0::2, 0::2].astype(np.float64) +
+                            valid[:, 0, 0::2, 1::2].astype(np.float64) +
+                            valid[:, 0, 1::2, 0::2].astype(np.float64) +
+                            valid[:, 0, 1::2, 1::2].astype(np.float64))).astype(np.float32).astype(np.float64)
+            ok = ~_block_is_uniform_fill(block)
+            if not np.any(ok):
+                continue
+            indices = bi * self.block_cols + np.nonzero(ok)[0]
+            self.coefs[indices] = dct4_forward(block[ok])
+            scales = _adaptive_strength_scale(valid[:, 0].astype(np.float64), resolved)
+            self.scales[indices] = scales[ok] if resolved.adaptive_strength else scales[ok]
+            self.valid[indices] = True
+
+    def block_is_valid(self, bi: int, bj: int) -> bool:
+        if bi < 0 or bj < 0 or bi >= self.block_rows or bj >= self.block_cols:
+            return False
+        return bool(self.valid[bi * self.block_cols + bj])
+
+    def evaluate_block(self, bi: int, bj: int, virtual_block_index: int) -> float:
+        if bi < 0 or bj < 0 or bi >= self.block_rows or bj >= self.block_cols:
+            return float("nan")
+        index = bi * self.block_cols + bj
+        if not self.valid[index]:
+            return float("nan")
+        coef = self.coefs[index].reshape(16)
+        if self.options.fast_mode:
+            shuffled = coef.reshape(4, 4)
+        else:
+            perm = build_block_permutation(self.options.password_image, int(virtual_block_index))
+            shuffled = coef[perm].reshape(4, 4)
+        sigma = singular_values4_batch(shuffled)
+        scale = self.scales[index]
+        d1 = self.options.d1 * scale
+        d2 = self.options.d2 * scale
+        value = float(demodulate_sigma(np.array([sigma[0]]), d1)[0])
+        if not self.options.fast_mode and d2 > 0.0:
+            second = float(demodulate_sigma(np.array([sigma[1]]), d2)[0])
+            value = (value * 3.0 + second) / 4.0
+        return float(np.clip(value, 0.0, 1.0))

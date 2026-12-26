@@ -1,0 +1,330 @@
+"""命令行工具：qcore-watermark / python -m qcore_watermark。"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from typing import Optional
+
+from . import attack, blind, recovery, watermark
+from ._image import create_gray_image
+from .errors import (
+    BlindWatermarkOptions,
+    QCWatermarkError,
+    WatermarkOptions,
+)
+
+
+def _print_result(result, as_json: bool) -> int:
+    if result is None:
+        if as_json:
+            print(json.dumps({"success": False, "error": "未检测到水印"}, ensure_ascii=False))
+        else:
+            print("未检测到水印")
+        return 1
+    data = result.json_dict()
+    if as_json:
+        print(json.dumps({"success": True, "result": data}, ensure_ascii=False, indent=2))
+    else:
+        print(f"文本: {result.text}")
+        algorithm = getattr(result, "algorithm", None)
+        if algorithm is None:
+            print(f"置信度: {result.confidence:.4f}  分块: {result.block_count}  帧位: {result.frame_bits}")
+        else:
+            print(f"置信度: {result.confidence:.4f}  分块: {result.block_count}  算法: {algorithm}  帧位: {result.frame_bits}")
+    return 0
+
+
+def _parse_int_pair(text: str):
+    parts = text.lower().replace("x", ",").split(",")
+    return int(parts[0]), int(parts[1])
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="qcore-watermark", description="QcoreScanKit 图片水印 Python 版（与 iOS 端双向兼容）")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    # 高层生成/提取
+    gen = sub.add_parser("generate", help="生成带隐藏水印的图片")
+    gen.add_argument("payload", help="要嵌入的文本")
+    gen.add_argument("-o", "--output", required=True)
+    gen.add_argument("--size", default="0x0", help="载体尺寸，如 600x600；0x0 使用默认")
+    gen.add_argument("--algorithm", choices=["dct", "blind"], default="dct")
+    gen.add_argument("--strength", type=float, default=24.0)
+    gen.add_argument("--luma-only", action="store_true")
+    gen.add_argument("--jpeg", action="store_true", help="另外保存同名 .jpg（用于测试有损压缩）")
+
+    ext = sub.add_parser("extract", help="从图片提取隐藏水印")
+    ext.add_argument("image")
+    ext.add_argument("--json", action="store_true")
+
+    cap = sub.add_parser("capacity", help="查询容量")
+    cap.add_argument("--size", default="600x600")
+
+    # 底层盲水印
+    bgen = sub.add_parser("blind-generate", help="生成抗攻击盲水印载体图")
+    bgen.add_argument("payload")
+    bgen.add_argument("-o", "--output", required=True)
+    bgen.add_argument("--size", default="0x0")
+    bgen.add_argument("--d1", type=float, default=36.0)
+    bgen.add_argument("--d2", type=float, default=20.0)
+    bgen.add_argument("--password-image", type=int, default=1)
+    bgen.add_argument("--password-watermark", type=int, default=1)
+    bgen.add_argument("--fast", action="store_true")
+    bgen.add_argument("--luma-only", action="store_true")
+    bgen.add_argument("--adaptive", action="store_true")
+
+    bext = sub.add_parser("blind-extract", help="提取抗攻击盲水印固定帧")
+    bext.add_argument("image")
+    bext.add_argument("--d1", type=float, default=36.0)
+    bext.add_argument("--d2", type=float, default=20.0)
+    bext.add_argument("--password-image", type=int, default=1)
+    bext.add_argument("--password-watermark", type=int, default=1)
+    bext.add_argument("--fast", action="store_true")
+    bext.add_argument("--luma-only", action="store_true")
+    bext.add_argument("--adaptive", action="store_true")
+    bext.add_argument("--json", action="store_true")
+
+    raw = sub.add_parser("blind-embed-raw", help="嵌入自由水印文本或水印图片")
+    raw.add_argument("image")
+    raw.add_argument("-o", "--output", required=True)
+    raw.add_argument("--text")
+    raw.add_argument("--watermark-image")
+    raw.add_argument("--fast", action="store_true")
+    raw.add_argument("--adaptive", action="store_true")
+
+    rext = sub.add_parser("blind-extract-raw", help="提取自由水印")
+    rext.add_argument("image")
+    rext.add_argument("--bits", type=int, required=True)
+    rext.add_argument("--output-image")
+    rext.add_argument("--size", help="提取水印图片时的宽x高")
+    rext.add_argument("--json", action="store_true")
+
+    # 攻击模拟
+    atk = sub.add_parser("attack", help="盲水印攻击模拟")
+    atk.add_argument("image")
+    atk.add_argument("-o", "--output", required=True)
+    atk.add_argument("--kind", required=True, choices=[
+        "crop", "crop-pixels", "resize", "bright", "shelter", "salt-pepper",
+        "rotate", "cut-height", "cut-width", "cut-screenshot", "pad", "tile"])
+    atk.add_argument("--rect", help="crop/cut-screenshot 归一化 x,y,w,h；crop-pixels 像素 x,y,w,h")
+    atk.add_argument("--scale", type=float, default=1.0)
+    atk.add_argument("--size", help="resize/pad/tile 的宽x高")
+    atk.add_argument("--ratio", type=float, default=0.5)
+    atk.add_argument("--count", type=int, default=1)
+    atk.add_argument("--seed", type=int, default=0)
+    atk.add_argument("--angle", type=float, default=45.0)
+    atk.add_argument("--resize-ratio", type=float, default=0.6)
+
+    # 恢复
+    rec = sub.add_parser("recover", help="盲水印几何恢复")
+    rec.add_argument("kind", choices=[
+        "estimate-crop", "recover-crop", "extract-crop", "perspective",
+        "rotation", "rotation-auto", "perspective-auto", "crop-auto"])
+    rec.add_argument("image")
+    rec.add_argument("--template", help="estimate-crop/recover-crop/extract-crop 的模板图")
+    rec.add_argument("--rect", help="裁剪像素矩形 x1,y1,x2,y2")
+    rec.add_argument("--original-size", help="原图尺寸 WxH")
+    rec.add_argument("--output", help="恢复图输出路径")
+    rec.add_argument("--corners", help="透视四角 x1,y1,x2,y2,x3,y3,x4,y4（左上/右上/左下/右下）")
+    rec.add_argument("--output-size", help="输出尺寸 WxH")
+    rec.add_argument("--angle", type=float)
+    rec.add_argument("--timeout", type=float, default=0.0)
+    rec.add_argument("--rotation-aware", action="store_true")
+    rec.add_argument("--json", action="store_true")
+    return parser
+
+
+def _opts_from_args(args) -> BlindWatermarkOptions:
+    return BlindWatermarkOptions(d1=args.d1, d2=args.d2, password_image=args.password_image,
+                                 password_watermark=args.password_watermark,
+                                 fast_mode=getattr(args, "fast", False),
+                                 luma_only=getattr(args, "luma_only", False),
+                                 adaptive_strength=getattr(args, "adaptive", False))
+
+
+def main(argv: Optional[list[str]] = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    try:
+        if args.command == "generate":
+            w, h = _parse_int_pair(args.size)
+            opts = WatermarkOptions(strength=args.strength,
+                                    algorithm=1 if args.algorithm == "blind" else 0,
+                                    luma_only=args.luma_only)
+            img = watermark.create_carrier_image(args.payload, w, h, opts)
+            blind.write_image_to_file(img, args.output)
+            if args.jpeg:
+                import os
+                base = os.path.splitext(args.output)[0]
+                blind.write_image_to_file(img, base + ".jpg", 0.88)
+            print(f"已生成: {args.output}")
+            return 0
+        if args.command == "extract":
+            with open(args.image, "rb") as f:
+                data = f.read()
+            result = watermark.extract(data, error_on_failure=True)
+            return _print_result(result, args.json)
+        if args.command == "capacity":
+            w, h = _parse_int_pair(args.size)
+            print(f"尺寸 {w}x{h}: 标准DCT最大58字节(27..58用512-bit帧)，盲水印核心重复帧最大120字节，"
+                  f"扩展最大 {watermark.extended_max_payload_bytes(w, h)} 字节，"
+                  f"推荐最大 {watermark.recommended_payload_capacity(w, h)} 字节")
+            return 0
+        if args.command == "blind-generate":
+            w, h = _parse_int_pair(args.size)
+            opts = _opts_from_args(args)
+            img = blind.create_carrier_image(args.payload, w, h, opts)
+            blind.write_image_to_file(img, args.output)
+            print(f"已生成: {args.output}")
+            return 0
+        if args.command == "blind-extract":
+            with open(args.image, "rb") as f:
+                data = f.read()
+            result = blind.extract(data, _opts_from_args(args))
+            return _print_result(result, args.json)
+        if args.command == "blind-embed-raw":
+            with open(args.image, "rb") as f:
+                data = f.read()
+            opts = _opts_from_args(args)
+            if args.watermark_image:
+                with open(args.watermark_image, "rb") as f:
+                    wm_data = f.read()
+                img = blind.embed_watermark_image(data, wm_data, opts)
+            elif args.text is not None:
+                img = blind.embed_raw_string(data, args.text, opts)
+            else:
+                print("必须指定 --text 或 --watermark-image", file=sys.stderr)
+                return 2
+            blind.write_image_to_file(img, args.output)
+            print(f"已生成: {args.output}")
+            return 0
+        if args.command == "blind-extract-raw":
+            with open(args.image, "rb") as f:
+                data = f.read()
+            opts = _opts_from_args(args)
+            if args.output_image:
+                w, h = _parse_int_pair(args.size or "0x0")
+                img = blind.extract_watermark_image(data, w, h, opts)
+                blind.write_image_to_file(img, args.output_image)
+                print(f"水印图片已保存: {args.output_image}")
+                return 0
+            result = blind.extract_raw_result(data, args.bits, opts)
+            if args.json:
+                print(json.dumps(result.json_dict(), ensure_ascii=False, indent=2))
+            else:
+                print(f"文本: {result.text}")
+                print(f"比特: {''.join('1' if (b & 1) else '0' for b in result.bits)}")
+                print(f"置信度: {result.confidence:.4f}")
+            return 0
+        if args.command == "attack":
+            with open(args.image, "rb") as f:
+                src = f.read()
+            if args.kind == "crop":
+                rect = [float(v) for v in args.rect.replace("x", ",").split(",")]
+                img = attack.crop(src, tuple(rect), args.scale)
+            elif args.kind == "crop-pixels":
+                rect = [float(v) for v in args.rect.replace("x", ",").split(",")]
+                img = attack.crop_pixels(src, tuple(rect), args.scale)
+            elif args.kind == "resize":
+                w, h = _parse_int_pair(args.size)
+                img = attack.resize(src, w, h)
+            elif args.kind == "bright":
+                img = attack.bright(src, args.ratio)
+            elif args.kind == "shelter":
+                img = attack.shelter(src, args.ratio, args.count, args.seed)
+            elif args.kind == "salt-pepper":
+                img = attack.salt_pepper(src, args.ratio, args.seed)
+            elif args.kind == "rotate":
+                img = attack.rotate(src, args.angle)
+            elif args.kind == "cut-height":
+                img = attack.cut_height(src, args.ratio)
+            elif args.kind == "cut-width":
+                img = attack.cut_width(src, args.ratio)
+            elif args.kind == "cut-screenshot":
+                rect = [float(v) for v in args.rect.replace("x", ",").split(",")]
+                img = attack.cut_screenshot(src, tuple(rect), args.resize_ratio)
+            elif args.kind == "pad":
+                w, h = _parse_int_pair(args.size)
+                img = attack.pad_to_size(src, w, h)
+            else:
+                w, h = _parse_int_pair(args.size)
+                img = attack.tile_to_size(src, w, h)
+            blind.write_image_to_file(img, args.output)
+            print(f"已生成: {args.output}")
+            return 0
+        if args.command == "recover":
+            with open(args.image, "rb") as f:
+                src = f.read()
+            if args.kind == "estimate-crop":
+                with open(args.template, "rb") as f:
+                    tpl = f.read()
+                match = recovery.estimate_crop_parameters(src, tpl)
+                print(json.dumps(match.json_dict(), ensure_ascii=False, indent=2))
+                return 0
+            if args.kind == "recover-crop":
+                rect = [float(v) for v in args.rect.replace("x", ",").split(",")]
+                ow, oh = _parse_int_pair(args.original_size)
+                img = recovery.recover_crop(src, tuple(rect), (ow, oh))
+                blind.write_image_to_file(img, args.output)
+                print(f"已生成: {args.output}")
+                return 0
+            if args.kind == "extract-crop":
+                rect = [float(v) for v in args.rect.replace("x", ",").split(",")]
+                ow, oh = _parse_int_pair(args.original_size)
+                result = recovery.extract_crop_template(src, tuple(rect), (ow, oh))
+                return _print_result(result, args.json)
+            if args.kind == "perspective":
+                vals = [float(v) for v in args.corners.replace("x", ",").split(",")]
+                quad = recovery.Quad(tuple(vals[0:2]), tuple(vals[2:4]), tuple(vals[4:6]), tuple(vals[6:8]))
+                ow, oh = _parse_int_pair(args.output_size)
+                img = recovery.recover_perspective(src, quad, (ow, oh))
+                blind.write_image_to_file(img, args.output)
+                print(f"已生成: {args.output}")
+                return 0
+            if args.kind == "rotation":
+                ow, oh = _parse_int_pair(args.output_size)
+                img = recovery.recover_rotation(src, args.angle, (ow, oh))
+                blind.write_image_to_file(img, args.output)
+                print(f"已生成: {args.output}")
+                return 0
+            if args.kind == "rotation-auto":
+                ow, oh = _parse_int_pair(args.output_size)
+                img, angle = recovery.recover_rotation_auto(src, (ow, oh))
+                blind.write_image_to_file(img, args.output)
+                print(f"已生成: {args.output}  角度: {angle}")
+                return 0
+            if args.kind == "perspective-auto":
+                ow, oh = _parse_int_pair(args.output_size)
+                img, quad = recovery.recover_perspective_auto(src, (ow, oh))
+                blind.write_image_to_file(img, args.output)
+                print(f"已生成: {args.output}  四角: {quad}")
+                return 0
+            if args.kind == "crop-auto":
+                if args.rotation_aware:
+                    if args.timeout > 0:
+                        result = recovery.extract_crop_auto_rotation_aware_with_timeout(src, args.timeout)
+                    else:
+                        result = recovery.extract_crop_auto_rotation_aware(src)
+                else:
+                    if args.timeout > 0:
+                        result = recovery.extract_crop_auto_with_timeout(src, args.timeout)
+                    else:
+                        result = recovery.extract_crop_auto(src)
+                return _print_result(result, args.json)
+        parser.print_help()
+        return 2
+    except QCWatermarkError as exc:
+        if getattr(args, "json", False):
+            print(json.dumps({"success": False, "error": str(exc), "code": exc.code}, ensure_ascii=False))
+        else:
+            print(f"错误: {exc}", file=sys.stderr)
+        return 1
+    except FileNotFoundError as exc:
+        print(f"错误: 文件不存在 {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

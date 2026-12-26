@@ -1,0 +1,273 @@
+"""数值工具：与 Objective-C 实现逐操作对齐的 DCT / SVD / 置换 / 像素工具。"""
+
+from __future__ import annotations
+
+import math
+from typing import Tuple
+
+import numpy as np
+
+MASK64 = 0xFFFFFFFFFFFFFFFF
+
+
+def mix64(x: int) -> int:
+    """splitmix64（对应 QCBlindMix64）。"""
+    x = (x + 0x9E3779B97F4A7C15) & MASK64
+    x = ((x ^ (x >> 30)) * 0xBF58476D1CE4E5B9) & MASK64
+    x = ((x ^ (x >> 27)) * 0x94D049BB133111EB) & MASK64
+    return (x ^ (x >> 31)) & MASK64
+
+
+def next_random(state: int) -> Tuple[int, int]:
+    state = mix64((state + 0x9E3779B97F4A7C15) & MASK64)
+    return state, state
+
+
+def build_block_permutation(password_image: int, block_index: int) -> list[int]:
+    perm = list(range(16))
+    state = ((password_image & 0xFFFFFFFF) << 32) ^ ((block_index & 0xFFFFFFFF) * 0x9E3779B97F4A7C15 & MASK64) ^ 0x51B10C4D3E2A7F19
+    state = mix64(state)
+    for i in range(15, 0, -1):
+        state, r = next_random(state)
+        j = r % (i + 1)
+        perm[i], perm[j] = perm[j], perm[i]
+    return perm
+
+
+def build_watermark_permutation(password_watermark: int, frame_bits: int) -> np.ndarray:
+    perm = np.arange(frame_bits, dtype=np.int64)
+    state = ((password_watermark & 0xFFFFFFFF) << 32) ^ (frame_bits & 0xFFFFFFFF) ^ 0x2C7A5E13D9B4F081
+    state = mix64(state)
+    for i in range(frame_bits - 1, 0, -1):
+        state, r = next_random(state)
+        j = r % (i + 1)
+        perm[i], perm[j] = perm[j], perm[i]
+    return perm
+
+
+def gcd_u32(a: int, b: int) -> int:
+    while b:
+        a, b = b, a % b
+    return a
+
+
+def prepare_bit_mapping(password_image: int, bit_count: int) -> Tuple[int, int]:
+    count = bit_count
+    offset = ((password_image & 0xFFFFFFFF) * 131) % count
+    start = ((password_image & 0xFFFFFFFF) * 2 + 1) % count
+    if start == 0:
+        start = 1
+    multiplier = 1
+    for step in range(count):
+        candidate = (start + step) % count
+        if candidate == 0:
+            continue
+        if gcd_u32(candidate, count) == 1:
+            multiplier = candidate
+            break
+    return multiplier, offset
+
+
+def dct_basis_4() -> np.ndarray:
+    basis = np.zeros((4, 4), dtype=np.float64)
+    for u in range(4):
+        alpha = 0.5 if u == 0 else math.sqrt(0.5)
+        for x in range(4):
+            basis[u, x] = alpha * math.cos(math.pi * (2.0 * x + 1.0) * u / 8.0)
+    return basis
+
+
+def dct_basis_8() -> np.ndarray:
+    basis = np.zeros((8, 8), dtype=np.float64)
+    for k in range(8):
+        alpha = math.sqrt(1.0 / 8.0) if k == 0 else 0.5
+        for n in range(8):
+            basis[k, n] = alpha * math.cos((2.0 * n + 1.0) * k * math.pi / 16.0)
+    return basis
+
+
+DCT4 = dct_basis_4()
+DCT8 = dct_basis_8()
+
+
+def dct4_forward(block: np.ndarray) -> np.ndarray:
+    """4×4 正交 DCT-II：C * block * C^T；支持批处理 (...,4,4)。"""
+    return np.einsum("uy,...yx,vx->...uv", DCT4, block, DCT4, optimize=True)
+
+
+def dct4_inverse(coef: np.ndarray) -> np.ndarray:
+    """4×4 逆 DCT：C^T * coef * C。"""
+    return np.einsum("uy,...uv,vx->...yx", DCT4, coef, DCT4, optimize=True)
+
+
+def dct8_forward(block: np.ndarray) -> np.ndarray:
+    return np.einsum("uy,...yx,vx->...uv", DCT8, block, DCT8, optimize=True)
+
+
+def dct8_inverse(coef: np.ndarray) -> np.ndarray:
+    return np.einsum("uy,...uv,vx->...yx", DCT8, coef, DCT8, optimize=True)
+
+
+def _find_orthonormal_column(existing: np.ndarray, existing_count: int) -> np.ndarray | None:
+    """单块 SVD 秩亏补全，与 Objective-C QCBlindFindOrthonormalColumn 完全一致。"""
+    for axis in range(4):
+        vec = np.zeros(4, dtype=np.float64)
+        vec[axis] = 1.0
+        for k in range(existing_count):
+            proj = float(np.dot(existing[:, k], vec))
+            vec -= proj * existing[:, k]
+        norm = float(np.linalg.norm(vec))
+        if norm > 0.25:
+            return vec / norm
+    return None
+
+
+def svd4_batch(a: np.ndarray) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """批量 4×4 单边 Jacobi SVD，严格复刻 QCBlindSVD 的运算顺序。
+
+    :param a: 形状 (N,4,4) 的 float64 矩阵。
+    :return: (U, sigma, V)，满足 a = U @ diag(sigma) @ V^T，sigma 降序。
+    """
+    a = np.asarray(a, dtype=np.float64)
+    squeeze = a.ndim == 2
+    if squeeze:
+        a = a[None, :, :]
+    n = a.shape[0]
+    b = a.copy()
+    v = np.broadcast_to(np.eye(4, dtype=np.float64), (n, 4, 4)).copy()
+    for _sweep in range(20):
+        off = 0.0
+        for p in range(4):
+            for q in range(p + 1, 4):
+                col_p = b[:, :, p]
+                col_q = b[:, :, q]
+                alpha = np.sum(col_p * col_p, axis=1)
+                beta = np.sum(col_q * col_q, axis=1)
+                gamma = np.sum(col_p * col_q, axis=1)
+                denom = np.sqrt(alpha * beta)
+                ratio = np.zeros(n, dtype=np.float64)
+                valid_denom = denom > 1e-18
+                ratio[valid_denom] = np.abs(gamma[valid_denom]) / denom[valid_denom]
+                off += float(np.sum(ratio[valid_denom] ** 2))
+                rot = valid_denom & (ratio > 1e-15)
+                if not np.any(rot):
+                    continue
+                idx = np.nonzero(rot)[0]
+                al = alpha[idx]
+                be = beta[idx]
+                ga = gamma[idx]
+                zeta = (be - al) / (2.0 * ga)
+                sign = np.where(zeta >= 0.0, 1.0, -1.0)
+                t = sign / (np.abs(zeta) + np.sqrt(1.0 + zeta * zeta))
+                c = 1.0 / np.sqrt(1.0 + t * t)
+                s = c * t
+                bp = b[idx, :, p].copy()
+                bq = b[idx, :, q].copy()
+                vp = v[idx, :, p].copy()
+                vq = v[idx, :, q].copy()
+                b[idx, :, p] = c[:, None] * bp - s[:, None] * bq
+                b[idx, :, q] = s[:, None] * bp + c[:, None] * bq
+                v[idx, :, p] = c[:, None] * vp - s[:, None] * vq
+                v[idx, :, q] = s[:, None] * vp + c[:, None] * vq
+        if off <= 1e-24:
+            break
+
+    norms = np.sqrt(np.sum(b * b, axis=1))  # (N,4)
+    # 与 C 冒泡排序完全相同的降序稳定排序
+    order = np.argsort(-norms, axis=1, kind="stable")
+    out_sigma = np.take_along_axis(norms, order, axis=1)
+    out_v = np.take_along_axis(v, order[:, None, :], axis=2)
+    out_u = np.zeros((n, 4, 4), dtype=np.float64)
+    rows = np.arange(n)[:, None]
+    for k in range(4):
+        src = order[:, k]
+        norm_k = norms[np.arange(n), src]
+        valid = norm_k > 1e-10
+        if np.any(valid):
+            out_u[valid, :, k] = b[valid, :, src[valid]] / norm_k[valid, None]
+        for row in np.nonzero(~valid)[0]:
+            extra = _find_orthonormal_column(out_u[row], k)
+            if extra is not None:
+                out_u[row, :, k] = extra
+            else:
+                out_u[row, k, k] = 1.0
+    if squeeze:
+        return out_u[0], out_sigma[0], out_v[0]
+    return out_u, out_sigma, out_v
+
+
+def singular_values4_batch(a: np.ndarray) -> np.ndarray:
+    """只计算 4×4 矩阵按降序排列的 4 个奇异值，与 QCBlindSingularValues4x4 一致。"""
+    a = np.asarray(a, dtype=np.float64)
+    squeeze = a.ndim == 2
+    if squeeze:
+        a = a[None, :, :]
+    n = a.shape[0]
+    b = a.copy()
+    for _sweep in range(20):
+        off = 0.0
+        for p in range(4):
+            for q in range(p + 1, 4):
+                col_p = b[:, :, p]
+                col_q = b[:, :, q]
+                alpha = np.sum(col_p * col_p, axis=1)
+                beta = np.sum(col_q * col_q, axis=1)
+                gamma = np.sum(col_p * col_q, axis=1)
+                denom = np.sqrt(alpha * beta)
+                ratio = np.zeros(n, dtype=np.float64)
+                valid_denom = denom > 1e-18
+                ratio[valid_denom] = np.abs(gamma[valid_denom]) / denom[valid_denom]
+                off += float(np.sum(ratio[valid_denom] ** 2))
+                rot = valid_denom & (ratio > 1e-15)
+                if not np.any(rot):
+                    continue
+                idx = np.nonzero(rot)[0]
+                al = alpha[idx]
+                be = beta[idx]
+                ga = gamma[idx]
+                zeta = (be - al) / (2.0 * ga)
+                sign = np.where(zeta >= 0.0, 1.0, -1.0)
+                t = sign / (np.abs(zeta) + np.sqrt(1.0 + zeta * zeta))
+                c = 1.0 / np.sqrt(1.0 + t * t)
+                s = c * t
+                bp = b[idx, :, p].copy()
+                bq = b[idx, :, q].copy()
+                b[idx, :, p] = c[:, None] * bp - s[:, None] * bq
+                b[idx, :, q] = s[:, None] * bp + c[:, None] * bq
+        if off <= 1e-24:
+            break
+    norms = np.sqrt(np.sum(b * b, axis=1))
+    order = np.argsort(-norms, axis=1, kind="stable")
+    result = np.take_along_axis(norms, order, axis=1)
+    return result[0] if squeeze else result
+
+
+def quantize_sigma(sigma: float, d: float, bit: int) -> float:
+    base = math.floor(sigma / d)
+    return (base + 0.25 + 0.5 * float(bit & 1)) * d
+
+
+def demodulate_sigma(sigma: np.ndarray, d: float) -> np.ndarray:
+    q = sigma / d
+    rem = q - np.floor(q)
+    rem = np.where(rem < 0.0, rem + 1.0, rem)
+    rem = np.where(rem >= 1.0, rem - 1.0, rem)
+    return rem
+
+
+def clamp_pixel_c(value: np.ndarray) -> np.ndarray:
+    """对应 QCBlindClampPixel：value + (value>=0?0.5:-0.5)，截断到 0..255。"""
+    v = np.asarray(value, dtype=np.float64)
+    rounded = v + np.where(v >= 0.0, 0.5, -0.5)
+    out = np.floor(rounded)
+    out = np.where(~np.isfinite(v), 0.0, out)
+    return np.clip(out, 0, 255).astype(np.uint8)
+
+
+def clamp_pixel_lrint(value: np.ndarray) -> np.ndarray:
+    """对应 QCWatermarkClampPixel：value<=0 ->0，>=255 ->255，其余 lrint（银行家舍入）。"""
+    v = np.asarray(value, dtype=np.float64)
+    out = np.rint(v)
+    out = np.where(v <= 0.0, 0.0, out)
+    out = np.where(v >= 255.0, 255.0, out)
+    return np.clip(out, 0, 255).astype(np.uint8)

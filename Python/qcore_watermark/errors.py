@@ -1,0 +1,126 @@
+"""错误类型与公共数据结构。"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any, Dict, Optional
+
+WATERMARK_ERROR_DOMAIN = "com.qcore.watermark.error"
+BLIND_ERROR_DOMAIN = "com.qcore.blindwatermark.error"
+ATTACK_ERROR_DOMAIN = "com.qcore.blindwatermark.attack.error"
+RECOVERY_ERROR_DOMAIN = "com.qcore.blindwatermark.recovery.error"
+
+
+class QCWatermarkError(Exception):
+    """对应 NSError（domain + code + localizedDescription）。"""
+
+    def __init__(self, code: int, message: str, domain: str = WATERMARK_ERROR_DOMAIN):
+        super().__init__(message)
+        self.code = int(code)
+        self.message = message
+        self.domain = domain
+
+    def __str__(self) -> str:
+        return self.message
+
+
+# 错误码（与 Objective-C 头文件完全一致）
+ERR_INVALID_ARGUMENT = 1
+ERR_INVALID_PAYLOAD = 2
+ERR_NIL_IMAGE = 3
+ERR_IMAGE_TOO_SMALL = 4
+ERR_IMAGE_READ = 5
+ERR_IMAGE_WRITE = 6
+ERR_NOT_DETECTED = 7
+# 恢复模块额外错误码
+ERR_RECOVERY_NOT_MATCHED = 6
+ERR_RECOVERY_TIMEOUT = 7
+
+
+@dataclass
+class WatermarkOptions:
+    """QCWatermarkOptions。strength 默认 24（8..64），algorithm 0=标准 DCT，1=盲水印。"""
+
+    strength: float = 24.0
+    algorithm: int = 0
+    luma_only: bool = False
+
+
+@dataclass
+class WatermarkResult:
+    """QCWatermarkResult：text/valid/confidence/block_count/algorithm/frame_bits/extended。"""
+
+    text: str
+    valid: bool = True
+    confidence: float = 0.0
+    block_count: int = 0
+    algorithm: int = 0
+    frame_bits: int = 0
+    extended: bool = False
+
+    def json_dict(self) -> Dict[str, Any]:
+        return {
+            "text": self.text,
+            "valid": self.valid,
+            "confidence": self.confidence,
+            "block_count": self.block_count,
+            "algorithm": self.algorithm,
+            "frame_bits": self.frame_bits,
+            "extended": self.extended,
+        }
+
+
+@dataclass
+class BlindWatermarkOptions:
+    """QCBlindWatermarkOptions。字段名使用 Python 风格，语义与 iOS 完全一致。"""
+
+    d1: float = 36.0
+    d2: float = 20.0
+    password_image: int = 1
+    password_watermark: int = 1
+    fast_mode: bool = False
+    luma_only: bool = False
+    adaptive_strength: bool = False
+
+
+@dataclass
+class BlindWatermarkResult:
+    payload_data: bytes
+    text: Optional[str]
+    valid: bool = True
+    confidence: float = 0.0
+    block_count: int = 0
+    frame_bits: int = 0
+
+    def json_dict(self) -> Dict[str, Any]:
+        return {
+            "text": self.text or "",
+            "payload_length": len(self.payload_data),
+            "valid": self.valid,
+            "confidence": self.confidence,
+            "block_count": self.block_count,
+            "frame_bits": self.frame_bits,
+        }
+
+
+@dataclass
+class BlindWatermarkRawResult:
+    """自由水印底层投票结果，对应 QCBlindWatermarkRawResult。"""
+
+    averages: list[float]
+    weighted_averages: Optional[list[float]]
+    bits: bytes  # 每字节 0/1
+    byte_data: bytes
+    text: Optional[str]
+    bit_count: int
+    confidence: float
+    block_count: int
+
+    def json_dict(self) -> Dict[str, Any]:
+        return {
+            "text": self.text or "",
+            "bit_count": self.bit_count,
+            "confidence": self.confidence,
+            "block_count": self.block_count,
+            "bits": "".join("1" if (b & 1) else "0" for b in self.bits),
+        }

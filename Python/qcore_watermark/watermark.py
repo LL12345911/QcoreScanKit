@@ -1,0 +1,1133 @@
+"""隐藏式图片数字水印（QCWatermark 的 Python 对齐实现）。
+
+包含：标准 8×8 DCT 中频差分、抗攻击盲水印固定帧、高鲁棒核心重复帧、扩展自由水印、紧凑 JSON 载荷裁剪。
+"""
+
+from __future__ import annotations
+
+import json
+import math
+from typing import Any, Dict, List, Optional, Sequence, Tuple
+
+import numpy as np
+from PIL import Image, ImageDraw
+
+from . import blind
+from ._image import (
+    create_image,
+    encode_image,
+    load_image,
+    resize_rgba_bilinear,
+    rotate_quarter_rgba,
+)
+from ._numeric import DCT8, clamp_pixel_lrint, dct8_forward, dct8_inverse, gcd_u32
+from .errors import (
+    ATTACK_ERROR_DOMAIN,
+    ERR_IMAGE_TOO_SMALL,
+    ERR_INVALID_ARGUMENT,
+    ERR_INVALID_PAYLOAD,
+    ERR_NIL_IMAGE,
+    ERR_NOT_DETECTED,
+    BlindWatermarkOptions,
+    BlindWatermarkRawResult,
+    QCWatermarkError,
+    WATERMARK_ERROR_DOMAIN,
+    WatermarkOptions,
+    WatermarkResult,
+)
+from .reed_solomon import decode_block as rs_decode_block, encode_block as rs_encode_block
+
+MAX_PAYLOAD_BYTES = 58
+DEFAULT_CARRIER_SIZE = 600
+LEGACY_MAX_PAYLOAD_BYTES = 26
+CORE_ROBUST_MAX_PAYLOAD_BYTES = 120
+ALGO_DCT = 0
+ALGO_BLIND = 1
+
+BLOCK_SIZE = 8
+LEGACY_FRAME_BITS = 256
+LEGACY_FRAME_BYTES = 32
+LEGACY_PAYLOAD_BYTES = 26
+LEGACY_CRC_INDEX = 30
+FRAME_BITS = 512
+FRAME_BYTES = 64
+PAYLOAD_BYTES = 58
+CRC_INDEX = 62
+HEADER_BYTES = 4
+
+EXTENDED_VERSION = 4
+EXTENDED_INTERLEAVED_VERSION = 5
+EXTENDED_LEGACY_VERSION = 3
+CORE_VERSION = 6
+CORE_DATA_BYTES = 127
+CORE_PARITY_BYTES = 128
+CORE_ENCODED_BYTES = 255
+CORE_ENCODED_BITS = 2040
+CORE_HEADER_BYTES = 7
+CORE_MAX_PAYLOAD_BYTES = 120
+EXTENDED_HEADER_BYTES = 7
+EXTENDED_MAX_PAYLOAD_LIMIT = 65535
+CORE_MIN_BLOCKS = 2041
+EXTENDED_PARITY_BYTES = 32
+EXTENDED_PARITY_MAX = 128
+EXTENDED_PARITY_MIN = 32
+EXTENDED_BLIND_STRENGTH = 28.0
+EXTENDED_LEGACY_BLIND_STRENGTH = 56.0
+BLIND_IMAGE_MAX_SIDE = 16384
+BLIND_IMAGE_MAX_PIXELS = 200000000
+
+MAGIC0 = 0x51
+MAGIC1 = 0x57
+VERSION_LEGACY = 1
+VERSION = 2
+
+DEFAULT_FIELD_DROP_ORDER = [
+    "extra", "remark", "appBuildNumber", "timeZone", "locale",
+    "userName", "realName", "companyName", "device",
+    "nameFlag", "image", "objectKey",
+]
+
+
+def _error(code: int, message: str) -> QCWatermarkError:
+    return QCWatermarkError(code, message, WATERMARK_ERROR_DOMAIN)
+
+
+def default_options() -> WatermarkOptions:
+    return WatermarkOptions()
+
+
+def _resolve_options(opts: Optional[WatermarkOptions]) -> Tuple[float, int, bool]:
+    resolved = opts if opts is not None else default_options()
+    if not math.isfinite(resolved.strength) or resolved.strength < 8.0 or resolved.strength > 64.0:
+        raise _error(ERR_INVALID_ARGUMENT, "水印生成失败：strength 需在 8..64。")
+    if resolved.algorithm not in (ALGO_DCT, ALGO_BLIND):
+        raise _error(ERR_INVALID_ARGUMENT, "水印生成失败：algorithm 仅支持标准 DCT（0）或抗攻击盲水印（1）。")
+    return resolved.strength, resolved.algorithm, bool(resolved.luma_only)
+
+
+def _crc16(data: bytes) -> int:
+    crc = 0xFFFF
+    for byte in data:
+        crc ^= byte << 8
+        for _ in range(8):
+            if crc & 0x8000:
+                crc = ((crc << 1) ^ 0x1021) & 0xFFFF
+            else:
+                crc = (crc << 1) & 0xFFFF
+    return crc
+
+
+# ---------------------------------------------------------------------------
+# 标准帧（version 1/2）
+# ---------------------------------------------------------------------------
+
+def _build_frame(payload: str) -> Tuple[bytes, int]:
+    if not isinstance(payload, str) or not payload:
+        raise _error(ERR_INVALID_PAYLOAD, "水印生成失败：payload 不能为空。")
+    data = payload.encode("utf-8")
+    if not data:
+        raise _error(ERR_INVALID_PAYLOAD, "水印生成失败：payload 不能为空。")
+    if len(data) > PAYLOAD_BYTES:
+        raise _error(ERR_INVALID_PAYLOAD,
+                     f"水印生成失败：当前文本 UTF-8 长度为 {len(data)} 字节，超过上限 {PAYLOAD_BYTES} 字节（中文约 19 字），请缩短文本。")
+    legacy = len(data) <= LEGACY_PAYLOAD_BYTES
+    frame_bytes = LEGACY_FRAME_BYTES if legacy else FRAME_BYTES
+    frame_bits = LEGACY_FRAME_BITS if legacy else FRAME_BITS
+    crc_index = frame_bytes - 2
+    frame = bytearray(frame_bytes)
+    frame[0] = MAGIC0
+    frame[1] = MAGIC1
+    frame[2] = VERSION_LEGACY if legacy else VERSION
+    frame[3] = len(data)
+    frame[4:4 + len(data)] = data
+    crc = _crc16(bytes(frame[:crc_index]))
+    frame[crc_index] = (crc >> 8) & 0xFF
+    frame[crc_index + 1] = crc & 0xFF
+    return bytes(frame), frame_bits
+
+
+def _parse_frame(frame: bytes, frame_bytes: int) -> Optional[str]:
+    if frame_bytes == LEGACY_FRAME_BYTES:
+        expected_version, max_payload, crc_index = VERSION_LEGACY, LEGACY_PAYLOAD_BYTES, LEGACY_CRC_INDEX
+    elif frame_bytes == FRAME_BYTES:
+        expected_version, max_payload, crc_index = VERSION, PAYLOAD_BYTES, CRC_INDEX
+    else:
+        return None
+    if frame is None or len(frame) < frame_bytes:
+        return None
+    if frame[0] != MAGIC0 or frame[1] != MAGIC1 or frame[2] != expected_version:
+        return None
+    length = frame[3]
+    if length <= 0 or length > max_payload:
+        return None
+    expected = (frame[crc_index] << 8) | frame[crc_index + 1]
+    if _crc16(frame[:crc_index]) != expected:
+        return None
+    try:
+        text = frame[4:4 + length].decode("utf-8", errors="strict")
+    except UnicodeDecodeError:
+        return None
+    return text if text else None
+
+
+def _validate_size(width: int, height: int, required_bits: int) -> None:
+    if width == 0 or height == 0:
+        raise _error(ERR_INVALID_ARGUMENT, "水印处理失败：图像尺寸不能为 0。")
+    cols = width // BLOCK_SIZE
+    rows = height // BLOCK_SIZE
+    if cols * rows < required_bits:
+        if required_bits > LEGACY_FRAME_BITS:
+            raise _error(ERR_IMAGE_TOO_SMALL, "水印处理失败：扩容水印（27..58 字节）至少需要 192×192 像素（512 个 8×8 分块）。")
+        raise _error(ERR_IMAGE_TOO_SMALL, "水印处理失败：图片至少需要 128×128 像素（256 个 8×8 分块）。")
+
+
+# ---------------------------------------------------------------------------
+# 抗攻击盲水印选项与扩展/核心帧
+# ---------------------------------------------------------------------------
+
+def _make_blind_options(strength: float) -> BlindWatermarkOptions:
+    return BlindWatermarkOptions(d1=strength * 1.5, d2=strength * (5.0 / 6.0))
+
+
+def _make_extended_blind_options(strength: float) -> BlindWatermarkOptions:
+    opts = _make_blind_options(strength)
+    opts.luma_only = True
+    opts.adaptive_strength = False
+    return opts
+
+
+def _blind_image_size_supported(width: int, height: int) -> bool:
+    return (width > 0 and height > 0 and width <= BLIND_IMAGE_MAX_SIDE
+            and height <= BLIND_IMAGE_MAX_SIDE and width * height <= BLIND_IMAGE_MAX_PIXELS)
+
+
+def _blind_block_count(width: int, height: int) -> int:
+    if width <= 0 or height <= 0:
+        return 0
+    padded_w = width + (width & 1)
+    padded_h = height + (height & 1)
+    return (padded_w // 8) * (padded_h // 8)
+
+
+def _extended_capacity_bits(width: int, height: int) -> int:
+    blocks = _blind_block_count(width, height)
+    return blocks - 1 if blocks >= 2 else 0
+
+
+def _extended_encoded_block_count_for_parity(capacity_bytes: int, parity_bytes: int) -> int:
+    if capacity_bytes <= parity_bytes:
+        return 0
+    blocks = (capacity_bytes + 254) // 255
+    if blocks == 0 or capacity_bytes <= blocks * parity_bytes:
+        return 0
+    return blocks
+
+
+def _extended_encoded_block_count(capacity_bytes: int) -> int:
+    return _extended_encoded_block_count_for_parity(capacity_bytes, EXTENDED_PARITY_BYTES)
+
+
+def _extended_interleave_stride(encoded_bits: int) -> int:
+    if encoded_bits <= 1:
+        return 1
+    stride = 6151 % encoded_bits
+    if (stride & 1) == 0:
+        stride += 1
+    if stride >= encoded_bits:
+        stride = 1
+    attempts = 0
+    while gcd_u32(stride, encoded_bits) != 1 and attempts < encoded_bits:
+        stride += 2
+        if stride >= encoded_bits:
+            stride = 1
+        attempts += 1
+    return stride
+
+
+def _select_extended_parity(full_bytes: int, payload_length: int) -> Optional[Tuple[int, int, int]]:
+    required_frame_bytes = EXTENDED_HEADER_BYTES + payload_length
+    parity = EXTENDED_PARITY_MAX
+    while parity >= EXTENDED_PARITY_MIN:
+        blocks = _extended_encoded_block_count_for_parity(full_bytes, parity)
+        if blocks > 0:
+            parity_total = blocks * parity
+            if full_bytes > parity_total:
+                data_bytes = full_bytes - parity_total
+                if data_bytes >= required_frame_bytes and data_bytes > EXTENDED_HEADER_BYTES:
+                    return parity, blocks, data_bytes
+        parity -= 2
+    return None
+
+
+def extended_max_payload_bytes(width: int = 0, height: int = 0) -> int:
+    resolved_width = DEFAULT_CARRIER_SIZE if width == 0 else width
+    resolved_height = DEFAULT_CARRIER_SIZE if height == 0 else height
+    if resolved_width <= 0 or resolved_height <= 0 or not _blind_image_size_supported(resolved_width, resolved_height):
+        return 0
+    capacity_bits = _extended_capacity_bits(resolved_width, resolved_height)
+    full_bytes = capacity_bits // 8
+    blocks = _extended_encoded_block_count(full_bytes)
+    if blocks == 0:
+        return 0
+    data_bytes = full_bytes - blocks * EXTENDED_PARITY_BYTES
+    if data_bytes <= EXTENDED_HEADER_BYTES:
+        return 0
+    max_payload = data_bytes - EXTENDED_HEADER_BYTES
+    return min(max_payload, EXTENDED_MAX_PAYLOAD_LIMIT)
+
+
+def recommended_payload_capacity(width: int = 0, height: int = 0) -> int:
+    resolved_width = DEFAULT_CARRIER_SIZE if width == 0 else width
+    resolved_height = DEFAULT_CARRIER_SIZE if height == 0 else height
+    if resolved_width <= 0 or resolved_height <= 0 or not _blind_image_size_supported(resolved_width, resolved_height):
+        return 0
+    blocks = _blind_block_count(resolved_width, resolved_height)
+    capacity_bits = _extended_capacity_bits(resolved_width, resolved_height)
+    extended_max = extended_max_payload_bytes(resolved_width, resolved_height)
+    fixed_max = 0
+    if blocks >= 512:
+        fixed_max = PAYLOAD_BYTES
+    elif blocks >= 256:
+        fixed_max = LEGACY_PAYLOAD_BYTES
+    pixels = float(resolved_width) * float(resolved_height)
+    if pixels < 2000000.0:
+        if capacity_bits >= CORE_MIN_BLOCKS and extended_max > 0:
+            return min(CORE_MAX_PAYLOAD_BYTES, extended_max)
+        return min(CORE_MAX_PAYLOAD_BYTES, max(fixed_max, extended_max))
+    return extended_max
+
+
+def _build_core_bits(payload_data: bytes) -> bytes:
+    length = len(payload_data)
+    if length == 0 or length > CORE_MAX_PAYLOAD_BYTES:
+        raise _error(ERR_INVALID_PAYLOAD, f"水印生成失败：核心重复帧载荷长度需在 1..{CORE_MAX_PAYLOAD_BYTES} 字节。")
+    data = bytearray(CORE_DATA_BYTES)
+    data[0] = MAGIC0
+    data[1] = MAGIC1
+    data[2] = CORE_VERSION
+    data[3] = (length >> 8) & 0xFF
+    data[4] = length & 0xFF
+    data[5:5 + length] = payload_data
+    crc = _crc16(bytes(data[:5 + length]))
+    data[5 + length] = (crc >> 8) & 0xFF
+    data[6 + length] = crc & 0xFF
+    parity = rs_encode_block(bytes(data), CORE_PARITY_BYTES)
+    bits = np.zeros(CORE_ENCODED_BITS, dtype=np.uint8)
+    bits[:CORE_DATA_BYTES * 8] = np.unpackbits(np.frombuffer(bytes(data), dtype=np.uint8))
+    bits[CORE_DATA_BYTES * 8:] = np.unpackbits(np.frombuffer(parity, dtype=np.uint8))
+    return bits.tobytes()
+
+
+def _parse_core_bits(bit_data: bytes | np.ndarray) -> Optional[str]:
+    if bit_data is None or len(bit_data) < CORE_ENCODED_BITS:
+        return None
+    bits = np.frombuffer(bit_data, dtype=np.uint8) if not isinstance(bit_data, np.ndarray) else bit_data
+    data_arr = np.packbits(bits[:CORE_DATA_BYTES * 8] & 1)
+    parity_arr = np.packbits(bits[CORE_DATA_BYTES * 8:CORE_ENCODED_BITS] & 1)
+    decoded = rs_decode_block(data_arr.tobytes(), parity_arr.tobytes(), CORE_PARITY_BYTES)
+    if decoded is None:
+        return None
+    data = decoded
+    if data[0] != MAGIC0 or data[1] != MAGIC1 or data[2] != CORE_VERSION:
+        return None
+    length = (data[3] << 8) | data[4]
+    if length == 0 or length > CORE_MAX_PAYLOAD_BYTES or length + 7 > CORE_DATA_BYTES:
+        return None
+    expected = (data[5 + length] << 8) | data[6 + length]
+    if _crc16(data[:5 + length]) != expected:
+        return None
+    try:
+        text = data[5:5 + length].decode("utf-8", errors="strict")
+    except UnicodeDecodeError:
+        return None
+    return text if text else None
+
+
+def _parse_core_candidates(raw: Optional[BlindWatermarkRawResult]) -> Optional[str]:
+    if raw is None or raw.bits is None:
+        return None
+    text = _parse_core_bits(raw.bits)
+    if text:
+        return text
+    thresholds = (0.5, 0.45, 0.55, 0.4, 0.6, 0.35, 0.65)
+    for values in (raw.averages, raw.weighted_averages):
+        if not values or len(values) < CORE_ENCODED_BITS:
+            continue
+        arr = np.asarray(values, dtype=np.float64)
+        for threshold in thresholds:
+            bits = (arr > threshold).astype(np.uint8)
+            text = _parse_core_bits(bits)
+            if text:
+                return text
+    return None
+
+
+def _decode_core_vote_values(values: Optional[Sequence[float]], block_count: int) -> Optional[WatermarkResult]:
+    if not values or len(values) < CORE_ENCODED_BITS:
+        return None
+    arr = np.asarray(values, dtype=np.float64)
+    thresholds = (0.5, 0.48, 0.52, 0.45, 0.55, 0.42, 0.58, 0.4, 0.6, 0.38, 0.62, 0.35, 0.65)
+    for threshold in thresholds:
+        bits = (arr > threshold).astype(np.uint8)
+        text = _parse_core_bits(bits)
+        if not text:
+            continue
+        ideal = bits.astype(np.float64)
+        agree = np.clip(1.0 - np.abs(arr - ideal), 0.0, 1.0)
+        confidence = float(np.mean(agree))
+        return WatermarkResult(text=text, confidence=confidence, block_count=block_count,
+                               algorithm=ALGO_BLIND, frame_bits=CORE_ENCODED_BITS, extended=True)
+    return None
+
+
+def extract_core_from_vote_averages(averages: Optional[Sequence[float]],
+                                    weighted_averages: Optional[Sequence[float]],
+                                    block_count: int) -> Optional[WatermarkResult]:
+    result = _decode_core_vote_values(averages, block_count)
+    if result is None:
+        result = _decode_core_vote_values(weighted_averages, block_count)
+    return result
+
+
+def _extract_core_robust(rgba: np.ndarray) -> Optional[WatermarkResult]:
+    height, width = rgba.shape[:2]
+    capacity_bits = _extended_capacity_bits(width, height)
+    if capacity_bits < CORE_ENCODED_BITS:
+        return None
+    strong = _make_extended_blind_options(EXTENDED_BLIND_STRENGTH)
+    for turns in range(4):
+        candidate = rotate_quarter_rgba(rgba, turns) if turns else rgba
+        try:
+            raw = blind._extract_raw_result(candidate, CORE_ENCODED_BITS, strong)
+        except QCWatermarkError:
+            continue
+        text = _parse_core_candidates(raw)
+        if text:
+            return WatermarkResult(text=text, confidence=raw.confidence, block_count=raw.block_count,
+                                   algorithm=ALGO_BLIND, frame_bits=CORE_ENCODED_BITS, extended=True)
+    return None
+
+
+def _build_extended_bits(payload_data: bytes, capacity_bits: int) -> Tuple[np.ndarray, int]:
+    length = len(payload_data)
+    full_bytes = capacity_bits // 8
+    legacy_blocks = _extended_encoded_block_count(full_bytes)
+    legacy_data_bytes = full_bytes - legacy_blocks * EXTENDED_PARITY_BYTES if legacy_blocks > 0 else 0
+    capacity_payload_bytes = legacy_data_bytes - EXTENDED_HEADER_BYTES if legacy_data_bytes > EXTENDED_HEADER_BYTES else 0
+    max_payload_bytes = min(capacity_payload_bytes, EXTENDED_MAX_PAYLOAD_LIMIT)
+    if length == 0 or length > max_payload_bytes:
+        raise _error(ERR_INVALID_PAYLOAD,
+                     f"水印生成失败：当前文本 UTF-8 长度为 {length} 字节，超过当前载体扩展模式上限 {max_payload_bytes} 字节，请缩短文本或增大载体尺寸。")
+    selected = _select_extended_parity(full_bytes, length)
+    if selected is None:
+        raise _error(ERR_INVALID_PAYLOAD, "水印生成失败：当前载体容量不足以容纳扩展水印帧。")
+    parity_bytes, blocks, data_bytes = selected
+    interleaved = parity_bytes > EXTENDED_PARITY_BYTES
+    version = EXTENDED_INTERLEAVED_VERSION if interleaved else EXTENDED_VERSION
+    frame_bytes = EXTENDED_HEADER_BYTES + length
+    raw = bytearray(data_bytes)
+    raw[0] = MAGIC0
+    raw[1] = MAGIC1
+    raw[2] = version
+    raw[3] = (length >> 8) & 0xFF
+    raw[4] = length & 0xFF
+    raw[5:5 + length] = payload_data
+    crc = _crc16(bytes(raw[:5 + length]))
+    raw[5 + length] = (crc >> 8) & 0xFF
+    raw[6 + length] = crc & 0xFF
+
+    max_block_data_bytes = 255 - parity_bytes
+    encoded = bytearray(full_bytes)
+    data_offset = 0
+    encoded_offset = 0
+    for _block in range(blocks):
+        remaining = data_bytes - data_offset
+        block_data_bytes = min(remaining, max_block_data_bytes)
+        if block_data_bytes > 0:
+            source = bytes(raw[data_offset:data_offset + block_data_bytes])
+            encoded[encoded_offset:encoded_offset + block_data_bytes] = source
+            parity = rs_encode_block(source, parity_bytes)
+            encoded[encoded_offset + block_data_bytes:encoded_offset + block_data_bytes + parity_bytes] = parity
+        data_offset += block_data_bytes
+        encoded_offset += block_data_bytes + parity_bytes
+
+    encoded_bits = full_bytes * 8
+    bits = np.zeros(capacity_bits, dtype=np.uint8)
+    if interleaved:
+        stride = _extended_interleave_stride(encoded_bits)
+        for i in range(min(encoded_bits, capacity_bits)):
+            position = (i * stride) % encoded_bits
+            bits[position] = (encoded[i // 8] >> (7 - (i % 8))) & 1
+    else:
+        for i in range(min(encoded_bits, capacity_bits)):
+            bits[i] = (encoded[i // 8] >> (7 - (i % 8))) & 1
+    return bits, frame_bytes * 8
+
+
+def _read_encoded_byte(bits: np.ndarray, byte_index: int, stride: int, encoded_bits: int) -> int:
+    if stride == 0 or encoded_bits == 0:
+        start = byte_index * 8
+        value = 0
+        for i in range(8):
+            value = (value << 1) | (int(bits[start + i]) & 1)
+        return value
+    value = 0
+    for i in range(8):
+        encoded_index = byte_index * 8 + i
+        position = (encoded_index * stride) % encoded_bits
+        value = (value << 1) | (int(bits[position]) & 1)
+    return value
+
+
+def _parse_extended_rs_bits(bit_data: bytes | np.ndarray, capacity_bits: int, parity_bytes: int,
+                            expected_version: int, interleaved: bool) -> Optional[Tuple[str, int]]:
+    if bit_data is None or len(bit_data) < capacity_bits:
+        return None
+    bits = np.frombuffer(bit_data, dtype=np.uint8) if not isinstance(bit_data, np.ndarray) else bit_data
+    full_bytes = capacity_bits // 8
+    blocks = _extended_encoded_block_count_for_parity(full_bytes, parity_bytes)
+    if blocks == 0:
+        return None
+    parity_total = blocks * parity_bytes
+    if full_bytes <= parity_total:
+        return None
+    data_bytes = full_bytes - parity_total
+    if data_bytes <= EXTENDED_HEADER_BYTES:
+        return None
+    max_block_data_bytes = 255 - parity_bytes
+    encoded_bits = full_bytes * 8
+    stride = _extended_interleave_stride(encoded_bits) if interleaved else 0
+    raw = bytearray(data_bytes)
+    data_offset = 0
+    encoded_offset = 0
+    for block in range(blocks):
+        remaining = data_bytes - data_offset
+        block_data_bytes = min(remaining, max_block_data_bytes)
+        if block_data_bytes == 0:
+            encoded_offset += parity_bytes
+            continue
+        block_data = bytearray(block_data_bytes)
+        for i in range(block_data_bytes):
+            block_data[i] = _read_encoded_byte(bits, encoded_offset + i, stride, encoded_bits)
+        parity = bytearray(parity_bytes)
+        for i in range(parity_bytes):
+            parity[i] = _read_encoded_byte(bits, encoded_offset + block_data_bytes + i, stride, encoded_bits)
+        decoded = rs_decode_block(bytes(block_data), bytes(parity), parity_bytes)
+        if decoded is None:
+            return None
+        raw[data_offset:data_offset + block_data_bytes] = decoded
+        if block == 0:
+            if raw[0] != MAGIC0 or raw[1] != MAGIC1 or raw[2] != expected_version:
+                return None
+            early_length = (raw[3] << 8) | raw[4]
+            if early_length == 0 or early_length > data_bytes - EXTENDED_HEADER_BYTES:
+                return None
+        data_offset += block_data_bytes
+        encoded_offset += block_data_bytes + parity_bytes
+    if raw[0] != MAGIC0 or raw[1] != MAGIC1 or raw[2] != expected_version:
+        return None
+    payload_length = (raw[3] << 8) | raw[4]
+    max_payload = data_bytes - EXTENDED_HEADER_BYTES
+    if payload_length == 0 or payload_length > max_payload:
+        return None
+    frame_bytes = EXTENDED_HEADER_BYTES + payload_length
+    expected_crc = (raw[frame_bytes - 2] << 8) | raw[frame_bytes - 1]
+    if _crc16(bytes(raw[:frame_bytes - 2])) != expected_crc:
+        return None
+    try:
+        text = bytes(raw[5:5 + payload_length]).decode("utf-8", errors="strict")
+    except UnicodeDecodeError:
+        return None
+    if not text:
+        return None
+    return text, frame_bytes * 8
+
+
+def _parse_legacy_extended_bits(bit_data: bytes | np.ndarray, capacity_bits: int) -> Optional[Tuple[str, int]]:
+    if bit_data is None or len(bit_data) < capacity_bits:
+        return None
+    bits = np.frombuffer(bit_data, dtype=np.uint8) if not isinstance(bit_data, np.ndarray) else bit_data
+    full_bytes = capacity_bits // 8
+    if full_bytes <= EXTENDED_HEADER_BYTES:
+        return None
+    magic0 = _read_encoded_byte(bits, 0, 0, 0)
+    magic1 = _read_encoded_byte(bits, 1, 0, 0)
+    version = _read_encoded_byte(bits, 2, 0, 0)
+    if magic0 != MAGIC0 or magic1 != MAGIC1 or version != EXTENDED_LEGACY_VERSION:
+        return None
+    payload_length = (_read_encoded_byte(bits, 3, 0, 0) << 8) | _read_encoded_byte(bits, 4, 0, 0)
+    max_payload = full_bytes - EXTENDED_HEADER_BYTES
+    if payload_length == 0 or payload_length > max_payload:
+        return None
+    frame_bytes = EXTENDED_HEADER_BYTES + payload_length
+    frame = bytes(_read_encoded_byte(bits, i, 0, 0) for i in range(frame_bytes))
+    expected_crc = (frame[frame_bytes - 2] << 8) | frame[frame_bytes - 1]
+    if _crc16(frame[:frame_bytes - 2]) != expected_crc:
+        return None
+    try:
+        text = frame[5:5 + payload_length].decode("utf-8", errors="strict")
+    except UnicodeDecodeError:
+        return None
+    if not text:
+        return None
+    return text, frame_bytes * 8
+
+
+def _precheck_extended_header(bit_data, capacity_bits: int, interleaved: bool) -> bool:
+    """快速筛选：扩展帧头三字节必须为 QW + 版本(3/4/5)，避免对无关图像逐档位跑 RS 解码。"""
+    if bit_data is None or len(bit_data) < 24:
+        return False
+    bits = np.frombuffer(bit_data, dtype=np.uint8) if not isinstance(bit_data, np.ndarray) else bit_data
+    full_bytes = capacity_bits // 8
+    encoded_bits = full_bytes * 8
+    if encoded_bits <= 0:
+        return False
+    stride = _extended_interleave_stride(encoded_bits) if interleaved else 0
+    b0 = _read_encoded_byte(bits, 0, stride, encoded_bits)
+    b1 = _read_encoded_byte(bits, 1, stride, encoded_bits)
+    b2 = _read_encoded_byte(bits, 2, stride, encoded_bits)
+    return b0 == MAGIC0 and b1 == MAGIC1 and b2 in (
+        EXTENDED_LEGACY_VERSION, EXTENDED_VERSION, EXTENDED_INTERLEAVED_VERSION)
+
+
+def _parse_extended_bits(bit_data: bytes | np.ndarray, capacity_bits: int) -> Optional[Tuple[str, int]]:
+    full_bytes = capacity_bits // 8
+    if _precheck_extended_header(bit_data, capacity_bits, True):
+        parity = EXTENDED_PARITY_MAX
+        while parity > EXTENDED_PARITY_MIN:
+            blocks = _extended_encoded_block_count_for_parity(full_bytes, parity)
+            if blocks != 0 and full_bytes > blocks * parity:
+                data_bytes = full_bytes - blocks * parity
+                if data_bytes > EXTENDED_HEADER_BYTES:
+                    result = _parse_extended_rs_bits(bit_data, capacity_bits, parity,
+                                                     EXTENDED_INTERLEAVED_VERSION, True)
+                    if result is not None:
+                        return result
+            parity -= 2
+    if _precheck_extended_header(bit_data, capacity_bits, False):
+        result = _parse_extended_rs_bits(bit_data, capacity_bits, EXTENDED_PARITY_BYTES, EXTENDED_VERSION, False)
+        if result is not None:
+            return result
+    return _parse_legacy_extended_bits(bit_data, capacity_bits)
+
+
+def _parse_extended_candidates(raw: Optional[BlindWatermarkRawResult], capacity_bits: int) -> Optional[Tuple[str, int]]:
+    if raw is not None:
+        result = _parse_extended_bits(raw.bits, capacity_bits)
+        if result is not None:
+            return result
+    if raw is None or not raw.averages or len(raw.averages) < capacity_bits:
+        return None
+    thresholds = (0.5, 0.45, 0.55, 0.4, 0.6, 0.35, 0.65)
+    avg = np.asarray(raw.averages, dtype=np.float64)
+    for threshold in thresholds:
+        candidate = (avg > threshold).astype(np.uint8)
+        result = _parse_extended_bits(candidate, capacity_bits)
+        if result is not None:
+            return result
+    weighted = raw.weighted_averages
+    if weighted and len(weighted) >= capacity_bits:
+        w = np.asarray(weighted, dtype=np.float64)
+        for threshold in thresholds:
+            candidate = (w > threshold).astype(np.uint8)
+            result = _parse_extended_bits(candidate, capacity_bits)
+            if result is not None:
+                return result
+    return None
+
+
+# ---------------------------------------------------------------------------
+# 紧凑 JSON 与核心紧凑串
+# ---------------------------------------------------------------------------
+
+def _compact_json_data(metadata: Any) -> Optional[bytes]:
+    if not isinstance(metadata, dict):
+        return None
+    try:
+        text = json.dumps(metadata, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+    except (TypeError, ValueError):
+        return None
+    return text.encode("utf-8")
+
+
+def compact_json_data_fitting_capacity(metadata: Dict[str, Any], drop_order: Sequence[str],
+                                       capacity_bytes: int) -> Optional[Tuple[bytes, bool]]:
+    if not isinstance(metadata, dict) or len(metadata) == 0:
+        return None
+    payload = _compact_json_data(metadata)
+    if payload is None:
+        return None
+    if len(payload) <= capacity_bytes:
+        return payload, False
+    working = dict(metadata)
+    for raw_key in drop_order:
+        if not isinstance(raw_key, str) or not raw_key:
+            continue
+        if raw_key in ("schema", "version", "truncated"):
+            continue
+        if raw_key not in working:
+            continue
+        working.pop(raw_key, None)
+        working["truncated"] = True
+        payload = _compact_json_data(working)
+        if payload is None:
+            return None
+        if len(payload) <= capacity_bytes:
+            return payload, True
+    return None
+
+
+def _compact_string_value(value: Any) -> str:
+    if isinstance(value, str):
+        return value
+    if isinstance(value, bool):
+        return "1" if value else "0"
+    if isinstance(value, (int, float)):
+        if isinstance(value, float) and value.is_integer():
+            return str(int(value))
+        return str(value)
+    return ""
+
+
+def _build_core_payload_data(metadata: Dict[str, Any], retained_core_count: int) -> Optional[bytes]:
+    important = ["traceId", "uploadTime", "app", "companyCode", "companyId", "userId"]
+    has_value = False
+    for i in range(min(retained_core_count, len(important))):
+        if len(_compact_string_value(metadata.get(important[i]))) > 0:
+            has_value = True
+            break
+    if not has_value:
+        return None
+
+    def value_at(index: int) -> str:
+        if index >= retained_core_count or index >= len(important):
+            return ""
+        return _compact_string_value(metadata.get(important[index]))
+
+    compact = f"v1|{value_at(2)}|{value_at(3)}|{value_at(4)}|{value_at(5)}|{value_at(1)}|{value_at(0)}"
+    return compact.encode("utf-8")
+
+
+def compact_payload_data_fitting_capacity(metadata: Dict[str, Any],
+                                          capacity_bytes: int) -> Optional[Tuple[bytes, bool]]:
+    if not isinstance(metadata, dict) or len(metadata) == 0 or capacity_bytes == 0:
+        return None
+    full = _compact_json_data(metadata)
+    if full is None:
+        return None
+    if len(full) <= capacity_bytes:
+        return full, False
+    fitted = compact_json_data_fitting_capacity(metadata, DEFAULT_FIELD_DROP_ORDER, capacity_bytes)
+    if fitted is not None:
+        return fitted
+    for retained in range(6, 0, -1):
+        compact = _build_core_payload_data(metadata, retained)
+        if compact is not None and len(compact) <= capacity_bytes:
+            return compact, True
+    return None
+
+
+# ---------------------------------------------------------------------------
+# 标准 8×8 DCT 嵌入与提取
+# ---------------------------------------------------------------------------
+
+def _embed_dct(rgba: np.ndarray, frame: bytes, frame_bits: int, strength: float) -> np.ndarray:
+    height, width = rgba.shape[:2]
+    _validate_size(width, height, frame_bits)
+    cols = width // BLOCK_SIZE
+    rows = height // BLOCK_SIZE
+    total = cols * rows
+    frame_arr = np.unpackbits(np.frombuffer(frame, dtype=np.uint8))[:frame_bits]
+    bits = frame_arr[np.arange(total) % frame_bits]
+
+    rgb = rgba[:, :, :3].astype(np.float64)
+    lum = 0.299 * rgb[:, :, 0] + 0.587 * rgb[:, :, 1] + 0.114 * rgb[:, :, 2]
+    crop = lum[:rows * 8, :cols * 8]
+    blocks = crop.reshape(rows, 8, cols, 8).transpose(0, 2, 1, 3).reshape(total, 8, 8)
+    coef = dct8_forward(blocks)
+    a = coef[:, 2, 3]
+    b = coef[:, 3, 2]
+    diff = a - b
+    target = np.where(bits.astype(bool), float(strength), -float(strength))
+    need_change = np.where(bits.astype(bool), diff < strength, diff > -strength)
+    new_a = (a + b + target) * 0.5
+    new_b = (a + b - target) * 0.5
+    delta_coef = np.zeros_like(coef)
+    delta_coef[:, 2, 3] = np.where(need_change, new_a - a, 0.0)
+    delta_coef[:, 3, 2] = np.where(need_change, new_b - b, 0.0)
+    residual = dct8_inverse(delta_coef).reshape(rows, cols, 8, 8).transpose(0, 2, 1, 3).reshape(rows * 8, cols * 8)
+    out = rgba.copy()
+    region = out[:rows * 8, :cols * 8, :3].astype(np.float64)
+    delta = residual[:, :, None]
+    out[:rows * 8, :cols * 8, :3] = np.clip(clamp_pixel_lrint(region + delta), 0, 255).astype(np.uint8)
+    out[:, :, 3] = 255
+    return out
+
+
+def _decode_votes(votes_one: np.ndarray, votes_total: np.ndarray, frame_bits: int
+                  ) -> Tuple[Optional[str], float]:
+    raw_bits = np.where((votes_total > 0) & (votes_one * 2 > votes_total), 1, 0).astype(np.uint8)
+    counted = int(np.sum(votes_total > 0))
+    if counted > 0:
+        majority = np.where(votes_one * 2 > votes_total, votes_one, votes_total - votes_one)
+        confidence = float(np.sum(majority[votes_total > 0] / votes_total[votes_total > 0]) / counted)
+    else:
+        confidence = 0.0
+    frame_bytes = frame_bits // 8
+    for invert in (0, 1):
+        bits = raw_bits ^ invert
+        frame = np.packbits(bits).tobytes()[:frame_bytes]
+        text = _parse_frame(frame, frame_bytes)
+        if text:
+            return text, confidence
+    return None, confidence
+
+
+def _decode_dct_pixels(rgba: np.ndarray) -> Tuple[Optional[str], float, int]:
+    height, width = rgba.shape[:2]
+    if width < 8 or height < 8:
+        return None, 0.0, 0
+    cols = width // 8
+    rows = height // 8
+    total = cols * rows
+    if cols <= 0 or rows <= 0 or total < LEGACY_FRAME_BITS:
+        return None, 0.0, total
+    rgb = rgba[:, :, :3].astype(np.float64)
+    lum = 0.299 * rgb[:, :, 0] + 0.587 * rgb[:, :, 1] + 0.114 * rgb[:, :, 2]
+    crop = lum[:rows * 8, :cols * 8]
+    blocks = crop.reshape(rows, 8, cols, 8).transpose(0, 2, 1, 3).reshape(total, 8, 8)
+    coef = dct8_forward(blocks)
+    diffs = coef[:, 2, 3] - coef[:, 3, 2]
+    is_one = diffs > 0.0
+    indices = np.arange(total, dtype=np.int64)
+    legacy_one = np.bincount(indices % LEGACY_FRAME_BITS, weights=is_one.astype(np.int64),
+                             minlength=LEGACY_FRAME_BITS).astype(np.int64)
+    legacy_total = np.bincount(indices % LEGACY_FRAME_BITS, minlength=LEGACY_FRAME_BITS).astype(np.int64)
+    full_one = full_total = None
+    can_full = total >= FRAME_BITS
+    if can_full:
+        full_one = np.bincount(indices % FRAME_BITS, weights=is_one.astype(np.int64), minlength=FRAME_BITS).astype(np.int64)
+        full_total = np.bincount(indices % FRAME_BITS, minlength=FRAME_BITS).astype(np.int64)
+    text, confidence = _decode_votes(legacy_one, legacy_total, LEGACY_FRAME_BITS)
+    if not text and can_full:
+        text, confidence = _decode_votes(full_one, full_total, FRAME_BITS)
+    if not text:
+        return None, 0.0, total
+    return text, confidence, total
+
+
+# ---------------------------------------------------------------------------
+# 扩展盲水印嵌入/提取
+# ---------------------------------------------------------------------------
+
+def _embed_extended_blind(rgba: np.ndarray, payload_data: bytes, blind_opts: BlindWatermarkOptions) -> np.ndarray:
+    height, width = rgba.shape[:2]
+    capacity_bits = _extended_capacity_bits(width, height)
+    if len(payload_data) <= CORE_MAX_PAYLOAD_BYTES and capacity_bits >= CORE_MIN_BLOCKS:
+        core_bits = _build_core_bits(payload_data)
+        return blind._embed_raw_bits(rgba, np.frombuffer(core_bits, dtype=np.uint8),
+                                     len(core_bits), blind_opts)
+    bits, _ = _build_extended_bits(payload_data, capacity_bits)
+    return blind._embed_raw_bits(rgba, bits, int(len(bits)), blind_opts)
+
+
+def _create_extended_carrier(payload_data: bytes, width: int, height: int,
+                             blind_opts: BlindWatermarkOptions) -> Image.Image:
+    resolved_width = DEFAULT_CARRIER_SIZE if width == 0 else width
+    resolved_height = DEFAULT_CARRIER_SIZE if height == 0 else height
+    if (resolved_width <= 0 or resolved_height <= 0
+            or not _blind_image_size_supported(resolved_width, resolved_height)):
+        raise _error(ERR_INVALID_ARGUMENT, "水印生成失败：尺寸需在 1..16384 且总像素不超过 200,000,000。")
+    max_payload = extended_max_payload_bytes(resolved_width, resolved_height)
+    if len(payload_data) == 0 or len(payload_data) > max_payload:
+        raise _error(ERR_INVALID_PAYLOAD,
+                     f"水印生成失败：当前文本 UTF-8 长度为 {len(payload_data)} 字节，超过 {resolved_width}×{resolved_height} 载体扩展模式上限 {max_payload} 字节，请缩短文本或增大载体尺寸。")
+    capacity_bits = _extended_capacity_bits(resolved_width, resolved_height)
+    if len(payload_data) <= CORE_MAX_PAYLOAD_BYTES and capacity_bits >= CORE_MIN_BLOCKS:
+        core_bits = _build_core_bits(payload_data)
+        bits = np.frombuffer(core_bits, dtype=np.uint8)
+    else:
+        bits, _required = _build_extended_bits(payload_data, capacity_bits)
+    carrier_img = blind.create_carrier_pixels(resolved_width, resolved_height, neutral=True)
+    carrier = np.asarray(carrier_img, dtype=np.uint8)
+    out = blind._embed_raw_bits(carrier, bits, int(len(bits)), blind_opts)
+    return create_image(out)
+
+
+def _extract_extended(rgba: np.ndarray) -> Optional[WatermarkResult]:
+    height, width = rgba.shape[:2]
+    if not _blind_image_size_supported(width, height):
+        return None
+    pixels = float(width) * float(height)
+    large_image = pixels > 4200000.0
+    capacity_bits = _extended_capacity_bits(width, height)
+    if capacity_bits < EXTENDED_HEADER_BYTES * 8 + 8:
+        return None
+    small_image = pixels < 2000000.0
+    if small_image:
+        core = _extract_core_robust(rgba)
+        if core is not None:
+            return core
+    strong = _make_extended_blind_options(EXTENDED_BLIND_STRENGTH)
+    legacy_strong = _make_extended_blind_options(EXTENDED_LEGACY_BLIND_STRENGTH)
+    legacy = blind.default_options()
+    for turns in range(4):
+        candidate = rotate_quarter_rgba(rgba, turns) if turns else rgba
+        attempts = [strong] if large_image else [strong, legacy_strong, legacy]
+        for attempt in attempts:
+            try:
+                raw = blind._extract_raw_result(candidate, capacity_bits, attempt)
+            except QCWatermarkError:
+                continue
+            parsed = _parse_extended_candidates(raw, capacity_bits)
+            if parsed is not None:
+                text, required_bits = parsed
+                return WatermarkResult(text=text, confidence=raw.confidence, block_count=raw.block_count,
+                                       algorithm=ALGO_BLIND, frame_bits=required_bits, extended=True)
+    return None if small_image else _extract_core_robust(rgba)
+
+
+def _blind_result_to_watermark(result: blind.BlindWatermarkResult) -> WatermarkResult:
+    return WatermarkResult(text=result.text or "", confidence=result.confidence,
+                           block_count=result.block_count, algorithm=ALGO_BLIND,
+                           frame_bits=result.frame_bits, extended=False)
+
+
+def _extract_fixed_blind(rgba: np.ndarray) -> Optional[blind.BlindWatermarkResult]:
+    legacy_opts = blind.default_options()
+    try:
+        result = blind._decode_pixel_frame(rgba, legacy_opts)
+    except QCWatermarkError:
+        result = None
+    if result is not None and result.valid:
+        return result
+    luma_opts = blind.default_options()
+    luma_opts.luma_only = True
+    try:
+        result = blind._decode_pixel_frame(rgba, luma_opts)
+    except QCWatermarkError:
+        return None
+    return result if result is not None and result.valid else None
+
+
+def _extract_blind_fallback(rgba: np.ndarray) -> Optional[WatermarkResult]:
+    height, width = rgba.shape[:2]
+    pixel_count = float(width) * float(height)
+    blind_result = _extract_fixed_blind(rgba)
+    if blind_result is not None:
+        return _blind_result_to_watermark(blind_result)
+    if pixel_count <= 4200000.0:
+        for turns in range(1, 4):
+            rotated = rotate_quarter_rgba(rgba, turns)
+            blind_result = _extract_fixed_blind(rotated)
+            if blind_result is not None:
+                return _blind_result_to_watermark(blind_result)
+        return _extract_extended(rgba)
+    extended_result = _extract_extended(rgba)
+    if extended_result is not None:
+        return extended_result
+    if pixel_count <= 64000000.0:
+        for turns in range(1, 4):
+            rotated = rotate_quarter_rgba(rgba, turns)
+            blind_result = _extract_fixed_blind(rotated)
+            if blind_result is not None:
+                return _blind_result_to_watermark(blind_result)
+    return None
+
+
+# ---------------------------------------------------------------------------
+# 标准 DCT 载体绘制（近似 iOS 版视觉）
+# ---------------------------------------------------------------------------
+
+def _create_dct_carrier_pixels(width: int, height: int) -> Image.Image:
+    yy, xx = np.mgrid[0:height, 0:width].astype(np.float64)
+    cg_y = (height - 1) - yy
+    t = np.clip((xx + (height - 1 - cg_y)) / float(width + height), 0.0, 1.0)
+    top = (0.87, 0.92, 0.99)
+    mid = (0.96, 0.97, 0.99)
+    bottom = (0.91, 0.89, 0.99)
+    # CG 渐变 locations 0/0.52/1.0，起点 (0,h)，终点 (w,0)
+    out = np.zeros((height, width, 3), dtype=np.float64)
+    for c in range(3):
+        out[:, :, c] = np.where(
+            t < 0.52,
+            top[c] + (mid[c] - top[c]) * (t / 0.52),
+            mid[c] + (bottom[c] - mid[c]) * ((t - 0.52) / 0.48),
+        )
+    arr = np.empty((height, width, 4), dtype=np.uint8)
+    arr[:, :, :3] = np.clip(np.floor(out * 255.0 + 0.5), 0, 255).astype(np.uint8)
+    arr[:, :, 3] = 255
+    img = Image.fromarray(arr, mode="RGBA")
+    layer = Image.new("RGBA", img.size, (0, 0, 0, 0))
+    draw = ImageDraw.Draw(layer)
+    draw.ellipse([width * 0.58, height - (height * 0.56 + width * 0.52), width * 1.10, height - height * 0.56],
+                 fill=(194, 214, 252, 115))
+    draw.ellipse([-width * 0.18, height - (height * 0.06 + width * 0.55), width * 0.37, height - height * 0.06],
+                 fill=(219, 204, 252, 102))
+    draw.ellipse([width * 0.36, height - (height * 0.68 + width * 0.38), width * 0.74, height - height * 0.68],
+                 fill=(255, 255, 255, 97))
+    card = [width * 0.20, height - height * 0.76, width * 0.80, height - height * 0.24]
+    draw.rounded_rectangle(card, radius=28.0, fill=(255, 255, 255, 140), outline=(184, 204, 245, 191), width=2)
+    for i in range(4):
+        ty = (i + 1) / 5.0
+        y = card[1] + (card[3] - card[1]) * ty
+        inset = (card[2] - card[0]) * 0.14
+        draw.line([card[0] + inset, y, card[2] - inset, y], fill=(179, 199, 242, 89), width=2)
+    img.alpha_composite(layer)
+    return img
+
+
+# ---------------------------------------------------------------------------
+# 公开 API（对应 QCWatermark.h）
+# ---------------------------------------------------------------------------
+
+def embed_image(image, payload: str, opts: Optional[WatermarkOptions] = None) -> Image.Image:
+    if image is None:
+        raise _error(ERR_NIL_IMAGE, "水印生成失败：输入图像为空。")
+    if not isinstance(payload, str) or not payload:
+        raise _error(ERR_INVALID_PAYLOAD, "水印生成失败：payload 不能为空。")
+    payload_data = payload.encode("utf-8")
+    if not payload_data:
+        raise _error(ERR_INVALID_PAYLOAD, "水印生成失败：payload 无法按 UTF-8 编码。")
+    rgba = load_image(image)
+    height, width = rgba.shape[:2]
+
+    if len(payload_data) > PAYLOAD_BYTES:
+        strength, algorithm, _luma = _resolve_options(opts)
+        if algorithm != ALGO_BLIND:
+            raise _error(ERR_INVALID_PAYLOAD,
+                         f"水印生成失败：当前文本 UTF-8 长度为 {len(payload_data)} 字节：标准 DCT 最多 58 字节（27..58 字节使用 512-bit 帧），请缩短文本或切换抗攻击盲水印（600×600 扩展模式最多 {extended_max_payload_bytes(0, 0)} 字节）。")
+        blind_opts = _make_extended_blind_options(EXTENDED_BLIND_STRENGTH)
+        return create_image(_embed_extended_blind(rgba, payload_data, blind_opts))
+
+    frame, frame_bits = _build_frame(payload)
+    strength, algorithm, luma_only = _resolve_options(opts)
+    if algorithm == ALGO_BLIND:
+        blind_opts = _make_blind_options(strength)
+        blind_opts.luma_only = luma_only
+        return blind.embed_image(image, payload, blind_opts)
+    return create_image(_embed_dct(rgba, frame, frame_bits, strength))
+
+
+def create_carrier_image(payload: str, width: int = 0, height: int = 0,
+                         opts: Optional[WatermarkOptions] = None) -> Image.Image:
+    if not isinstance(payload, str) or not payload:
+        raise _error(ERR_INVALID_PAYLOAD, "水印生成失败：payload 不能为空。")
+    payload_data = payload.encode("utf-8")
+    if not payload_data:
+        raise _error(ERR_INVALID_PAYLOAD, "水印生成失败：payload 无法按 UTF-8 编码。")
+    if len(payload_data) > PAYLOAD_BYTES:
+        _strength, algorithm, _luma = _resolve_options(opts)
+        if algorithm != ALGO_BLIND:
+            raise _error(ERR_INVALID_PAYLOAD,
+                         f"水印生成失败：当前文本 UTF-8 长度为 {len(payload_data)} 字节：标准 DCT 最多 58 字节（27..58 字节使用 512-bit 帧），请缩短文本或切换抗攻击盲水印（600×600 扩展模式最多 {extended_max_payload_bytes(0, 0)} 字节）。")
+        blind_opts = _make_extended_blind_options(EXTENDED_BLIND_STRENGTH)
+        return _create_extended_carrier(payload_data, width, height, blind_opts)
+
+    frame, frame_bits = _build_frame(payload)
+    strength, algorithm, luma_only = _resolve_options(opts)
+    if algorithm == ALGO_BLIND:
+        blind_opts = _make_blind_options(strength)
+        blind_opts.luma_only = luma_only
+        return blind.create_carrier_image(payload, width, height, blind_opts)
+    resolved_width = DEFAULT_CARRIER_SIZE if width == 0 else width
+    resolved_height = DEFAULT_CARRIER_SIZE if height == 0 else height
+    if resolved_width <= 0 or resolved_height <= 0 or resolved_width > 4096 or resolved_height > 4096:
+        raise _error(ERR_INVALID_ARGUMENT, "水印载体生成失败：尺寸需在 1..4096。")
+    _validate_size(resolved_width, resolved_height, frame_bits)
+    carrier = _create_dct_carrier_pixels(resolved_width, resolved_height)
+    rgba = _embed_dct(np.asarray(carrier, dtype=np.uint8), frame, frame_bits, strength)
+    return create_image(rgba)
+
+
+def generate_png_data(payload: str, width: int = 0, height: int = 0,
+                      opts: Optional[WatermarkOptions] = None) -> bytes:
+    img = create_carrier_image(payload, width, height, opts)
+    return encode_image(img, "public.png", 1.0)
+
+
+def write_png_data_to_file(payload: str, file_path: str, width: int = 0, height: int = 0,
+                           opts: Optional[WatermarkOptions] = None) -> None:
+    if not isinstance(file_path, str) or not file_path:
+        raise _error(ERR_INVALID_ARGUMENT, "水印写出失败：文件路径不能为空。")
+    data = generate_png_data(payload, width, height, opts)
+    try:
+        with open(file_path, "wb") as f:
+            f.write(data)
+    except OSError as exc:
+        raise _error(ERR_INVALID_ARGUMENT, f"水印写出失败：{exc}")
+
+
+def extract(image, error_on_failure: bool = False) -> Optional[WatermarkResult]:
+    """从图片提取隐藏水印（标准 DCT 优先，再回退盲水印/扩展自由水印）。"""
+    if image is None:
+        raise _error(ERR_NIL_IMAGE, "水印提取失败：输入图像为空。")
+    rgba = load_image(image)
+    height, width = rgba.shape[:2]
+    _validate_size(width, height, LEGACY_FRAME_BITS)
+    pixel_count = float(width) * float(height)
+    if pixel_count > 16000000.0:
+        # 大图直接按条带逻辑等价地使用同一像素解码（Python 版已用批量 DCT）
+        text, confidence, blocks = _decode_dct_pixels(rgba)
+        if text:
+            payload_bytes = len(text.encode("utf-8"))
+            frame_bits = LEGACY_FRAME_BITS if payload_bytes <= LEGACY_PAYLOAD_BYTES else FRAME_BITS
+            return WatermarkResult(text=text, confidence=confidence, block_count=blocks,
+                                   algorithm=ALGO_DCT, frame_bits=frame_bits, extended=False)
+        result = _extract_blind_fallback(rgba)
+        if result is not None:
+            return result
+        if error_on_failure:
+            raise _error(ERR_NOT_DETECTED, "水印提取失败：未检测到有效水印，或图片已被大幅裁剪、透视变形。")
+        return None
+
+    # 1) 原尺寸对齐提取
+    found_text, confidence, total_blocks = _decode_dct_pixels(rgba)
+    processed_blocks = (width // 8) * (height // 8)
+    block_budget = 350000
+    # 2) 四方向旋转回退
+    if not found_text:
+        for turns in range(1, 4):
+            candidate_blocks = (width // 8) * (height // 8)
+            if processed_blocks + candidate_blocks > block_budget:
+                break
+            rotated = rotate_quarter_rgba(rgba, turns)
+            processed_blocks += candidate_blocks
+            found_text, confidence, total_blocks = _decode_dct_pixels(rotated)
+            if found_text:
+                break
+    # 3) 等比缩放 × 四方向回退
+    if not found_text:
+        scales = [0.5, 0.625, 0.6666666666666666, 0.75, 0.8, 0.875,
+                  1.25, 1.3333333333333333, 1.5, 1.6666666666666667, 2.0]
+        for scale in scales:
+            if found_text:
+                break
+            target_w = int(round(width * scale))
+            target_h = int(round(height * scale))
+            if (target_w < 8 * 16 or target_h < 8 * 16 or target_w > 8192 or target_h > 8192):
+                continue
+            candidate_blocks = (target_w // 8) * (target_h // 8)
+            if processed_blocks + candidate_blocks > block_budget:
+                break
+            scaled = resize_rgba_bilinear(rgba, target_w, target_h)
+            for turns in range(4):
+                if processed_blocks + candidate_blocks > block_budget:
+                    break
+                rotated = rotate_quarter_rgba(scaled, turns) if turns else scaled
+                processed_blocks += candidate_blocks
+                found_text, confidence, total_blocks = _decode_dct_pixels(rotated)
+                if found_text:
+                    break
+    # 4) 盲水印/扩展回退
+    if not found_text:
+        result = _extract_blind_fallback(rgba)
+        if result is not None:
+            return result
+        if error_on_failure:
+            raise _error(ERR_NOT_DETECTED, "水印提取失败：未检测到有效水印，或图片已被大幅裁剪、透视变形。")
+        return None
+    payload_bytes = len(found_text.encode("utf-8"))
+    frame_bits = LEGACY_FRAME_BITS if payload_bytes <= LEGACY_PAYLOAD_BYTES else FRAME_BITS
+    return WatermarkResult(text=found_text, confidence=confidence, block_count=total_blocks,
+                           algorithm=ALGO_DCT, frame_bits=frame_bits, extended=False)
