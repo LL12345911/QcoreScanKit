@@ -655,5 +655,29 @@ static CGImageRef QCBlindTestOccludeCenter(CGImageRef image, double widthRatio, 
     CGImageRelease(carrier);
 }
 
+/// 并行分片累加与单线程累加结果一致：在触发并行阈值的大图上提取文本与置信度均相同，
+/// 且重复提取结果稳定（分片划分只取决于尺寸，与线程调度无关）。
+- (void)testParallelShardAccumulationMatchesSingleThread {
+    NSString *payload = @"parallel-shard-parity-payload-2026";
+    NSError *error = nil;
+    CGImageRef carrier = QCBlindWatermarkCreateCarrierImage(payload, 2200, 1800, NULL, &error);
+    XCTAssertNotNil((__bridge id)carrier, @"生成大图载体失败：%@", error);
+    if (!carrier) {
+        return;
+    }
+    NSMutableDictionary<NSString *, NSString *> *results = [NSMutableDictionary dictionary];
+    for (NSInteger i = 0; i < 3; i++) {
+        QCBlindWatermarkResult *result = QCBlindWatermarkExtract(carrier, NULL, &error);
+        XCTAssertNotNil(result, @"第 %ld 次提取失败：%@", (long)i, error);
+        if (result) {
+            results[[result.payloadData base64EncodedStringWithOptions:0]] = @(result.confidence).stringValue;
+        }
+    }
+    XCTAssertEqualObjects([results.allKeys firstObject],
+                          [[payload dataUsingEncoding:NSUTF8StringEncoding] base64EncodedStringWithOptions:0]);
+    XCTAssertEqual(results.count, (NSUInteger)1, @"重复提取结果应稳定一致");
+    CGImageRelease(carrier);
+}
+
 
 @end

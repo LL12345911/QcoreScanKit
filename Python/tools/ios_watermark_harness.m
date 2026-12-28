@@ -9,6 +9,7 @@
 //  - wgen <payloadFile> <outPng> <w> <h> <algo> <luma>  生成 QCWatermark 载体图片
 //  - wextract <inImage>                             提取 QCWatermark 载荷并输出 Base64
 //  - bgen <payloadFile> <outPng> <w> <h> <luma>     生成 QCBlindWatermark 载体图片
+//  - bembed <inImage> <payloadFile> <outPng> <luma>  在现有图片上嵌入盲水印
 //  - bextract <inImage>                             提取盲水印载荷并输出 Base64
 //
 
@@ -158,6 +159,28 @@ int main(int argc, const char *argv[]) {
             CGImageRef img = QCBlindWatermarkCreateCarrierImage(payload, w, h, &opts, &err);
             if (!img) {
                 fprintf(stderr, "bgen fail: %s\n", err.localizedDescription.UTF8String);
+                return 1;
+            }
+            BOOL ok = QCHarnessSavePNG(img, out);
+            CGImageRelease(img);
+            if (!ok) return 1;
+            printf("OK\n");
+            return 0;
+        }
+        if ([cmd isEqualToString:@"bembed"]) {
+            if (argc < 6) return 2;
+            CGImageRef src = QCHarnessLoadImage([NSString stringWithUTF8String:argv[2]]);
+            NSString *payload = QCHarnessReadPayload([NSString stringWithUTF8String:argv[3]]);
+            NSString *out = [NSString stringWithUTF8String:argv[4]];
+            int luma = atoi(argv[5]);
+            if (!src || !payload) return 1;
+            QCBlindWatermarkOptions opts = QCBlindWatermarkOptionsDefault();
+            opts.lumaOnly = luma ? YES : NO;
+            NSError *err = nil;
+            CGImageRef img = QCBlindWatermarkEmbedImage(src, payload, &opts, &err);
+            CGImageRelease(src);
+            if (!img) {
+                fprintf(stderr, "bembed fail: %s\n", err.localizedDescription.UTF8String);
                 return 1;
             }
             BOOL ok = QCHarnessSavePNG(img, out);

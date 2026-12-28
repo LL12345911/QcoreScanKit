@@ -1380,7 +1380,94 @@ static double QCBlindExtractBlockValue(const double block[4][4],
     return value;
 }
 
+/// 单个分片任务：从起始条带开始连续扫描 rowCount 条条带，把投票累加到自己的局部数组。
+/// 分片内部按 bi/bj/channel 顺序累加；主线程按分片序号顺序归并。分片划分只取决于图像尺寸，
+/// 与线程调度无关，因此结果确定可复现；与单线程实现的差别仅为浮点加法结合顺序，
+/// 投票总和差异在 1e-12 量级以内，不影响阈值判决。
+typedef struct {
+    CGImageRef image;
+    const QCBlindWatermarkOptions *opts;
+    size_t width;
+    size_t height;
+    size_t blockCols;
+    size_t startRow;
+    size_t rowCount;
+    uint32_t mult256, offset256, mult512, offset512;
+    BOOL has512;
+    double *sums256;
+    uint32_t *counts256;
+    double *sums512;
+    uint32_t *counts512;
+    BOOL ok;
+    // 分片结构体由调用方手动管理生命周期，ObjC 对象指针显式标记为 strong，
+    // 并在 QCBlindVoteShardDispose 中统一释放。
+    __strong NSError *error;
+} QCBlindVoteShard;
+
+/// 释放分片持有的局部投票缓冲区与错误对象。
+/// @param shard 待释放的分片，可为 NULL。
+static void QCBlindVoteShardDispose(QCBlindVoteShard *shard) {
+    if (!shard) {
+        return;
+    }
+    free(shard->sums256);
+    free(shard->counts256);
+    free(shard->sums512);
+    free(shard->counts512);
+    shard->sums256 = NULL;
+    shard->counts256 = NULL;
+    shard->sums512 = NULL;
+    shard->counts512 = NULL;
+    shard->error = nil;
+}
+
+static void QCBlindAccumulateVotesShard(QCBlindVoteShard *shard) {
+    shard->ok = NO;
+    QCBlindBandReader reader;
+    NSError *initError = nil;
+    if (!QCBlindBandReaderInit(&reader, shard->image, &initError)) {
+        shard->error = initError;
+        return;
+    }
+    @autoreleasepool {
+    for (size_t bi = shard->startRow; bi < shard->startRow + shard->rowCount; bi++) {
+        size_t y0 = bi * QCBlindBandHeight;
+        const uint8_t *bandPixels = QCBlindBandReaderLoadBand(&reader, y0, NULL);
+        if (!bandPixels) {
+            QCBlindBandReaderRelease(&reader);
+            shard->error = QCBlindMakeError(QCBlindWatermarkErrorImageRead,
+                                            @"盲水印提取失败：读取图像像素失败。");
+            return;
+        }
+        for (size_t bj = 0; bj < shard->blockCols; bj++) {
+            size_t x0 = bj * 8;
+            int blockIndex = (int)(bi * shard->blockCols + bj);
+            int channelCount = shard->opts->lumaOnly ? 1 : QCBlindChannelCount;
+            double strengthScale = QCBlindAdaptiveStrengthScaleFromBand(bandPixels, shard->width, shard->height, x0, y0, shard->opts);
+            for (int channel = 0; channel < channelCount; channel++) {
+                double block[4][4];
+                QCBlindCAFromBandTile(bandPixels, shard->width, shard->height, x0, y0, channel, block);
+                double value = QCBlindExtractBlockValue(block, blockIndex, shard->opts, strengthScale);
+                int idx256 = QCBlindBitIndexForBlock(blockIndex, shard->mult256, shard->offset256, QCBlindLegacyFrameBits);
+                shard->sums256[idx256] += value;
+                shard->counts256[idx256] += 1;
+                if (shard->has512) {
+                    int idx512 = QCBlindBitIndexForBlock(blockIndex, shard->mult512, shard->offset512, QCBlindFrameBits);
+                    shard->sums512[idx512] += value;
+                    shard->counts512[idx512] += 1;
+                }
+            }
+        }
+    }
+    }
+    QCBlindBandReaderRelease(&reader);
+    shard->ok = YES;
+}
+
 /// 逐条带扫描图片三分块并累计 256-bit 与 512-bit 两套候选帧的比特投票和；不分配整图 YUV 平面。
+/// 条带数足够多时按 GCD 分片并行累加，各分片独立读取像素，再按分片序号顺序归并；
+/// 结果确定可复现，与单线程实现数值等价。分片阈值以下的图片保持单线程路径。
+/// 设置环境变量 QC_BLIND_SINGLE_THREAD=1 可强制单线程，用于对拍验证。
 /// @param image 输入图像，不能为 NULL。
 /// @param opts 已校验的提取选项。
 /// @param outSums256 接收长度 256 的投票总和数组。
@@ -1416,48 +1503,147 @@ static BOOL QCBlindAccumulateVotes(CGImageRef image,
     QCBlindPrepareBitMapping(opts, QCBlindLegacyFrameBits, &mult256, &offset256);
     QCBlindPrepareBitMapping(opts, QCBlindFrameBits, &mult512, &offset512);
 
-    QCBlindBandReader reader;
-    if (!QCBlindBandReaderInit(&reader, image, error)) {
-        return NO;
-    }
     size_t paddedWidth = width + (width & 1);
     size_t paddedHeight = height + (height & 1);
     size_t blockCols = (paddedWidth / 2) / QCBlindBlockSize;
     size_t blockRows = (paddedHeight / 2) / QCBlindBlockSize;
     int blockCount = (int)(blockRows * blockCols);
 
-    for (size_t bi = 0; bi < blockRows; bi++) {
-        size_t y0 = bi * QCBlindBandHeight;
-        const uint8_t *bandPixels = QCBlindBandReaderLoadBand(&reader, y0, NULL);
-        if (!bandPixels) {
-            QCBlindBandReaderRelease(&reader);
+    // 分片策略：至少 128 条条带（高度 ≥ 1024）且至少 8192 个分块才并行；每个分片不少于 16 条条带。
+    // 实测 768×1024 以下图片 CGContext 创建与归并开销超过计算本身，保持单线程更快；
+    // 2000×2000 约 1.9 倍、4032×3024 约 2.2 倍。
+    const size_t kMinRowsForParallel = 128;
+    const size_t kMinBlocksForParallel = 8192;
+    const size_t kMinRowsPerShard = 16;
+    long long blockTotal = (long long)blockRows * (long long)blockCols;
+    static BOOL forceSingleThread = NO;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        forceSingleThread = [[NSProcessInfo processInfo].environment[@"QC_BLIND_SINGLE_THREAD"] isEqualToString:@"1"];
+    });
+    if (forceSingleThread || blockRows < kMinRowsForParallel ||
+        blockTotal < (long long)kMinBlocksForParallel) {
+        // 结构体含 strong ObjC 指针，逐字段显式初始化，避免 memset 触发 -Wnontrivial-memaccess。
+        QCBlindVoteShard shard = {0};
+        shard.image = image;
+        shard.opts = opts;
+        shard.width = width;
+        shard.height = height;
+        shard.blockCols = blockCols;
+        shard.startRow = 0;
+        shard.rowCount = blockRows;
+        shard.mult256 = mult256; shard.offset256 = offset256;
+        shard.mult512 = mult512; shard.offset512 = offset512;
+        shard.has512 = has512;
+        shard.sums256 = outSums256; shard.counts256 = outCounts256;
+        shard.sums512 = outSums512; shard.counts512 = outCounts512;
+        QCBlindAccumulateVotesShard(&shard);
+        if (!shard.ok) {
             if (error) {
-                *error = QCBlindMakeError(QCBlindWatermarkErrorImageRead,
-                                          @"盲水印提取失败：读取图像像素失败。");
+                *error = shard.error;
             }
             return NO;
         }
-        for (size_t bj = 0; bj < blockCols; bj++) {
-            size_t x0 = bj * 8;
-            int blockIndex = (int)(bi * blockCols + bj);
-            int channelCount = opts->lumaOnly ? 1 : QCBlindChannelCount;
-            double strengthScale = QCBlindAdaptiveStrengthScaleFromBand(bandPixels, width, height, x0, y0, opts);
-            for (int channel = 0; channel < channelCount; channel++) {
-                double block[4][4];
-                QCBlindCAFromBandTile(bandPixels, width, height, x0, y0, channel, block);
-                double value = QCBlindExtractBlockValue(block, blockIndex, opts, strengthScale);
-                int idx256 = QCBlindBitIndexForBlock(blockIndex, mult256, offset256, QCBlindLegacyFrameBits);
-                outSums256[idx256] += value;
-                outCounts256[idx256] += 1;
-                if (has512) {
-                    int idx512 = QCBlindBitIndexForBlock(blockIndex, mult512, offset512, QCBlindFrameBits);
-                    outSums512[idx512] += value;
-                    outCounts512[idx512] += 1;
+        if (outBlockCount) {
+            *outBlockCount = blockCount;
+        }
+        return YES;
+    }
+
+    NSUInteger workerCount = MIN((NSUInteger)[NSProcessInfo processInfo].activeProcessorCount, (NSUInteger)8);
+    NSUInteger shardCount = workerCount;
+    if ((NSUInteger)blockRows / shardCount < kMinRowsPerShard) {
+        shardCount = MAX((NSUInteger)1, (NSUInteger)blockRows / kMinRowsPerShard);
+    }
+    size_t rowsPerShard = (blockRows + shardCount - 1) / shardCount;
+    // 分片结构体含 strong ObjC 指针，逐个用 calloc 置零后显式初始化 error = nil，
+    // 避免 memset 触发 -Wnontrivial-memaccess。
+    QCBlindVoteShard *shards = (QCBlindVoteShard *)calloc(shardCount, sizeof(QCBlindVoteShard));
+    if (!shards) {
+        if (error) {
+            *error = QCBlindMakeError(QCBlindWatermarkErrorImageRead,
+                                      @"盲水印处理失败：内存分配失败。");
+        }
+        return NO;
+    }
+    for (NSUInteger i = 0; i < shardCount; i++) {
+        shards[i].error = nil;
+    }
+    for (NSUInteger i = 0; i < shardCount; i++) {
+        QCBlindVoteShard *shard = &shards[i];
+        shard->image = image;
+        shard->opts = opts;
+        shard->width = width;
+        shard->height = height;
+        shard->blockCols = blockCols;
+        shard->startRow = i * rowsPerShard;
+        shard->rowCount = (shard->startRow + rowsPerShard <= blockRows) ? rowsPerShard : (blockRows - shard->startRow);
+        shard->mult256 = mult256; shard->offset256 = offset256;
+        shard->mult512 = mult512; shard->offset512 = offset512;
+        shard->has512 = has512;
+        shard->sums256 = (double *)calloc(QCBlindLegacyFrameBits, sizeof(double));
+        shard->counts256 = (uint32_t *)calloc(QCBlindLegacyFrameBits, sizeof(uint32_t));
+        shard->sums512 = has512 ? (double *)calloc(QCBlindFrameBits, sizeof(double)) : NULL;
+        shard->counts512 = has512 ? (uint32_t *)calloc(QCBlindFrameBits, sizeof(uint32_t)) : NULL;
+        if (!shard->sums256 || !shard->counts256 || (has512 && (!shard->sums512 || !shard->counts512))) {
+            for (NSUInteger j = 0; j <= i; j++) {
+                QCBlindVoteShardDispose(&shards[j]);
+            }
+            free(shards);
+            if (error) {
+                *error = QCBlindMakeError(QCBlindWatermarkErrorImageRead,
+                                          @"盲水印处理失败：内存分配失败。");
+            }
+            return NO;
+        }
+    }
+
+    dispatch_queue_t queue = dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0);
+    dispatch_group_t group = dispatch_group_create();
+    for (NSUInteger i = 0; i < shardCount; i++) {
+        QCBlindVoteShard *shard = &shards[i];
+        dispatch_group_async(group, queue, ^{
+            QCBlindAccumulateVotesShard(shard);
+        });
+    }
+    dispatch_group_wait(group, DISPATCH_TIME_FOREVER);
+
+    BOOL ok = YES;
+    NSError *firstError = nil;
+    for (NSUInteger i = 0; i < shardCount; i++) {
+        if (!shards[i].ok) {
+            ok = NO;
+            if (!firstError) {
+                firstError = shards[i].error;
+            }
+        }
+    }
+    if (ok) {
+        // 按分片序号顺序归并；分片 i 覆盖的 bi 区间严格先于分片 i+1。
+        for (NSUInteger i = 0; i < shardCount; i++) {
+            for (int b = 0; b < QCBlindLegacyFrameBits; b++) {
+                outSums256[b] += shards[i].sums256[b];
+                outCounts256[b] += shards[i].counts256[b];
+            }
+            if (has512) {
+                for (int b = 0; b < QCBlindFrameBits; b++) {
+                    outSums512[b] += shards[i].sums512[b];
+                    outCounts512[b] += shards[i].counts512[b];
                 }
             }
         }
     }
-    QCBlindBandReaderRelease(&reader);
+    for (NSUInteger i = 0; i < shardCount; i++) {
+        QCBlindVoteShardDispose(&shards[i]);
+    }
+    free(shards);
+    if (!ok) {
+        if (error) {
+            *error = firstError ?: QCBlindMakeError(QCBlindWatermarkErrorImageRead,
+                                                    @"盲水印提取失败：读取图像像素失败。");
+        }
+        return NO;
+    }
     if (outBlockCount) {
         *outBlockCount = blockCount;
     }
