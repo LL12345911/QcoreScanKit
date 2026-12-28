@@ -297,10 +297,10 @@ _DM_SYMBOLS = [
     (16, 14, 1, 1, 12, 12, 1), (18, 16, 1, 1, 18, 14, 1), (20, 18, 1, 1, 22, 18, 1),
     (22, 20, 1, 1, 30, 20, 1), (24, 22, 1, 1, 36, 24, 1), (26, 24, 1, 1, 44, 28, 1),
     (32, 14, 2, 2, 62, 36, 1), (36, 16, 2, 2, 86, 42, 1), (40, 18, 2, 2, 114, 48, 1),
-    (44, 20, 2, 2, 144, 56, 1), (48, 22, 2, 2, 174, 68, 1), (52, 24, 2, 2, 204, 42, 2),
-    (64, 14, 4, 4, 280, 56, 2), (72, 16, 4, 4, 368, 36, 4), (80, 18, 4, 4, 456, 48, 4),
-    (88, 20, 4, 4, 576, 56, 4), (96, 22, 4, 4, 696, 68, 4), (104, 24, 4, 4, 816, 56, 6),
-    (120, 18, 6, 6, 1050, 68, 6), (132, 20, 6, 6, 1304, 62, 8), (144, 22, 6, 6, 1558, 62, 10),
+    (44, 20, 2, 2, 144, 56, 1), (48, 22, 2, 2, 174, 68, 1), (52, 24, 2, 2, 204, 84, 2),
+    (64, 14, 4, 4, 280, 112, 2), (72, 16, 4, 4, 368, 144, 4), (80, 18, 4, 4, 456, 192, 4),
+    (88, 20, 4, 4, 576, 224, 4), (96, 22, 4, 4, 696, 272, 4), (104, 24, 4, 4, 816, 336, 6),
+    (120, 18, 6, 6, 1050, 408, 6), (132, 20, 6, 6, 1304, 496, 8), (144, 22, 6, 6, 1558, 620, 10),
 ]
 
 _DM_GF_EXP = [0] * 512
@@ -492,17 +492,14 @@ def encode_datamatrix_matrix(text: str) -> List[List[int]]:
     if blocks == 1:
         all_cw = data_words + _dm_rs(data_words, ecc_cap)
     else:
-        per_data = data_cap // blocks
+        # ECC200 多块符号：数据码字在放置流中已按块交错，计算每块纠错时需按 blocks 步长取块；
+        # 数据区保持原顺序，纠错码字再按块交错追加（移植自 iOS QC2DDMCreateImage）。
         per_ecc = ecc_cap // blocks
-        data_blocks = [data_words[i * per_data:(i + 1) * per_data] for i in range(blocks)]
-        ecc_blocks = [_dm_rs(b, per_ecc) for b in data_blocks]
-        all_cw = []
-        for i in range(per_data):
-            for b in data_blocks:
-                all_cw.append(b[i])
+        ecc_blocks = [_dm_rs(data_words[b::blocks], per_ecc) for b in range(blocks)]
+        all_cw = list(data_words)
         for i in range(per_ecc):
-            for b in ecc_blocks:
-                all_cw.append(b[i])
+            for b in range(blocks):
+                all_cw.append(ecc_blocks[b][i])
     data_rows = reg_h * region
     data_cols = reg_v * region
     placement = _dm_place_bits(data_rows, data_cols, all_cw)
@@ -880,9 +877,36 @@ def encode_pdf417_matrix(text: str, columns: int = 6, security_level: int = 2) -
 
 
 def encode_aztec_matrix(text: str, compact: bool = False, ec_percent: int = 23) -> List[List[int]]:
-    from .vendor.aztec_code_generator import AztecCode
-    code = AztecCode(text, compact=True if compact else None, ec_percent=ec_percent)
-    return [[1 if v else 0 for v in row] for row in code.matrix]
+    """按 compact 与纠错比例选择对应规格的 Aztec 符号。
+
+    vendor 的 AztecCode 在 size/compact 任一为空时会忽略 compact 自动选尺寸，
+    因此这里显式按目标紧凑性筛选最小可容纳规格后再指定 size/compact 生成。
+    非 Latin-1 文本使用 UTF-8 并写入 ECI 26，避免 UnicodeEncodeError。
+    """
+    from .vendor.aztec_code_generator import (
+        AztecCode, configs, find_optimal_sequence, get_data_codewords,
+        optimal_sequence_to_bits,
+    )
+    if not isinstance(ec_percent, (int, float)) or not 0 <= ec_percent < 100:
+        raise ValueError("Aztec 纠错比例需在 0..99 之间")
+    encoding = None
+    try:
+        text.encode("iso-8859-1")
+    except UnicodeEncodeError:
+        encoding = "utf-8"
+    sequence = find_optimal_sequence(text, encoding)
+    out_bits = optimal_sequence_to_bits(sequence)
+    for (size, is_compact), cfg in configs.items():
+        if bool(is_compact) != bool(compact):
+            continue
+        data_codewords = get_data_codewords(out_bits, cfg.cw_bits)
+        required = (len(data_codewords) + 3) * 100.0 / (100.0 - ec_percent)
+        if required < cfg.codewords:
+            code = AztecCode(text, size=size, compact=bool(is_compact),
+                             ec_percent=ec_percent, encoding=encoding)
+            return [[1 if v else 0 for v in row] for row in code.matrix]
+    mode = "compact" if compact else "标准"
+    raise ValueError(f"Aztec 生成失败：内容过长或纠错比例过高，无法放入{mode}符号。")
 
 
 def render_matrix_barcode(matrix: Sequence[Sequence[int]], opts: Optional[MatrixBarcodeOptions] = None,

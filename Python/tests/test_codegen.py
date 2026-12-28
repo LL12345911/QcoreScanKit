@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import unittest
 
 from PIL import Image
@@ -155,6 +156,30 @@ class CodeGenAlgorithmTests(unittest.TestCase):
             matrix_opts=barcode_gen.MatrixBarcodeOptions(pixel_size=300),
         )
         self.assertEqual(wm.size, (300, 300))
+
+    def test_datamatrix_multiblock_and_aztec_modes(self):
+        # 52×52 及以上为多块符号：ECC 表存的是总纠错码字数，多块数据需保持原顺序再按块交错。
+        rows = {row[0]: row for row in barcode_gen._DM_SYMBOLS}
+        self.assertEqual(rows[52][4:7], (204, 84, 2))
+        self.assertEqual(rows[104][4:7], (816, 336, 6))
+        self.assertEqual(rows[144][4:7], (1558, 620, 10))
+        for size, row in rows.items():
+            self.assertGreater(row[6], 0, f"{size}×{size} 分块数非法")
+            self.assertEqual(row[5] % row[6], 0, f"{size}×{size} ECC 总码字数不能被分块数整除")
+
+        mat = barcode_gen.encode_datamatrix_matrix("DM" + "x" * 198)
+        self.assertEqual((len(mat), len(mat[0])), (52, 52))
+        digest = hashlib.sha256(bytes(b for row in mat for b in row)).hexdigest()
+        self.assertEqual(digest, "bbce543e03bc0ae1ffc136a984afb8ddd56dfb015ee1229a3d316efc549a12e7")
+        for length, expected in ((240, 64), (280, 64), (330, 72), (380, 80)):
+            m = barcode_gen.encode_datamatrix_matrix("DM" + "x" * (length - 2))
+            self.assertEqual((len(m), len(m[0])), (expected, expected), f"length={length}")
+
+        self.assertEqual(len(barcode_gen.encode_aztec_matrix("HELLO", compact=True)), 15)
+        self.assertEqual(len(barcode_gen.encode_aztec_matrix("HELLO", compact=False)), 19)
+        zh = barcode_gen.encode_aztec_matrix("你好世界，Aztec 中文测试", compact=True)
+        self.assertEqual((len(zh), len(zh[0])), (27, 27))
+        self.assertTrue(all(cell in (0, 1) for row in zh for cell in row))
 
     def test_barcode_invalid_inputs_raise(self):
         bad_cases = [
