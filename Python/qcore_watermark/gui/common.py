@@ -303,7 +303,7 @@ LIGHT_PALETTE = {
     "sidebar_active": "#233658", "sidebar_hover": "#1A283E",
     "sidebar_selected_from": "#2E4874", "sidebar_selected_to": "#233A5E",
     "sidebar_selected_hover_from": "#385582", "sidebar_selected_hover_to": "#2B446B",
-    "sidebar_selected_border": "#FFFFFF",
+    "sidebar_selected_border": "#4B84F3",
     "tree_alt": "#F8FAFD", "selection": "#D9E7FF", "selection_text": "#0F3D91",
     "row_hover": "#F3F7FE",
 }
@@ -320,7 +320,7 @@ DARK_PALETTE = {
     "sidebar_active": "#1E3152", "sidebar_hover": "#141F31",
     "sidebar_selected_from": "#273F66", "sidebar_selected_to": "#1F3253",
     "sidebar_selected_hover_from": "#304A75", "sidebar_selected_hover_to": "#263C61",
-    "sidebar_selected_border": "#FFFFFF",
+    "sidebar_selected_border": "#4276E0",
     "tree_alt": "#131A24", "selection": "#2A426B", "selection_text": "#FFFFFF",
     "row_hover": "#1A2435",
 }
