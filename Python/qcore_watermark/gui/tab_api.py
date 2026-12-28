@@ -20,9 +20,9 @@ from PySide6.QtWidgets import (
 from .. import api_batch
 from ..api_batch import ApiBatchConfig, ApiBatchError
 from .common import (
-    BaseTab, Card, ImagePreview, ResultPanel, copy_to_clipboard, format_bytes,
-    make_button, make_label, make_scroll_body, make_text_edit, open_path_external,
-    parse_float, parse_int,
+    BaseTab, Card, ImagePreview, ResultPanel, asset_pixmap, copy_to_clipboard,
+    format_bytes, make_button, make_label, make_scroll_body, make_text_edit,
+    open_path_external, parse_float, parse_int,
 )
 
 PAGINATION_MODES = [
@@ -55,6 +55,7 @@ class ApiBatchTab(BaseTab):
         self._fetch_done = False
         self._results: list[dict] = []
         self._item_records: dict[int, dict] = {}
+        self._gallery_cache: Optional[list[tuple[Path, dict, QTreeWidgetItem]]] = None
         self._last_fetch: dict = {}
         self._last_summary: dict = {}
         self._preview_dir: Optional[str] = None
@@ -379,6 +380,12 @@ class ApiBatchTab(BaseTab):
         self.result_stack = QStackedWidget()
         empty = QWidget()
         empty_layout = QVBoxLayout(empty)
+        empty_layout.setSpacing(4)
+        empty_layout.setContentsMargins(12, 4, 12, 8)
+        empty_art = QLabel()
+        empty_art.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        empty_art.setPixmap(asset_pixmap("empty_api.png", 280, 115))
+        empty_layout.addWidget(empty_art)
         self.empty_label = QLabel("尚未执行接口请求\n\n填写接口地址与字段路径后点击“开始请求并提取”")
         self.empty_label.setObjectName("hint")
         self.empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -729,6 +736,7 @@ class ApiBatchTab(BaseTab):
         preview_dir = self._preview_dir
         self._results = []
         self._item_records = {}
+        self._gallery_cache = None
         self._url_total = 0
         self._fetch_done = False
         self._last_fetch = {}
@@ -913,6 +921,7 @@ class ApiBatchTab(BaseTab):
         item.setToolTip(3, str(record.get("url", "")))
         self.tree.addTopLevelItem(item)
         self._item_records[id(item)] = record
+        self._gallery_cache = None
         return item
 
     def _append_result(self, record: dict) -> None:
@@ -927,6 +936,7 @@ class ApiBatchTab(BaseTab):
     def _refresh_results_view(self, *_args) -> None:
         self.tree.clear()
         self._item_records = {}
+        self._gallery_cache = None
         for record in self._results:
             if self._record_passes_filter(record):
                 self._insert_record(record)
@@ -1142,6 +1152,7 @@ class ApiBatchTab(BaseTab):
         self._cleanup_preview_dir()
         self._results = []
         self._item_records = {}
+        self._gallery_cache = None
         self._url_total = 0
         self._fetch_done = False
         self._last_fetch = {}
@@ -1193,6 +1204,17 @@ class ApiBatchTab(BaseTab):
                 self._on_select()
                 return
 
+    def _record_gallery(self) -> list[tuple[Path, dict, QTreeWidgetItem]]:
+        if self._gallery_cache is None:
+            gallery: list[tuple[Path, dict, QTreeWidgetItem]] = []
+            for item, rec in self._visible_records():
+                p_text = str(rec.get("preview_path") or "")
+                p = Path(p_text) if p_text else None
+                if p is not None and p.is_file():
+                    gallery.append((p, rec, item))
+            self._gallery_cache = gallery
+        return self._gallery_cache
+
     def _update_record_preview(self, record: dict) -> None:
         path_text = str(record.get("preview_path") or "")
         path = Path(path_text) if path_text else None
@@ -1204,12 +1226,7 @@ class ApiBatchTab(BaseTab):
             if record.get("status") == "成功":
                 parts.append("水印已识别")
             self.preview_info_label.setText(" · ".join(parts))
-            gallery: list[tuple[Path, dict, QTreeWidgetItem]] = []
-            for item, rec in self._visible_records():
-                p_text = str(rec.get("preview_path") or "")
-                p = Path(p_text) if p_text else None
-                if p is not None and p.is_file():
-                    gallery.append((p, rec, item))
+            gallery = self._record_gallery()
             images = [p for p, _rec, _item in gallery]
             titles = []
             for _p, rec, _item in gallery:

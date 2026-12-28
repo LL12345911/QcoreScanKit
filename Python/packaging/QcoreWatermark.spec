@@ -48,11 +48,14 @@ elif sys.platform == "win32":
     if candidate.exists():
         icon_path = str(candidate)
 
+GUI_ASSETS = PROJECT_ROOT / "qcore_watermark" / "gui" / "assets"
+gui_datas = [(str(GUI_ASSETS), "qcore_watermark/gui/assets")] if GUI_ASSETS.is_dir() else []
+
 a = Analysis(
     [str(SPEC_DIR / "launch_gui.py")],
     pathex=[str(PROJECT_ROOT)],
     binaries=[],
-    datas=[],
+    datas=gui_datas,
     hiddenimports=HIDDEN_IMPORTS,
     hookspath=[],
     hooksconfig={},

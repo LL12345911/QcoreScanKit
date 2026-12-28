@@ -21,3 +21,6 @@ qcore-watermark-gui = "qcore_watermark.gui:main"
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["qcore_watermark*"]
+
+[tool.setuptools.package-data]
+"qcore_watermark.gui" = ["assets/*.png"]

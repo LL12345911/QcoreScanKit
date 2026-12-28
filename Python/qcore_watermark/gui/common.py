@@ -9,20 +9,25 @@ import re
 import shutil
 import subprocess
 import sys
+from collections import OrderedDict
 from pathlib import Path
 from typing import Any, Callable, Iterable, Optional
 
 from PIL import Image
 from PySide6.QtCore import Qt, QSize, Signal
-from PySide6.QtGui import QGuiApplication, QImage, QPixmap
+from PySide6.QtGui import QGuiApplication, QIcon, QImage, QPixmap
 from PySide6.QtWidgets import (
-    QApplication, QComboBox, QDialog, QFileDialog, QFrame, QHBoxLayout, QLabel,
-    QLineEdit, QPlainTextEdit, QPushButton, QSizePolicy, QVBoxLayout, QWidget,
+    QAbstractItemView, QApplication, QComboBox, QDialog, QFileDialog, QFrame,
+    QHBoxLayout, QLabel, QLineEdit, QListView, QListWidget, QListWidgetItem,
+    QPlainTextEdit, QPushButton, QSizePolicy, QVBoxLayout, QWidget,
 )
 
 from .._image import load_image, save_image
 
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".bmp", ".webp", ".tif", ".tiff", ".gif", ".heic"}
+ASSETS_DIR = Path(__file__).resolve().parent / "assets"
+_ASSET_PIXMAP_CACHE: dict[tuple[str, int, int], QPixmap] = {}
+_ASSET_ICON_CACHE: dict[tuple[str, str], QIcon] = {}
 
 
 # ---------------------------------------------------------------------------- 基础工具
@@ -161,45 +166,157 @@ def parse_key_values(text: str) -> list[tuple[str, str]]:
     return pairs
 
 
+# ---------------------------------------------------------------------------- 图片资源与缓存
+def asset_path(name: str) -> Path:
+    return ASSETS_DIR / name
+
+
+def asset_pixmap(name: str, width: int = 0, height: int = 0) -> QPixmap:
+    """加载并缓存 GUI 图片资源；可选等比缩放。"""
+    key = (str(name), int(width), int(height))
+    cached = _ASSET_PIXMAP_CACHE.get(key)
+    if cached is not None:
+        return cached
+    path = asset_path(str(name))
+    pixmap = QPixmap(str(path)) if path.is_file() else QPixmap()
+    if not pixmap.isNull() and width > 0 and height > 0 and (pixmap.width() > width or pixmap.height() > height):
+        pixmap = pixmap.scaled(width, height, Qt.AspectRatioMode.KeepAspectRatio,
+                               Qt.TransformationMode.SmoothTransformation)
+    _ASSET_PIXMAP_CACHE[key] = pixmap
+    return pixmap
+
+
+def asset_icon(name: str, active_name: str = "") -> QIcon:
+    """加载图片为 QIcon，可同时提供选中态图片用于 checkable 按钮。"""
+    key = (str(name), str(active_name))
+    cached = _ASSET_ICON_CACHE.get(key)
+    if cached is not None:
+        return cached
+    icon = QIcon()
+    normal = asset_pixmap(name)
+    if not normal.isNull():
+        icon.addPixmap(normal, QIcon.Mode.Normal, QIcon.State.Off)
+        icon.addPixmap(normal, QIcon.Mode.Active, QIcon.State.Off)
+        icon.addPixmap(normal, QIcon.Mode.Selected, QIcon.State.Off)
+    if active_name:
+        active = asset_pixmap(active_name)
+        if not active.isNull():
+            icon.addPixmap(active, QIcon.Mode.Normal, QIcon.State.On)
+            icon.addPixmap(active, QIcon.Mode.Active, QIcon.State.On)
+            icon.addPixmap(active, QIcon.Mode.Selected, QIcon.State.On)
+    _ASSET_ICON_CACHE[key] = icon
+    return icon
+
+
+def nav_icon(key: str) -> QIcon:
+    """侧边栏导航图标（含未选中/选中两种图片）。"""
+    normal_name = f"nav_{key}.png"
+    active_name = f"nav_{key}_active.png"
+    if not asset_path(normal_name).is_file():
+        normal_name, active_name = "nav_plugins.png", "nav_plugins_active.png"
+    return asset_icon(normal_name, active_name)
+
+
 def pil_to_qpixmap(image: Image.Image, max_size: tuple[int, int] = (1400, 1400)) -> QPixmap:
-    img = image.convert("RGBA")
-    img.thumbnail(max_size, Image.Resampling.LANCZOS)
+    thumb = _downscaled_rgba(image, max_size, copy_first=True)
+    return _rgba_to_qpixmap(thumb)
+
+
+def _downscaled_rgba(image: Image.Image, max_size: tuple[int, int], copy_first: bool) -> Image.Image:
+    """等比缩小并转为 RGBA；copy_first=True 时不修改调用方图像。"""
+    img = image.copy() if copy_first else image
+    if img.mode not in ("RGB", "RGBA", "L"):
+        img = img.convert("RGBA")
+    img.thumbnail((int(max_size[0]), int(max_size[1])), Image.Resampling.LANCZOS)
+    if img.mode != "RGBA":
+        img = img.convert("RGBA")
+    return img
+
+
+def _rgba_to_qpixmap(img: Image.Image) -> QPixmap:
     data = img.tobytes("raw", "RGBA")
     qimg = QImage(data, img.width, img.height, img.width * 4, QImage.Format.Format_RGBA8888).copy()
     return QPixmap.fromImage(qimg)
 
 
+# 预览缩略图 LRU 缓存：避免重复解码同一张图片，同时按张数与总像素限制内存占用
+_PREVIEW_CACHE: "OrderedDict[tuple[Any, ...], tuple[QPixmap, Image.Image]]" = OrderedDict()
+_PREVIEW_CACHE_MAX_ENTRIES = 32
+_PREVIEW_CACHE_MAX_PIXELS = 36_000_000
+
+
+def _cache_put_preview(key: tuple[Any, ...], value: tuple[QPixmap, Image.Image]) -> None:
+    _PREVIEW_CACHE[key] = value
+    _PREVIEW_CACHE.move_to_end(key)
+    while len(_PREVIEW_CACHE) > _PREVIEW_CACHE_MAX_ENTRIES or (
+        len(_PREVIEW_CACHE) > 1
+        and sum(pixmap.width() * pixmap.height() for pixmap, _img in _PREVIEW_CACHE.values()) > _PREVIEW_CACHE_MAX_PIXELS
+    ):
+        _PREVIEW_CACHE.popitem(last=False)
+
+
+def clear_preview_cache() -> None:
+    _PREVIEW_CACHE.clear()
+
+
 def load_preview(image_source: Any, max_size: tuple[int, int] = (1400, 1400)) -> tuple[QPixmap, Image.Image]:
+    """加载预览图并返回 `(缩略 QPixmap, 缩略 PIL 图像)`；文件来源带 LRU 缓存和 JPEG 快速降采样。"""
+    max_w, max_h = int(max_size[0]), int(max_size[1])
     if isinstance(image_source, Image.Image):
-        img = image_source.copy()
-    elif isinstance(image_source, (bytes, bytearray)):
-        img = Image.open(io.BytesIO(image_source))
-        img.load()
-    else:
-        img = Image.open(str(image_source))
-        img.load()
-    return pil_to_qpixmap(img, max_size=max_size), img
+        thumb = _downscaled_rgba(image_source, (max_w, max_h), copy_first=True)
+        return _rgba_to_qpixmap(thumb), thumb
+    if isinstance(image_source, (bytes, bytearray)):
+        with Image.open(io.BytesIO(image_source)) as im:
+            im.load()
+            thumb = _downscaled_rgba(im, (max_w, max_h), copy_first=True)
+        return _rgba_to_qpixmap(thumb), thumb
+    path = Path(str(image_source)).expanduser()
+    stat = path.stat()
+    key = ("path", str(path.resolve()), stat.st_mtime_ns, stat.st_size, max_w, max_h)
+    cached = _PREVIEW_CACHE.get(key)
+    if cached is not None:
+        _PREVIEW_CACHE.move_to_end(key)
+        return cached
+    with Image.open(path) as im:
+        if im.format in ("JPEG", "MPO", "WEBP"):
+            try:
+                im.draft("RGB", (max_w, max_h))
+            except Exception:  # noqa: BLE001
+                pass
+        im.load()
+        thumb = _downscaled_rgba(im, (max_w, max_h), copy_first=False)
+    value = (_rgba_to_qpixmap(thumb), thumb)
+    _cache_put_preview(key, value)
+    return value
 
 
 # ---------------------------------------------------------------------------- 主题
 LIGHT_PALETTE = {
-    "bg": "#F4F6FA", "card": "#FFFFFF", "border": "#E3E8F0", "input": "#FFFFFF",
-    "text": "#1B2430", "muted": "#6C7A90", "hint": "#8A96A8",
-    "accent": "#2E6BE6", "accent_hover": "#2459C4", "accent_soft": "#EAF1FF",
+    "bg": "#F2F5FA", "card": "#FFFFFF", "border": "#E1E8F2", "border_strong": "#CBD7E7",
+    "input": "#FFFFFF", "header": "#FFFFFF",
+    "text": "#17212F", "muted": "#5F6F85", "hint": "#8695AA",
+    "accent": "#2F6FED", "accent_hover": "#245BD0", "accent_soft": "#EAF1FF",
     "success": "#138A55", "warning": "#B26A00", "error": "#C0392B",
-    "sidebar": "#101827", "sidebar_text": "#F4F7FC", "sidebar_muted": "#93A1B8",
-    "sidebar_active": "#22304A", "sidebar_hover": "#1A2539",
-    "tree_alt": "#F8FAFD", "selection": "#DCE8FF",
+    "success_soft": "#E6F7EF", "warning_soft": "#FFF3DD", "error_soft": "#FDECEA",
+    "sidebar": "#0E1624", "sidebar_top": "#13203A", "sidebar_border": "#24324A",
+    "sidebar_text": "#F4F7FC", "sidebar_muted": "#8E9FBA",
+    "sidebar_active": "#233658", "sidebar_hover": "#1A283E",
+    "tree_alt": "#F8FAFD", "selection": "#D9E7FF", "selection_text": "#0F3D91",
+    "row_hover": "#F3F7FE",
 }
 
 DARK_PALETTE = {
-    "bg": "#0F141D", "card": "#171E2A", "border": "#273244", "input": "#111823",
-    "text": "#ECF1F8", "muted": "#A0AEC2", "hint": "#7E8CA2",
-    "accent": "#5B8DEF", "accent_hover": "#78A2F5", "accent_soft": "#1E2D48",
+    "bg": "#0D121B", "card": "#161E2C", "border": "#263247", "border_strong": "#3A4A64",
+    "input": "#0F1622", "header": "#111825",
+    "text": "#EDF3FB", "muted": "#A2B0C4", "hint": "#7F8EA5",
+    "accent": "#6B9BFF", "accent_hover": "#85ACFF", "accent_soft": "#1C2C49",
     "success": "#42C98A", "warning": "#E3A34B", "error": "#F07167",
-    "sidebar": "#0B1019", "sidebar_text": "#F4F7FC", "sidebar_muted": "#8493A9",
-    "sidebar_active": "#1D2B43", "sidebar_hover": "#151F30",
-    "tree_alt": "#131A24", "selection": "#263A5D",
+    "success_soft": "#153A2B", "warning_soft": "#3A2C15", "error_soft": "#3D1F1E",
+    "sidebar": "#080D15", "sidebar_top": "#0F192B", "sidebar_border": "#1F2B40",
+    "sidebar_text": "#F4F7FC", "sidebar_muted": "#8493A9",
+    "sidebar_active": "#1E3152", "sidebar_hover": "#141F31",
+    "tree_alt": "#131A24", "selection": "#2A426B", "selection_text": "#FFFFFF",
+    "row_hover": "#1A2435",
 }
 
 
@@ -225,72 +342,127 @@ class ThemeManager:
 
     def apply(self) -> None:
         pal = self.palette
+        assets = ASSETS_DIR.resolve().as_posix()
         qss = f"""
         QWidget {{ background: {pal['bg']}; color: {pal['text']}; font-size: 13px; }}
         QMainWindow, QDialog {{ background: {pal['bg']}; }}
-        QFrame#card {{ background: {pal['card']}; border: 1px solid {pal['border']}; border-radius: 14px; }}
-        QFrame#resultCard {{ background: {pal['card']}; border: 1px solid {pal['border']}; border-radius: 14px; }}
-        QFrame#sidebar {{ background: {pal['sidebar']}; border: none; }}
+        QFrame#card, QFrame#resultCard {{ background: {pal['card']}; border: 1px solid {pal['border']}; border-radius: 14px; }}
+        QFrame#cardAccent {{ background: {pal['accent']}; border: none; border-radius: 2px; }}
+        QFrame#appHeader {{ background: {pal['header']}; border: none; border-bottom: 1px solid {pal['border']}; }}
+        QFrame#currentImageChip {{ background: {pal['bg']}; border: 1px solid {pal['border']}; border-radius: 11px; }}
+        QFrame#currentImageChip:hover {{ border-color: {pal['accent']}; background: {pal['accent_soft']}; }}
+        QFrame#sidebar {{ background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 {pal['sidebar_top']}, stop:1 {pal['sidebar']}); border: none; }}
+        QFrame#sidebarFooter {{ background: {pal['sidebar_hover']}; border: 1px solid {pal['sidebar_border']}; border-radius: 12px; }}
         QLabel {{ background: transparent; }}
-        QLabel#title {{ font-size: 21px; font-weight: 700; color: {pal['text']}; }}
+        QLabel#title {{ font-size: 23px; font-weight: 700; color: {pal['text']}; }}
         QLabel#subtitle {{ font-size: 12px; color: {pal['muted']}; }}
-        QLabel#section {{ font-size: 14px; font-weight: 600; color: {pal['text']}; }}
+        QLabel#section {{ font-size: 14px; font-weight: 700; color: {pal['text']}; }}
         QLabel#muted {{ color: {pal['muted']}; font-size: 12px; }}
         QLabel#hint {{ color: {pal['hint']}; font-size: 12px; }}
         QLabel#error {{ color: {pal['error']}; font-size: 12px; }}
         QLabel#success {{ color: {pal['success']}; font-size: 12px; }}
         QLabel#warning {{ color: {pal['warning']}; font-size: 12px; }}
-        QLabel#sidebarTitle {{ color: {pal['sidebar_text']}; font-size: 19px; font-weight: 700; }}
+        QLabel#groupBadge {{ background: {pal['accent_soft']}; color: {pal['accent']}; border-radius: 7px;
+                            padding: 3px 9px; font-size: 11px; font-weight: 700; }}
+        QLabel#statusBadge {{ background: {pal['accent_soft']}; color: {pal['accent']}; border-radius: 12px;
+                             padding: 5px 12px; font-size: 12px; font-weight: 600; }}
+        QLabel#statusBadge[state="success"] {{ background: {pal['success_soft']}; color: {pal['success']}; }}
+        QLabel#statusBadge[state="warning"] {{ background: {pal['warning_soft']}; color: {pal['warning']}; }}
+        QLabel#statusBadge[state="error"] {{ background: {pal['error_soft']}; color: {pal['error']}; }}
+        QLabel#chipThumb {{ background: {pal['card']}; border: 1px solid {pal['border']}; border-radius: 8px; }}
+        QLabel#sidebarTitle {{ color: {pal['sidebar_text']}; font-size: 18px; font-weight: 700; }}
         QLabel#sidebarSub {{ color: {pal['sidebar_muted']}; font-size: 11px; }}
         QLabel#sidebarMuted {{ color: {pal['sidebar_muted']}; font-size: 11px; }}
+        QLabel#sidebarGroup {{ color: #7F92B0; font-size: 11px; font-weight: 700; padding: 8px 8px 2px 8px; }}
         QPushButton {{ background: {pal['input']}; color: {pal['text']}; border: 1px solid {pal['border']};
-                       border-radius: 8px; padding: 7px 14px; min-height: 18px; }}
+                       border-radius: 9px; padding: 7px 14px; min-height: 18px; font-weight: 500; }}
         QPushButton:hover {{ border-color: {pal['accent']}; background: {pal['accent_soft']}; }}
         QPushButton:pressed {{ background: {pal['selection']}; }}
+        QPushButton:focus {{ border: 1px solid {pal['accent']}; }}
         QPushButton:disabled {{ color: {pal['hint']}; background: {pal['bg']}; border-color: {pal['border']}; }}
-        QPushButton#primary {{ background: {pal['accent']}; color: #FFFFFF; border: none; font-weight: 600; padding: 9px 18px; }}
+        QPushButton#primary {{ background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 {pal['accent_hover']}, stop:1 {pal['accent']});
+                              color: #FFFFFF; border: none; font-weight: 700; padding: 9px 18px; }}
         QPushButton#primary:hover {{ background: {pal['accent_hover']}; }}
+        QPushButton#primary:pressed {{ background: {pal['accent']}; }}
         QPushButton#primary:disabled {{ background: {pal['border']}; color: {pal['hint']}; }}
         QPushButton#ghost {{ background: transparent; border: 1px solid transparent; color: {pal['accent']}; padding: 5px 9px; }}
         QPushButton#ghost:hover {{ background: {pal['accent_soft']}; }}
         QPushButton#sidebarButton {{ background: transparent; color: {pal['sidebar_text']}; border: none;
-                                     text-align: left; padding: 9px 12px; border-radius: 8px; font-size: 13px; }}
-        QPushButton#sidebarButton:hover {{ background: {pal['sidebar_hover']}; }}
-        QPushButton#sidebarButton:checked {{ background: {pal['sidebar_active']}; font-weight: 600; }}
-        QPushButton#sidebarLink {{ background: transparent; color: {pal['sidebar_muted']}; border: none;
-                                   text-align: left; padding: 7px 8px; }}
+                                     border-left: 3px solid transparent; text-align: left;
+                                     padding: 9px 12px 9px 9px; border-radius: 10px; font-size: 13px; font-weight: 500; }}
+        QPushButton#sidebarButton:hover {{ background: {pal['sidebar_hover']}; color: #FFFFFF; }}
+        QPushButton#sidebarButton:pressed {{ background: {pal['sidebar_active']}; }}
+        QPushButton#sidebarButton:checked {{ background: {pal['sidebar_active']}; color: #FFFFFF;
+                                             border-left: 3px solid {pal['accent']}; font-weight: 700; }}
+        QPushButton#sidebarLink {{ background: transparent; color: {pal['sidebar_muted']}; border: 1px solid transparent;
+                                   text-align: left; padding: 7px 8px; border-radius: 8px; }}
         QPushButton#sidebarLink:hover {{ color: {pal['sidebar_text']}; background: {pal['sidebar_hover']}; }}
         QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox {{ background: {pal['input']}; color: {pal['text']};
-            border: 1px solid {pal['border']}; border-radius: 8px; padding: 6px 8px; selection-background-color: {pal['accent']}; }}
+            border: 1px solid {pal['border']}; border-radius: 9px; padding: 7px 10px; selection-background-color: {pal['accent']};
+            selection-color: #FFFFFF; }}
+        QLineEdit:hover, QComboBox:hover, QSpinBox:hover, QDoubleSpinBox:hover {{ border-color: {pal['border_strong']}; }}
         QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus {{ border: 1px solid {pal['accent']}; }}
         QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled, QDoubleSpinBox:disabled {{ color: {pal['hint']}; background: {pal['bg']}; }}
+        QComboBox::drop-down {{ border: none; width: 24px; }}
+        QComboBox::down-arrow {{ image: url("{assets}/chevron.png"); width: 11px; height: 11px; }}
+        QSpinBox::up-button, QDoubleSpinBox::up-button {{ subcontrol-origin: border; subcontrol-position: top right;
+            width: 20px; margin: 3px 3px 0 0; border: none; background: transparent; }}
+        QSpinBox::down-button, QDoubleSpinBox::down-button {{ subcontrol-origin: border; subcontrol-position: bottom right;
+            width: 20px; margin: 0 3px 3px 0; border: none; background: transparent; }}
+        QSpinBox::up-button:hover, QDoubleSpinBox::up-button:hover,
+        QSpinBox::down-button:hover, QDoubleSpinBox::down-button:hover {{ background: {pal['accent_soft']}; border-radius: 4px; }}
+        QSpinBox::up-arrow, QDoubleSpinBox::up-arrow {{ image: url("{assets}/chevron_up.png"); width: 9px; height: 9px; }}
+        QSpinBox::down-arrow, QDoubleSpinBox::down-arrow {{ image: url("{assets}/chevron.png"); width: 9px; height: 9px; }}
         QPlainTextEdit, QTextEdit {{ background: {pal['input']}; color: {pal['text']}; border: 1px solid {pal['border']};
-            border-radius: 10px; padding: 8px; selection-background-color: {pal['accent']}; }}
+            border-radius: 10px; padding: 9px; selection-background-color: {pal['accent']}; selection-color: #FFFFFF; }}
+        QPlainTextEdit:focus, QTextEdit:focus {{ border: 1px solid {pal['accent']}; }}
         QPlainTextEdit#code {{ font-family: Menlo, Consolas, monospace; font-size: 12px; }}
         QPlainTextEdit#log {{ font-family: Menlo, Consolas, monospace; font-size: 12px; }}
         QComboBox QAbstractItemView {{ background: {pal['card']}; color: {pal['text']}; border: 1px solid {pal['border']};
-            selection-background-color: {pal['accent_soft']}; selection-color: {pal['text']}; }}
-        QCheckBox, QRadioButton {{ spacing: 6px; background: transparent; }}
+            border-radius: 8px; padding: 4px; outline: 0; selection-background-color: {pal['selection']}; selection-color: {pal['selection_text']}; }}
+        QCheckBox, QRadioButton {{ spacing: 7px; background: transparent; }}
+        QCheckBox::indicator {{ width: 16px; height: 16px; border: 1px solid {pal['border_strong']}; border-radius: 5px; background: {pal['input']}; }}
+        QCheckBox::indicator:hover {{ border-color: {pal['accent']}; }}
+        QCheckBox::indicator:checked {{ background: {pal['accent']}; border-color: {pal['accent']}; image: url("{assets}/check.png"); }}
+        QCheckBox::indicator:disabled {{ background: {pal['bg']}; border-color: {pal['border']}; }}
+        QRadioButton::indicator {{ width: 16px; height: 16px; border: 1px solid {pal['border_strong']}; border-radius: 8px; background: {pal['input']}; }}
+        QRadioButton::indicator:hover {{ border-color: {pal['accent']}; }}
+        QRadioButton::indicator:checked {{ border: 5px solid {pal['accent']}; background: {pal['card']}; }}
         QGroupBox {{ border: 1px solid {pal['border']}; border-radius: 12px; margin-top: 12px; padding: 12px 10px 10px 10px;
             background: {pal['card']}; font-weight: 600; }}
         QGroupBox::title {{ subcontrol-origin: margin; left: 12px; padding: 0 4px; color: {pal['muted']}; }}
         QTabWidget::pane {{ border: 1px solid {pal['border']}; border-radius: 10px; background: {pal['card']}; }}
-        QTabBar::tab {{ background: transparent; color: {pal['muted']}; padding: 8px 16px; border-bottom: 2px solid transparent; }}
-        QTabBar::tab:selected {{ color: {pal['accent']}; border-bottom: 2px solid {pal['accent']}; font-weight: 600; }}
+        QTabBar::tab {{ background: transparent; color: {pal['muted']}; padding: 8px 16px; border-radius: 8px 8px 0 0;
+                        margin-right: 2px; border-bottom: 2px solid transparent; }}
+        QTabBar::tab:hover {{ color: {pal['text']}; background: {pal['accent_soft']}; }}
+        QTabBar::tab:selected {{ color: {pal['accent']}; background: {pal['accent_soft']}; border-bottom: 2px solid {pal['accent']}; font-weight: 700; }}
         QTableWidget, QTreeWidget, QListWidget {{ background: {pal['card']}; alternate-background-color: {pal['tree_alt']};
-            border: 1px solid {pal['border']}; border-radius: 10px; gridline-color: {pal['border']};
-            selection-background-color: {pal['selection']}; selection-color: {pal['text']}; }}
-        QHeaderView::section {{ background: {pal['bg']}; color: {pal['muted']}; padding: 6px; border: none;
+            border: 1px solid {pal['border']}; border-radius: 10px; gridline-color: {pal['border']}; outline: 0;
+            selection-background-color: {pal['selection']}; selection-color: {pal['selection_text']}; }}
+        QTableWidget::item, QTreeWidget::item {{ padding: 5px 6px; }}
+        QListWidget::item {{ padding: 4px 6px; border-left: 3px solid transparent; }}
+        QTableWidget::item:hover, QTreeWidget::item:hover, QListWidget::item:hover {{ background: {pal['row_hover']}; }}
+        QTableWidget::item:selected, QTreeWidget::item:selected {{
+            background: {pal['selection']}; color: {pal['selection_text']}; }}
+        QListWidget::item:selected {{ background: {pal['selection']}; color: {pal['selection_text']};
+                                      border-left: 3px solid {pal['accent']}; }}
+        QHeaderView::section {{ background: {pal['bg']}; color: {pal['muted']}; padding: 7px 6px; border: none;
             border-bottom: 1px solid {pal['border']}; font-weight: 600; }}
         QProgressBar {{ background: {pal['bg']}; border: 1px solid {pal['border']}; border-radius: 6px; text-align: center;
             height: 10px; color: transparent; }}
-        QProgressBar::chunk {{ background: {pal['accent']}; border-radius: 5px; }}
+        QProgressBar::chunk {{ background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {pal['accent']}, stop:1 {pal['accent_hover']});
+                               border-radius: 5px; }}
         QScrollArea {{ border: none; background: transparent; }}
         QScrollBar:vertical {{ background: transparent; width: 8px; margin: 0; }}
-        QScrollBar::handle:vertical {{ background: {pal['border']}; border-radius: 4px; min-height: 24px; }}
-        QScrollBar::add-line, QScrollBar::sub-line {{ height: 0; }}
+        QScrollBar::handle:vertical {{ background: {pal['border_strong']}; border-radius: 4px; min-height: 24px; }}
+        QScrollBar::handle:vertical:hover {{ background: {pal['accent']}; }}
+        QScrollBar:horizontal {{ background: transparent; height: 8px; margin: 0; }}
+        QScrollBar::handle:horizontal {{ background: {pal['border_strong']}; border-radius: 4px; min-width: 24px; }}
+        QScrollBar::handle:horizontal:hover {{ background: {pal['accent']}; }}
+        QScrollBar::add-line, QScrollBar::sub-line {{ height: 0; width: 0; }}
         QSplitter::handle {{ background: {pal['border']}; }}
-        QToolTip {{ background: {pal['sidebar']}; color: {pal['sidebar_text']}; border: none; padding: 5px; }}
+        QToolTip {{ background: {pal['sidebar']}; color: {pal['sidebar_text']}; border: 1px solid {pal['sidebar_border']};
+                    border-radius: 7px; padding: 6px 8px; }}
         """
         self.app.setStyleSheet(qss)
         pal_obj = self.app.palette()
@@ -353,13 +525,21 @@ class Card(QFrame):
         super().__init__(parent)
         self.setObjectName("card")
         self.outer = QVBoxLayout(self)
-        self.outer.setContentsMargins(14, 12, 14, 12)
-        self.outer.setSpacing(8)
+        self.outer.setContentsMargins(16, 14, 16, 14)
+        self.outer.setSpacing(10)
         self.title_label: Optional[QLabel] = None
         if title:
+            header = QHBoxLayout()
+            header.setContentsMargins(0, 0, 0, 0)
+            header.setSpacing(8)
+            accent = QFrame()
+            accent.setObjectName("cardAccent")
+            accent.setFixedSize(4, 16)
             self.title_label = QLabel(title)
             self.title_label.setObjectName("section")
-            self.outer.addWidget(self.title_label)
+            header.addWidget(accent)
+            header.addWidget(self.title_label, 1)
+            self.outer.addLayout(header)
         self.body = QVBoxLayout()
         self.body.setContentsMargins(0, 0, 0, 0)
         self.body.setSpacing(8)
@@ -515,8 +695,77 @@ class PathPicker(QWidget):
             self.set(chosen)
 
 
+class CurrentImageChip(QFrame):
+    """顶部“当前图片”缩略图卡片：显示小图，点击可打开大图查看器。"""
+
+    def __init__(self, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("currentImageChip")
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._path = ""
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(6, 4, 10, 4)
+        layout.setSpacing(8)
+        self.thumb_label = QLabel()
+        self.thumb_label.setObjectName("chipThumb")
+        self.thumb_label.setFixedSize(38, 38)
+        self.thumb_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.thumb_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self.label = QLabel("当前图片：（未选择）")
+        self.label.setObjectName("muted")
+        self.label.setMinimumWidth(118)
+        self.label.setMaximumWidth(188)
+        self.label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        layout.addWidget(self.thumb_label)
+        layout.addWidget(self.label)
+        self._set_placeholder()
+
+    def _set_placeholder(self) -> None:
+        pixmap = asset_pixmap("chip_placeholder.png", 32, 32)
+        if pixmap.isNull():
+            self.thumb_label.setText("图")
+        else:
+            self.thumb_label.setPixmap(pixmap)
+
+    def set_image(self, path: str) -> None:
+        self._path = str(path or "")
+        if not self._path:
+            self.label.setText("当前图片：（未选择）")
+            self.setToolTip("")
+            self._set_placeholder()
+            return
+        target = Path(self._path)
+        name = target.name or self._path
+        short = name if len(name) <= 20 else name[:10] + "…" + name[-9:]
+        self.label.setText(f"当前图片：{short}")
+        self.setToolTip(f"{self._path}\n点击查看大图")
+        try:
+            pixmap, _img = load_preview(self._path, max_size=(96, 96))
+            if pixmap.isNull():
+                self._set_placeholder()
+            else:
+                self.thumb_label.setPixmap(pixmap.scaled(
+                    34, 34, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
+        except Exception:  # noqa: BLE001
+            self._set_placeholder()
+
+    def viewer_data(self) -> tuple[list[str], int, list[str]]:
+        if self._path and Path(self._path).is_file():
+            return [self._path], 0, [Path(self._path).name or self._path]
+        return [], 0, []
+
+    def mousePressEvent(self, event) -> None:  # noqa: N802
+        if event.button() == Qt.MouseButton.LeftButton and self.viewer_data()[0]:
+            images, index, titles = self.viewer_data()
+            ImageViewerDialog(images, index, titles=titles, parent=self.window()).exec()
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+
 class ImageViewerDialog(QDialog):
-    """大图查看对话框：支持键盘 ←/→（或 A/D）快速切换多张图片。"""
+    """大图查看对话框：支持键盘 ←/→（或 A/D）快速切换，并带底部缩略图胶片条。"""
 
     def __init__(self, images: Iterable[Any], index: int = 0,
                  titles: Optional[Iterable[str]] = None,
@@ -526,47 +775,83 @@ class ImageViewerDialog(QDialog):
         self._images = list(images)
         self._titles = list(titles or [])
         self._on_index_changed = on_index_changed
-        self._cache: dict[int, tuple[QPixmap, Image.Image]] = {}
+        self._cache: dict[int, QPixmap] = {}
         self._pixmap: Optional[QPixmap] = None
+        self._thumb_items: list[QListWidgetItem] = []
         self.current_index = 0
         self.setWindowTitle("图片查看")
         self.setModal(True)
         self.setSizeGripEnabled(True)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setStyleSheet(
-            "QDialog { background: #0B0F17; }"
+            "QDialog { background: #0A0F18; }"
             "QLabel { color: #E8EEF8; }"
-            "QPushButton { color: #EAF1FF; background: #1E293B; border: 1px solid #334155;"
-            " border-radius: 8px; padding: 6px 14px; }"
-            "QPushButton:hover { background: #2B3B52; }"
-            "QPushButton:disabled { color: #64748B; }"
+            "QLabel#viewerTitle { color: #F4F8FF; font-size: 16px; font-weight: 700; }"
+            "QLabel#viewerCounter { color: #C5D5EE; background: #151F2F; border: 1px solid #26364F;"
+            " border-radius: 12px; padding: 4px 11px; font-weight: 600; }"
+            "QLabel#viewerHint { color: #8FA2BF; font-size: 12px; }"
+            "QPushButton { color: #EAF1FF; background: #1C293C; border: 1px solid #334763;"
+            " border-radius: 9px; padding: 7px 15px; font-weight: 600; }"
+            "QPushButton:hover { background: #283A55; border-color: #5B8DEF; }"
+            "QPushButton:pressed { background: #162235; }"
+            "QPushButton:disabled { color: #5C6C84; background: #121B29; border-color: #1F2C40; }"
+            "QListWidget#viewerThumbs { background: #0E1623; border: 1px solid #223149; border-radius: 10px;"
+            " padding: 4px; outline: 0; }"
+            "QListWidget#viewerThumbs::item { border: 2px solid transparent; border-radius: 8px; padding: 2px;"
+            " margin: 2px; background: #121D2E; }"
+            "QListWidget#viewerThumbs::item:hover { background: #18263B; border-color: #334B6D; }"
+            "QListWidget#viewerThumbs::item:selected { background: #1D2D4A; border: 2px solid #5B8DEF; }"
         )
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
         top = QHBoxLayout()
-        top.setContentsMargins(14, 10, 14, 8)
+        top.setContentsMargins(18, 12, 18, 8)
         top.setSpacing(10)
         self.title_label = QLabel("")
-        self.title_label.setStyleSheet("font-size: 15px; font-weight: 600;")
+        self.title_label.setObjectName("viewerTitle")
         self.title_label.setMinimumWidth(0)
         self.title_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.counter_label = QLabel("")
-        self.counter_label.setStyleSheet("color: #94A3B8;")
+        self.counter_label.setObjectName("viewerCounter")
         top.addWidget(self.title_label, 1)
         top.addWidget(self.counter_label)
         root.addLayout(top)
         self.image_label = QLabel("")
         self.image_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.image_label.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
-        self.image_label.setMinimumSize(480, 320)
+        self.image_label.setMinimumSize(460, 280)
         self.image_label.setStyleSheet("QLabel { color: #CBD5E1; font-size: 14px; }")
         root.addWidget(self.image_label, 1)
+
+        thumb_holder = QWidget()
+        thumb_layout = QHBoxLayout(thumb_holder)
+        thumb_layout.setContentsMargins(18, 4, 18, 4)
+        thumb_layout.setSpacing(0)
+        self.thumb_list = QListWidget()
+        self.thumb_list.setObjectName("viewerThumbs")
+        self.thumb_list.setViewMode(QListView.ViewMode.IconMode)
+        self.thumb_list.setFlow(QListView.Flow.LeftToRight)
+        self.thumb_list.setMovement(QListView.Movement.Static)
+        self.thumb_list.setWrapping(False)
+        self.thumb_list.setIconSize(QSize(92, 60))
+        self.thumb_list.setGridSize(QSize(108, 74))
+        self.thumb_list.setFixedHeight(86)
+        self.thumb_list.setSpacing(4)
+        self.thumb_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.thumb_list.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.thumb_list.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.thumb_list.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.thumb_list.itemClicked.connect(self._on_thumb_clicked)
+        thumb_layout.addWidget(self.thumb_list, 1)
+        root.addWidget(thumb_holder)
+        self._thumb_holder = thumb_holder
+
         bottom = QHBoxLayout()
-        bottom.setContentsMargins(14, 8, 14, 12)
+        bottom.setContentsMargins(18, 8, 18, 14)
         bottom.setSpacing(8)
         self.hint_label = QLabel("")
-        self.hint_label.setStyleSheet("color: #94A3B8;")
+        self.hint_label.setObjectName("viewerHint")
         self.prev_button = QPushButton("← 上一张")
         self.next_button = QPushButton("下一张 →")
         self.close_button = QPushButton("关闭 (Esc)")
@@ -580,6 +865,7 @@ class ImageViewerDialog(QDialog):
         bottom.addWidget(self.next_button)
         bottom.addWidget(self.close_button)
         root.addLayout(bottom)
+        self._build_thumbnails()
         self._initial_resize()
         self.set_index(index, notify=False)
         self.setFocus()
@@ -595,8 +881,39 @@ class ImageViewerDialog(QDialog):
             return
         geo = screen.availableGeometry()
         width = min(max(720, int(geo.width() * 0.9)), max(640, geo.width() - 40))
-        height = min(max(520, int(geo.height() * 0.85)), max(480, geo.height() - 60))
+        height = min(max(540, int(geo.height() * 0.85)), max(480, geo.height() - 60))
         self.resize(width, height)
+
+    def _build_thumbnails(self) -> None:
+        for i, image in enumerate(self._images):
+            item = QListWidgetItem()
+            item.setSizeHint(QSize(104, 70))
+            title = self._titles[i] if i < len(self._titles) and self._titles[i] else f"图片 {i + 1}"
+            item.setToolTip(f"{i + 1}. {title}")
+            item.setData(Qt.ItemDataRole.UserRole, False)
+            self.thumb_list.addItem(item)
+            self._thumb_items.append(item)
+
+    def _ensure_thumbnails(self, center: int) -> None:
+        count = len(self._images)
+        start = max(0, center - 5)
+        end = min(count, center + 6)
+        for i in range(start, end):
+            item = self._thumb_items[i]
+            if item.data(Qt.ItemDataRole.UserRole):
+                continue
+            try:
+                pixmap, _img = load_preview(self._images[i], max_size=(184, 120))
+                if not pixmap.isNull():
+                    item.setIcon(QIcon(pixmap))
+                    item.setData(Qt.ItemDataRole.UserRole, True)
+            except Exception:  # noqa: BLE001
+                item.setText("!")
+
+    def _on_thumb_clicked(self, item: QListWidgetItem) -> None:
+        row = self.thumb_list.row(item)
+        if row >= 0 and row != self.current_index:
+            self.set_index(row, notify=True)
 
     def set_index(self, index: int, notify: bool = True) -> None:
         count = len(self._images)
@@ -605,9 +922,11 @@ class ImageViewerDialog(QDialog):
             self._pixmap = None
             self.title_label.setText("图片查看")
             self.counter_label.setText("")
+            self.image_label.setPixmap(QPixmap())
             self.image_label.setText("没有可查看的图片")
             self.prev_button.setEnabled(False)
             self.next_button.setEnabled(False)
+            self._thumb_holder.setVisible(False)
             return
         new_index = index % count
         self.current_index = new_index
@@ -632,21 +951,30 @@ class ImageViewerDialog(QDialog):
         multi = count > 1
         self.prev_button.setVisible(multi)
         self.next_button.setVisible(multi)
+        self._thumb_holder.setVisible(multi)
         self.hint_label.setText("← / → 或 A / D 快速切换 · Home / End 首尾 · Esc 关闭" if multi else "Esc 关闭")
+        if multi:
+            self._ensure_thumbnails(index)
+            self.thumb_list.blockSignals(True)
+            self.thumb_list.setCurrentRow(index)
+            item = self.thumb_list.item(index)
+            if item is not None:
+                self.thumb_list.scrollToItem(item, QAbstractItemView.ScrollHint.EnsureVisible)
+            self.thumb_list.blockSignals(False)
         cached = self._cache.get(index)
         if cached is None:
             try:
-                pixmap, img = load_preview(self._images[index], max_size=(2560, 2560))
+                pixmap, _img = load_preview(self._images[index], max_size=(2560, 2560))
             except Exception as exc:  # noqa: BLE001
                 self._pixmap = None
                 self.image_label.setPixmap(QPixmap())
                 self.image_label.setText(f"无法加载图片：{exc}")
                 return
-            cached = (pixmap, img)
+            cached = pixmap
             self._cache[index] = cached
-            while len(self._cache) > 8:
+            while len(self._cache) > 6:
                 self._cache.pop(next(iter(self._cache)))
-        self._pixmap = cached[0]
+        self._pixmap = cached
         self._render()
 
     def _render(self) -> None:
@@ -690,7 +1018,7 @@ class ImageViewerDialog(QDialog):
 
 
 class ImagePreview(QFrame):
-    """自适应缩略预览组件，支持点击查看大图与键盘左右切换。"""
+    """自适应缩略预览组件，支持点击查看大图、键盘左右切换与空状态插画。"""
 
     def __init__(self, parent: Optional[QWidget] = None, min_height: int = 190) -> None:
         super().__init__(parent)
@@ -700,12 +1028,20 @@ class ImagePreview(QFrame):
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(8, 8, 8, 8)
-        self.label = QLabel("暂无预览")
+        layout.setSpacing(4)
+        self.label = QLabel("")
         self.label.setObjectName("hint")
         self.label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.label.setMinimumHeight(min_height - 16)
+        self.label.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
-        layout.addWidget(self.label)
+        layout.addWidget(self.label, 1)
+        self.empty_label = QLabel("")
+        self.empty_label.setObjectName("hint")
+        self.empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.empty_label.setWordWrap(True)
+        self.empty_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        layout.addWidget(self.empty_label)
         self.tip_label = QLabel("")
         self.tip_label.setObjectName("hint")
         self.tip_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
@@ -715,21 +1051,26 @@ class ImagePreview(QFrame):
         self.image: Optional[Image.Image] = None
         self._source_pil: Optional[Image.Image] = None
         self._source_pixmap: Optional[QPixmap] = None
+        self._source_ref: Any = None
         self._gallery_images: list[Any] = []
         self._gallery_titles: list[str] = []
         self._gallery_index = 0
         self._gallery_on_change: Optional[Callable[[int], None]] = None
-        self._update_interactivity()
+        self._empty_pixmap = asset_pixmap("empty_preview.png", 88, 60)
+        self.clear("暂无预览")
 
     def set_image(self, image: Any) -> None:
         pixmap, img = load_preview(image)
         self.image = img
         self._source_pil = img
         self._source_pixmap = pixmap
+        self._source_ref = image
         self._gallery_images = []
         self._gallery_titles = []
         self._gallery_index = 0
         self._gallery_on_change = None
+        self.empty_label.setText("")
+        self.empty_label.setVisible(False)
         self._update_interactivity()
         self._render()
 
@@ -746,8 +1087,8 @@ class ImagePreview(QFrame):
     def viewer_data(self) -> tuple[list[Any], int, list[str], Optional[Callable[[int], None]]]:
         if self._gallery_images:
             return list(self._gallery_images), self._gallery_index, list(self._gallery_titles), self._gallery_on_change
-        if self._source_pil is not None:
-            return [self._source_pil], 0, [], None
+        if self._source_ref is not None:
+            return [self._source_ref], 0, [], None
         return [], 0, [], None
 
     def _update_interactivity(self) -> None:
@@ -768,13 +1109,25 @@ class ImagePreview(QFrame):
         self.image = None
         self._source_pil = None
         self._source_pixmap = None
+        self._source_ref = None
         self._gallery_images = []
         self._gallery_titles = []
         self._gallery_index = 0
         self._gallery_on_change = None
         self._update_interactivity()
-        self.label.setPixmap(QPixmap())
-        self.label.setText(message)
+        self.image_label_clear(message)
+
+    def image_label_clear(self, message: str) -> None:
+        if not self._empty_pixmap.isNull():
+            self.label.setPixmap(self._empty_pixmap)
+            self.label.setText("")
+            self.empty_label.setText(message or "")
+            self.empty_label.setVisible(bool(message))
+        else:
+            self.label.setPixmap(QPixmap())
+            self.label.setText(message or "")
+            self.empty_label.setText("")
+            self.empty_label.setVisible(False)
 
     def _open_viewer(self) -> None:
         images, index, titles, on_change = self.viewer_data()
@@ -810,6 +1163,8 @@ class ImagePreview(QFrame):
         scaled = self._source_pixmap.scaled(target, Qt.AspectRatioMode.KeepAspectRatio,
                                             Qt.TransformationMode.SmoothTransformation)
         self.label.setText("")
+        self.empty_label.setText("")
+        self.empty_label.setVisible(False)
         self.label.setPixmap(scaled)
 
     def resizeEvent(self, event) -> None:  # noqa: N802
@@ -874,9 +1229,18 @@ class ResultPanel(QFrame):
                 parent.toast("已复制结果" , "success")
 
     def set_status(self, kind: str, text: str) -> None:
-        mapping = {"busy": "#2E6BE6", "success": "#138A55", "error": "#C0392B", "idle": "#6C7A90"}
+        win = self.window()
+        theme = getattr(win, "theme", None)
+        pal = getattr(theme, "palette", None) if theme is not None else None
+        if isinstance(pal, dict):
+            mapping = {"busy": pal.get("accent", "#2E6BE6"), "success": pal.get("success", "#138A55"),
+                       "error": pal.get("error", "#C0392B"), "warning": pal.get("warning", "#B26A00"),
+                       "idle": pal.get("muted", "#6C7A90")}
+        else:
+            mapping = {"busy": "#2E6BE6", "success": "#138A55", "error": "#C0392B",
+                       "warning": "#B26A00", "idle": "#6C7A90"}
         self.status_label.setText(text)
-        self.status_label.setStyleSheet(f"color: {mapping.get(kind, mapping['idle'])}; font-weight: 600; background: transparent;")
+        self.status_label.setStyleSheet(f"color: {mapping.get(kind, mapping['idle'])}; font-weight: 700; background: transparent;")
 
     def set_note(self, text: str) -> None:
         self.note_label.setText(text or "")
@@ -956,8 +1320,8 @@ def make_scroll_body(tab: QWidget, spacing: int = 10) -> QVBoxLayout:
     content = QWidget()
     content.setObjectName("tabContent")
     body = QVBoxLayout(content)
-    body.setContentsMargins(20, 10, 20, 18)
-    body.setSpacing(spacing)
+    body.setContentsMargins(22, 14, 22, 20)
+    body.setSpacing(spacing + 2)
     scroll.setWidget(content)
     outer.addWidget(scroll)
     return body

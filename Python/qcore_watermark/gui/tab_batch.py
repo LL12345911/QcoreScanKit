@@ -23,9 +23,9 @@ from .chooser import (
     IMAGE_EXTS, ImageAndDirectoryChooser, directory_image_entries, merge_entries,
 )
 from .common import (
-    BaseTab, Card, ImagePreview, PathPicker, copy_to_clipboard, first_image_path,
-    is_image_path, make_button, make_label, make_scroll_body, make_text_edit,
-    open_path_external, save_image_smart,
+    BaseTab, Card, ImagePreview, PathPicker, asset_pixmap, copy_to_clipboard,
+    first_image_path, is_image_path, make_button, make_label, make_scroll_body,
+    make_text_edit, open_path_external, save_image_smart,
 )
 
 
@@ -38,6 +38,7 @@ class BatchTab(BaseTab):
         self._rel_paths: dict[str, str] = {}
         self._results: list[dict[str, Any]] = []
         self._result_items: dict[int, dict[str, Any]] = {}
+        self._gallery_cache: Optional[list[tuple[Path, dict, QTreeWidgetItem]]] = None
         self._last_export_path: Optional[str] = None
         self._sort_state: tuple[str, bool] = ("", False)
         self._last_browse_dir = str(Path.home())
@@ -72,6 +73,12 @@ class BatchTab(BaseTab):
         self.file_stack.setMinimumHeight(170)
         empty_page = QWidget()
         empty_layout = QVBoxLayout(empty_page)
+        empty_layout.setSpacing(4)
+        empty_layout.setContentsMargins(12, 4, 12, 8)
+        empty_art = QLabel()
+        empty_art.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        empty_art.setPixmap(asset_pixmap("empty_batch.png", 280, 115))
+        empty_layout.addWidget(empty_art)
         self.empty_label = QLabel("尚未添加文件\n\n点击“选择目录/图片…”可同时选择目录与图片，并递归遍历子目录；也可以直接把图片或目录拖到窗口")
         self.empty_label.setObjectName("hint")
         self.empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -729,6 +736,7 @@ class BatchTab(BaseTab):
         item.setToolTip(3, str(record.get("output", "")))
         self.result_tree.addTopLevelItem(item)
         self._result_items[id(item)] = record
+        self._gallery_cache = None
         return item
 
     def _append_result(self, record: dict) -> None:
@@ -758,6 +766,7 @@ class BatchTab(BaseTab):
         selected_file = selected.get("file") if selected else None
         self.result_tree.clear()
         self._result_items = {}
+        self._gallery_cache = None
         for rec in self._results:
             if self._passes_result_filter(rec):
                 self._insert_result_row(rec)
@@ -825,6 +834,16 @@ class BatchTab(BaseTab):
                 self._on_result_select()
                 return
 
+    def _result_gallery(self) -> list[tuple[Path, dict, QTreeWidgetItem]]:
+        if self._gallery_cache is None:
+            gallery: list[tuple[Path, dict, QTreeWidgetItem]] = []
+            for item, rec in self._visible_result_records():
+                path = self._preview_target(rec)
+                if path is not None:
+                    gallery.append((path, rec, item))
+            self._gallery_cache = gallery
+        return self._gallery_cache
+
     def _update_result_preview(self, record: dict) -> None:
         target = self._preview_target(record)
         if target is None:
@@ -835,11 +854,7 @@ class BatchTab(BaseTab):
         except Exception as exc:  # noqa: BLE001
             self.result_preview.clear(f"预览失败：{exc}")
             return
-        gallery: list[tuple[Path, dict, QTreeWidgetItem]] = []
-        for item, rec in self._visible_result_records():
-            path = self._preview_target(rec)
-            if path is not None:
-                gallery.append((path, rec, item))
+        gallery = self._result_gallery()
         images = [path for path, _rec, _item in gallery]
         titles = [
             f"{rec.get('name') or Path(str(rec.get('file', ''))).name} · {rec.get('status', '成功')}"

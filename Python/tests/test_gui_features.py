@@ -320,6 +320,9 @@ class GuiFeatureTests(unittest.TestCase):
         self.qt_app.processEvents()
         self.assertEqual(dlg.counter_label.text(), "1 / 3")
         self.assertEqual(dlg.title_label.text(), "第一张")
+        self.assertEqual(dlg.thumb_list.count(), 3)
+        self.assertTrue(dlg._thumb_holder.isVisible())
+        self.assertFalse(dlg.thumb_list.item(0).icon().isNull())
         QTest.keyClick(dlg, Qt.Key.Key_Right)
         self.qt_app.processEvents()
         self.assertEqual(dlg.current_index, 1)
@@ -334,6 +337,9 @@ class GuiFeatureTests(unittest.TestCase):
         self.assertEqual(dlg.current_index, 2)
         QTest.keyClick(dlg, Qt.Key.Key_Home)
         self.assertEqual(dlg.current_index, 0)
+        dlg._on_thumb_clicked(dlg.thumb_list.item(1))
+        self.assertEqual(dlg.current_index, 1)
+        self.assertEqual(changes[-1], 1)
         QTest.keyClick(dlg, Qt.Key.Key_End)
         self.assertEqual(dlg.current_index, 2)
         dlg.close()
@@ -348,6 +354,83 @@ class GuiFeatureTests(unittest.TestCase):
             exec_mock.assert_called_once()
         preview.clear()
         self.assertEqual(preview.viewer_data()[0], [])
+
+    def test_076_ui_visual_assets_selected_state_and_chip(self):
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        from qcore_watermark.gui.common import asset_path
+        app = self.app
+        for name in ("logo.png", "empty_batch.png", "empty_api.png", "empty_preview.png",
+                     "nav_generate.png", "nav_generate_active.png", "check.png", "chevron.png"):
+            self.assertTrue(asset_path(name).is_file(), name)
+        app.show()
+        app._select_tab("generate")
+        self.qt_app.processEvents()
+        for key, button in app.nav_buttons.items():
+            self.assertFalse(button.icon().isNull(), key)
+        self.assertTrue(app.nav_buttons["generate"].isChecked())
+        self.assertFalse(app.nav_buttons["batch"].isChecked())
+        self.assertEqual(app.header_group.text(), "核心工具")
+        self.assertIn("Ctrl+1", app.nav_buttons["generate"].toolTip())
+        app._select_tab("attack")
+        self.assertEqual(app.header_group.text(), "分析与恢复")
+        self.assertTrue(app.nav_buttons["attack"].isChecked())
+        self.assertFalse(app.nav_buttons["generate"].isChecked())
+
+        img_path = self.tmp_path / "chip_image.png"
+        Image.new("RGB", (160, 120), (50, 120, 230)).save(img_path)
+        app.set_current_image(str(img_path))
+        self.qt_app.processEvents()
+        self.assertIn("当前图片：", app.current_image_label.text())
+        self.assertIn("chip_image.png", app.current_image_label.text())
+        self.assertIsNotNone(app.current_chip.thumb_label.pixmap())
+        self.assertEqual(app.current_chip.viewer_data()[0], [str(img_path.resolve())])
+        with mock.patch("qcore_watermark.gui.common.ImageViewerDialog.exec", return_value=0) as exec_mock:
+            QTest.mouseClick(app.current_chip, Qt.MouseButton.LeftButton,
+                             pos=app.current_chip.rect().center())
+            self.qt_app.processEvents()
+            exec_mock.assert_called_once()
+
+        old_theme = app.theme.name
+        app.toggle_theme()
+        self.assertNotEqual(app.theme.name, old_theme)
+        self.assertFalse(app.theme_btn.icon().isNull())
+        app.toggle_theme()
+        self.assertEqual(app.theme.name, old_theme)
+
+    def test_077_preview_cache_and_gallery_performance(self):
+        import os
+        from qcore_watermark.gui import common
+        path = self.tmp_path / "cache_source.png"
+        Image.new("RGB", (200, 150), (30, 90, 180)).save(path)
+        common.clear_preview_cache()
+        with mock.patch("qcore_watermark.gui.common.Image.open", wraps=Image.open) as open_mock:
+            pix1, thumb1 = common.load_preview(path, max_size=(120, 120))
+            pix2, thumb2 = common.load_preview(path, max_size=(120, 120))
+            self.assertEqual(open_mock.call_count, 1)
+            self.assertEqual(pix1.cacheKey(), pix2.cacheKey())
+        self.assertEqual(thumb1.size, (120, 90))
+        self.assertLessEqual(thumb1.width, 120)
+        stat = path.stat()
+        Image.new("RGB", (300, 100), (200, 80, 40)).save(path)
+        os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000_000))
+        with mock.patch("qcore_watermark.gui.common.Image.open", wraps=Image.open) as open_mock:
+            pix3, thumb3 = common.load_preview(path, max_size=(120, 120))
+            self.assertEqual(open_mock.call_count, 1)
+        self.assertEqual(thumb3.size, (120, 40))
+        self.assertNotEqual(pix1.cacheKey(), pix3.cacheKey())
+
+        big_path = self.tmp_path / "big_preview.png"
+        Image.new("RGB", (1800, 1200), (90, 160, 90)).save(big_path)
+        preview = common.ImagePreview(None, min_height=100)
+        preview.set_image(big_path)
+        self.assertIsNotNone(preview.image)
+        self.assertLessEqual(preview.image.width, 1400)
+        self.assertLess(preview.image.width, 1800)
+        preview.clear("暂无预览")
+        self.assertFalse(preview.label.pixmap().isNull())
+        self.assertIn("暂无预览", preview.empty_label.text())
+        common.clear_preview_cache()
 
     def test_08_recovery_scale_rotate_auto_and_attack_combo(self):
         from qcore_watermark import attack

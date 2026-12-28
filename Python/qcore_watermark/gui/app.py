@@ -11,7 +11,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-from PySide6.QtCore import QEvent, QObject, Qt, QThread, QTimer, Signal
+from PySide6.QtCore import QEvent, QObject, Qt, QThread, QTimer, Signal, QSize
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication, QFrame, QHBoxLayout, QLabel, QMainWindow, QPlainTextEdit,
@@ -19,8 +19,8 @@ from PySide6.QtWidgets import (
 )
 
 from .common import (
-    BaseTab, ThemeManager, ToastLabel, copy_to_clipboard, first_image_path,
-    is_image_path, open_path_external,
+    BaseTab, CurrentImageChip, ThemeManager, ToastLabel, asset_icon, asset_pixmap,
+    copy_to_clipboard, first_image_path, is_image_path, nav_icon, open_path_external,
 )
 from .config import GuiConfig, set_active_config
 from .plugins import PluginManager
@@ -166,17 +166,28 @@ class WatermarkApp(QMainWindow):
         # 左侧导航
         self.sidebar = QFrame()
         self.sidebar.setObjectName("sidebar")
-        self.sidebar.setFixedWidth(232)
+        self.sidebar.setFixedWidth(244)
         side = QVBoxLayout(self.sidebar)
-        side.setContentsMargins(14, 18, 14, 12)
+        side.setContentsMargins(14, 16, 14, 12)
         side.setSpacing(4)
+        brand_row = QHBoxLayout()
+        brand_row.setSpacing(10)
+        logo = QLabel()
+        logo.setFixedSize(40, 40)
+        logo.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        logo.setPixmap(asset_pixmap("logo.png", 40, 40))
+        brand_row.addWidget(logo)
+        brand_text = QVBoxLayout()
+        brand_text.setSpacing(1)
         title = QLabel("QcoreScanKit")
         title.setObjectName("sidebarTitle")
         sub = QLabel("图片水印工具 · PySide6")
         sub.setObjectName("sidebarSub")
-        side.addWidget(title)
-        side.addWidget(sub)
-        side.addSpacing(10)
+        brand_text.addWidget(title)
+        brand_text.addWidget(sub)
+        brand_row.addLayout(brand_text, 1)
+        side.addLayout(brand_row)
+        side.addSpacing(8)
 
         self.nav_scroll = QScrollArea()
         self.nav_scroll.setWidgetResizable(True)
@@ -186,22 +197,29 @@ class WatermarkApp(QMainWindow):
         self.nav_container.setStyleSheet("background: transparent;")
         self.nav_layout = QVBoxLayout(self.nav_container)
         self.nav_layout.setContentsMargins(0, 0, 0, 0)
-        self.nav_layout.setSpacing(2)
+        self.nav_layout.setSpacing(3)
         self.nav_layout.addStretch(1)
         self.nav_scroll.setWidget(self.nav_container)
         side.addWidget(self.nav_scroll, 1)
 
+        footer_card = QFrame()
+        footer_card.setObjectName("sidebarFooter")
+        footer_layout = QVBoxLayout(footer_card)
+        footer_layout.setContentsMargins(8, 8, 8, 8)
+        footer_layout.setSpacing(4)
         self.theme_btn = QPushButton("切换到深色主题")
         self.theme_btn.setObjectName("sidebarLink")
+        self.theme_btn.setIconSize(QSize(16, 16))
         self.theme_btn.clicked.connect(self.toggle_theme)
-        side.addWidget(self.theme_btn)
+        footer_layout.addWidget(self.theme_btn)
         from .. import __version__
         ver = QLabel(f"v{__version__}  ·  跨平台水印工具")
         ver.setObjectName("sidebarMuted")
-        side.addWidget(ver)
+        footer_layout.addWidget(ver)
         self.plugin_summary_label = QLabel("插件：0 个 · 工具 0 个")
         self.plugin_summary_label.setObjectName("sidebarMuted")
-        side.addWidget(self.plugin_summary_label)
+        footer_layout.addWidget(self.plugin_summary_label)
+        side.addWidget(footer_card)
         root.addWidget(self.sidebar)
 
         # 右侧主区域
@@ -211,30 +229,41 @@ class WatermarkApp(QMainWindow):
         main_layout.setSpacing(0)
         root.addWidget(self.main, 1)
 
-        header = QWidget()
+        header = QFrame()
+        header.setObjectName("appHeader")
         header_layout = QHBoxLayout(header)
-        header_layout.setContentsMargins(22, 12, 22, 8)
+        header_layout.setContentsMargins(24, 12, 24, 10)
+        header_layout.setSpacing(14)
         left = QVBoxLayout()
-        left.setSpacing(2)
+        left.setSpacing(4)
+        title_row = QHBoxLayout()
+        title_row.setSpacing(10)
+        self.header_group = QLabel("核心工具")
+        self.header_group.setObjectName("groupBadge")
         self.header_title = QLabel("")
         self.header_title.setObjectName("title")
+        title_row.addWidget(self.header_group, 0, Qt.AlignmentFlag.AlignVCenter)
+        title_row.addWidget(self.header_title, 0, Qt.AlignmentFlag.AlignVCenter)
+        title_row.addStretch(1)
         self.header_desc = QLabel("")
         self.header_desc.setObjectName("subtitle")
         self.header_desc.setWordWrap(True)
-        left.addWidget(self.header_title)
+        left.addLayout(title_row)
         left.addWidget(self.header_desc)
         header_layout.addLayout(left, 1)
         right = QHBoxLayout()
-        right.setSpacing(8)
-        self.current_image_label = QLabel("当前图片：（未选择）")
-        self.current_image_label.setObjectName("muted")
-        self.current_image_label.setMinimumWidth(160)
-        self.current_image_label.setMaximumWidth(260)
-        right.addWidget(self.current_image_label)
+        right.setSpacing(10)
+        self.current_chip = CurrentImageChip(self)
+        self.current_image_label = self.current_chip.label
+        right.addWidget(self.current_chip)
         self.task_badge = QLabel("● 就绪")
-        self.task_badge.setObjectName("success")
+        self.task_badge.setObjectName("statusBadge")
+        self.task_badge.setProperty("state", "success")
         right.addWidget(self.task_badge)
         self.settings_btn = QPushButton("设置")
+        self.settings_btn.setIcon(asset_icon("icon_settings.png"))
+        self.settings_btn.setIconSize(QSize(16, 16))
+        self.settings_btn.setToolTip("打开设置与关于")
         self.settings_btn.clicked.connect(lambda: self._select_tab("about"))
         right.addWidget(self.settings_btn)
         header_layout.addLayout(right)
@@ -294,7 +323,7 @@ class WatermarkApp(QMainWindow):
         layout.setContentsMargins(0, 6, 0, 0)
         layout.setSpacing(2)
         label = QLabel(title)
-        label.setObjectName("sidebarMuted")
+        label.setObjectName("sidebarGroup")
         layout.addWidget(label)
         self._nav_group_widgets[title] = holder
         # 插入到 stretch 之前
@@ -306,6 +335,9 @@ class WatermarkApp(QMainWindow):
         button = QPushButton(title)
         button.setObjectName("sidebarButton")
         button.setCheckable(True)
+        button.setIcon(nav_icon(key))
+        button.setIconSize(QSize(18, 18))
+        button.setMinimumHeight(38)
         button.setToolTip(tooltip)
         button.clicked.connect(lambda _checked=False, k=key: self._select_tab(k))
         if parent_layout is not None:
@@ -338,14 +370,18 @@ class WatermarkApp(QMainWindow):
             "recovery": RecoveryTab, "capacity": CapacityTab, "plugins": PluginsTab,
             "console": ConsoleTab, "about": AboutTab,
         }
-        for key, title, desc in BUILTIN_TABS:
+        for index, (key, title, desc) in enumerate(BUILTIN_TABS):
             cls = classes[key]
             tab = cls(None, self)
             self.stack.addWidget(tab)
             self.tab_instances[key] = tab
             self.tab_titles[key] = title
             self.tab_descriptions[key] = desc
-            self._add_nav_button(key, title, desc, group=TAB_GROUPS.get(key, "工具"))
+            shortcut = f"Ctrl+{index + 1}" if index < 9 else ""
+            tooltip = f"{desc}\n快捷键：{shortcut}" if shortcut else desc
+            self._add_nav_button(key, title, tooltip, group=TAB_GROUPS.get(key, "工具"))
+            if shortcut:
+                QShortcut(QKeySequence(shortcut), self, activated=lambda k=key: self._select_tab(k))
 
     def _select_tab(self, key: str) -> None:
         if key not in self.tab_instances:
@@ -359,6 +395,10 @@ class WatermarkApp(QMainWindow):
             button.blockSignals(False)
         self.header_title.setText(self.tab_titles.get(key, ""))
         self.header_desc.setText(self.tab_descriptions.get(key, ""))
+        group = TAB_GROUPS.get(key)
+        if group is None:
+            group = "插件页签" if key.startswith("plugin:") else "工具"
+        self.header_group.setText(group)
         self.config.set("last_tab", key)
         if self.current_image_path and hasattr(widget, "on_current_image_changed"):
             try:
@@ -528,18 +568,17 @@ class WatermarkApp(QMainWindow):
 
     def _update_theme_button(self) -> None:
         if hasattr(self, "theme_btn"):
-            self.theme_btn.setText("切换到浅色主题" if self.theme.name == "dark" else "切换到深色主题")
+            dark = self.theme.name == "dark"
+            self.theme_btn.setText("切换到浅色主题" if dark else "切换到深色主题")
+            self.theme_btn.setIcon(asset_icon("theme_sun.png" if dark else "theme_moon.png"))
+            self.theme_btn.setIconSize(QSize(16, 16))
 
     # ------------------------------------------------------------------ 当前图片
     def set_current_image(self, path: str) -> None:
         if not path:
             return
         self.current_image_path = str(Path(path).resolve()) if Path(path).exists() else str(path)
-        name = Path(self.current_image_path).name
-        if len(name) > 22:
-            name = name[:10] + "…" + name[-9:]
-        self.current_image_label.setText(f"当前图片：{name}")
-        self.current_image_label.setToolTip(self.current_image_path)
+        self.current_chip.set_image(self.current_image_path)
         self.emit("image_loaded", self.current_image_path)
         for key, tab in self.tab_instances.items():
             if key == self.current_key:
@@ -562,9 +601,7 @@ class WatermarkApp(QMainWindow):
         self.cancel_event.clear()
         self.progress.setValue(0)
         self.status_label.setText(f"{title}中…")
-        self.task_badge.setText(f"● {title}")
-        self.task_badge.setObjectName("warning")
-        self._restyle(self.task_badge)
+        self._set_task_badge(f"● {title}", "warning")
         self.cancel_btn.setEnabled(bool(cancelable))
         thread = TaskThread(worker, self)
         self._thread = thread
@@ -579,10 +616,13 @@ class WatermarkApp(QMainWindow):
         self.busy = False
         self.cancel_btn.setEnabled(False)
         self.progress.setValue(0)
-        self.task_badge.setText("● 就绪")
-        self.task_badge.setObjectName("success")
-        self._restyle(self.task_badge)
+        self._set_task_badge("● 就绪", "success")
         self._thread = None
+
+    def _set_task_badge(self, text: str, state: str = "success") -> None:
+        self.task_badge.setText(text)
+        self.task_badge.setProperty("state", state)
+        self._restyle(self.task_badge)
 
     @staticmethod
     def _restyle(widget: QWidget) -> None:
