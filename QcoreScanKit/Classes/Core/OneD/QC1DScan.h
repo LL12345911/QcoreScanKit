@@ -1681,9 +1681,8 @@ static inline bool QC1DScanCode128SubpixelFallback(const uint8_t *gray, int widt
     }
     QC1DScanCandidateState state;
     memset(&state, 0, sizeof(state));
-    int step = maxDimension / 420;
-    if (step < 2) step = 2;
-    if (step > 4) step = 4;
+    // 历史版本的行采样步长 step（maxDimension/420，钳位 2..4）已无任何读取点，
+    // 属残留死代码，已删除；当前采样密度由下方条码带定位逻辑自行决定。
     bool finished = false;
     // 细模块 Code128 先按行密度定位条码带：条码行的水平边缘密度远高于普通文本行。
     // 在条码带内取多条采样线共同评分候选码字，避免单行模糊噪声选中校验碰撞的错误码。
@@ -2079,7 +2078,9 @@ static inline bool QC1DScanCode128SubpixelFallback(const uint8_t *gray, int widt
                             (!haveBest || sharpScore <= bestScore + 12.0)) {
                             bestResult = sharpResult;
                             haveBest = true;
-                            bestScore = sharpScore;
+                            // 不再回写 bestScore：本块为 band 作用域内的最后一段逻辑，
+                            // bestScore 的最后一个读取点就是上面的准入比较；
+                            // 历史版本此处回写供后续筛选使用，筛选简化后成为死存储。
                         }
                         free(sharpBuf);
                     }
