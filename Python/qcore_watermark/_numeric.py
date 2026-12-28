@@ -209,19 +209,35 @@ def svd4_batch(a: np.ndarray) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
     out_sigma = np.take_along_axis(norms, order, axis=1)
     out_v = np.take_along_axis(v, order[:, None, :], axis=2)
     out_u = np.zeros((n, 4, 4), dtype=np.float64)
-    rows = np.arange(n)[:, None]
     for k in range(4):
         src = order[:, k]
         norm_k = norms[np.arange(n), src]
         valid = norm_k > 1e-10
         if np.any(valid):
             out_u[valid, :, k] = b[valid, :, src[valid]] / norm_k[valid, None]
-        for row in np.nonzero(~valid)[0]:
-            extra = _find_orthonormal_column(out_u[row], k)
-            if extra is not None:
-                out_u[row, :, k] = extra
-            else:
-                out_u[row, k, k] = 1.0
+        deficient = np.nonzero(~valid)[0]
+        if len(deficient) > 0:
+            # 秩亏行批量补标准正交向量：对所有秩亏行一次性按轴 0..3 做 Gram-Schmidt，
+            # 取第一个范数 > 0.25 的轴；轴的试探顺序与 _find_orthonormal_column 一致，
+            # 投影与归一化的运算顺序也相同，因此结果与逐行实现逐位一致。
+            m = len(deficient)
+            existing = out_u[deficient, :, :k]                      # (M,4,k)
+            chosen = np.zeros((m, 4), dtype=np.float64)
+            resolved = np.zeros(m, dtype=bool)
+            for axis in range(4):
+                vec = np.zeros((m, 4), dtype=np.float64)
+                vec[:, axis] = 1.0
+                for kk in range(k):
+                    proj = np.sum(existing[:, :, kk] * vec, axis=1)
+                    vec -= proj[:, None] * existing[:, :, kk][:, :, None][:, :, 0]
+                norm = np.sqrt(np.sum(vec * vec, axis=1))
+                pick = (~resolved) & (norm > 0.25)
+                if np.any(pick):
+                    chosen[pick] = vec[pick] / norm[pick, None]
+                    resolved |= pick
+            unresolved = ~resolved
+            chosen[unresolved, k] = 1.0
+            out_u[deficient, :, k] = chosen
     if squeeze:
         return out_u[0], out_sigma[0], out_v[0]
     return out_u, out_sigma, out_v
