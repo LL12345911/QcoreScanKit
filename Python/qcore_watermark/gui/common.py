@@ -301,6 +301,8 @@ LIGHT_PALETTE = {
     "sidebar": "#0E1624", "sidebar_top": "#13203A", "sidebar_border": "#24324A",
     "sidebar_text": "#F4F7FC", "sidebar_muted": "#8E9FBA",
     "sidebar_active": "#233658", "sidebar_hover": "#1A283E",
+    "sidebar_selected_from": "#4F8AF4", "sidebar_selected_to": "#2F6FED",
+    "sidebar_selected_hover_from": "#6098F8", "sidebar_selected_hover_to": "#3C7BF4",
     "tree_alt": "#F8FAFD", "selection": "#D9E7FF", "selection_text": "#0F3D91",
     "row_hover": "#F3F7FE",
 }
@@ -315,6 +317,8 @@ DARK_PALETTE = {
     "sidebar": "#080D15", "sidebar_top": "#0F192B", "sidebar_border": "#1F2B40",
     "sidebar_text": "#F4F7FC", "sidebar_muted": "#8493A9",
     "sidebar_active": "#1E3152", "sidebar_hover": "#141F31",
+    "sidebar_selected_from": "#4A80EA", "sidebar_selected_to": "#2E5FC4",
+    "sidebar_selected_hover_from": "#5A8DF2", "sidebar_selected_hover_to": "#386BD8",
     "tree_alt": "#131A24", "selection": "#2A426B", "selection_text": "#FFFFFF",
     "row_hover": "#1A2435",
 }
@@ -352,6 +356,7 @@ class ThemeManager:
         QFrame#currentImageChip {{ background: {pal['bg']}; border: 1px solid {pal['border']}; border-radius: 11px; }}
         QFrame#currentImageChip:hover {{ border-color: {pal['accent']}; background: {pal['accent_soft']}; }}
         QFrame#sidebar {{ background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 {pal['sidebar_top']}, stop:1 {pal['sidebar']}); border: none; }}
+        QScrollArea#navScroll, QScrollArea#navScroll > QWidget, QWidget#navContainer, QWidget#navGroup {{ background: transparent; border: none; }}
         QFrame#sidebarFooter {{ background: {pal['sidebar_hover']}; border: 1px solid {pal['sidebar_border']}; border-radius: 12px; }}
         QLabel {{ background: transparent; }}
         QLabel#title {{ font-size: 23px; font-weight: 700; color: {pal['text']}; }}
@@ -392,8 +397,12 @@ class ThemeManager:
                                      padding: 9px 12px 9px 9px; border-radius: 10px; font-size: 13px; font-weight: 500; }}
         QPushButton#sidebarButton:hover {{ background: {pal['sidebar_hover']}; color: #FFFFFF; }}
         QPushButton#sidebarButton:pressed {{ background: {pal['sidebar_active']}; }}
-        QPushButton#sidebarButton:checked {{ background: {pal['sidebar_active']}; color: #FFFFFF;
-                                             border-left: 3px solid {pal['accent']}; font-weight: 700; }}
+        QPushButton#sidebarButton:checked {{ background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
+                                             stop:0 {pal['sidebar_selected_from']}, stop:1 {pal['sidebar_selected_to']});
+                                             color: #FFFFFF; border-left: 3px solid transparent; font-weight: 700; }}
+        QPushButton#sidebarButton:checked:hover {{ background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
+                                             stop:0 {pal['sidebar_selected_hover_from']}, stop:1 {pal['sidebar_selected_hover_to']}); color: #FFFFFF; }}
+        QPushButton#sidebarButton:checked:pressed {{ background: {pal['sidebar_selected_to']}; color: #FFFFFF; }}
         QPushButton#sidebarLink {{ background: transparent; color: {pal['sidebar_muted']}; border: 1px solid transparent;
                                    text-align: left; padding: 7px 8px; border-radius: 8px; }}
         QPushButton#sidebarLink:hover {{ color: {pal['sidebar_text']}; background: {pal['sidebar_hover']}; }}
@@ -420,14 +429,27 @@ class ThemeManager:
         QPlainTextEdit#log {{ font-family: Menlo, Consolas, monospace; font-size: 12px; }}
         QComboBox QAbstractItemView {{ background: {pal['card']}; color: {pal['text']}; border: 1px solid {pal['border']};
             border-radius: 8px; padding: 4px; outline: 0; selection-background-color: {pal['selection']}; selection-color: {pal['selection_text']}; }}
-        QCheckBox, QRadioButton {{ spacing: 7px; background: transparent; }}
-        QCheckBox::indicator {{ width: 16px; height: 16px; border: 1px solid {pal['border_strong']}; border-radius: 5px; background: {pal['input']}; }}
-        QCheckBox::indicator:hover {{ border-color: {pal['accent']}; }}
-        QCheckBox::indicator:checked {{ background: {pal['accent']}; border-color: {pal['accent']}; image: url("{assets}/check.png"); }}
-        QCheckBox::indicator:disabled {{ background: {pal['bg']}; border-color: {pal['border']}; }}
-        QRadioButton::indicator {{ width: 16px; height: 16px; border: 1px solid {pal['border_strong']}; border-radius: 8px; background: {pal['input']}; }}
-        QRadioButton::indicator:hover {{ border-color: {pal['accent']}; }}
-        QRadioButton::indicator:checked {{ border: 5px solid {pal['accent']}; background: {pal['card']}; }}
+        QCheckBox, QRadioButton {{ spacing: 8px; background: transparent; padding: 1px 0; }}
+        QCheckBox::indicator, QRadioButton::indicator {{ width: 18px; height: 18px; border: none; background: transparent; }}
+        QCheckBox::indicator {{ image: url("{assets}/checkbox_off.png"); }}
+        QCheckBox::indicator:hover {{ image: url("{assets}/checkbox_off_hover.png"); }}
+        QCheckBox::indicator:checked {{ image: url("{assets}/checkbox_on.png"); }}
+        QCheckBox::indicator:checked:hover {{ image: url("{assets}/checkbox_on_hover.png"); }}
+        QCheckBox::indicator:disabled {{ image: url("{assets}/checkbox_off_disabled.png"); }}
+        QCheckBox::indicator:checked:disabled {{ image: url("{assets}/checkbox_on_disabled.png"); }}
+        QRadioButton::indicator {{ image: url("{assets}/radio_off.png"); }}
+        QRadioButton::indicator:hover {{ image: url("{assets}/radio_off_hover.png"); }}
+        QRadioButton::indicator:checked {{ image: url("{assets}/radio_on.png"); }}
+        QRadioButton::indicator:checked:hover {{ image: url("{assets}/radio_on_hover.png"); }}
+        QRadioButton::indicator:disabled {{ image: url("{assets}/radio_off_disabled.png"); }}
+        QRadioButton::indicator:checked:disabled {{ image: url("{assets}/radio_on_disabled.png"); }}
+        QSlider::groove:horizontal {{ height: 6px; background: {pal['border']}; border-radius: 3px; }}
+        QSlider::sub-page:horizontal {{ background: {pal['accent']}; border-radius: 3px; }}
+        QSlider::handle:horizontal {{ width: 16px; height: 16px; margin: -5px 0; border-radius: 8px;
+            background: #FFFFFF; border: 2px solid {pal['accent']}; }}
+        QSlider::handle:horizontal:hover {{ border-color: {pal['accent_hover']}; background: {pal['accent_soft']}; }}
+        QSlider::sub-page:horizontal:disabled {{ background: {pal['border_strong']}; }}
+        QSlider::handle:horizontal:disabled {{ border-color: {pal['border_strong']}; background: {pal['bg']}; }}
         QGroupBox {{ border: 1px solid {pal['border']}; border-radius: 12px; margin-top: 12px; padding: 12px 10px 10px 10px;
             background: {pal['card']}; font-weight: 600; }}
         QGroupBox::title {{ subcontrol-origin: margin; left: 12px; padding: 0 4px; color: {pal['muted']}; }}

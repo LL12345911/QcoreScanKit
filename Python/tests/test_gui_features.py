@@ -361,8 +361,17 @@ class GuiFeatureTests(unittest.TestCase):
         from qcore_watermark.gui.common import asset_path
         app = self.app
         for name in ("logo.png", "empty_batch.png", "empty_api.png", "empty_preview.png",
-                     "nav_generate.png", "nav_generate_active.png", "check.png", "chevron.png"):
+                     "nav_generate.png", "nav_generate_active.png", "check.png", "chevron.png",
+                     "checkbox_off.png", "checkbox_on.png", "checkbox_on_hover.png",
+                     "checkbox_off_disabled.png", "checkbox_on_disabled.png",
+                     "radio_off.png", "radio_on.png", "radio_on_hover.png",
+                     "radio_off_disabled.png", "radio_on_disabled.png"):
             self.assertTrue(asset_path(name).is_file(), name)
+        sheet = self.qt_app.styleSheet()
+        for token in ("checkbox_on.png", "radio_on.png", "QPushButton#sidebarButton:checked",
+                      "#4F8AF4", "QSlider::handle:horizontal"):
+            self.assertIn(token, sheet)
+        self.assertEqual(app.nav_buttons["generate"].styleSheet(), "")
         app.show()
         app._select_tab("generate")
         self.qt_app.processEvents()

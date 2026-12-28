@@ -348,6 +348,92 @@ def _check_icon() -> QImage:
     return image
 
 
+def _control_check_glyph(p: QPainter) -> None:
+    """在 36×36 画布上绘制白色对勾。"""
+    p.setPen(_pen("#FFFFFF", 4.4))
+    p.drawLine(QPointF(10.2, 18.6), QPointF(15.6, 24.0))
+    p.drawLine(QPointF(15.6, 24.0), QPointF(26.0, 12.8))
+
+
+def _draw_checkbox_indicator(state: str) -> QImage:
+    """生成复选框指示器：off / off_hover / on / on_hover / off_disabled / on_disabled。"""
+    image, p = _canvas(36, 36)
+    rect = QRectF(2.5, 2.5, 31, 31)
+    disabled = state.endswith("_disabled")
+    hover = state.endswith("_hover")
+    checked = state.startswith("on")
+    if checked:
+        grad = QLinearGradient(0, 2, 0, 34)
+        if disabled:
+            grad.setColorAt(0.0, QColor("#B9C5D6"))
+            grad.setColorAt(1.0, QColor("#A8B6C9"))
+            p.setPen(Qt.PenStyle.NoPen)
+        elif hover:
+            grad.setColorAt(0.0, QColor("#6BA0FA"))
+            grad.setColorAt(1.0, QColor("#3A7AF2"))
+            p.setPen(QPen(QColor("#2F6FED"), 1.2))
+        else:
+            grad.setColorAt(0.0, QColor("#5A93F6"))
+            grad.setColorAt(1.0, QColor("#2F6FED"))
+            p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QBrush(grad))
+        p.drawRoundedRect(rect, 8.0, 8.0)
+        _control_check_glyph(p)
+    else:
+        if disabled:
+            pen_color, fill = "#C3CDDC", QColor(0, 0, 0, 0)
+        elif hover:
+            pen_color, fill = ACCENT, QColor(76, 132, 232, 26)
+        else:
+            pen_color, fill = "#8496AF", QColor(0, 0, 0, 0)
+        p.setPen(QPen(QColor(pen_color), 2.6))
+        p.setBrush(QBrush(fill))
+        p.drawRoundedRect(rect, 8.0, 8.0)
+    p.end()
+    return image
+
+
+def _draw_radio_indicator(state: str) -> QImage:
+    """生成单选框指示器：off / off_hover / on / on_hover / off_disabled / on_disabled。"""
+    image, p = _canvas(36, 36)
+    center = QPointF(18.0, 18.0)
+    disabled = state.endswith("_disabled")
+    hover = state.endswith("_hover")
+    checked = state.startswith("on")
+    if checked:
+        grad = QLinearGradient(0, 3, 0, 33)
+        if disabled:
+            grad.setColorAt(0.0, QColor("#B9C5D6"))
+            grad.setColorAt(1.0, QColor("#A8B6C9"))
+            ring = QColor("#A8B6C9")
+        elif hover:
+            grad.setColorAt(0.0, QColor("#6BA0FA"))
+            grad.setColorAt(1.0, QColor("#3A7AF2"))
+            ring = QColor("#2F6FED")
+        else:
+            grad.setColorAt(0.0, QColor("#5A93F6"))
+            grad.setColorAt(1.0, QColor("#2F6FED"))
+            ring = QColor("#2F6FED")
+        p.setPen(QPen(ring, 1.0))
+        p.setBrush(QBrush(grad))
+        p.drawEllipse(center, 14.2, 14.2)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor("#FFFFFF"))
+        p.drawEllipse(center, 5.0, 5.0)
+    else:
+        if disabled:
+            pen_color, fill = "#C3CDDC", QColor(0, 0, 0, 0)
+        elif hover:
+            pen_color, fill = ACCENT, QColor(76, 132, 232, 26)
+        else:
+            pen_color, fill = "#8496AF", QColor(0, 0, 0, 0)
+        p.setPen(QPen(QColor(pen_color), 2.6))
+        p.setBrush(QBrush(fill))
+        p.drawEllipse(center, 13.8, 13.8)
+    p.end()
+    return image
+
+
 def _chevron_icon(up: bool = False) -> QImage:
     image, p = _canvas(48, 48)
     p.setPen(_pen("#8998AE", 5))
@@ -376,6 +462,9 @@ def main() -> None:
     _save(_empty_api(), "empty_api.png")
     _save(_chip_placeholder(), "chip_placeholder.png")
     _save(_check_icon(), "check.png")
+    for state in ("off", "off_hover", "on", "on_hover", "off_disabled", "on_disabled"):
+        _save(_draw_checkbox_indicator(state), f"checkbox_{state}.png")
+        _save(_draw_radio_indicator(state), f"radio_{state}.png")
     _save(_chevron_icon(False), "chevron.png")
     _save(_chevron_icon(True), "chevron_up.png")
     # logo：使用应用图标缩放为适合侧边栏的尺寸

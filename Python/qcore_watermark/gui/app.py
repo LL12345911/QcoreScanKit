@@ -192,9 +192,9 @@ class WatermarkApp(QMainWindow):
         self.nav_scroll = QScrollArea()
         self.nav_scroll.setWidgetResizable(True)
         self.nav_scroll.setFrameShape(QFrame.Shape.NoFrame)
-        self.nav_scroll.setStyleSheet("background: transparent;")
+        self.nav_scroll.setObjectName("navScroll")
         self.nav_container = QWidget()
-        self.nav_container.setStyleSheet("background: transparent;")
+        self.nav_container.setObjectName("navContainer")
         self.nav_layout = QVBoxLayout(self.nav_container)
         self.nav_layout.setContentsMargins(0, 0, 0, 0)
         self.nav_layout.setSpacing(3)
@@ -318,7 +318,7 @@ class WatermarkApp(QMainWindow):
 
     def _add_nav_group(self, title: str) -> QWidget:
         holder = QWidget()
-        holder.setStyleSheet("background: transparent;")
+        holder.setObjectName("navGroup")
         layout = QVBoxLayout(holder)
         layout.setContentsMargins(0, 6, 0, 0)
         layout.setSpacing(2)
