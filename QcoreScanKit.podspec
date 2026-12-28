@@ -158,6 +158,19 @@ QcoreScanKit 提供从 Go qcore 等价迁移的二维码检测/解码核心（ge
     two_scanner.dependency 'QcoreScanKit/TwoD'
   end
 
+  # 可选 Apple 原生视觉模块：仅依赖系统 Vision / CoreImage / CoreVideo / ARKit / UIKit，
+  # 不引入任何第三方 SDK，不进入默认 subspec。
+  s.subspec 'NativeVision' do |native_vision|
+    native_vision.source_files = [
+      'QcoreScanKit/Classes/NativeVision/**/*.{h,m}'
+    ]
+    native_vision.public_header_files = [
+      'QcoreScanKit/Classes/NativeVision/*.h'
+    ]
+    native_vision.frameworks = 'Foundation', 'CoreGraphics', 'CoreImage', 'CoreVideo', 'Vision', 'ARKit', 'UIKit'
+    native_vision.dependency 'QcoreScanKit/Core'
+  end
+
   # 混合扫码页：单页相机 / 相册识别全部支持码类，按需引入，不进入默认 subspec，
   # 也不回写进 Scanner，避免仅装 Core + Scanner 的宿主被迫带入 OneD / TwoD / MaxiCode / Watermark。
   s.subspec 'MixedScanner' do |mixed|

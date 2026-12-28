@@ -86,7 +86,7 @@ end
 
 ### Subspec 按需接入
 
-Pod 已拆分为 `Core`、`OneD`、`TwoD`、`Scanner`、`OneDScanner`、`TwoDScanner` 六个默认 subspec，默认同时安装，既有 `pod 'QcoreScanKit'` 接入方式保持不变；另有 `MaxiCode`、`Watermark` 与 `MixedScanner` 三个可选 subspec，按需显式声明才会编译，不进入现有 QR / OneD / TwoD 识别热路径：
+Pod 已拆分为 `Core`、`OneD`、`TwoD`、`Scanner`、`OneDScanner`、`TwoDScanner` 六个默认 subspec，默认同时安装，既有 `pod 'QcoreScanKit'` 接入方式保持不变；另有 `MaxiCode`、`Watermark`、`MixedScanner` 与 `NativeVision` 四个可选 subspec，按需显式声明才会编译，不进入现有 QR / OneD / TwoD 识别热路径：
 
 ```ruby
 # 仅使用 QR 图片编解码/生成引擎，不引入相机扫描页（不依赖 UIKit / AVFoundation）
@@ -118,9 +118,88 @@ pod 'QcoreScanKit/Watermark', :path => '../QcoreScanKit'
 
 # 可选：混合扫码页（单页相机 / 相册识别 QR、OneD、TwoD、MaxiCode，相册额外尝试水印）
 pod 'QcoreScanKit/MixedScanner', :path => '../QcoreScanKit'
+
+# 可选：Apple 原生视觉能力（仅系统 Vision / CoreImage / CoreVideo / ARKit，不依赖任何第三方 SDK）
+pod 'QcoreScanKit/NativeVision', :path => '../QcoreScanKit'
 ```
 
 `MixedScanner` 不会回写进 `Scanner`：仅声明 `['Core', 'Scanner']` 时仍只编译 QR 核心与标准扫描页，不会带入 OneD / TwoD / MaxiCode / Watermark；只有显式勾选 `MixedScanner` 时才自动带入这些模块。
+
+### 可选模块：Apple 原生视觉（NativeVision）
+
+`NativeVision` subspec 使用 Apple 系统框架实现与 Google ML Kit 对应的常见视觉能力，**不引入任何第三方 SDK**，默认不编译：
+
+| 能力 | 原生实现 | 类 |
+| --- | --- | --- |
+| 条码识别 | `VNDetectBarcodesRequest`（QR / 一维码 / PDF417 / Data Matrix / Aztec 等；Vision 原生不支持 MaxiCode） | `QCNativeVisionBarcodeScanner` |
+| 人脸检测 / 关键点 / 表情 | `VNDetectFaceLandmarksRequest` 76 点 + `CIDetector` 微笑/闭眼 | `QCNativeVisionFaceDetector` |
+| 图像标签 | `VNClassifyImageRequest` | `QCNativeVisionImageClassifier` |
+| 对象检测 / 分类 | 显著性候选框 `VNGenerateObjectnessBasedSaliencyImageRequest` + 裁剪区域分类近似 | `QCNativeVisionObjectDetector` |
+| 人体姿势 | `VNDetectHumanBodyPoseRequest`（17 关键点） | `QCNativeVisionPoseDetector` |
+| 人像前景分割 | `VNGeneratePersonSegmentationRequest` | `QCNativeVisionPersonSegmenter` |
+| 文字识别 | `VNRecognizeTextRequest`（中文 / 英文等） | `QCNativeVisionTextRecognizer` |
+| 人脸网格（实时） | ARKit `ARFaceAnchor`（约 1220 顶点 + 表情系数），仅 TrueDepth 真机，不支持任意静态照片 | `QCNativeVisionFaceMeshTracker` |
+
+```objc
+#import <QcoreScanKit/QCNativeVision.h>
+
+// 1. 条码（symbologies 传 nil 识别 Vision 支持的全部码制）
+NSError *error = nil;
+QCNativeVisionBarcodeScanner *barcodes = [[QCNativeVisionBarcodeScanner alloc] init];
+NSArray<QCNativeVisionBarcodeResult *> *codes = [barcodes detectInCGImage:cgImage symbologies:nil error:&error];
+
+// 2. 人脸（关键点 + 表情）
+QCNativeVisionFaceDetector *faces = [[QCNativeVisionFaceDetector alloc] init];
+NSArray<QCNativeVisionFaceResult *> *faceResults = [faces detectInCGImage:cgImage
+                                                           detectLandmarks:YES
+                                                         detectExpressions:YES
+                                                                     error:&error];
+
+// 3. 图像标签
+QCNativeVisionImageClassifier *classifier = [[QCNativeVisionImageClassifier alloc] init];
+NSArray<QCNativeVisionImageLabel *> *labels = [classifier classifyCGImage:cgImage
+                                                           maximumResults:10
+                                                        minimumConfidence:0.1f
+                                                                    error:&error];
+
+// 4. 显著对象检测 + 分类
+QCNativeVisionObjectDetector *objects = [[QCNativeVisionObjectDetector alloc] init];
+NSArray<QCNativeVisionDetectedObject *> *detected = [objects detectObjectsInCGImage:cgImage
+                                                                      maximumObjects:5
+                                                                 minimumConfidence:0.1f
+                                                                             error:&error];
+
+// 5. 人体姿势
+QCNativeVisionPoseDetector *poses = [[QCNativeVisionPoseDetector alloc] init];
+NSArray<QCNativeVisionPoseResult *> *poseResults = [poses detectPosesInCGImage:cgImage
+                                                        minimumJointConfidence:0.3f
+                                                                        error:&error];
+
+// 6. 人像分割（返回 OneComponent8 遮罩与前景占比）
+QCNativeVisionPersonSegmenter *segmenter = [[QCNativeVisionPersonSegmenter alloc] init];
+QCNativeVisionSegmentationMask *mask = [segmenter generateMaskForCGImage:cgImage
+                                                                  quality:QCNativeVisionSegmentationQualityAccurate
+                                                                    error:&error];
+
+// 7. 文字识别（默认精确档位 + 中英文 + 语言校正）
+QCNativeVisionTextRecognizer *text = [[QCNativeVisionTextRecognizer alloc] init];
+QCNativeVisionTextResult *textResult = [text recognizeChineseAndEnglishTextInCGImage:cgImage error:&error];
+
+// 8. ARKit 实时人脸网格（需 TrueDepth 真机；宿主自行展示相机预览并设置 viewportSize）
+if ([QCNativeVisionFaceMeshTracker isFaceMeshSupported]) {
+    QCNativeVisionFaceMeshTracker *tracker = [[QCNativeVisionFaceMeshTracker alloc] init];
+    tracker.viewportSize = self.view.bounds.size;
+    tracker.delegate = self; // 实现 QCNativeVisionFaceMeshTrackerDelegate
+    [tracker startWithError:&error];
+}
+```
+
+说明：
+
+- 所有结果坐标统一为**像素坐标、左上角原点、y 轴向下**（`QCNativeVisionPoseJoint.normalizedPoint` 额外保留 Vision 归一化坐标）。
+- `QCNativeVisionObjectDetector` 是“显著性 + 分类”的近似实现，适合展示显著对象位置与场景标签；若需要特定类别精确定位，可扩展 Core ML 模型。
+- `QCNativeVisionFaceMeshTracker` 仅支持 ARKit 人脸追踪真机；模拟器、非 TrueDepth 设备会返回 `QCNativeVisionErrorUnsupported`。
+- 新增的 Demo 入口：首页「生成与工具」→「原生视觉（Vision / ARKit）」，可选择相册图片逐个测试上述能力并复制结果。
 
 ### Swift Package Manager
 

@@ -47,3 +47,6 @@
 #if __has_include("QCMixedScannerViewController.h")
 #import "QCMixedScannerViewController.h"
 #endif
+#if __has_include("QCNativeVision.h")
+#import "QCNativeVision.h"
+#endif
