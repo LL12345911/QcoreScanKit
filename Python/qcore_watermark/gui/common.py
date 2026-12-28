@@ -303,7 +303,7 @@ LIGHT_PALETTE = {
     "sidebar_active": "#233658", "sidebar_hover": "#1A283E",
     "sidebar_selected_from": "#2E4874", "sidebar_selected_to": "#233A5E",
     "sidebar_selected_hover_from": "#385582", "sidebar_selected_hover_to": "#2B446B",
-    "sidebar_selected_border": "#F5F9FF",
+    "sidebar_selected_border": "#FFFFFF",
     "tree_alt": "#F8FAFD", "selection": "#D9E7FF", "selection_text": "#0F3D91",
     "row_hover": "#F3F7FE",
 }
@@ -320,7 +320,7 @@ DARK_PALETTE = {
     "sidebar_active": "#1E3152", "sidebar_hover": "#141F31",
     "sidebar_selected_from": "#273F66", "sidebar_selected_to": "#1F3253",
     "sidebar_selected_hover_from": "#304A75", "sidebar_selected_hover_to": "#263C61",
-    "sidebar_selected_border": "#F5F9FF",
+    "sidebar_selected_border": "#FFFFFF",
     "tree_alt": "#131A24", "selection": "#2A426B", "selection_text": "#FFFFFF",
     "row_hover": "#1A2435",
 }
@@ -396,13 +396,13 @@ class ThemeManager:
         QPushButton#ghost {{ background: transparent; border: 1px solid transparent; color: {pal['accent']}; padding: 5px 9px; }}
         QPushButton#ghost:hover {{ background: {pal['accent_soft']}; }}
         QPushButton#sidebarButton {{ background: transparent; color: {pal['sidebar_text']}; border: none;
-                                     border-left: 3px solid transparent; text-align: left;
+                                     border-left: 4px solid transparent; text-align: left;
                                      padding: 9px 12px 9px 9px; border-radius: 10px; font-size: 13px; font-weight: 500; }}
         QPushButton#sidebarButton:hover {{ background: {pal['sidebar_hover']}; color: #FFFFFF; }}
         QPushButton#sidebarButton:pressed {{ background: {pal['sidebar_active']}; }}
         QPushButton#sidebarButton:checked {{ background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
                                              stop:0 {pal['sidebar_selected_from']}, stop:1 {pal['sidebar_selected_to']});
-                                             color: #FFFFFF; border-left: 3px solid {pal['sidebar_selected_border']}; font-weight: 700; }}
+                                             color: #FFFFFF; border-left: 4px solid {pal['sidebar_selected_border']}; font-weight: 700; }}
         QPushButton#sidebarButton:checked:hover {{ background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
                                              stop:0 {pal['sidebar_selected_hover_from']}, stop:1 {pal['sidebar_selected_hover_to']}); color: #FFFFFF; }}
         QPushButton#sidebarButton:checked:pressed {{ background: {pal['sidebar_selected_to']}; color: #FFFFFF; }}
