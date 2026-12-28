@@ -1989,6 +1989,12 @@ static inline void QCQRDrawConfiguredLogo(CGContextRef ctx, CGImageRef _Nullable
     CGContextRestoreGState(ctx);
 }
 
+/// 判断颜色四个分量是否均为有限值，避免 NaN/Inf 写入 CoreGraphics 渐变导致整块背景或码眼漏绘。
+static inline BOOL QCQRColorIsFinite(QCQRColor color) {
+    return isfinite((double)color.red) && isfinite((double)color.green) &&
+           isfinite((double)color.blue) && isfinite((double)color.alpha);
+}
+
 /// 将模块矩阵按可配置样式渲染为 RGBA 位图。
 /// @param mat 行优先模块矩阵（true = 深色）。
 /// @param dim 模块矩阵边长。
@@ -2011,7 +2017,13 @@ static inline CGImageRef _Nullable QCQRRenderConfiguredStyleMatrix(const bool *m
         style.eyeBallFill.mode < QCQRColorFillModeSolid || style.eyeBallFill.mode > QCQRColorFillModeLinearGradient ||
         style.backgroundFill.mode < QCQRColorFillModeSolid || style.backgroundFill.mode > QCQRColorFillModeLinearGradient ||
         !isfinite((double)style.logoScale) || !isfinite((double)style.logoPadding) ||
-        !isfinite((double)style.dotFill.angle)) {
+        !isfinite((double)style.dotFill.angle) || !isfinite((double)style.eyeFrameFill.angle) ||
+        !isfinite((double)style.eyeBallFill.angle) || !isfinite((double)style.backgroundFill.angle) ||
+        !QCQRColorIsFinite(style.dotFill.startColor) || !QCQRColorIsFinite(style.dotFill.endColor) ||
+        !QCQRColorIsFinite(style.eyeFrameFill.startColor) || !QCQRColorIsFinite(style.eyeFrameFill.endColor) ||
+        !QCQRColorIsFinite(style.eyeBallFill.startColor) || !QCQRColorIsFinite(style.eyeBallFill.endColor) ||
+        !QCQRColorIsFinite(style.backgroundFill.startColor) || !QCQRColorIsFinite(style.backgroundFill.endColor) ||
+        !QCQRColorIsFinite(style.logoBackgroundColor)) {
         if (error) {
             *error = QCQRCodecError(QCoreErrorInvalidArgument, @"qore: invalid QR code style");
         }

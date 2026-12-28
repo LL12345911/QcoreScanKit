@@ -6,6 +6,7 @@
 //
 
 #import <XCTest/XCTest.h>
+#import <math.h>
 #import <stdlib.h>
 #import "QCQRCodec.h"
 
@@ -609,6 +610,54 @@ static CGImageRef QCTestCreateTransparentLogoImage(void) CF_RETURNS_RETAINED {
     if (image != NULL) { CGImageRelease(image); }
     XCTAssertEqual(error.code, QCoreErrorInvalidArgument);
     CGImageRelease(logo);
+}
+
+- (void)testConfiguredStyleRejectsNonFiniteFillParameters {
+    QCQRGenerateOptions opts = QCQRGenerateOptionsDefault();
+    opts.pixelSize = 300;
+    NSError *error = nil;
+    CGImageRef image = NULL;
+
+    QCQRCodeStyle style = QCQRCodeStylePreset(@"classic");
+    style.backgroundFill = QCQRColorFillGradient(QCQRColorMake(1, 0, 0, 1), QCQRColorMake(0, 0, 1, 1), NAN);
+    image = QCQRCreateConfiguredStyleImage(@"HELLO EDGE", &opts, style, NULL, &error);
+    XCTAssertTrue(image == NULL);
+    if (image != NULL) { CGImageRelease(image); }
+    XCTAssertEqual(error.code, QCoreErrorInvalidArgument);
+
+    style = QCQRCodeStylePreset(@"classic");
+    style.customEyeColors = YES;
+    style.eyeFrameFill = QCQRColorFillGradient(QCQRColorMake(1, 0, 0, 1), QCQRColorMake(0, 0, 1, 1), NAN);
+    error = nil;
+    image = QCQRCreateConfiguredStyleImage(@"HELLO EDGE", &opts, style, NULL, &error);
+    XCTAssertTrue(image == NULL);
+    if (image != NULL) { CGImageRelease(image); }
+    XCTAssertEqual(error.code, QCoreErrorInvalidArgument);
+
+    style = QCQRCodeStylePreset(@"classic");
+    style.customEyeColors = YES;
+    style.eyeBallFill = QCQRColorFillGradient(QCQRColorMake(1, 0, 0, 1), QCQRColorMake(0, 0, 1, 1), NAN);
+    error = nil;
+    image = QCQRCreateConfiguredStyleImage(@"HELLO EDGE", &opts, style, NULL, &error);
+    XCTAssertTrue(image == NULL);
+    if (image != NULL) { CGImageRelease(image); }
+    XCTAssertEqual(error.code, QCoreErrorInvalidArgument);
+
+    style = QCQRCodeStylePreset(@"classic");
+    style.dotFill = QCQRColorFillGradient(QCQRColorMake(NAN, 0, 0, 1), QCQRColorMake(0, 0, 1, 1), 0);
+    error = nil;
+    image = QCQRCreateConfiguredStyleImage(@"HELLO EDGE", &opts, style, NULL, &error);
+    XCTAssertTrue(image == NULL);
+    if (image != NULL) { CGImageRelease(image); }
+    XCTAssertEqual(error.code, QCoreErrorInvalidArgument);
+
+    style = QCQRCodeStylePreset(@"classic");
+    style.logoBackgroundColor = QCQRColorMake(1, 1, 1, NAN);
+    error = nil;
+    image = QCQRCreateConfiguredStyleImage(@"HELLO EDGE", &opts, style, NULL, &error);
+    XCTAssertTrue(image == NULL);
+    if (image != NULL) { CGImageRelease(image); }
+    XCTAssertEqual(error.code, QCoreErrorInvalidArgument);
 }
 
 - (void)testMixedModeEmojiAndLongMixedText {
