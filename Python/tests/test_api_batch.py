@@ -404,12 +404,17 @@ class ApiBatchTests(unittest.TestCase):
         """选中不同结果时，列表/详情区尺寸与分隔条位置不得抖动。"""
         if not qt_available():
             self.skipTest("当前环境未安装 PySide6")
+        from PySide6.QtCore import QPoint, QRect, Qt
         qt_app, app, tmp, tmp_path, _ = make_app("qcore_api_gui_layout_")
         try:
             app.show()
             app._select_tab("api")
             qt_app.processEvents()
             tab = app.tab_instances["api"]
+            tab._clear_results()
+            qt_app.processEvents()
+            self.assertEqual(tab.splitter.minimumHeight(), 450)
+            self.assertLess(tab.result_panel.height(), 280)
             records = [
                 {"status": "成功", "text": "短水印", "url": "/img/a.jpg",
                  "algorithm": 1, "algorithm_name": "blind", "confidence": 0.92,
@@ -424,11 +429,24 @@ class ApiBatchTests(unittest.TestCase):
             items = [tab._insert_record(rec) for rec in records]
             tab._update_empty_state()
             qt_app.processEvents()
+            self.assertEqual(tab.splitter.minimumHeight(), 600)
             snapshots = []
             for item in items:
                 tab.tree.setCurrentItem(item)
                 tab._on_select()
                 qt_app.processEvents()
+                panel = tab.result_panel
+                for child in (panel.status_label, panel.text_edit, panel.details_label,
+                              panel.hint_label, panel.copy_button):
+                    top_left = child.mapTo(panel, QPoint(0, 0))
+                    self.assertGreaterEqual(top_left.y(), 0)
+                    self.assertLessEqual(top_left.y() + child.height(), panel.height())
+                details_label = panel.details_label
+                needed = details_label.fontMetrics().boundingRect(
+                    QRect(0, 0, details_label.width(), 10000),
+                    Qt.TextFlag.TextWordWrap, details_label.text(),
+                ).height()
+                self.assertLessEqual(needed, details_label.height())
                 snapshots.append((
                     tab.tree.width(), tab.preview_holder.height(),
                     tab.result_panel.height(), tab.result_panel.text_edit.height(),

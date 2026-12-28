@@ -375,7 +375,7 @@ class ApiBatchTab(BaseTab):
         self.result_card.body.addLayout(exp_row)
 
         split = QSplitter(Qt.Orientation.Horizontal)
-        split.setMinimumHeight(430)
+        split.setMinimumHeight(450)
         self.splitter = split
         self.result_stack = QStackedWidget()
         empty = QWidget()
@@ -439,12 +439,14 @@ class ApiBatchTab(BaseTab):
         self.preview_info_label.setFixedHeight(20)
         ph_layout.addWidget(self.preview_info_label)
         detail_layout.addWidget(self.preview_holder)
-        self.result_panel = ResultPanel(detail, height=80, copy_text="复制完整结果",
+        self.result_panel = ResultPanel(detail, height=110, copy_text="复制完整结果",
                                         placeholder="在左侧列表选择一条记录，可查看完整水印文本、算法、置信度与错误详情。")
-        self.result_panel.setFixedHeight(230)
-        self.result_panel.text_edit.setFixedHeight(80)
-        self.result_panel.details_label.setFixedHeight(46)
-        self.result_panel.hint_label.setFixedHeight(34)
+        # 结果文本/明细/提示各自固定高度：有无明细时面板高度自然紧凑，切换记录时不抖动、不重叠
+        self.result_panel.text_edit.setFixedHeight(108)
+        self.result_panel.details_label.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
+        self.result_panel.details_label.setFixedHeight(148)
+        self.result_panel.hint_label.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
+        self.result_panel.hint_label.setFixedHeight(40)
         self.result_text = self.result_panel.text_edit
         detail_layout.addWidget(self.result_panel)
         detail_layout.addStretch(1)
@@ -951,7 +953,9 @@ class ApiBatchTab(BaseTab):
             self._clear_preview()
 
     def _update_empty_state(self) -> None:
-        if self.tree.topLevelItemCount() > 0:
+        has_items = self.tree.topLevelItemCount() > 0
+        self.splitter.setMinimumHeight(600 if has_items else 450)
+        if has_items:
             self.result_stack.setCurrentIndex(1)
             return
         self.result_stack.setCurrentIndex(0)
