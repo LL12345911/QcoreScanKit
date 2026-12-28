@@ -8,12 +8,16 @@
 from __future__ import annotations
 
 import math
+import time
 
 from typing import Optional
 
 import numpy as np
 
-from .common import BarcodeResult, DecodeError, DecodeOptions, load_gray, sample_bilinear
+from .common import (
+    BarcodeResult, DecodeError, DecodeOptions, load_gray, sample_bilinear,
+    type_filter_allows,
+)
 from .rs_generic import gf2_power
 
 # (size, compact) -> (layers, codewords, cw_bits)
@@ -281,15 +285,21 @@ def _decode_aztec_bits(bits: list[int]) -> str:
             shift_mode = None
             continue
         if val == "FLG":
-            n = 8
-            e = r.read(n)
-            if e == 0:
-                e = r.read(8) + 8
-                if e == 0:
-                    e = r.read(8) + 16
-                else:
-                    e -= 8
-            eci = e
+            # Aztec FLG(n)：3 位 n；n=0 为 FNC1，n=1..6 后接 n 位 4-bit ECI 十进制数字
+            # （数字编码与 DIGIT 模式一致：码值 2..11 对应字符 '0'..'9'）。
+            n = r.read(3)
+            if n == 7:
+                raise ValueError("invalid Aztec FLG(7)")
+            if n == 0:
+                shift_mode = None
+                continue
+            digits: list[str] = []
+            for _ in range(n):
+                code_digit = r.read(4)
+                if code_digit < 2 or code_digit > 11:
+                    raise ValueError("invalid Aztec ECI digit")
+                digits.append(str(code_digit - 2))
+            eci = int("".join(digits))
             shift_mode = None
             continue
         if isinstance(val, bytes):
@@ -477,11 +487,11 @@ def _bits_from_points(gray: np.ndarray, xs: np.ndarray, ys: np.ndarray, size: in
     return bits.tolist()
 
 
-def _try_grid_decode(grid: list[list[int]], size: int, compact: bool):
+def _try_grid_decode(grid: list[list[int]], size: int, compact: bool, try_mirrored: bool = True):
     # 中心靶校验在旋转/镜像下不变，只需计算一次
     if _validate_center(grid, compact) < 0.72:
         return None
-    for mirrored in (False, True):
+    for mirrored in ((False, True) if try_mirrored else (False,)):
         base = [row[::-1] for row in grid] if mirrored else grid
         for rot in range(4):
             g = _rotate_grid(base, rot)
@@ -586,7 +596,7 @@ def _simple_center_candidates(gray: np.ndarray, mask: np.ndarray):
     return scored
 
 
-def _decode_aztec_perspective(gray: np.ndarray, box, configs):
+def _decode_aztec_perspective(gray: np.ndarray, box, configs, try_mirrored: bool = True, deadline=None):
     """梯形透视兜底：对候选四边形做双线性网格采样，搜索上下宽度比/平移/高度。"""
     ys, xs = np.nonzero(box)
     if xs.size < 50:
@@ -605,6 +615,8 @@ def _decode_aztec_perspective(gray: np.ndarray, box, configs):
         return None
     # 先按参数组合遍历，再依次尝试候选尺寸，命中即返回，避免无效尺寸做全量搜索
     for top_ratio in (0.7, 0.6, 0.8, 0.65, 0.75, 0.85, 0.9, 0.95, 1.0):
+        if deadline is not None and time.monotonic() > deadline:
+            return None
         for expand in (2, 0, -2, 4, 6):
             bottom_w = bw + 2.0 * expand
             top_w = bottom_w * top_ratio
@@ -623,13 +635,13 @@ def _decode_aztec_perspective(gray: np.ndarray, box, configs):
                         ], dtype=float)
                         for (_sc, size, compact) in tried:
                             grid = _sample_bilinear_quad(gray, quad, size)
-                            res = _try_grid_decode(grid, size, compact)
+                            res = _try_grid_decode(grid, size, compact, try_mirrored=try_mirrored)
                             if res:
                                 return res, quad
     return None
 
 
-def _decode_aztec_wrinkle(gray: np.ndarray, box, configs):
+def _decode_aztec_wrinkle(gray: np.ndarray, box, configs, try_mirrored: bool = True, deadline=None):
     """褶皱兜底：在正方形网格上叠加正弦位移场，搜索振幅/周期/相位。"""
     ys, xs = np.nonzero(box)
     if xs.size < 50:
@@ -647,12 +659,16 @@ def _decode_aztec_wrinkle(gray: np.ndarray, box, configs):
     n_phases = 8
     for dcx in (-2.0, 0.0, 2.0, -4.0, 4.0):
         for dcy in (-2.0, 0.0, 2.0, -4.0, 4.0):
+            if deadline is not None and time.monotonic() > deadline:
+                return None
             for ratio in (0.94, 0.9, 0.98, 0.86, 1.0):
                 width = bmean * ratio
                 period = 1.84 * width
                 for amp_r in (0.7, 0.35, 1.0):
                     for amp_y_r in (0.7, 0.35, 1.0):
                         for ip1 in range(n_phases):
+                            if deadline is not None and time.monotonic() > deadline:
+                                return None
                             p1 = ip1 * math.pi / 4.0
                             for ip2 in range(0, n_phases, 2):
                                 p2 = ip2 * math.pi / 4.0
@@ -661,7 +677,7 @@ def _decode_aztec_wrinkle(gray: np.ndarray, box, configs):
                                     grid = _sample_warped_square(
                                         gray, bcx + dcx, bcy + dcy, width, size,
                                         module * amp_r, module * amp_y_r, period, p1, p2)
-                                    res = _try_grid_decode(grid, size, compact)
+                                    res = _try_grid_decode(grid, size, compact, try_mirrored=try_mirrored)
                                     if res:
                                         return res
     return None
@@ -699,9 +715,14 @@ def _candidate_quads(mask: np.ndarray) -> list[np.ndarray]:
 
 def decode_aztec(gray_or_image, options: Optional[DecodeOptions] = None) -> list[BarcodeResult]:
     opts = options or DecodeOptions()
+    if not type_filter_allows(opts.enabled_types, "aztec"):
+        return []
     gray = load_gray(gray_or_image)
     if gray.size == 0:
         return []
+    deadline = None
+    if opts.time_budget_ms and opts.time_budget_ms > 0:
+        deadline = time.monotonic() + opts.time_budget_ms / 1000.0
     results: list[BarcodeResult] = []
     seen: set[str] = set()
     masks = list(_binarize_masks(gray))
@@ -729,15 +750,19 @@ def decode_aztec(gray_or_image, options: Optional[DecodeOptions] = None) -> list
             prepared.append((mask_index, mask, quad, padded, scored))
 
     for _mask_index, _mask, quad, _padded, _scored in prepared:
+        if deadline is not None and time.monotonic() > deadline:
+            break
         x0, y0 = quad[0]
         x1, y1 = quad[2]
         for (size, compact), _cfg in AZTEC_CONFIGS.items():
             if size > 151:
                 continue
+            if deadline is not None and time.monotonic() > deadline:
+                break
             grid = _sample_grid(gray, quad, size)
             if grid is None:
                 continue
-            for mirrored in (False, True):
+            for mirrored in ((False, True) if opts.try_mirrored else (False,)):
                 base = [row[::-1] for row in grid] if mirrored else grid
                 for rot in range(4):
                     g = _rotate_grid(base, rot)
@@ -766,7 +791,7 @@ def decode_aztec(gray_or_image, options: Optional[DecodeOptions] = None) -> list
         if not scored or scored[0][0] < 0.70:
             continue
         # 透视梯形搜索
-        pres = _decode_aztec_perspective(gray, padded, scored)
+        pres = _decode_aztec_perspective(gray, padded, scored, try_mirrored=opts.try_mirrored, deadline=deadline)
         if pres:
             (text, mirrored, rot), q = pres
             results.append(BarcodeResult(
@@ -775,7 +800,7 @@ def decode_aztec(gray_or_image, options: Optional[DecodeOptions] = None) -> list
                 orientation=rot * 90, is_mirrored=mirrored))
             return results
         # 褶皱位移搜索
-        wres = _decode_aztec_wrinkle(gray, padded, scored)
+        wres = _decode_aztec_wrinkle(gray, padded, scored, try_mirrored=opts.try_mirrored, deadline=deadline)
         if wres:
             text, mirrored, rot = wres
             xm = (x0 + x1) / 2.0
