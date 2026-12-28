@@ -15,7 +15,7 @@ from typing import Optional, Sequence
 import numpy as np
 from PIL import Image
 
-from .common import BarcodeResult, DecodeOptions, load_gray, sample_bilinear
+from .common import BarcodeResult, DecodeOptions, load_gray, sample_bilinear, type_filter_allows
 from .rs_generic import RSField, gf256_0x12d
 from ..barcode_gen import _DM_SYMBOLS
 
@@ -683,9 +683,9 @@ def _dense_white_patch_cells(norm: list[list[int]], expand: int) -> set[tuple[in
     return {(r, c) for r in range(r0, r1 + 1) for c in range(c0, c1 + 1)}
 
 
-def _try_decode_grid(mat: list[list[int]], size: int) -> Optional[tuple[str, int]]:
+def _try_decode_grid(mat: list[list[int]], size: int, try_mirrored: bool = True) -> Optional[tuple[str, int]]:
     score0, _ = _border_score(mat)
-    for mirrored in (False, True):
+    for mirrored in ((False, True) if try_mirrored else (False,)):
         m = [row[::-1] for row in mat] if mirrored else mat
         # 尝试所有四向旋转（遮挡会破坏 L 边，最高分方向不一定是真实方向）
         for rot in range(4):
@@ -808,7 +808,7 @@ def _rank_simple_sizes(gray: np.ndarray, mask: np.ndarray):
     return (bcx, bcy, bmean), scored
 
 
-def _decode_dm_wrinkle_fallback(gray: np.ndarray, mask: np.ndarray):
+def _decode_dm_wrinkle_fallback(gray: np.ndarray, mask: np.ndarray, try_mirrored: bool = True):
     """Data Matrix 褶皱兜底：搜索正弦位移场并配合 GF Reed-Solomon 解码。"""
     meta, scored = _rank_simple_sizes(gray, mask)
     if meta is None or not scored or scored[0][0] < 0.74:
@@ -847,7 +847,7 @@ def _decode_dm_wrinkle_fallback(gray: np.ndarray, mask: np.ndarray):
                                     vals = sample_bilinear(gray, xu - dx, yu - dy)
                                     th = _otsu(np.clip(np.round(vals), 0, 255).astype(np.uint8))
                                     bits = (vals < th).astype(np.int64).tolist()
-                                    dec = _try_decode_grid(bits, size)
+                                    dec = _try_decode_grid(bits, size, try_mirrored=try_mirrored)
                                     if dec is not None:
                                         text, rotcode = dec
                                         return text, size, (cx - width / 2, cy - width / 2,
@@ -859,6 +859,8 @@ def decode_datamatrix(gray_or_image, options: Optional[DecodeOptions] = None) ->
     gray = gray_or_image if isinstance(gray_or_image, np.ndarray) and gray_or_image.ndim == 2 \
         else load_gray(gray_or_image)
     opts = options or DecodeOptions()
+    if not type_filter_allows(opts.enabled_types, "datamatrix"):
+        return []
     results: list[BarcodeResult] = []
     seen: set[str] = set()
     for mask in _binarize_variants(gray):
@@ -894,7 +896,7 @@ def decode_datamatrix(gray_or_image, options: Optional[DecodeOptions] = None) ->
                 yy1 = y1 + pad * (y1 - y0) / size
                 corners_rot = np.array([[xx0, yy0], [xx1, yy0], [xx1, yy1], [xx0, yy1]], dtype=np.float64)
                 g = _sample_homography(rot_gray, corners_rot, size)
-                dec = _try_decode_grid(g, size)
+                dec = _try_decode_grid(g, size, try_mirrored=opts.try_mirrored)
                 if dec is not None:
                     text, rot_used = dec
                     if text and text not in seen:
@@ -915,7 +917,7 @@ def decode_datamatrix(gray_or_image, options: Optional[DecodeOptions] = None) ->
     if not results:
         # 褶皱/曲率等非常规几何兜底采样（正常路径未命中时才启动）
         for mask in list(_binarize_variants(gray))[:2]:
-            fb = _decode_dm_wrinkle_fallback(gray, mask)
+            fb = _decode_dm_wrinkle_fallback(gray, mask, try_mirrored=opts.try_mirrored)
             if fb is not None:
                 text, size, box, rotcode = fb
                 results.append(BarcodeResult(
@@ -926,10 +928,6 @@ def decode_datamatrix(gray_or_image, options: Optional[DecodeOptions] = None) ->
                     extra={"size": size, "angle": 0.0, "wrinkle": True, "orientation_code": rotcode},
                 ))
                 break
-    if opts.enabled_types:
-        allowed = set(opts.enabled_types)
-        if not (allowed & {"DataMatrix", "Data Matrix", "TwoD", "All", "2D"}):
-            return []
     return results[:1] if not opts.multi else results
 
 
