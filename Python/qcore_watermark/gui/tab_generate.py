@@ -530,6 +530,7 @@ class GenerateTab(BaseTab):
             ("载体来源", f"已有图片 {info['carrier']}" if info["custom"] else "默认生成载体"),
         ])
         self.result_panel.set_hint("下一步：点击“打开输出文件”查看图片；可到“提取水印”页验证水印是否可恢复。")
+        self.reveal_widget(self.result_panel)
         self.log(f"生成水印成功：{info['path']} ({algo_name}, {info['payload_bytes']} 字节, {info.get('elapsed', 0):.2f}s)")
         self.toast("水印生成成功", kind="success")
         self.app.set_current_image(info["path"])
@@ -544,6 +545,7 @@ class GenerateTab(BaseTab):
         self.result_panel.set_result(message)
         self.result_panel.set_details([("错误类型", type(exc).__name__)])
         self.result_panel.set_hint("排查建议：检查输出目录是否有写入权限、载体图片是否可读；若提示容量不足，请增大载体尺寸或缩短水印文本。")
+        self.reveal_widget(self.result_panel)
         self.log(f"生成失败：{message}\n{tb}")
         self.toast(f"生成失败：{message}", kind="error")
 

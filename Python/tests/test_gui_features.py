@@ -334,6 +334,40 @@ class GuiFeatureTests(unittest.TestCase):
         self.assertIsNone(cap._last_capacity_bytes)
         self.assertNotIn("推荐容量", cap.usage_label_var.get())
 
+    def test_065_queue_keeps_polling_after_bad_message(self):
+        """单条日志/回调抛出 TclError 时轮询队列不能停摆，后续界面任务仍需响应。"""
+        app = self.app
+        marker: list[str] = []
+        orig_log = app.log
+
+        def flaky_log(message: str):
+            if message == "__SIMULATED_TCL_ERROR__":
+                raise tk.TclError("simulated widget error")
+            return orig_log(message)
+
+        app.log = flaky_log
+        try:
+            app.post_log("__SIMULATED_TCL_ERROR__")
+            app.post(lambda: marker.append("after-bad-log"))
+            deadline = time.time() + 3.0
+            while time.time() < deadline and "after-bad-log" not in marker:
+                self.root.update()
+                time.sleep(0.02)
+            self.assertIn("after-bad-log", marker)
+        finally:
+            app.log = orig_log
+
+        def bad_callback():
+            raise tk.TclError("simulated callback error")
+
+        app.post(bad_callback)
+        app.post(lambda: marker.append("after-bad-callback"))
+        deadline = time.time() + 3.0
+        while time.time() < deadline and "after-bad-callback" not in marker:
+            self.root.update()
+            time.sleep(0.02)
+        self.assertIn("after-bad-callback", marker)
+
     def test_07_theme_persisted_and_plugin_double_click_detail(self):
         app = self.app
         app._select_tab("plugins")

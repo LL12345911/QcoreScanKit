@@ -771,65 +771,75 @@ class WatermarkApp:
         self.log("已请求取消当前任务")
 
     def _poll_queue(self) -> None:
+        """处理后台任务队列；单条消息异常不得中断后续轮询与界面操作。"""
         if self._closing:
             return
         try:
             for _ in range(200):
-                item = self._queue.get_nowait()
+                try:
+                    item = self._queue.get_nowait()
+                except queue.Empty:
+                    break
                 kind = item[0]
-                if kind == "callback":
-                    _, callback = item
-                    try:
+                try:
+                    if kind == "callback":
+                        _, callback = item
                         callback()
-                    except Exception as exc:  # noqa: BLE001
-                        self.log(f"界面回调执行失败：{exc}\n{traceback.format_exc()}")
-                elif kind == "log":
-                    self.log(item[1])
-                elif kind == "progress":
-                    _, fraction, text = item
-                    try:
+                    elif kind == "log":
+                        self.log(item[1])
+                    elif kind == "progress":
+                        _, fraction, text = item
                         if str(self.progress.cget("mode")) != "determinate":
                             self.progress.stop()
                             self.progress.configure(mode="determinate", maximum=100)
                         self.progress["value"] = max(0.0, min(100.0, fraction * 100.0))
                         if text:
                             self.status_var.set(text)
-                    except tk.TclError:
-                        pass
-                elif kind == "success":
-                    _, title, result, on_success, _serial = item
-                    self._finish_task()
-                    if on_success is not None:
+                    elif kind == "success":
+                        _, title, result, on_success, _serial = item
+                        self._finish_task()
+                        if on_success is not None:
+                            try:
+                                on_success(result)
+                            except Exception as exc:  # noqa: BLE001
+                                self.log(f"任务“{title}”结果处理失败：{exc}\n{traceback.format_exc()}")
+                        self.log(f"任务完成：{title}")
                         try:
-                            on_success(result)
+                            self.emit("task_finished", title, result)
                         except Exception as exc:  # noqa: BLE001
-                            self.log(f"任务“{title}”结果处理失败：{exc}\n{traceback.format_exc()}")
-                    self.log(f"任务完成：{title}")
-                    self.emit("task_finished", title, result)
-                elif kind == "error":
-                    _, title, exc, tb_text, on_error, _serial = item
-                    self._finish_task()
+                            self.log(f"任务“{title}”完成事件分发失败：{exc}")
+                    elif kind == "error":
+                        _, title, exc, tb_text, on_error, _serial = item
+                        self._finish_task()
+                        try:
+                            self._update_task_badge(False, error=True)
+                        except Exception:  # noqa: BLE001
+                            pass
+                        if on_error is not None:
+                            try:
+                                on_error(exc, tb_text)
+                            except Exception as callback_exc:  # noqa: BLE001
+                                self.log(f"任务“{title}”错误回调失败：{callback_exc}\n{tb_text}")
+                        else:
+                            self.log(f"任务失败：{title}：{exc}\n{tb_text}")
+                        try:
+                            self.emit("task_finished", title, {"error": str(exc)})
+                        except Exception as emit_exc:  # noqa: BLE001
+                            self.log(f"任务“{title}”完成事件分发失败：{emit_exc}")
+                except tk.TclError:
+                    # 控件可能正在销毁或临时不可用；跳过该消息，保持队列继续运行。
+                    continue
+                except Exception as exc:  # noqa: BLE001
                     try:
-                        self._update_task_badge(False, error=True)
+                        self.log(f"后台消息处理失败：{exc}\n{traceback.format_exc()}")
                     except Exception:  # noqa: BLE001
                         pass
-                    if on_error is not None:
-                        try:
-                            on_error(exc, tb_text)
-                        except Exception as callback_exc:  # noqa: BLE001
-                            self.log(f"任务“{title}”错误回调失败：{callback_exc}\n{tb_text}")
-                    else:
-                        self.log(f"任务失败：{title}：{exc}\n{tb_text}")
-                    self.emit("task_finished", title, {"error": str(exc)})
-        except queue.Empty:
-            pass
-        except tk.TclError:
-            return
-        if not self._closing:
-            try:
-                self.root.after(80, self._poll_queue)
-            except tk.TclError:
-                pass
+        finally:
+            if not self._closing:
+                try:
+                    self.root.after(80, self._poll_queue)
+                except tk.TclError:
+                    pass
 
     def _on_close(self) -> None:
         self._cancel_drop_hide()

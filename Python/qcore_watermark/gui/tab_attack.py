@@ -404,6 +404,7 @@ class AttackTab(BaseTab):
         msg = getattr(exc, "message", str(exc))
         self.error_var.set(f"攻击模拟失败：{msg}")
         self._write_info(f"攻击模拟失败：{msg}", status="error", title="攻击模拟失败")
+        self.reveal_widget(self.result_panel)
         self.log(f"攻击模拟失败：{msg}\n{tb}")
         self.toast(f"攻击模拟失败：{msg}", kind="error")
 
@@ -448,6 +449,7 @@ class AttackTab(BaseTab):
         self._append_history(info, status)
         self.log(f"攻击模拟完成：{info['label']} -> {info['path']}（{status}）")
         self.toast(f"攻击模拟完成：{status}", kind="success" if status in ("验证成功", "已攻击（未验证）") else "warning")
+        self.reveal_widget(self.result_panel)
         self.app.emit("result", "attack", info)
 
     def _status_of(self, info: dict) -> str:

@@ -524,6 +524,17 @@ class GuiSmokeTests(unittest.TestCase):
         scroll._vbar_visible = False
         self.root.update()
         self.assertEqual(scroll.canvas.winfo_width(), width_before)
+        # 确保内部控件滚动到视口内：首次真实滚动，第二次已可见不重复滚动
+        moved = scroll.ensure_visible(labels[-1], margin=10)
+        self.root.update()
+        self.assertTrue(moved)
+        view_h = scroll.canvas.winfo_height()
+        top_px = float(scroll.canvas.canvasy(0))
+        label_top = labels[-1].winfo_rooty() - scroll.inner.winfo_rooty()
+        label_bottom = label_top + labels[-1].winfo_height()
+        self.assertGreaterEqual(label_top, top_px - 1)
+        self.assertLessEqual(label_bottom, top_px + view_h + 1)
+        self.assertFalse(scroll.ensure_visible(labels[-1], margin=10))
         holder.destroy()
 
 

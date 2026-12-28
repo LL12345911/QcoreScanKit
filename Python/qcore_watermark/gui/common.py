@@ -481,6 +481,46 @@ class ScrollableFrame(ttk.Frame):
         self.canvas.itemconfigure(self._window, width=event.width)
         self._apply_scrollregion()
 
+    def ensure_visible(self, widget, margin: int = 12) -> bool:
+        """把内部控件滚动到可视区域内；任务完成后用于自动露出结果面板。
+
+        @param widget 需要显露的内部控件（应为 ``inner`` 的后代）。
+        @param margin 目标位置与视口边缘保留的间距（像素）。
+        @return 发生滚动返回 True；已可见、无需滚动或无法计算时返回 False。
+        """
+        try:
+            self.update_idletasks()
+            bbox = self.canvas.bbox("all")
+            content_height = (bbox[3] - bbox[1]) if bbox else 0
+            view_height = self.canvas.winfo_height()
+            if content_height <= 0 or view_height <= 0:
+                return False
+            widget_top = widget.winfo_rooty() - self.inner.winfo_rooty()
+            widget_height = max(widget.winfo_height(), 1)
+            widget_bottom = widget_top + widget_height
+            current_top = float(self.canvas.canvasy(0))
+            current_bottom = current_top + view_height
+            if widget_top >= current_top + margin and widget_bottom <= current_bottom - margin:
+                return False
+            effective_margin = min(margin, max(0, view_height // 8))
+            if widget_height <= view_height - effective_margin * 2:
+                if widget_bottom > current_bottom - effective_margin:
+                    target_top = widget_bottom + effective_margin - view_height
+                else:
+                    target_top = widget_top - effective_margin
+            else:
+                # 面板本身高于视口时优先露出标题与结果顶部。
+                target_top = widget_top - effective_margin
+            max_top = max(0.0, content_height - view_height)
+            target_top = max(0.0, min(float(target_top), max_top))
+            if abs(target_top - current_top) < 1.0:
+                return False
+            self.canvas.yview_moveto(target_top / content_height)
+            self._update_scrollbar()
+            return True
+        except tk.TclError:
+            return False
+
 
 def enable_drag_drop(root: tk.Misc) -> bool:
     """在当前 Tk 根窗口启用 tkdnd 文件拖拽；缺少依赖或平台不支持时返回 False。"""
@@ -1112,6 +1152,20 @@ class BaseTab(ttk.Frame):
 
     def run_task(self, title: str, func, on_success=None, on_error=None, cancelable: bool = False):
         return self.app.run_task(title, func, on_success=on_success, on_error=on_error, cancelable=cancelable)
+
+    def reveal_widget(self, widget, margin: int = 12) -> None:
+        """在布局稳定后把控件滚动到当前页签的可视区域。"""
+        def _reveal():
+            current = widget
+            while current is not None:
+                if isinstance(current, ScrollableFrame):
+                    current.ensure_visible(widget, margin=margin)
+                    return
+                current = getattr(current, "master", None)
+        try:
+            self.after_idle(_reveal)
+        except tk.TclError:
+            pass
 
     def run_primary(self) -> bool:
         if callable(self.primary_action):

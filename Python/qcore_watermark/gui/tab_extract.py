@@ -308,6 +308,7 @@ class ExtractTab(BaseTab):
         self.result_panel.set_result(text, "（提取成功，但文本为空）")
         self._set_meta(meta)
         self.result_panel.set_hint("下一步：可复制提取文本，或“保存结果 JSON”用于审计。")
+        self.reveal_widget(self.result_panel)
         self.log(f"提取成功：{len(text.encode('utf-8'))} 字节，来源模式={data['mode']}")
         self.toast("提取成功", kind="success")
         self.app.emit("result", "extract", data)
@@ -321,6 +322,7 @@ class ExtractTab(BaseTab):
         self.result_panel.set_result(msg)
         self._set_meta([("错误类型", type(exc).__name__), ("错误码", str(code) if code is not None else "无")])
         self.result_panel.set_hint("排查建议：确认图片为含水印的原图；若图片被裁剪、旋转或透视变形，请先到“几何恢复”页处理后再提取。")
+        self.reveal_widget(self.result_panel)
         self.log(f"提取失败：{msg}\n{tb}")
         self.toast(f"提取失败：{msg}", kind="error")
 

@@ -452,6 +452,7 @@ class RecoveryTab(BaseTab):
             self.error_var.set(f"水印提取异常：{result['error']}")
         else:
             self.error_var.set("")
+        self.reveal_widget(self.result_panel)
         self.log(f"几何恢复完成：{data['mode']}")
         self.toast("几何恢复完成", kind="success")
         self.app.emit("result", "recovery", {"mode": data["mode"], **details})
@@ -464,6 +465,7 @@ class RecoveryTab(BaseTab):
                          status="error", title="几何恢复失败")
         self.result_panel.set_hint("排查建议：确认“待恢复图片”与“原图/模板”选择正确；裁剪类恢复需要提供原图。")
         self.error_var.set(f"几何恢复失败：{msg}")
+        self.reveal_widget(self.result_panel)
         self.log(f"几何恢复失败：{msg}\n{tb}")
         self.toast(f"几何恢复失败：{msg}", kind="error")
 
