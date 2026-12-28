@@ -199,7 +199,7 @@ if ([QCNativeVisionFaceMeshTracker isFaceMeshSupported]) {
 - 所有结果坐标统一为**像素坐标、左上角原点、y 轴向下**（`QCNativeVisionPoseJoint.normalizedPoint` 额外保留 Vision 归一化坐标）。
 - `QCNativeVisionObjectDetector` 是“显著性 + 分类”的近似实现，适合展示显著对象位置与场景标签；若需要特定类别精确定位，可扩展 Core ML 模型。
 - `QCNativeVisionFaceMeshTracker` 仅支持 ARKit 人脸追踪真机；模拟器、非 TrueDepth 设备会返回 `QCNativeVisionErrorUnsupported`。
-- 新增的 Demo 入口：首页「生成与工具」→「原生视觉（Vision / ARKit）」，可选择相册图片逐个测试上述能力并复制结果。
+- 新增的 Demo 入口：首页「生成与工具」→「原生视觉（Vision / ARKit）」，支持从相册选择图片或直接拍照，逐个测试上述能力并复制结果；首次拍照需授权相机权限。
 
 ### Swift Package Manager
 

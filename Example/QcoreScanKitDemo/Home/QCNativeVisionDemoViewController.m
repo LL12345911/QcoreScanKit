@@ -8,6 +8,7 @@
 #import "QCNativeVisionDemoViewController.h"
 #import <QcoreScanKit/QCNativeVision.h>
 #import <PhotosUI/PhotosUI.h>
+#import <AVFoundation/AVFoundation.h>
 
 typedef NS_ENUM(NSInteger, QCNativeVisionDemoAction) {
     QCNativeVisionDemoActionBarcode = 1,
@@ -20,7 +21,7 @@ typedef NS_ENUM(NSInteger, QCNativeVisionDemoAction) {
     QCNativeVisionDemoActionFaceMesh
 };
 
-@interface QCNativeVisionDemoViewController () <PHPickerViewControllerDelegate>
+@interface QCNativeVisionDemoViewController () <PHPickerViewControllerDelegate, UIImagePickerControllerDelegate, UINavigationControllerDelegate>
 @property (nonatomic, strong) UIScrollView *scrollView;
 @property (nonatomic, strong) UIStackView *contentStack;
 @property (nonatomic, strong) UIImageView *imageView;
@@ -48,7 +49,8 @@ typedef NS_ENUM(NSInteger, QCNativeVisionDemoAction) {
     [self.view addSubview:self.scrollView];
     [self.scrollView addSubview:self.contentStack];
     [self.contentStack addArrangedSubview:self.imageView];
-    [self.contentStack addArrangedSubview:[self makeButtonWithTitle:@"选择图片" action:@selector(pickImage)]];
+    [self.contentStack addArrangedSubview:[self makeButtonWithTitle:@"选择图片（相册）" action:@selector(pickImage)]];
+    [self.contentStack addArrangedSubview:[self makeButtonWithTitle:@"拍照" action:@selector(takePhoto)]];
     [self.contentStack addArrangedSubview:self.statusLabel];
     [self.contentStack addArrangedSubview:[self makeButtonWithTitle:@"条码识别（Vision）" action:@selector(runBarcode)]];
     [self.contentStack addArrangedSubview:[self makeButtonWithTitle:@"人脸检测 + 关键点 + 表情" action:@selector(runFace)]];
@@ -98,6 +100,80 @@ typedef NS_ENUM(NSInteger, QCNativeVisionDemoAction) {
 }
 
 #pragma mark - Event Response
+
+- (void)takePhoto {
+    if (![UIImagePickerController isSourceTypeAvailable:UIImagePickerControllerSourceTypeCamera]) {
+        self.statusLabel.text = @"当前设备不支持拍照";
+        [self showAlertWithTitle:@"无法拍照" message:@"当前设备没有可用相机（模拟器不支持拍照，请在真机测试）。"];
+        return;
+    }
+    AVAuthorizationStatus status = [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeVideo];
+    if (status == AVAuthorizationStatusDenied || status == AVAuthorizationStatusRestricted) {
+        self.statusLabel.text = @"相机权限未开启";
+        [self showCameraPermissionAlert];
+        return;
+    }
+    if (status == AVAuthorizationStatusNotDetermined) {
+        __weak typeof(self) weakSelf = self;
+        [AVCaptureDevice requestAccessForMediaType:AVMediaTypeVideo completionHandler:^(BOOL granted) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                QCNativeVisionDemoViewController *strongSelf = weakSelf;
+                if (strongSelf == nil) {
+                    return;
+                }
+                if (granted) {
+                    [strongSelf presentCameraPicker];
+                } else {
+                    strongSelf.statusLabel.text = @"相机权限未开启";
+                    [strongSelf showCameraPermissionAlert];
+                }
+            });
+        }];
+        return;
+    }
+    [self presentCameraPicker];
+}
+
+- (void)presentCameraPicker {
+    UIImagePickerController *picker = [[UIImagePickerController alloc] init];
+    picker.sourceType = UIImagePickerControllerSourceTypeCamera;
+    picker.cameraCaptureMode = UIImagePickerControllerCameraCaptureModePhoto;
+    picker.allowsEditing = NO;
+    picker.delegate = self;
+    [self presentViewController:picker animated:YES completion:nil];
+}
+
+- (void)showCameraPermissionAlert {
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"需要相机权限"
+                                                                   message:@"请在系统设置中允许 QcoreScanKit 访问相机后再拍照。"
+                                                            preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"去设置" style:UIAlertActionStyleDefault handler:^(UIAlertAction * _Nonnull action) {
+        NSURL *url = [NSURL URLWithString:UIApplicationOpenSettingsURLString];
+        if (url != nil && [UIApplication.sharedApplication canOpenURL:url]) {
+            [UIApplication.sharedApplication openURL:url options:@{} completionHandler:nil];
+        }
+    }]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
+- (void)showAlertWithTitle:(NSString *)title message:(NSString *)message {
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:title
+                                                                   message:message
+                                                            preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"知道了" style:UIAlertActionStyleDefault handler:nil]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
+/// 统一处理相册选择或拍照得到的图片。
+- (void)applySelectedImage:(UIImage *)image {
+    self.selectedImage = image;
+    self.imageView.image = image;
+    self.resultTextView.text = @"图片已就绪，请点击下方功能按钮识别。";
+    self.statusLabel.text = [NSString stringWithFormat:@"已选择图片：%.0f × %.0f",
+                             image.size.width * image.scale,
+                             image.size.height * image.scale];
+}
 
 - (void)pickImage {
     PHPickerConfiguration *configuration = [[PHPickerConfiguration alloc] init];
@@ -396,14 +472,26 @@ typedef NS_ENUM(NSInteger, QCNativeVisionDemoAction) {
                 strongSelf.statusLabel.text = error.localizedDescription ?: @"图片读取失败";
                 return;
             }
-            strongSelf.selectedImage = (UIImage *)object;
-            strongSelf.imageView.image = strongSelf.selectedImage;
-            strongSelf.resultTextView.text = @"图片已选择，请点击下方功能按钮识别。";
-            strongSelf.statusLabel.text = [NSString stringWithFormat:@"已选择图片：%.0f × %.0f",
-                                           strongSelf.selectedImage.size.width * strongSelf.selectedImage.scale,
-                                           strongSelf.selectedImage.size.height * strongSelf.selectedImage.scale];
+            [strongSelf applySelectedImage:(UIImage *)object];
         });
     }];
+}
+
+#pragma mark - UIImagePickerControllerDelegate
+
+- (void)imagePickerController:(UIImagePickerController *)picker
+didFinishPickingMediaWithInfo:(NSDictionary<UIImagePickerControllerInfoKey, id> *)info {
+    UIImage *image = info[UIImagePickerControllerOriginalImage];
+    [picker dismissViewControllerAnimated:YES completion:^{
+        if (image != nil) {
+            [self applySelectedImage:image];
+        }
+    }];
+}
+
+- (void)imagePickerControllerDidCancel:(UIImagePickerController *)picker {
+    [picker dismissViewControllerAnimated:YES completion:nil];
+    self.statusLabel.text = @"已取消拍照";
 }
 
 #pragma mark - Lazy Load
