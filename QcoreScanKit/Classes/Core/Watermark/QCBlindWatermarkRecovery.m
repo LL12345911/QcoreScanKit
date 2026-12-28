@@ -4442,7 +4442,7 @@ QCWatermarkResult *QCBlindWatermarkExtractGeometryAuto(CGImageRef image, NSTimeI
     if (!restored) {
         return nil;
     }
-    QCWatermarkResult *result = QCBlindWatermarkExtract(restored, NULL, NULL);
+    QCWatermarkResult *result = QCWatermarkExtract(restored, NULL);
     CFRelease(restored);
     if (!result && error && !*error) {
         *error = QCBlindRecoveryMakeError(QCBlindWatermarkRecoveryErrorNotMatched, @"缩放旋转恢复失败：还原后未检测到有效水印。");
