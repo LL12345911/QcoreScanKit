@@ -42,12 +42,15 @@
         _iconBackgroundView = [[UIView alloc] init];
         _iconBackgroundView.translatesAutoresizingMaskIntoConstraints = NO;
         _iconBackgroundView.layer.cornerRadius = 10.0;
+        // 子视图不接收触摸，避免点到图标/文字区域时 UIControl 收不到 TouchUpInside。
+        _iconBackgroundView.userInteractionEnabled = NO;
         [self addSubview:_iconBackgroundView];
 
         _iconView = [[UIImageView alloc] init];
         _iconView.translatesAutoresizingMaskIntoConstraints = NO;
         _iconView.contentMode = UIViewContentModeScaleAspectFit;
         _iconView.image = [UIImage systemImageNamed:iconName];
+        _iconView.userInteractionEnabled = NO;
         [_iconBackgroundView addSubview:_iconView];
 
         _titleLabel = [[UILabel alloc] init];
@@ -55,6 +58,7 @@
         _titleLabel.font = [UIFont systemFontOfSize:14.0 weight:UIFontWeightSemibold];
         _titleLabel.textColor = [UIColor labelColor];
         _titleLabel.text = title;
+        _titleLabel.userInteractionEnabled = NO;
 
         _subtitleLabel = [[UILabel alloc] init];
         _subtitleLabel.translatesAutoresizingMaskIntoConstraints = NO;
@@ -64,12 +68,14 @@
         _subtitleLabel.numberOfLines = 1;
         _subtitleLabel.adjustsFontSizeToFitWidth = YES;
         _subtitleLabel.minimumScaleFactor = 0.8;
+        _subtitleLabel.userInteractionEnabled = NO;
 
         UIStackView *textStack = [[UIStackView alloc] initWithArrangedSubviews:@[_titleLabel, _subtitleLabel]];
         textStack.translatesAutoresizingMaskIntoConstraints = NO;
         textStack.axis = UILayoutConstraintAxisVertical;
         textStack.spacing = 2.0;
         textStack.alignment = UIStackViewAlignmentLeading;
+        textStack.userInteractionEnabled = NO;
         [self addSubview:textStack];
 
         [NSLayoutConstraint activateConstraints:@[
@@ -109,6 +115,14 @@
 - (void)layoutSubviews {
     [super layoutSubviews];
     [self updateAppearance];
+}
+
+/// 整张能力卡片始终由当前 UIControl 接收点击，避免子视图偶发拦截触摸导致无法选择。
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+    if (!self.userInteractionEnabled || self.hidden || self.alpha <= 0.01) {
+        return nil;
+    }
+    return CGRectContainsPoint(self.bounds, point) ? self : nil;
 }
 
 - (void)updateAppearance {
@@ -875,6 +889,9 @@ didFinishPickingMediaWithInfo:(NSDictionary<UIImagePickerControllerInfoKey, id> 
         _scrollView.alwaysBounceVertical = YES;
         _scrollView.keyboardDismissMode = UIScrollViewKeyboardDismissModeOnDrag;
         _scrollView.showsVerticalScrollIndicator = YES;
+        // 让卡片与按钮点击立即响应；滚动时 UIScrollView 仍可按默认规则取消控件触摸。
+        _scrollView.delaysContentTouches = NO;
+        _scrollView.canCancelContentTouches = YES;
     }
     return _scrollView;
 }
