@@ -89,6 +89,29 @@ FOUNDATION_EXPORT UIImage * _Nullable QCDemoGenerateStyledQRImageWithPayload(NSS
                                                                               UIImage * _Nullable logoImage,
                                                                               NSError * _Nullable * _Nullable error);
 
+/// 按可配置二维码样式生成图片（对应草料式样式编辑器：预设模板、形状、渐变、码眼配色、背景、Logo、静区与版本）。
+/// @param payload 待编码文本。
+/// @param ecLevel 纠错等级。
+/// @param pixelSize 图片边长像素。
+/// @param quietZone 四周静区宽度（模块数，0..64）。
+/// @param version 强制版本 1..40；0 表示自动。
+/// @param maskPattern 掩码模式（-1 自动，0..7 指定）。
+/// @param boostErrorCorrection 是否自动提升纠错等级。
+/// @param style 可配置样式结构体。
+/// @param logoImage 中心 Logo 图片，传 nil 时使用内置默认 Logo；style.logoScale <= 0 时不绘制 Logo。
+/// @param error 错误输出。
+/// @return 生成成功的图片；失败返回 nil。
+FOUNDATION_EXPORT UIImage * _Nullable QCDemoGenerateConfiguredQRImageWithPayload(NSString *payload,
+                                                                                 QCQRErrorCorrectionLevel ecLevel,
+                                                                                 NSInteger pixelSize,
+                                                                                 NSInteger quietZone,
+                                                                                 NSInteger version,
+                                                                                 NSInteger maskPattern,
+                                                                                 BOOL boostErrorCorrection,
+                                                                                 QCQRCodeStyle style,
+                                                                                 UIImage * _Nullable logoImage,
+                                                                                 NSError * _Nullable * _Nullable error);
+
 /// 创建 Demo 花式二维码默认使用的正方形 Logo 图片（不透明深色渐变底 + 白色 Q 标识）。
 /// @return 返回 256×256 的默认 Logo 图片。
 FOUNDATION_EXPORT UIImage *QCDemoGenerateDefaultQRLogoImage(void);

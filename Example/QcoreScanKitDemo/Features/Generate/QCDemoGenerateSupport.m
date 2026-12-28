@@ -263,6 +263,52 @@ UIImage * _Nullable QCDemoGenerateStyledQRImageWithPayload(NSString *payload,
     return image;
 }
 
+/// 按可配置二维码样式生成图片；Logo 仅在样式要求显示时归一化并传给核心渲染器。
+UIImage * _Nullable QCDemoGenerateConfiguredQRImageWithPayload(NSString *payload,
+                                                               QCQRErrorCorrectionLevel ecLevel,
+                                                               NSInteger pixelSize,
+                                                               NSInteger quietZone,
+                                                               NSInteger version,
+                                                               NSInteger maskPattern,
+                                                               BOOL boostErrorCorrection,
+                                                               QCQRCodeStyle style,
+                                                               UIImage * _Nullable logoImage,
+                                                               NSError * _Nullable * _Nullable error) {
+    QCQRGenerateOptions options = QCQRGenerateOptionsDefault();
+    options.errorCorrectionLevel = ecLevel;
+    options.pixelSize = (int)MAX(1, pixelSize);
+    options.quietZone = (int)MIN(MAX(0, quietZone), 64);
+    options.version = (int)MIN(MAX(0, version), 40);
+    options.maskPattern = (int)maskPattern;
+    options.boostErrorCorrection = boostErrorCorrection;
+    CGImageRef logoCGImage = NULL;
+    if (style.logoScale > 0.0) {
+        UIImage *resolvedLogo = logoImage ?: QCDemoGenerateDefaultQRLogoImage();
+        UIImage *normalizedLogo = QCDemoNormalizedLogoImage(resolvedLogo);
+        CGImageRef rawLogoImage = normalizedLogo.CGImage;
+        if (rawLogoImage == NULL) {
+            if (error) {
+                *error = [NSError errorWithDomain:@"QcoreScanKitDemoGenerate"
+                                             code:3
+                                         userInfo:@{NSLocalizedDescriptionKey: @"Logo 图片没有可用的位图数据"}];
+            }
+            return nil;
+        }
+        // ARC 下强引用局部 UIImage 可能在最后一次使用后被提前释放，这里显式持有 CGImage 直到生成结束。
+        logoCGImage = CGImageRetain(rawLogoImage);
+    }
+    CGImageRef cgImage = QCQRCreateConfiguredStyleImage(payload, &options, style, logoCGImage, error);
+    if (logoCGImage != NULL) {
+        CGImageRelease(logoCGImage);
+    }
+    if (cgImage == NULL) {
+        return nil;
+    }
+    UIImage *image = [[UIImage alloc] initWithCGImage:cgImage scale:1.0 orientation:UIImageOrientationUp];
+    CGImageRelease(cgImage);
+    return image;
+}
+
 /// 按码类调用对应的图片生成 API。
 /// @param payload 待编码文本。
 /// @param symbology 码类。
