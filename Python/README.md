@@ -52,6 +52,18 @@ print(extended_max_payload_bytes(1200, 1200))       # 2421
 print(recommended_payload_capacity(600, 600))       # 120
 ```
 
+带进度与取消的提取（DCT → 盲水印固定帧 → 扩展帧，`fraction` 为 0..1；回调异常不影响结果）：
+
+```python
+from qcore_watermark import watermark
+
+res = watermark.extract(
+    "big.jpg",
+    progress=lambda stage, frac: print(f"{frac:6.1%} {stage}"),
+    cancel=lambda: stop_flag,        # 返回 True 时在下一阶段边界中止，返回 None
+)
+```
+
 元数据自动裁剪（与 `QCWatermarkCompactPayloadDataFittingCapacity` 一致）：
 
 ```python

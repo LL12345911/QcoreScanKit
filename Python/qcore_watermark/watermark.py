@@ -7,7 +7,8 @@ from __future__ import annotations
 
 import json
 import math
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+import threading
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 from PIL import Image
@@ -37,6 +38,49 @@ from .errors import (
     WatermarkResult,
 )
 from .reed_solomon import decode_block as rs_decode_block, encode_block as rs_encode_block
+
+# ---------------------------------------------------------------------------
+# 提取进度与取消（线程局部上下文，避免改动全部内部函数签名）
+# ---------------------------------------------------------------------------
+
+ProgressCallback = Callable[[str, float], None]
+CancelCheck = Callable[[], bool]
+_progress_ctx = threading.local()
+
+
+class _ProgressState:
+    """单次 extract() 调用的进度/取消状态。"""
+
+    __slots__ = ("callback", "cancel", "cancelled")
+
+    def __init__(self, callback: Optional[ProgressCallback], cancel: Optional[CancelCheck]) -> None:
+        self.callback = callback
+        self.cancel = cancel
+        self.cancelled = False
+
+
+def _report_progress(stage: str, fraction: float) -> None:
+    """向当前线程的进度回调报告阶段；回调异常不中断提取。"""
+    state = getattr(_progress_ctx, "state", None)
+    if state is None or state.callback is None:
+        return
+    try:
+        state.callback(stage, max(0.0, min(1.0, float(fraction))))
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _is_cancelled() -> bool:
+    """检查调用方是否请求取消；只返回 True 不抛异常。"""
+    state = getattr(_progress_ctx, "state", None)
+    if state is None or state.cancel is None or state.cancelled:
+        return state is not None and state.cancelled
+    try:
+        if state.cancel():
+            state.cancelled = True
+    except Exception:  # noqa: BLE001
+        pass
+    return state.cancelled
 
 MAX_PAYLOAD_BYTES = 58
 DEFAULT_CARRIER_SIZE = 600
@@ -868,16 +912,26 @@ def _extract_extended(rgba: np.ndarray) -> Optional[WatermarkResult]:
         return None
     small_image = pixels < 2000000.0
     if small_image:
+        _report_progress("扩展帧核心", 0.72)
+        if _is_cancelled():
+            return None
         core = _extract_core_robust(rgba)
         if core is not None:
             return core
     strong = _make_extended_blind_options(EXTENDED_BLIND_STRENGTH)
     legacy_strong = _make_extended_blind_options(EXTENDED_LEGACY_BLIND_STRENGTH)
     legacy = blind.default_options()
+    attempts = [strong] if large_image else [strong, legacy_strong, legacy]
+    attempt_total = 4 * len(attempts)
+    attempt_index = 0
     for turns in range(4):
         candidate = rotate_quarter_rgba(rgba, turns) if turns else rgba
-        attempts = [strong] if large_image else [strong, legacy_strong, legacy]
         for attempt in attempts:
+            attempt_index += 1
+            _report_progress(f"扩展帧 旋转 {turns * 90}° 档 {attempt_index}/{attempt_total}",
+                             0.74 + 0.25 * attempt_index / attempt_total)
+            if _is_cancelled():
+                return None
             try:
                 raw = blind._extract_raw_result(candidate, capacity_bits, attempt)
             except QCWatermarkError:
@@ -909,21 +963,38 @@ def _extract_fixed_blind(rgba: np.ndarray) -> Optional[blind.BlindWatermarkResul
 def _extract_blind_fallback(rgba: np.ndarray) -> Optional[WatermarkResult]:
     height, width = rgba.shape[:2]
     pixel_count = float(width) * float(height)
+    small = pixel_count <= 4200000.0
+    # 各阶段进度区间：DCT 已占 0..0.2，盲水印 0.2..0.7，扩展帧 0.7..1.0。
+    _report_progress("盲水印固定帧", 0.20)
+    if _is_cancelled():
+        return None
     blind_result = _extract_fixed_blind(rgba)
     if blind_result is not None:
         return _blind_result_to_watermark(blind_result)
-    if pixel_count <= 4200000.0:
+    if small:
         for turns in range(1, 4):
+            _report_progress(f"盲水印固定帧 旋转 {turns * 90}°", 0.20 + 0.1 * turns)
+            if _is_cancelled():
+                return None
             rotated = rotate_quarter_rgba(rgba, turns)
             blind_result = _extract_fixed_blind(rotated)
             if blind_result is not None:
                 return _blind_result_to_watermark(blind_result)
+        _report_progress("扩展帧", 0.70)
+        if _is_cancelled():
+            return None
         return _extract_extended(rgba)
+    _report_progress("扩展帧", 0.70)
+    if _is_cancelled():
+        return None
     extended_result = _extract_extended(rgba)
     if extended_result is not None:
         return extended_result
     if pixel_count <= 64000000.0:
         for turns in range(1, 4):
+            _report_progress(f"盲水印固定帧 旋转 {turns * 90}°", 0.70 + 0.1 * turns)
+            if _is_cancelled():
+                return None
             rotated = rotate_quarter_rgba(rgba, turns)
             blind_result = _extract_fixed_blind(rotated)
             if blind_result is not None:
@@ -1022,14 +1093,34 @@ def write_png_data_to_file(payload: str, file_path: str, width: int = 0, height:
         raise _error(ERR_INVALID_ARGUMENT, f"水印写出失败：{exc}")
 
 
-def extract(image, error_on_failure: bool = False) -> Optional[WatermarkResult]:
-    """从图片提取隐藏水印（标准 DCT 优先，再回退盲水印/扩展自由水印）。"""
+def extract(image, error_on_failure: bool = False,
+            progress: Optional[ProgressCallback] = None,
+            cancel: Optional[CancelCheck] = None) -> Optional[WatermarkResult]:
+    """从图片提取隐藏水印（标准 DCT 优先，再回退盲水印/扩展自由水印）。
+
+    :param image: PIL Image 或 RGBA ndarray。
+    :param error_on_failure: 为 True 时未检测到水印抛出异常，否则返回 None。
+    :param progress: 可选回调 ``(stage, fraction)``，fraction 为 0..1；回调异常不影响提取。
+    :param cancel: 可选回调，返回 True 时在下一阶段边界中止提取并返回 None。
+    :return: 返回提取结果；未检测到时按 error_on_failure 返回 None 或抛出异常。
+    """
     if image is None:
         raise _error(ERR_NIL_IMAGE, "水印提取失败：输入图像为空。")
     rgba = load_image(image)
     height, width = rgba.shape[:2]
     _validate_size(width, height, LEGACY_FRAME_BITS)
+    previous = getattr(_progress_ctx, "state", None)
+    _progress_ctx.state = _ProgressState(progress, cancel)
+    try:
+        return _extract_with_context(rgba, error_on_failure)
+    finally:
+        _progress_ctx.state = previous
+
+
+def _extract_with_context(rgba: np.ndarray, error_on_failure: bool) -> Optional[WatermarkResult]:
+    height, width = rgba.shape[:2]
     pixel_count = float(width) * float(height)
+    _report_progress("标准 DCT", 0.02)
     if pixel_count > 16000000.0:
         # 大图直接按条带逻辑等价地使用同一像素解码（Python 版已用批量 DCT）
         text, confidence, blocks = _decode_dct_pixels(rgba)
@@ -1055,6 +1146,9 @@ def extract(image, error_on_failure: bool = False) -> Optional[WatermarkResult]:
             candidate_blocks = (width // 8) * (height // 8)
             if processed_blocks + candidate_blocks > block_budget:
                 break
+            _report_progress(f"标准 DCT 旋转 {turns * 90}°", 0.02 + 0.05 * turns)
+            if _is_cancelled():
+                return None
             rotated = rotate_quarter_rgba(rgba, turns)
             processed_blocks += candidate_blocks
             found_text, confidence, total_blocks = _decode_dct_pixels(rotated)

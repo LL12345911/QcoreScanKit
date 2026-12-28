@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import time
 import unittest
 from pathlib import Path
 
@@ -61,6 +62,43 @@ class GoldenSampleTests(unittest.TestCase):
                     self.assertEqual(result.text, sample["payload"])
                     total += 1
         self.assertGreaterEqual(total, 10)
+
+
+class ExtractProgressTests(unittest.TestCase):
+    """extract() 的进度回调与取消：进度单调递增、取消在阶段边界生效、回调异常不影响结果。"""
+
+    def _watermarked(self):
+        sample = self.__class__.data["samples"][3]
+        return Image.open(GOLDEN_DIR / sample["png"]), sample["payload"]
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.data = json.loads(GOLDEN_JSON.read_text(encoding="utf-8"))
+
+    def test_progress_is_monotonic_and_reaches_success(self):
+        image, payload = self._watermarked()
+        fractions = []
+        result = watermark.extract(image, progress=lambda _s, f: fractions.append(f))
+        self.assertEqual(result.text, payload)
+        self.assertGreaterEqual(len(fractions), 2)
+        self.assertEqual(fractions, sorted(fractions), "进度必须单调递增")
+        self.assertTrue(all(0.0 <= f <= 1.0 for f in fractions))
+
+    def test_cancel_immediately_returns_none(self):
+        image, _payload = self._watermarked()
+        started = time.perf_counter()
+        result = watermark.extract(image, cancel=lambda: True)
+        self.assertIsNone(result)
+        self.assertLess(time.perf_counter() - started, 0.5, "立即取消不应继续跑完整条回退链")
+
+    def test_progress_callback_exception_does_not_break_extract(self):
+        image, payload = self._watermarked()
+
+        def bad_callback(_stage, _fraction):
+            raise RuntimeError("boom")
+
+        result = watermark.extract(image, progress=bad_callback)
+        self.assertEqual(result.text, payload)
 
 
 if __name__ == "__main__":
