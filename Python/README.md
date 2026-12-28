@@ -243,13 +243,15 @@ python3 -m qcore_watermark recover estimate-crop original.png --template cropped
 提供基于 **PySide6（Qt 6）** 的桌面图形界面，所有耗时操作在 `QThread` 后台执行，带状态栏进度、取消按钮、明暗主题、统一字体/间距、非阻塞 toast 提示与运行日志。配置自动持久化（主题、窗口尺寸、最近目录、各页默认参数）。支持从 Finder / 资源管理器 / 文件管理器直接拖入图片与目录（多重拖入、含空格路径、`file://` URI）；滚动条槽位固定、图片预览框与结果明细区固定高度、页面参数区固定高度、路径校验提示常驻占位，切换结果/图片/模式时布局保持稳定不抖动；提取/生成/攻击/恢复任务完成后自动滚动露出结果面板，后台消息队列单条异常不影响其他页签继续操作。
 
 ```bash
-# 在仓库 Python 目录执行（已 pip install -e . 时可使用入口命令）
-python3 -m qcore_watermark.gui
-# 或安装后
-qcore-watermark-gui
+# 在仓库 Python 目录执行（推荐，自动使用统一虚拟环境 .venv）
+./run_gui.sh
+# 或直接调用模块入口
+.venv/bin/python -m qcore_watermark.gui
+# 或安装后的入口命令
+.venv/bin/qcore-watermark-gui
 
-# 可选参数
-qcore-watermark-gui --theme dark --tab generate --plugin-dir /path/to/my_plugins
+# 可选参数（运行脚本会原样透传）
+./run_gui.sh --theme dark --tab generate --plugin-dir /path/to/my_plugins
 qcore-watermark-gui --version
 ```
 
