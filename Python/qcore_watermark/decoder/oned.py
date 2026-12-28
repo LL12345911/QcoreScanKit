@@ -230,10 +230,10 @@ def decode_code128_runs(runs, start: int, run_count: int):
         pos += 6
     if not found_stop or len(symbols) < 2 or not _c128_verify_checksum(symbols):
         return None
-    # stop 后白色静区
+    # stop 后白色静区：静区不足时通常是另一符号内部的反向误匹配
     if pos < run_count:
         stop_scale = sum(runs[start + pos - 7:start + pos]) / 14.0
-        if stop_scale > 0 and runs[start + pos] < stop_scale * 2.0:
+        if stop_scale > 0 and runs[start + pos] < stop_scale * 4.0:
             return None
     text = _c128_decode_symbols(symbols)
     if text is None:
@@ -444,6 +444,9 @@ def decode_ean_runs(runs, start: int, run_count: int):
         if dec is not None:
             addon, addon_used = dec
             consumed = 60 + addon_used
+    # 主码/附加码后必须有足够静区，避免反向扫描或符号内部纹理拼出合法校验码
+    if consumed < run_count and runs[start + consumed] < module * 3.5:
+        return None
     if is_upc:
         return "UPC-A", ean13[1:], consumed, {"module": module, "addon_text": addon}
     return "EAN-13", ean13, consumed, {"module": module, "addon_text": addon}
@@ -932,8 +935,9 @@ def _cluster_hits(hits: list[_LineHit]) -> list[tuple[_LineHit, list[_LineHit]]]
         groups.setdefault((h.symbology, h.text), []).append(h)
     out = []
     for items in groups.values():
-        # 取模块尺度中位数最大的作为代表（通常最清晰）
-        items_sorted = sorted(items, key=lambda h: (-h.module, abs(h.angle)))
+        # 取模块尺度中位数最大的作为代表（通常最清晰）；同一条码在部分扫描线上
+        # 可能未识别附加码，优先选择带有附加码文本的命中。
+        items_sorted = sorted(items, key=lambda h: (0 if h.addon_text else 1, -h.module, abs(h.angle)))
         out.append((items_sorted[0], items))
     out.sort(key=lambda g: (-len(g[1]), -g[0].module))
     return out
@@ -958,22 +962,53 @@ def _is_random_noise(gray: np.ndarray) -> bool:
     return 0.46 <= vertical <= 0.54 and 0.46 <= horizontal <= 0.54
 
 
+def _oned_enabled_filter(enabled_types):
+    """把 enabled_types 规范化为内部解码器集合与结果码制集合。"""
+    if not enabled_types:
+        return None, None
+    raw_items = [enabled_types] if isinstance(enabled_types, str) else list(enabled_types)
+    decoders: set[str] = set()
+    result_syms: set[str] = set()
+    for raw in raw_items:
+        low = str(raw).strip().lower()
+        if not low:
+            continue
+        if low in ("1d", "oned", "barcode", "all"):
+            return None, None
+        if low in ("code128", "code 128", "code-128"):
+            decoders.add("Code128")
+            result_syms.add("Code128")
+        elif low == "ean":
+            decoders.add("EAN")
+            result_syms.update(("EAN-13", "UPC-A"))
+        elif low in ("ean-13", "ean13", "ean_13"):
+            decoders.add("EAN")
+            result_syms.add("EAN-13")
+        elif low in ("upc-a", "upca", "upc_a", "upc"):
+            decoders.add("EAN")
+            result_syms.add("UPC-A")
+        elif low in ("code39", "code 39", "code-39"):
+            decoders.add("Code39")
+            result_syms.add("Code39")
+        elif low in ("itf", "itf-14", "itf14"):
+            decoders.add("ITF")
+            result_syms.add("ITF")
+        elif low in ("codabar",):
+            decoders.add("Codabar")
+            result_syms.add("Codabar")
+    return decoders, (result_syms or None)
+
+
 def decode_oned(gray_or_image, options: Optional[DecodeOptions] = None) -> list[BarcodeResult]:
     """识别图像中的一维码并返回按可信度排序的结果。"""
     opts = options or DecodeOptions()
+    enabled, allowed_syms = _oned_enabled_filter(opts.enabled_types)
+    if enabled is not None and not enabled:
+        return []
     gray = gray_or_image if isinstance(gray_or_image, np.ndarray) and gray_or_image.ndim == 2 \
         else load_gray(gray_or_image)
     if _is_random_noise(gray):
         return []
-    enabled: Optional[set[str]] = None
-    if opts.enabled_types:
-        enabled = set(opts.enabled_types)
-        # 允许别名
-        alias = {"UPC-A": "UPC-A", "EAN-13": "EAN-13"}
-        if "EAN" in enabled:
-            enabled.update(("EAN-13", "UPC-A"))
-        if "Code128" in enabled and "Code 128" in enabled:
-            enabled.discard("Code 128")
     effort = (opts.effort or "balanced").lower()
     if effort == "fast":
         angles = [0.0, 90.0, 270.0, 180.0, 12.0, -12.0, 35.0, -35.0]
@@ -1033,6 +1068,8 @@ def decode_oned(gray_or_image, options: Optional[DecodeOptions] = None) -> list[
             addon_text=rep.addon_text,
             extra={"support": len(items), "module": rep.module},
         ))
+    if allowed_syms is not None:
+        results = [item for item in results if item.symbology in allowed_syms]
     if not opts.multi:
         results = results[:1]
     elif opts.max_results and opts.max_results > 0:
