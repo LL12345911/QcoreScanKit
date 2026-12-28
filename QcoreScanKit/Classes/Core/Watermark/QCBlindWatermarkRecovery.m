@@ -954,6 +954,8 @@ static BOOL QCBlindRecoveryBuildWork(const float *gray,
 
 #pragma mark - 公开 API
 
+/// 返回裁剪参数搜索的默认选项（缩放 0.5..2.0，200 个候选）。
+/// @return 填充默认值的搜索选项结构体。
 QCBlindWatermarkCropSearchOptions QCBlindWatermarkCropSearchOptionsDefault(void) {
     QCBlindWatermarkCropSearchOptions options;
     options.minScale = 0.5;
@@ -962,6 +964,11 @@ QCBlindWatermarkCropSearchOptions QCBlindWatermarkCropSearchOptionsDefault(void)
     return options;
 }
 
+/// 估算裁剪攻击的模板匹配参数（缩放与平移）。
+/// @param originalImage 原始未裁剪图像（模板）。
+/// @param croppedImage 待恢复的裁剪后图像。
+/// @param options 搜索范围与候选数量。
+/// @return 返回最佳匹配（含 scale/offset 与得分）；无法匹配时返回 nil。
 QCBlindWatermarkCropMatch *QCBlindWatermarkEstimateCropParameters(
     CGImageRef originalImage,
     CGImageRef templateImage,
@@ -1282,6 +1289,12 @@ QCBlindWatermarkCropMatch *QCBlindWatermarkEstimateCropParameters(
     return match;
 }
 
+/// 按已知的裁剪矩形与原图尺寸，把裁剪图贴回原尺寸画布（缺失区域填灰）。
+/// @param templateImage 裁剪后的图像。
+/// @param cropRect 裁剪区域在原图坐标系中的位置。
+/// @param originalSize 原图尺寸。
+/// @param error 接收失败原因（可为 NULL）。
+/// @return 返回原图尺寸的恢复图；失败时返回 NULL 并设置 error。
 CGImageRef QCBlindWatermarkRecoverCrop(CGImageRef templateImage,
                                        CGRect cropRect,
                                        CGSize originalSize,
@@ -1518,6 +1531,11 @@ static QCWatermarkResult *QCBlindRecoveryExtractCropCoreCandidates(const uint8_t
     return decoded;
 }
 
+/// 用原图作模板，对裁剪图做匹配、恢复并提取水印（一条龙）。
+/// @param templateImage 原始未裁剪图像（模板）。
+/// @param croppedImage 待恢复的裁剪后图像。
+/// @param error 接收失败原因（可为 NULL）。
+/// @return 返回提取结果；失败时返回 nil 并设置 error。
 QCWatermarkResult *QCBlindWatermarkExtractCropTemplate(CGImageRef templateImage,
                                                        CGRect cropRect,
                                                        CGSize originalSize,
@@ -2535,6 +2553,12 @@ static CGImageRef QCBlindRecoveryRenderPerspectiveFromRGBA(const uint8_t *src,
     return output;
 }
 
+/// 按给定的四角坐标做透视矫正，输出 outputSize 的正视图。
+/// @param image 输入图像。
+/// @param corners 四个角点（左上、右上、右下、左下）。
+/// @param outputSize 输出尺寸。
+/// @param error 接收失败原因（可为 NULL）。
+/// @return 返回矫正后的图像；失败时返回 NULL 并设置 error。
 CGImageRef QCBlindWatermarkRecoverPerspective(CGImageRef image,
                                               QCBlindWatermarkQuad corners,
                                               CGSize outputSize,
@@ -2610,6 +2634,12 @@ CGImageRef QCBlindWatermarkRecoverPerspective(CGImageRef image,
     return QCBlindRecoveryCreateRGBAImage(dst, outWidth, outHeight, error);
 }
 
+/// 按给定角度旋转图像并居中裁剪到 outputSize。
+/// @param image 输入图像。
+/// @param angleDegrees 逆时针旋转角度（度）。
+/// @param outputSize 输出尺寸。
+/// @param error 接收失败原因（可为 NULL）。
+/// @return 返回旋转后的图像；失败时返回 NULL 并设置 error。
 CGImageRef QCBlindWatermarkRecoverRotation(CGImageRef image,
                                            double angleDegrees,
                                            CGSize outputSize,
@@ -2669,6 +2699,12 @@ CGImageRef QCBlindWatermarkRecoverRotation(CGImageRef image,
     return QCBlindRecoveryCreateRGBAImage(dst, outWidth, outHeight, error);
 }
 
+/// 自动搜索最佳旋转角度（细粒度角度扫描），并输出矫正后的图像。
+/// @param image 输入图像。
+/// @param outputSize 输出尺寸。
+/// @param outAngleDegrees 接收检测到的角度（可为 NULL）。
+/// @param error 接收失败原因（可为 NULL）。
+/// @return 返回矫正后的图像；失败时返回 NULL 并设置 error。
 CGImageRef QCBlindWatermarkRecoverRotationAuto(CGImageRef image,
                                                CGSize outputSize,
                                                double *outAngleDegrees,
@@ -2903,6 +2939,12 @@ static CGImageRef QCBlindRecoveryCreateCropImageFromRGBA(const uint8_t *src,
     return output;
 }
 
+/// 自动检测四角并做透视矫正，同时回传检测到的角点。
+/// @param image 输入图像。
+/// @param outputSize 输出尺寸。
+/// @param outCorners 接收检测到的四角（可为 NULL）。
+/// @param error 接收失败原因（可为 NULL）。
+/// @return 返回矫正后的图像；失败时返回 NULL 并设置 error。
 CGImageRef QCBlindWatermarkRecoverPerspectiveAuto(CGImageRef image,
                                                   CGSize outputSize,
                                                   QCBlindWatermarkQuad *outCorners,
@@ -3535,6 +3577,11 @@ static QCWatermarkResult *QCBlindCropAutoSearchExpansionAllTurns(const uint8_t *
     return foundResult;
 }
 
+/// 无原图时按 64 相位搜索裁剪位置并提取水印，带超时保护。
+/// @param image 待提取的裁剪后图像。
+/// @param timeoutSeconds 超时秒数；0 表示不限制。
+/// @param error 接收失败原因（可为 NULL）。
+/// @return 返回提取结果；失败或超时时返回 nil 并设置 error。
 QCWatermarkResult *QCBlindWatermarkExtractCropAutoWithTimeout(CGImageRef image,
                                                                 NSTimeInterval timeoutSeconds,
                                                                 NSError **error) {
@@ -3653,6 +3700,11 @@ QCWatermarkResult *QCBlindWatermarkExtractCropAutoWithTimeout(CGImageRef image,
     return nil;
 }
 
+/// 无原图时同时搜索裁剪位置与旋转角度并提取水印，带超时保护。
+/// @param image 待提取的图像。
+/// @param timeoutSeconds 超时秒数；0 表示不限制。
+/// @param error 接收失败原因（可为 NULL）。
+/// @return 返回提取结果；失败或超时时返回 nil 并设置 error。
 QCWatermarkResult *QCBlindWatermarkExtractCropAutoRotationAwareWithTimeout(CGImageRef image,
                                                                                NSTimeInterval timeoutSeconds,
                                                                                NSError **error) {
@@ -3768,10 +3820,18 @@ QCWatermarkResult *QCBlindWatermarkExtractCropAutoRotationAwareWithTimeout(CGIma
     return nil;
 }
 
+/// 无原图时同时搜索裁剪位置与旋转角度并提取水印（不限制超时）。
+/// @param image 待提取的图像。
+/// @param error 接收失败原因（可为 NULL）。
+/// @return 返回提取结果；失败时返回 nil 并设置 error。
 QCWatermarkResult *QCBlindWatermarkExtractCropAutoRotationAware(CGImageRef image, NSError **error) {
     return QCBlindWatermarkExtractCropAutoRotationAwareWithTimeout(image, 0.0, error);
 }
 
+/// 无原图时搜索裁剪位置并提取水印（不限制超时）。
+/// @param image 待提取的裁剪后图像。
+/// @param error 接收失败原因（可为 NULL）。
+/// @return 返回提取结果；失败时返回 nil 并设置 error。
 QCWatermarkResult *QCBlindWatermarkExtractCropAuto(CGImageRef image, NSError **error) {
     return QCBlindWatermarkExtractCropAutoWithTimeout(image, 0.0, error);
 }
