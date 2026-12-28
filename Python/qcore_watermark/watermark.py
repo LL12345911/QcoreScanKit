@@ -897,17 +897,10 @@ def _blind_result_to_watermark(result: blind.BlindWatermarkResult) -> WatermarkR
 
 
 def _extract_fixed_blind(rgba: np.ndarray) -> Optional[blind.BlindWatermarkResult]:
+    # 单次扫描同时得到全通道与仅亮度两套投票，替代原先的两次全图扫描。
     legacy_opts = blind.default_options()
     try:
-        result = blind._decode_pixel_frame(rgba, legacy_opts)
-    except QCWatermarkError:
-        result = None
-    if result is not None and result.valid:
-        return result
-    luma_opts = blind.default_options()
-    luma_opts.luma_only = True
-    try:
-        result = blind._decode_pixel_frame(rgba, luma_opts)
+        result = blind._decode_pixel_frame(rgba, legacy_opts, also_luma=True)
     except QCWatermarkError:
         return None
     return result if result is not None and result.valid else None

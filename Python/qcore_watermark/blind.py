@@ -265,8 +265,8 @@ def _embed_blocks(original: np.ndarray, block_indices: np.ndarray, bits: np.ndar
         shuffled = coef
         perm_arr = None
     else:
-        perm_arr = np.array([build_block_permutation(opts.password_image, int(idx))
-                             for idx in block_indices], dtype=np.int64)
+        # 逐块置换改为按整批向量化生成，结果与逐块 build_block_permutation 逐项一致。
+        perm_arr = build_block_permutations(opts.password_image, block_indices)
         flat = coef.reshape(n, 16)
         shuffled = np.take_along_axis(flat, perm_arr, axis=1).reshape(n, 4, 4)
     u, sigma, v = svd4_batch(shuffled)
@@ -301,8 +301,8 @@ def _extract_block_values(blocks: np.ndarray, block_indices: np.ndarray,
     if opts.fast_mode:
         shuffled = coef
     else:
-        perm_arr = np.array([build_block_permutation(opts.password_image, int(idx))
-                             for idx in block_indices], dtype=np.int64)
+        # 逐块置换改为按整批向量化生成，结果与逐块 build_block_permutation 逐项一致。
+        perm_arr = build_block_permutations(opts.password_image, block_indices)
         flat = coef.reshape(n, 16)
         shuffled = np.take_along_axis(flat, perm_arr, axis=1).reshape(n, 4, 4)
     sigma = singular_values4_batch(shuffled)
@@ -458,7 +458,15 @@ def _decode_candidate(sums: np.ndarray, counts: np.ndarray, frame_bits: int,
 
 
 def _accumulate_frame_votes(rgba: np.ndarray, opts: BlindWatermarkOptions,
-                            frame_bits: int) -> Tuple[np.ndarray, np.ndarray, int]:
+                            frame_bits: int, also_luma: bool = False):
+    """累计一帧的比特投票。
+
+    :param rgba: RGBA8 像素。
+    :param opts: 提取选项。
+    :param frame_bits: 帧比特数（256 或 512）。
+    :param also_luma: 为 True 时同时返回仅亮度通道的投票，避免调用方为 Y-only 模式重复扫描。
+    :return: ``(sums, counts, block_count)``；``also_luma`` 时为 ``(sums, counts, block_count, luma_sums, luma_counts)``。
+    """
     height, width = rgba.shape[:2]
     padded_width = width + (width & 1)
     padded_height = height + (height & 1)
@@ -466,6 +474,8 @@ def _accumulate_frame_votes(rgba: np.ndarray, opts: BlindWatermarkOptions,
     block_rows = (padded_height // 2) // BLIND_BLOCK_SIZE
     sums = np.zeros(frame_bits, dtype=np.float64)
     counts = np.zeros(frame_bits, dtype=np.uint32)
+    luma_sums = np.zeros(frame_bits, dtype=np.float64) if also_luma else None
+    luma_counts = np.zeros(frame_bits, dtype=np.uint32) if also_luma else None
     multiplier, offset = prepare_bit_mapping(opts.password_image, frame_bits)
     channel_count = 1 if opts.luma_only else BLIND_CHANNEL_COUNT
     column_tiles = math.ceil(width / 8)
@@ -491,25 +501,55 @@ def _accumulate_frame_votes(rgba: np.ndarray, opts: BlindWatermarkOptions,
                 scales = _adaptive_strength_scale(valid[:, 0].astype(np.float64), opts)
             else:
                 scales = np.ones(block_cols, dtype=np.float64)
+            # 三通道合并为一次批量 SVD 调用，减少逐通道的 numpy 调度开销；
+            # 运算顺序与逐通道调用一致，结果逐位相同。
+            if channel_count > 1:
+                # 合并顺序为 (块, 通道) 行优先，与逐通道逐块调用的下标一一对应。
+                merged = ca.reshape(block_cols * channel_count, 4, 4)
+                merged_indices = np.repeat(block_indices, channel_count)
+                merged_scales = np.repeat(scales, channel_count)
+                values = _extract_block_values(merged, merged_indices, opts, merged_scales)
+                values = values.reshape(block_cols, channel_count).T
+            else:
+                values = _extract_block_values(ca[:, 0], block_indices, opts, scales)[None, :]
+            idx = ((block_indices * multiplier + offset) % frame_bits).astype(np.int64)
             for c in range(channel_count):
-                values = _extract_block_values(ca[:, c], block_indices, opts, scales)
-                idx = ((block_indices * multiplier + offset) % frame_bits).astype(np.int64)
-                np.add.at(sums, idx, values)
+                np.add.at(sums, idx, values[c])
                 np.add.at(counts, idx, 1)
+            if also_luma:
+                # Y 通道即 cA 的第 0 通道，与 luma_only 模式的累计值完全相同。
+                np.add.at(luma_sums, idx, values[0])
+                np.add.at(luma_counts, idx, 1)
+    if also_luma:
+        return sums, counts, block_rows * block_cols, luma_sums, luma_counts
     return sums, counts, block_rows * block_cols
 
 
-def _decode_pixel_frame(rgba: np.ndarray, opts: BlindWatermarkOptions) -> Optional[BlindWatermarkResult]:
+def _decode_pixel_frame(rgba: np.ndarray, opts: BlindWatermarkOptions,
+                        also_luma: bool = False) -> Optional[BlindWatermarkResult]:
+    """解码一帧；``also_luma`` 为 True 时同时尝试仅亮度通道（返回值不变，仅避免重复扫描）。"""
     width, height = rgba.shape[1], rgba.shape[0]
     block_count = _block_count_for_size(width, height)
     if block_count < BLIND_LEGACY_FRAME_BITS:
         raise _error(ERR_IMAGE_TOO_SMALL, "盲水印处理失败：图片至少需要 128×128 像素（256-bit 帧需 256 个分块，512-bit 帧需 512 个分块）。")
-    sums256, counts256, blocks = _accumulate_frame_votes(rgba, opts, BLIND_LEGACY_FRAME_BITS)
+    want_luma = also_luma and not opts.luma_only
+
+    def _scan(bits: int):
+        acc = _accumulate_frame_votes(rgba, opts, bits, also_luma=want_luma)
+        if want_luma:
+            return acc
+        return (*acc, None, None)
+
+    sums256, counts256, blocks, luma_sums256, luma_counts256 = _scan(BLIND_LEGACY_FRAME_BITS)
     total_blocks = blocks * (1 if opts.luma_only else BLIND_CHANNEL_COUNT)
     result = _decode_candidate(sums256, counts256, BLIND_LEGACY_FRAME_BITS, opts, total_blocks)
+    if result is None and want_luma:
+        result = _decode_candidate(luma_sums256, luma_counts256, BLIND_LEGACY_FRAME_BITS, opts, blocks)
     if result is None and blocks >= BLIND_FRAME_BITS:
-        sums512, counts512, _ = _accumulate_frame_votes(rgba, opts, BLIND_FRAME_BITS)
+        sums512, counts512, _, luma_sums512, luma_counts512 = _scan(BLIND_FRAME_BITS)
         result = _decode_candidate(sums512, counts512, BLIND_FRAME_BITS, opts, total_blocks)
+        if result is None and want_luma:
+            result = _decode_candidate(luma_sums512, luma_counts512, BLIND_FRAME_BITS, opts, blocks)
     return result
 
 
@@ -602,22 +642,24 @@ def _extract_raw_averages(rgba: np.ndarray, bit_count: int,
             scales = _adaptive_strength_scale(valid[:, 0].astype(np.float64), resolved)
         else:
             scales = np.ones(block_cols, dtype=np.float64)
-        for c in range(channel_count):
-            blocks = ca[:, c]
-            valid_mask = ~_block_is_uniform_fill(blocks)
-            if block_mask is not None:
-                valid_mask = valid_mask & block_mask[bi, :block_cols]
-            if not np.any(valid_mask):
-                continue
-            values = np.zeros(block_cols, dtype=np.float64)
-            values[valid_mask] = _extract_block_values(blocks[valid_mask], block_indices[valid_mask],
-                                                       resolved, scales[valid_mask])
-            weights = _block_vote_weight(blocks[valid_mask], values[valid_mask])
-            idx = bit_indices[valid_mask]
-            np.add.at(sums, idx, values[valid_mask])
-            np.add.at(counts, idx, 1)
-            np.add.at(w_sums, idx, values[valid_mask] * weights)
-            np.add.at(w_counts, idx, weights)
+        # 三通道合并为一次批量 SVD 调用；合并顺序 (块, 通道) 行优先，与逐通道逐块调用一一对应。
+        merged_blocks = ca[:, :channel_count].reshape(block_cols * channel_count, 4, 4)
+        merged_indices = np.repeat(block_indices, channel_count)
+        merged_scales = np.repeat(scales, channel_count)
+        valid_mask = ~_block_is_uniform_fill(merged_blocks)
+        if block_mask is not None:
+            valid_mask = valid_mask & np.repeat(block_mask[bi, :block_cols], channel_count)
+        if not np.any(valid_mask):
+            continue
+        values = np.zeros(block_cols * channel_count, dtype=np.float64)
+        values[valid_mask] = _extract_block_values(merged_blocks[valid_mask], merged_indices[valid_mask],
+                                                   resolved, merged_scales[valid_mask])
+        weights = _block_vote_weight(merged_blocks[valid_mask], values[valid_mask])
+        idx = np.repeat(bit_indices, channel_count)[valid_mask]
+        np.add.at(sums, idx, values[valid_mask])
+        np.add.at(counts, idx, 1)
+        np.add.at(w_sums, idx, values[valid_mask] * weights)
+        np.add.at(w_counts, idx, weights)
     averages = np.where(counts > 0, sums / np.maximum(counts, 1), 0.5)
     weighted = np.where(w_counts > 1e-12, w_sums / np.maximum(w_counts, 1e-12), averages)
     perm = build_watermark_permutation(resolved.password_watermark, bit_count)
