@@ -3,8 +3,7 @@
 演示如何注册自定义工具、页签与事件钩子。可直接修改后点击“重新加载插件”。
 """
 
-import tkinter as tk
-from tkinter import ttk
+from PySide6.QtWidgets import QLabel, QPushButton, QVBoxLayout
 
 PLUGIN_VERSION = "1.0"
 
@@ -32,24 +31,31 @@ def register(api):
     api.register_hook("image_loaded", lambda path, _api=api: _api.log(f"打开图片：{path}"))
 
     def build_tab(parent, plugin_api):
-        frame = ttk.Frame(parent, padding=16)
-        ttk.Label(frame, text="示例插件页签", style="Title.TLabel").pack(anchor="w")
-        ttk.Label(
-            frame,
-            text="这是由插件动态注册的页签，可自由放置任意 ttk / tk 控件并调用 watermark、blind、attack、recovery。",
-            style="Subtitle.TLabel",
-            wraplength=720,
-        ).pack(anchor="w", pady=(6, 12))
-        info = tk.StringVar(value="点击下方按钮调用核心 API")
-        ttk.Label(frame, textvariable=info, style="Section.TLabel").pack(anchor="w", pady=(4, 8))
+        layout = QVBoxLayout(parent)
+        layout.setContentsMargins(20, 16, 20, 16)
+        layout.setSpacing(10)
+        title = QLabel("示例插件页签")
+        title.setObjectName("title")
+        layout.addWidget(title)
+        desc = QLabel("这是由插件动态注册的页签，可自由放置任意 PySide6 控件并调用 watermark、blind、attack、recovery。")
+        desc.setObjectName("hint")
+        desc.setWordWrap(True)
+        layout.addWidget(desc)
+        info = QLabel("点击下方按钮调用核心 API")
+        info.setObjectName("section")
+        info.setWordWrap(True)
+        layout.addWidget(info)
 
         def show_capacity():
             max_ext = plugin_api.watermark.extended_max_payload_bytes(1200, 1200)
             rec = plugin_api.watermark.recommended_payload_capacity(1200, 1200)
-            info.set(f"1200x1200：扩展最大 {max_ext} 字节，推荐容量 {rec} 字节")
-            plugin_api.log(info.get())
+            info.setText(f"1200x1200：扩展最大 {max_ext} 字节，推荐容量 {rec} 字节")
+            plugin_api.log(info.text())
 
-        ttk.Button(frame, text="计算 1200x1200 容量", command=show_capacity).pack(anchor="w")
-        return frame
+        btn = QPushButton("计算 1200x1200 容量")
+        btn.clicked.connect(show_capacity)
+        layout.addWidget(btn)
+        layout.addStretch(1)
+        return parent
 
     api.register_tab("示例插件", build_tab, description="插件自定义页签示例")

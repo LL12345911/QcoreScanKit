@@ -1,49 +1,42 @@
-"""QcoreScanKit 图片水印跨平台图形界面主窗口。"""
+"""QcoreScanKit 图片水印 PySide6 图形界面主窗口。"""
 
 from __future__ import annotations
 
 import argparse
-import queue
 import sys
 import threading
+import time
 import traceback
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-import tkinter as tk
-from tkinter import messagebox, ttk
+from PySide6.QtCore import QEvent, QObject, Qt, QThread, QTimer, Signal
+from PySide6.QtGui import QKeySequence, QShortcut
+from PySide6.QtWidgets import (
+    QApplication, QFrame, QHBoxLayout, QLabel, QMainWindow, QPlainTextEdit,
+    QProgressBar, QPushButton, QScrollArea, QStackedWidget, QVBoxLayout, QWidget,
+)
 
 from .common import (
-    ThemeManager, copy_to_clipboard, enable_drag_drop, enable_file_drop_tree,
-    is_image_path, middle_ellipsis, open_path_external,
+    BaseTab, ThemeManager, ToastLabel, copy_to_clipboard, first_image_path,
+    is_image_path, open_path_external,
 )
 from .config import GuiConfig, set_active_config
-from .plugins import PluginAPI, PluginManager
-from .tab_about import AboutTab
-from .tab_api import ApiBatchTab
-from .tab_attack import AttackTab
-from .tab_batch import BatchTab
-from .tab_blind import BlindTab
-from .tab_capacity import CapacityTab
-from .tab_console import ConsoleTab
-from .tab_extract import ExtractTab
-from .tab_generate import GenerateTab
-from .tab_plugins import PluginsTab
-from .tab_recovery import RecoveryTab
+from .plugins import PluginManager
 
 BUILTIN_TABS = [
-    ("generate", "生成水印", GenerateTab, "将隐藏水印嵌入默认载体或已有图片，并可复制 Python/CLI 代码"),
-    ("extract", "提取水印", ExtractTab, "自动 / 仅盲水印 / 仅 DCT 提取隐藏水印并保存结果"),
-    ("blind", "盲水印 / 自由水印", BlindTab, "固定帧盲水印与自由字符串/比特流/水印图片"),
-    ("batch", "批量处理", BatchTab, "批量提取或生成水印，支持目录递归、进度取消与导出"),
-    ("api", "接口批量提取", ApiBatchTab, "请求接口自动遍历分页，或直接粘贴 URL 文本，解析多个图片地址并批量提取水印"),
-    ("attack", "攻击模拟", AttackTab, "模拟裁剪、缩放、旋转、遮挡、噪声等攻击并验证提取"),
-    ("recovery", "几何恢复", RecoveryTab, "无原图裁剪自动恢复、缩放+旋转联合搜索、旋转/透视恢复与原图+模板匹配"),
-    ("capacity", "容量与 JSON", CapacityTab, "按像素尺寸计算容量并规范化/裁剪上传元数据 JSON"),
-    ("plugins", "插件中心", PluginsTab, "管理插件目录、自定义工具/页签/钩子与示例插件"),
-    ("console", "脚本控制台", ConsoleTab, "内置核心模块命名空间的 Python 脚本执行环境"),
-    ("about", "设置与关于", AboutTab, "界面设置、环境自检、功能概览与插件开发说明"),
+    ("generate", "生成水印", "将隐藏水印嵌入默认载体或已有图片，并可复制 Python/CLI 代码"),
+    ("extract", "提取水印", "自动 / 仅盲水印 / 仅 DCT 提取隐藏水印并保存结果"),
+    ("blind", "盲水印 / 自由水印", "固定帧盲水印、自由文本/比特流/水印图片"),
+    ("batch", "批量处理", "批量提取或生成水印，支持目录递归、进度取消与导出"),
+    ("api", "接口批量提取", "请求接口自动遍历分页，或粘贴 URL 文本批量提取水印"),
+    ("attack", "攻击模拟", "模拟裁剪、缩放、旋转、遮挡、噪声等攻击并验证提取"),
+    ("recovery", "几何恢复", "无原图裁剪自动恢复、旋转/透视恢复与模板裁剪检测"),
+    ("capacity", "容量与 JSON", "按像素尺寸计算容量并规范化/裁剪上传元数据 JSON"),
+    ("plugins", "插件中心", "管理插件目录、自定义工具/页签/钩子与示例插件"),
+    ("console", "脚本控制台", "内置核心模块命名空间的 Python 脚本执行环境"),
+    ("about", "设置与关于", "界面设置、环境自检、功能概览与插件开发说明"),
 ]
 
 TAB_GROUPS = {
@@ -61,862 +54,699 @@ TAB_GROUPS = {
 }
 
 
-class WatermarkApp:
-    """图形界面主应用：侧边栏导航 + 页签内容 + 日志/状态栏 + 后台任务。"""
+class TaskThread(QThread):
+    """在后台线程运行耗时函数，结果通过 Qt 信号回到主线程。"""
 
-    def __init__(self, root: tk.Tk, theme_name: Optional[str] = None,
+    succeeded = Signal(object)
+    failed = Signal(object, str)
+    progressed = Signal(float, str)
+
+    def __init__(self, worker: Callable[[], Any], parent: Optional[QObject] = None) -> None:
+        super().__init__(parent)
+        self.worker = worker
+
+    def run(self) -> None:  # noqa: D401
+        try:
+            result = self.worker()
+        except Exception as exc:  # noqa: BLE001
+            self.failed.emit(exc, traceback.format_exc())
+            return
+        self.succeeded.emit(result)
+
+
+class WatermarkApp(QMainWindow):
+    """PySide6 主应用：侧边栏导航 + 内容堆栈 + 状态栏 + 可折叠日志 + 后台任务。"""
+
+    log_posted = Signal(str)
+    toast_posted = Signal(str, str)
+    progress_posted = Signal(float, str)
+    call_posted = Signal(object)
+    refresh_plugins_requested = Signal()
+
+    def __init__(self, parent: Optional[QWidget] = None, theme_name: Optional[str] = None,
                  plugin_dirs: Optional[list[str]] = None, initial_tab: Optional[str] = None,
                  default_plugin_dir: Optional[str] = None,
                  config_path: Optional[str] = None):
-        self.root = root
+        super().__init__(parent)
+        self.qt_app = QApplication.instance()
+        if self.qt_app is None:
+            self.qt_app = QApplication(sys.argv[:1])
         self.config = GuiConfig(config_path)
         set_active_config(self.config)
-        if theme_name is None:
-            theme_name = self.config.get("theme", "light")
-        self.root.title("QcoreScanKit 图片水印工具")
-        try:
-            sw, sh = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
-        except tk.TclError:
-            sw, sh = 1440, 900
-        win_w = max(1180, min(1440, sw - 120))
-        win_h = max(760, min(920, sh - 140))
-        win_x = max(20, (sw - win_w) // 2)
-        win_y = max(30, (sh - win_h) // 2 - 20)
-        self.root.geometry(f"{win_w}x{win_h}+{win_x}+{win_y}")
-        self.root.minsize(1180, 760)
-        saved_geometry = self.config.get("geometry", "")
-        if isinstance(saved_geometry, str) and saved_geometry.strip():
+        self.theme = ThemeManager(self.qt_app, theme_name or self.config.get("theme", "light"))
+        self.setWindowTitle("QcoreScanKit 图片水印工具")
+        self.resize(1360, 860)
+        self.setMinimumSize(1120, 720)
+        geo = self.config.get("geometry", "")
+        if isinstance(geo, str) and geo.strip():
             try:
-                self.root.geometry(saved_geometry)
-            except tk.TclError:
+                from PySide6.QtCore import QByteArray
+                self.restoreGeometry(QByteArray.fromHex(geo.encode("ascii")))
+            except Exception:  # noqa: BLE001
                 pass
-        self.theme = ThemeManager(root, theme_name)
 
         self.current_image_path: Optional[str] = None
         self.busy = False
         self.cancel_event = threading.Event()
-        self._queue: "queue.Queue[tuple]" = queue.Queue()
-        self._task_serial = 0
+        self._thread: Optional[TaskThread] = None
         self._closing = False
-        self._refreshing_plugins = False
-        self._toast_label: Optional[tk.Label] = None
-        self._toast_after: Optional[str] = None
-        self._toast_kind = "info"
-        self._hovered_nav: Optional[str] = None
-        self._geometry_job: Optional[str] = None
-        self._drag_drop_enabled = False
-        self._drop_hide_job: Optional[str] = None
-
-        self.tab_instances: dict[str, Any] = {}
-        self.tab_widgets: dict[str, Any] = {}
+        self._log_lines: list[str] = []
+        self._log_expanded = False
+        self._toast_label: Optional[ToastLabel] = None
+        self.tab_instances: dict[str, BaseTab] = {}
+        self.tab_widgets: dict[str, BaseTab] = self.tab_instances
         self.tab_titles: dict[str, str] = {}
         self.tab_descriptions: dict[str, str] = {}
-        self.nav_buttons: dict[str, tk.Button] = {}
-        self.plugin_tab_frames: list[tk.Widget] = []
+        self.nav_buttons: dict[str, QPushButton] = {}
+        self.plugin_tab_widgets: list[QWidget] = []
+        self.plugin_nav_widgets: list[QWidget] = []
         self.current_key: Optional[str] = None
-        self.current_frame: Optional[tk.Widget] = None
-        self._plugin_summary_var: Optional[tk.StringVar] = None
+        self._nav_group_widgets: dict[str, QWidget] = {}
+        self._drag_drop_enabled = True
+        self._refreshing_plugins = False
+
+        self.log_posted.connect(self.log)
+        self.toast_posted.connect(lambda msg, kind: self.toast(msg, kind))
+        self.progress_posted.connect(self._on_progress)
+        self.call_posted.connect(self._invoke_posted)
+        self.refresh_plugins_requested.connect(self.refresh_plugins_ui)
 
         self._build_layout()
+        self.theme.apply()
+        self._update_theme_button()
+
         self.plugins = PluginManager(self, plugin_dirs, default_plugin_dir)
         self.plugins.load_all()
         self._build_builtin_tabs()
         self.refresh_plugins_ui()
-        self._setup_drag_drop()
 
         target = initial_tab or self.config.get("last_tab", "generate")
         if target not in self.tab_instances:
             target = "generate" if "generate" in self.tab_instances else next(iter(self.tab_instances))
         self._select_tab(target)
-        self.refresh_theme()
+        self.setAcceptDrops(True)
 
-        self.root.protocol("WM_DELETE_WINDOW", self._on_close)
-        self.root.bind("<Configure>", self._on_root_configure)
-        for sequence in ("<Command-Return>", "<Control-Return>"):
-            self.root.bind(sequence, self._on_primary_shortcut)
-        for sequence in ("<Command-l>", "<Control-l>"):
-            self.root.bind(sequence, self._on_focus_path_shortcut)
-        self.root.after(80, self._poll_queue)
+        for seq in (QKeySequence("Ctrl+Return"), QKeySequence("Meta+Return")):
+            QShortcut(seq, self, activated=self._on_primary_shortcut)
+        for seq in (QKeySequence("Ctrl+L"), QKeySequence("Meta+L")):
+            QShortcut(seq, self, activated=self._on_focus_path_shortcut)
+
         self.emit("app_ready")
-        self.log("欢迎使用 QcoreScanKit 图片水印图形界面。左侧选择功能页，所有耗时操作均在后台线程执行。")
+        self.log("欢迎使用 QcoreScanKit 图片水印图形界面（PySide6）。左侧选择功能页，耗时操作均在后台线程执行。")
+        self._sync_plugin_summary()
 
     # ------------------------------------------------------------------ 界面骨架
     def _build_layout(self) -> None:
-        pal = self.theme.palette
-        self.root.columnconfigure(1, weight=1)
-        self.root.rowconfigure(0, weight=1)
+        central = QWidget()
+        self.setCentralWidget(central)
+        root = QHBoxLayout(central)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
 
         # 左侧导航
-        self.sidebar = tk.Frame(self.root, width=236, bg=pal["sidebar"])
-        self.sidebar.grid(row=0, column=0, sticky="ns")
-        self.sidebar.grid_propagate(False)
-        self.theme.register(self.sidebar, "sidebar")
+        self.sidebar = QFrame()
+        self.sidebar.setObjectName("sidebar")
+        self.sidebar.setFixedWidth(232)
+        side = QVBoxLayout(self.sidebar)
+        side.setContentsMargins(14, 18, 14, 12)
+        side.setSpacing(4)
+        title = QLabel("QcoreScanKit")
+        title.setObjectName("sidebarTitle")
+        sub = QLabel("图片水印工具 · PySide6")
+        sub.setObjectName("sidebarSub")
+        side.addWidget(title)
+        side.addWidget(sub)
+        side.addSpacing(10)
 
-        title = tk.Label(self.sidebar, text="QcoreScanKit", font=(self.theme.ui_font, 20, "bold"),
-                         anchor="w", padx=18, pady=0)
-        self.theme.register(title, "sidebar_text")
-        title.pack(fill="x", pady=(22, 0))
-        sub = tk.Label(self.sidebar, text="图片水印工具 · Python GUI", font=(self.theme.ui_font, 11),
-                       anchor="w", padx=18)
-        self.theme.register(sub, "sidebar_muted")
-        sub.pack(fill="x", pady=(3, 16))
+        self.nav_scroll = QScrollArea()
+        self.nav_scroll.setWidgetResizable(True)
+        self.nav_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.nav_scroll.setStyleSheet("background: transparent;")
+        self.nav_container = QWidget()
+        self.nav_container.setStyleSheet("background: transparent;")
+        self.nav_layout = QVBoxLayout(self.nav_container)
+        self.nav_layout.setContentsMargins(0, 0, 0, 0)
+        self.nav_layout.setSpacing(2)
+        self.nav_layout.addStretch(1)
+        self.nav_scroll.setWidget(self.nav_container)
+        side.addWidget(self.nav_scroll, 1)
 
-        bottom = tk.Frame(self.sidebar)
-        self.theme.register(bottom, "sidebar")
-        bottom.pack(side="bottom", fill="x", padx=12, pady=12)
-        self.theme_btn = tk.Label(bottom, text="切换到深色主题", anchor="w", padx=10, pady=8,
-                                  cursor="hand2", font=(self.theme.ui_font, 12))
-        self.theme.register(self.theme_btn, "sidebar_text")
-        self.theme_btn.pack(fill="x")
-        self.theme_btn.bind("<Button-1>", lambda _e: self.toggle_theme())
-        self.theme_btn.bind("<Enter>", lambda _e: self.theme_btn.configure(bg=self.theme.palette["sidebar_hover"]))
-        self.theme_btn.bind("<Leave>", lambda _e: self.theme_btn.configure(bg=self.theme.palette["sidebar"]))
+        self.theme_btn = QPushButton("切换到深色主题")
+        self.theme_btn.setObjectName("sidebarLink")
+        self.theme_btn.clicked.connect(self.toggle_theme)
+        side.addWidget(self.theme_btn)
         from .. import __version__
-        ver = tk.Label(bottom, text=f"v{__version__}  ·  跨平台水印工具", font=(self.theme.ui_font, 10), anchor="w")
-        self.theme.register(ver, "sidebar_muted")
-        ver.pack(fill="x", padx=4, pady=(8, 0))
-        self._plugin_summary_var = tk.StringVar(value="插件：0 个 · 工具 0 个")
-        plugin_summary = tk.Label(bottom, textvariable=self._plugin_summary_var,
-                                  font=(self.theme.ui_font, 10), anchor="w")
-        self.theme.register(plugin_summary, "sidebar_muted")
-        plugin_summary.pack(fill="x", padx=4, pady=(3, 0))
-
-        self.nav_frame = tk.Frame(self.sidebar)
-        self.theme.register(self.nav_frame, "sidebar")
-        self.nav_frame.pack(side="top", fill="both", expand=True, padx=10, pady=(0, 4))
-        self._nav_group = None
-        self.plugin_nav_holder = tk.Frame(self.nav_frame)
-        self.theme.register(self.plugin_nav_holder, "sidebar")
-        self.plugin_nav_holder.pack(fill="x", pady=(6, 0))
+        ver = QLabel(f"v{__version__}  ·  跨平台水印工具")
+        ver.setObjectName("sidebarMuted")
+        side.addWidget(ver)
+        self.plugin_summary_label = QLabel("插件：0 个 · 工具 0 个")
+        self.plugin_summary_label.setObjectName("sidebarMuted")
+        side.addWidget(self.plugin_summary_label)
+        root.addWidget(self.sidebar)
 
         # 右侧主区域
-        self.main = ttk.Frame(self.root)
-        self.main.grid(row=0, column=1, sticky="nsew")
+        self.main = QWidget()
+        main_layout = QVBoxLayout(self.main)
+        main_layout.setContentsMargins(0, 0, 0, 0)
+        main_layout.setSpacing(0)
+        root.addWidget(self.main, 1)
 
-        header = ttk.Frame(self.main, padding=(24, 10, 24, 8))
-        header.pack(side="top", fill="x")
-        left = ttk.Frame(header)
-        left.pack(side="left", fill="x", expand=True)
-        self.header_title = ttk.Label(left, text="", style="HeaderTitle.TLabel")
-        self.header_title.pack(anchor="w")
-        self.header_desc = ttk.Label(left, text="", style="HeaderDesc.TLabel")
-        self.header_desc.pack(anchor="w", pady=(2, 0))
+        header = QWidget()
+        header_layout = QHBoxLayout(header)
+        header_layout.setContentsMargins(22, 12, 22, 8)
+        left = QVBoxLayout()
+        left.setSpacing(2)
+        self.header_title = QLabel("")
+        self.header_title.setObjectName("title")
+        self.header_desc = QLabel("")
+        self.header_desc.setObjectName("subtitle")
+        self.header_desc.setWordWrap(True)
+        left.addWidget(self.header_title)
+        left.addWidget(self.header_desc)
+        header_layout.addLayout(left, 1)
+        right = QHBoxLayout()
+        right.setSpacing(8)
+        self.current_image_label = QLabel("当前图片：（未选择）")
+        self.current_image_label.setObjectName("muted")
+        self.current_image_label.setMinimumWidth(160)
+        self.current_image_label.setMaximumWidth(260)
+        right.addWidget(self.current_image_label)
+        self.task_badge = QLabel("● 就绪")
+        self.task_badge.setObjectName("success")
+        right.addWidget(self.task_badge)
+        self.settings_btn = QPushButton("设置")
+        self.settings_btn.clicked.connect(lambda: self._select_tab("about"))
+        right.addWidget(self.settings_btn)
+        header_layout.addLayout(right)
+        main_layout.addWidget(header)
 
-        header_right = ttk.Frame(header)
-        header_right.pack(side="right", anchor="ne", padx=(14, 0))
-        self.task_badge = ttk.Label(header_right, text="● 就绪", style="StatusIdle.TLabel")
-        self.task_badge.pack(side="right", padx=(10, 0))
-        self.settings_btn = ttk.Button(header_right, text="设置", style="Small.TButton",
-                                       command=lambda: self._select_tab("about"))
-        self.settings_btn.pack(side="right", padx=(8, 0))
-        self.current_image_var = tk.StringVar(value="当前图片：（未选择）")
-        # 固定宽度：切换当前图片时右侧按钮与状态徽标不来回横向移动。
-        self.current_image_label = ttk.Label(header_right, textvariable=self.current_image_var,
-                                             style="Muted.TLabel", width=20, anchor="e")
-        self.current_image_label.pack(side="right", padx=(0, 8))
+        self.stack = QStackedWidget()
+        main_layout.addWidget(self.stack, 1)
 
-        # 底部状态栏
-        status = ttk.Frame(self.main, padding=(24, 6, 24, 8))
-        status.pack(side="bottom", fill="x")
-        self.status_var = tk.StringVar(value="就绪")
-        ttk.Label(status, textvariable=self.status_var, style="Muted.TLabel").pack(side="left")
-        self.cancel_btn = ttk.Button(status, text="取消任务", style="Small.TButton", state="disabled",
-                                     command=self.cancel_current)
-        self.cancel_btn.pack(side="right")
-        self.progress = ttk.Progressbar(status, mode="determinate", maximum=100, length=240)
-        self.progress.pack(side="right", padx=(0, 12))
-        self.log_copy_btn = ttk.Button(status, text="复制日志", style="Small.TButton", command=self._copy_log)
-        self.log_clear_btn = ttk.Button(status, text="清空日志", style="Small.TButton", command=self._clear_log)
-        self.log_toggle_btn = ttk.Button(status, text="▸ 运行日志", style="Small.TButton",
-                                         command=self._toggle_log)
-        self.log_toggle_btn.pack(side="right", padx=(0, 6))
+        # 底部状态栏与可折叠日志
+        self.log_panel = QFrame()
+        self.log_panel.setObjectName("card")
+        log_layout = QVBoxLayout(self.log_panel)
+        log_layout.setContentsMargins(12, 8, 12, 8)
+        self.log_text = QPlainTextEdit()
+        self.log_text.setObjectName("log")
+        self.log_text.setReadOnly(True)
+        self.log_text.setMinimumHeight(110)
+        self.log_text.setMaximumHeight(150)
+        log_layout.addWidget(self.log_text)
+        self.log_panel.setVisible(False)
+        main_layout.addWidget(self.log_panel)
 
-        # 底部可折叠日志面板（默认收起并完全隐藏，日志开关放在状态栏）
-        self.log_wrap = ttk.Frame(self.main, padding=(24, 0, 24, 0))
-        self.log_box = ttk.Labelframe(self.log_wrap, text="运行日志", padding=(10, 6))
-        self.log_box.pack(fill="x")
-        self.log_expanded = False
-        self.log_text_wrap = ttk.Frame(self.log_box)
-        self.log_text = tk.Text(self.log_text_wrap, height=6, width=24, wrap="word", bd=0, padx=10, pady=8, state="disabled")
-        self.theme.register(self.log_text, "log")
-        log_scroll = ttk.Scrollbar(self.log_text_wrap, orient="vertical", command=self.log_text.yview)
-        self.log_text.configure(yscrollcommand=log_scroll.set)
-        self.log_text.pack(side="left", fill="both", expand=True)
-        log_scroll.pack(side="right", fill="y")
+        status_bar = QWidget()
+        status_layout = QHBoxLayout(status_bar)
+        status_layout.setContentsMargins(22, 6, 22, 8)
+        status_layout.setSpacing(8)
+        self.status_label = QLabel("就绪")
+        self.status_label.setObjectName("muted")
+        status_layout.addWidget(self.status_label, 1)
+        self.progress = QProgressBar()
+        self.progress.setFixedWidth(220)
+        self.progress.setRange(0, 100)
+        self.progress.setValue(0)
+        status_layout.addWidget(self.progress)
+        self.cancel_btn = QPushButton("取消任务")
+        self.cancel_btn.setEnabled(False)
+        self.cancel_btn.clicked.connect(self.cancel_current)
+        status_layout.addWidget(self.cancel_btn)
+        self.log_toggle_btn = QPushButton("▸ 运行日志")
+        self.log_toggle_btn.clicked.connect(self._toggle_log)
+        status_layout.addWidget(self.log_toggle_btn)
+        self.log_copy_btn = QPushButton("复制日志")
+        self.log_copy_btn.clicked.connect(self._copy_log)
+        status_layout.addWidget(self.log_copy_btn)
+        self.log_clear_btn = QPushButton("清空日志")
+        self.log_clear_btn.clicked.connect(self._clear_log)
+        status_layout.addWidget(self.log_clear_btn)
+        main_layout.addWidget(status_bar)
 
-        # 内容区
-        self.content = ttk.Frame(self.main)
-        self.content.pack(side="top", fill="both", expand=True)
+        self._toast_label = ToastLabel(self)
+        self._toast_label.hide()
 
-    # ------------------------------------------------------------------ 文件拖拽
-    def _setup_drag_drop(self) -> bool:
-        """启用窗口级文件/目录拖拽（tkinterdnd2 + tkdnd）。"""
-        try:
-            if not enable_drag_drop(self.root):
-                self._drag_drop_enabled = False
-                return False
-            count = enable_file_drop_tree(
-                self.root, self._on_drop_paths,
-                on_enter=self._drop_enter, on_leave=self._drop_leave,
-                recursive=True,
-            )
-            self._drag_drop_enabled = count > 0
-        except Exception as exc:  # noqa: BLE001
-            self._drag_drop_enabled = False
-            self.log(f"初始化文件拖拽失败：{exc}")
-        return self._drag_drop_enabled
+    def _add_nav_group(self, title: str) -> QWidget:
+        holder = QWidget()
+        holder.setStyleSheet("background: transparent;")
+        layout = QVBoxLayout(holder)
+        layout.setContentsMargins(0, 6, 0, 0)
+        layout.setSpacing(2)
+        label = QLabel(title)
+        label.setObjectName("sidebarMuted")
+        layout.addWidget(label)
+        self._nav_group_widgets[title] = holder
+        # 插入到 stretch 之前
+        self.nav_layout.insertWidget(max(0, self.nav_layout.count() - 1), holder)
+        return holder
 
-    def _cancel_drop_hide(self) -> None:
-        if self._drop_hide_job is not None:
-            try:
-                self.root.after_cancel(self._drop_hide_job)
-            except tk.TclError:
-                pass
-            self._drop_hide_job = None
-
-    def _drop_enter(self) -> None:
-        self._cancel_drop_hide()
-        try:
-            self.root.configure(cursor="plus")
-        except tk.TclError:
-            pass
-        if not self.busy:
-            try:
-                self.status_var.set("松开鼠标导入拖入的文件 / 目录")
-            except Exception:  # noqa: BLE001
-                pass
-
-    def _leave_drop_hover(self) -> None:
-        self._drop_hide_job = None
-        try:
-            self.root.configure(cursor="")
-        except tk.TclError:
-            pass
-        try:
-            if not self.busy and self.status_var.get() == "松开鼠标导入拖入的文件 / 目录":
-                self.status_var.set("就绪")
-        except Exception:  # noqa: BLE001
-            pass
-
-    def _drop_leave(self) -> None:
-        self._cancel_drop_hide()
-        try:
-            self._drop_hide_job = self.root.after(120, self._leave_drop_hover)
-        except tk.TclError:
-            self._leave_drop_hover()
-
-    def _on_drop_paths(self, paths: list[str]) -> bool:
-        """按当前页签分发拖入的本地文件/目录路径。"""
-        self._cancel_drop_hide()
-        self._leave_drop_hover()
-        if not paths:
-            return False
-        try:
-            has_directory = any(Path(p).is_dir() for p in paths)
-            image_paths = [p for p in paths if is_image_path(p)]
-            # 批量处理页统一接收文件与目录；其他页拖入目录时自动切到批量处理并递归导入。
-            if self.current_key == "batch" or has_directory:
-                if self.current_key != "batch" and "batch" in self.tab_instances:
-                    self._select_tab("batch")
-                    if has_directory:
-                        self.show_toast("已切换到批量处理并导入拖入内容", kind="info")
-                batch_tab = self.tab_widgets.get("batch")
-                handler = getattr(batch_tab, "on_drop_paths", None)
-                if callable(handler):
-                    return bool(handler(paths))
-                return False
-            tab = self.tab_widgets.get(self.current_key or "")
-            handler = getattr(tab, "on_drop_paths", None)
-            if callable(handler):
-                handled = bool(handler(paths))
-                if handled:
-                    return True
-            if image_paths:
-                self.show_toast("当前页面不支持拖入图片，请切换到生成 / 提取 / 批量处理页", kind="warning")
-            else:
-                self.show_toast("未识别到可导入的图片文件", kind="warning")
-        except Exception as exc:  # noqa: BLE001
-            self.log(f"处理拖入文件失败：{exc}")
-            self.show_toast(f"处理拖入文件失败：{exc}", kind="error")
-        return False
-
-    # ------------------------------------------------------------------ 导航
-    def _make_group_label(self, parent, text: str, before=None) -> tk.Label:
-        label = tk.Label(parent, text=text, font=(self.theme.ui_font, 10, "bold"), anchor="w", padx=12, pady=2)
-        self.theme.register(label, "sidebar_muted")
-        kwargs = {"fill": "x", "pady": (10, 2)}
-        if before is not None:
-            kwargs["before"] = before
-        label.pack(**kwargs)
-        return label
-
-    def _create_nav_button(self, parent, label: str, key: str, before=None) -> tk.Button:
-        btn = tk.Label(parent, text=label, anchor="w", padx=18, pady=6,
-                       cursor="hand2", font=(self.theme.ui_font, 12))
-        self.theme.register(btn, "sidebar_text")
-        pack_kwargs = {"fill": "x", "pady": 0}
-        if before is not None:
-            pack_kwargs["before"] = before
-        btn.pack(**pack_kwargs)
-        btn.bind("<Button-1>", lambda _e, k=key: self._select_tab(k))
-        btn.bind("<Enter>", lambda _e, k=key: self._on_nav_hover(k, True))
-        btn.bind("<Leave>", lambda _e, k=key: self._on_nav_hover(k, False))
-        self.nav_buttons[key] = btn
-        return btn
-
-    def _on_nav_hover(self, key: str, entering: bool) -> None:
-        self._hovered_nav = key if entering else (None if self._hovered_nav == key else self._hovered_nav)
-        self._restyle_nav_buttons()
+    def _add_nav_button(self, key: str, title: str, tooltip: str = "",
+                        group: Optional[str] = None, parent_layout: Optional[QVBoxLayout] = None) -> QPushButton:
+        button = QPushButton(title)
+        button.setObjectName("sidebarButton")
+        button.setCheckable(True)
+        button.setToolTip(tooltip)
+        button.clicked.connect(lambda _checked=False, k=key: self._select_tab(k))
+        if parent_layout is not None:
+            parent_layout.addWidget(button)
+        else:
+            group_title = group or TAB_GROUPS.get(key, "工具")
+            holder = self._nav_group_widgets.get(group_title)
+            if holder is None:
+                holder = self._add_nav_group(group_title)
+            holder.layout().addWidget(button)
+        self.nav_buttons[key] = button
+        return button
 
     def _build_builtin_tabs(self) -> None:
-        self._nav_group = None
-        for key, label, cls, desc in BUILTIN_TABS:
-            frame = ttk.Frame(self.content)
-            try:
-                tab = cls(frame, self)
-                tab.pack(fill="both", expand=True)
-                self.tab_instances[key] = frame
-                self.tab_widgets[key] = tab
-                self.tab_titles[key] = getattr(tab, "title", label) or label
-                self.tab_descriptions[key] = desc
-            except Exception as exc:  # noqa: BLE001
-                frame.destroy()
-                self.log(f"页签 {label} 创建失败：{exc}\n{traceback.format_exc()}")
-                continue
-            group = TAB_GROUPS.get(key, "功能")
-            if group != self._nav_group:
-                self._nav_group = group
-                self._make_group_label(self.nav_frame, group, before=self.plugin_nav_holder)
-            self._create_nav_button(self.nav_frame, label, key, before=self.plugin_nav_holder)
+        from .tab_about import AboutTab
+        from .tab_api import ApiBatchTab
+        from .tab_attack import AttackTab
+        from .tab_batch import BatchTab
+        from .tab_blind import BlindTab
+        from .tab_capacity import CapacityTab
+        from .tab_console import ConsoleTab
+        from .tab_extract import ExtractTab
+        from .tab_generate import GenerateTab
+        from .tab_plugins import PluginsTab
+        from .tab_recovery import RecoveryTab
 
-    def _restyle_nav_buttons(self) -> None:
-        pal = self.theme.palette
-        for key, btn in self.nav_buttons.items():
-            try:
-                active = key == self.current_key
-                hovered = key == self._hovered_nav and not active
-                bg = pal["sidebar_active"] if active else (pal["sidebar_hover"] if hovered else pal["sidebar"])
-                btn.configure(bg=bg,
-                              fg="#ffffff" if active else pal["sidebar_text"],
-                              font=(self.theme.ui_font, 12, "bold" if active else "normal"))
-            except tk.TclError:
-                pass
+        classes = {
+            "generate": GenerateTab, "extract": ExtractTab, "blind": BlindTab,
+            "batch": BatchTab, "api": ApiBatchTab, "attack": AttackTab,
+            "recovery": RecoveryTab, "capacity": CapacityTab, "plugins": PluginsTab,
+            "console": ConsoleTab, "about": AboutTab,
+        }
+        for key, title, desc in BUILTIN_TABS:
+            cls = classes[key]
+            tab = cls(None, self)
+            self.stack.addWidget(tab)
+            self.tab_instances[key] = tab
+            self.tab_titles[key] = title
+            self.tab_descriptions[key] = desc
+            self._add_nav_button(key, title, desc, group=TAB_GROUPS.get(key, "工具"))
 
     def _select_tab(self, key: str) -> None:
         if key not in self.tab_instances:
             return
-        if self.current_frame is not None and self.current_key != key:
-            try:
-                self.current_frame.pack_forget()
-            except tk.TclError:
-                pass
         self.current_key = key
-        self.current_frame = self.tab_instances[key]
-        self.current_frame.pack(fill="both", expand=True)
-        self.header_title.configure(text=self.tab_titles.get(key, key))
-        desc = self.tab_descriptions.get(key, "")
-        self.header_desc.configure(text=middle_ellipsis(desc, 58) if desc else "")
+        widget = self.tab_instances[key]
+        self.stack.setCurrentWidget(widget)
+        for k, button in self.nav_buttons.items():
+            button.blockSignals(True)
+            button.setChecked(k == key)
+            button.blockSignals(False)
+        self.header_title.setText(self.tab_titles.get(key, ""))
+        self.header_desc.setText(self.tab_descriptions.get(key, ""))
         self.config.set("last_tab", key)
-        self.config.save()
-        self._restyle_nav_buttons()
+        if self.current_image_path and hasattr(widget, "on_current_image_changed"):
+            try:
+                widget.on_current_image_changed(self.current_image_path)
+            except Exception:  # noqa: BLE001
+                pass
 
     def refresh_plugins_ui(self) -> None:
-        """插件注册页签变化后，重建侧边栏“插件页签”与对应内容页。"""
         if self._refreshing_plugins:
             return
         self._refreshing_plugins = True
         try:
-            if self.current_key and self.current_key.startswith("plugin:") and "plugins" in self.tab_instances:
-                self._select_tab("plugins")
-            for key in list(self.tab_instances.keys()):
-                if not key.startswith("plugin:"):
-                    continue
-                frame = self.tab_instances.pop(key)
-                self.tab_widgets.pop(key, None)
-                self.nav_buttons.pop(key, None)
-                self.tab_titles.pop(key, None)
-                self.tab_descriptions.pop(key, None)
-                if frame is self.current_frame:
-                    self.current_frame = None
+            # 移除旧插件页签与导航
+            for widget in list(self.plugin_tab_widgets):
                 try:
-                    frame.destroy()
-                except tk.TclError:
-                    pass
-            self.plugin_tab_frames.clear()
-            for child in self.plugin_nav_holder.winfo_children():
-                child.destroy()
-
-            tabs = list(self.plugins.tabs)
-            if tabs:
-                label = self._make_group_label(self.plugin_nav_holder, "插件页签")
-                label.configure(font=(self.theme.ui_font, 9))
-            for idx, tab_info in enumerate(tabs):
-                key = f"plugin:{idx}:{tab_info.title}"
-                frame = ttk.Frame(self.content)
-                title = tab_info.title
-                try:
-                    api = PluginAPI(self.plugins, tab_info.plugin_name)
-                    widget = tab_info.factory(frame, api)
-                    if widget is not None and widget.winfo_exists():
-                        widget.pack(fill="both", expand=True)
-                    self.tab_instances[key] = frame
-                    self.tab_widgets[key] = widget if widget is not None and widget.winfo_exists() else frame
-                    self.tab_titles[key] = title
-                    self.tab_descriptions[key] = ("插件页签 · " + tab_info.plugin_name +
-                                                  (f" · {tab_info.description}" if tab_info.description else ""))
-                    self.plugin_tab_frames.append(frame)
-                    self._create_nav_button(self.plugin_nav_holder, title, key)
-                except Exception as exc:  # noqa: BLE001
-                    try:
-                        frame.destroy()
-                    except tk.TclError:
-                        pass
-                    self.log(f"插件页签“{title}”创建失败：{exc}\n{traceback.format_exc()}")
-            if getattr(self, "_drag_drop_enabled", False):
-                for frame in self.plugin_tab_frames:
-                    enable_file_drop_tree(
-                        frame, self._on_drop_paths,
-                        on_enter=self._drop_enter, on_leave=self._drop_leave,
-                        recursive=True,
-                    )
-            plugins_tab = self.tab_widgets.get("plugins")
-            if plugins_tab is not None and hasattr(plugins_tab, "refresh"):
-                try:
-                    plugins_tab.refresh()
-                except Exception as exc:  # noqa: BLE001
-                    self.log(f"刷新插件中心表格失败：{exc}")
-            if self._plugin_summary_var is not None:
-                failed = sum(1 for rec in self.plugins.records if rec.error is not None)
-                summary = f"插件：{len(self.plugins.records)} 个 · 工具 {len(self.plugins.tools)} 个"
-                if failed:
-                    summary += f" · 失败 {failed}"
-                self._plugin_summary_var.set(summary)
-        finally:
-            self._refreshing_plugins = False
-        self._restyle_nav_buttons()
-
-    def refresh_theme(self) -> None:
-        name = self.theme.name
-        try:
-            self.theme_btn.configure(text="切换到浅色主题" if name == "dark" else "切换到深色主题")
-        except tk.TclError:
-            pass
-        self._restyle_nav_buttons()
-        for widget in list(self.tab_widgets.values()):
-            handler = getattr(widget, "on_theme_changed", None)
-            if callable(handler):
-                try:
-                    handler()
+                    self.stack.removeWidget(widget)
+                    widget.deleteLater()
                 except Exception:  # noqa: BLE001
                     pass
+            self.plugin_tab_widgets.clear()
+            for widget in list(self.plugin_nav_widgets):
+                try:
+                    widget.setParent(None)
+                    widget.deleteLater()
+                except Exception:  # noqa: BLE001
+                    pass
+            self.plugin_nav_widgets.clear()
+            for key in [k for k in list(self.tab_instances) if k.startswith("plugin:")]:
+                self.tab_instances.pop(key, None)
+                self.tab_titles.pop(key, None)
+                self.tab_descriptions.pop(key, None)
+                btn = self.nav_buttons.pop(key, None)
+                if btn is not None:
+                    try:
+                        btn.setParent(None)
+                        btn.deleteLater()
+                    except Exception:  # noqa: BLE001
+                        pass
+            # 添加插件页签
+            for info in self.plugins.tabs:
+                key = f"plugin:{info.plugin_name}:{info.title}"
+                container = QWidget()
+                try:
+                    child = info.factory(container, self.plugins.api_for(info.plugin_name))
+                    if child is not None and child is not container:
+                        layout = container.layout()
+                        if layout is None:
+                            layout = QVBoxLayout(container)
+                            layout.setContentsMargins(0, 0, 0, 0)
+                        child.setParent(container)
+                        layout.addWidget(child)
+                except Exception as exc:  # noqa: BLE001
+                    layout = container.layout()
+                    if layout is None:
+                        layout = QVBoxLayout(container)
+                        layout.setContentsMargins(0, 0, 0, 0)
+                    label = QLabel(f"插件页签构建失败：{exc}")
+                    label.setWordWrap(True)
+                    layout.addWidget(label)
+                    self.log(f"插件页签构建失败 {info.title}：{exc}")
+                self.stack.addWidget(container)
+                self.tab_instances[key] = container  # type: ignore[assignment]
+                self.tab_widgets[key] = container  # type: ignore[assignment]
+                self.tab_titles[key] = info.title
+                self.tab_descriptions[key] = info.description
+                self.plugin_tab_widgets.append(container)
+                holder = self._nav_group_widgets.get("插件页签")
+                if holder is None:
+                    holder = self._add_nav_group("插件页签")
+                nav = self._add_nav_button(key, info.title, info.description,
+                                           parent_layout=holder.layout())
+                self.plugin_nav_widgets.append(nav)
+            self._sync_plugin_summary()
+            plugins_tab = self.tab_instances.get("plugins")
+            if plugins_tab is not None and hasattr(plugins_tab, "refresh_view"):
+                plugins_tab.refresh_view()
+        finally:
+            self._refreshing_plugins = False
+
+    def _sync_plugin_summary(self) -> None:
+        try:
+            ok = sum(1 for r in self.plugins.records if r.error is None)
+            text = f"插件：{len(self.plugins.records)} 个（成功 {ok}） · 工具 {len(self.plugins.tools)} 个"
+            self.plugin_summary_label.setText(text)
+        except Exception:  # noqa: BLE001
+            pass
+
+    # ------------------------------------------------------------------ 状态与消息
+    def toast(self, message: str, kind: str = "info") -> None:
         if self._toast_label is not None:
-            try:
-                if self._toast_label.winfo_exists():
-                    self._style_toast(self._toast_kind)
-            except tk.TclError:
-                pass
+            self._toast_label.show_message(message, kind)
+            self._position_toast()
+
+    def post_toast(self, message: str, kind: str = "info") -> None:
+        self.toast_posted.emit(message, kind)
+
+    def _position_toast(self) -> None:
+        if self._toast_label is None or not self._toast_label.isVisible():
+            return
+        hint = self._toast_label.sizeHint()
+        width = min(max(hint.width(), 220), max(260, self.width() - 120))
+        height = max(hint.height(), 34)
+        self._toast_label.setGeometry((self.width() - width) // 2, 74, width, height)
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        self._position_toast()
+
+    def log(self, message: str) -> None:
+        line = f"[{datetime.now().strftime('%H:%M:%S')}] {message}"
+        self._log_lines.append(line)
+        if len(self._log_lines) > 1000:
+            self._log_lines = self._log_lines[-1000:]
+        try:
+            self.log_text.appendPlainText(line)
+            bar = self.log_text.verticalScrollBar()
+            bar.setValue(bar.maximum())
+        except Exception:  # noqa: BLE001
+            pass
+
+    def post_log(self, message: str) -> None:
+        self.log_posted.emit(str(message))
+
+    def post(self, callback: Callable[[], Any]) -> None:
+        self.call_posted.emit(callback)
+
+    def _invoke_posted(self, callback: Any) -> None:
+        try:
+            if callable(callback):
+                callback()
+        except Exception:  # noqa: BLE001
+            self.log(f"回调执行异常：{traceback.format_exc()}")
+
+    def post_progress(self, fraction: float, text: str = "") -> None:
+        self.progress_posted.emit(float(fraction), str(text))
+
+    def _on_progress(self, fraction: float, text: str) -> None:
+        try:
+            self.progress.setValue(int(max(0.0, min(1.0, fraction)) * 100))
+        except Exception:  # noqa: BLE001
+            pass
+        if text:
+            self.status_label.setText(text)
+
+    def _toggle_log(self) -> None:
+        self._log_expanded = not self._log_expanded
+        self.log_panel.setVisible(self._log_expanded)
+        self.log_toggle_btn.setText("▾ 运行日志" if self._log_expanded else "▸ 运行日志")
+
+    def _copy_log(self) -> None:
+        if not self._log_lines:
+            self.toast("暂无日志可复制", "warning")
+            return
+        copy_to_clipboard(self, "\n".join(self._log_lines))
+        self.toast("已复制运行日志", "success")
+
+    def _clear_log(self) -> None:
+        self._log_lines.clear()
+        self.log_text.clear()
+        self.toast("已清空运行日志")
 
     def toggle_theme(self) -> None:
         name = self.theme.toggle()
-        self.config.set("theme", name)
-        self.config.save()
-        self.refresh_theme()
+        self.config.set("theme", name, autosave=True)
+        self._update_theme_button()
+        self.log(f"已切换到{'深色' if name == 'dark' else '浅色'}主题")
 
-    # ------------------------------------------------------------------ 提示 / 状态
-    def show_toast(self, message: str, kind: str = "info", duration: int = 2600) -> None:
-        """右上角非阻塞提示，自动消失。"""
-        try:
-            if self._toast_after is not None:
-                self.root.after_cancel(self._toast_after)
-                self._toast_after = None
-            if self._toast_label is None or not self._toast_label.winfo_exists():
-                self._toast_label = tk.Label(self.main, bd=0, padx=16, pady=10,
-                                             font=(self.theme.ui_font, 11, "bold"))
-            self._toast_kind = kind
-            self._style_toast(kind)
-            self._toast_label.configure(text=str(message))
-            self._toast_label.place(relx=1.0, y=62, x=-24, anchor="ne")
-            self._toast_label.lift()
-            self._toast_after = self.root.after(max(800, int(duration)), self._hide_toast)
-        except tk.TclError:
-            pass
+    def _update_theme_button(self) -> None:
+        if hasattr(self, "theme_btn"):
+            self.theme_btn.setText("切换到浅色主题" if self.theme.name == "dark" else "切换到深色主题")
 
-    def _style_toast(self, kind: str) -> None:
-        if self._toast_label is None:
-            return
-        pal = self.theme.palette
-        bg = pal["accent"]
-        if kind == "success":
-            bg = pal["success"]
-        elif kind == "error":
-            bg = pal["danger"]
-        elif kind == "warning":
-            bg = pal["warning"]
-        self._toast_label.configure(bg=bg, fg="#ffffff")
-
-    def _hide_toast(self) -> None:
-        self._toast_after = None
-        if self._toast_label is not None:
-            try:
-                self._toast_label.place_forget()
-            except tk.TclError:
-                pass
-
-    def _update_task_badge(self, busy: bool, error: bool = False) -> None:
-        if not hasattr(self, "task_badge"):
-            return
-        try:
-            if error:
-                self.task_badge.configure(text="● 有错误", style="StatusError.TLabel")
-            elif busy:
-                self.task_badge.configure(text="● 处理中", style="StatusBusy.TLabel")
-            else:
-                self.task_badge.configure(text="● 就绪", style="StatusIdle.TLabel")
-        except tk.TclError:
-            pass
-
-    # ------------------------------------------------------------------ 状态 / 日志
+    # ------------------------------------------------------------------ 当前图片
     def set_current_image(self, path: str) -> None:
         if not path:
-            self.current_image_path = None
-            self.current_image_var.set("当前图片：（未选择）")
             return
-        self.current_image_path = str(path)
-        display = middle_ellipsis(self.current_image_path, 16)
-        self.current_image_var.set(f"当前图片：{display}")
-        for key, widget in list(self.tab_widgets.items()):
-            handler = getattr(widget, "on_current_image_changed", None)
-            if callable(handler):
-                try:
-                    handler(self.current_image_path)
-                except Exception as exc:  # noqa: BLE001
-                    self.log(f"通知页签 {key} 更新当前图片失败：{exc}")
+        self.current_image_path = str(Path(path).resolve()) if Path(path).exists() else str(path)
+        name = Path(self.current_image_path).name
+        if len(name) > 22:
+            name = name[:10] + "…" + name[-9:]
+        self.current_image_label.setText(f"当前图片：{name}")
+        self.current_image_label.setToolTip(self.current_image_path)
         self.emit("image_loaded", self.current_image_path)
+        for key, tab in self.tab_instances.items():
+            if key == self.current_key:
+                continue
+            if hasattr(tab, "on_current_image_changed"):
+                try:
+                    tab.on_current_image_changed(self.current_image_path)
+                except Exception:  # noqa: BLE001
+                    pass
 
-    def log(self, message: str) -> None:
-        widget = getattr(self, "log_text", None)
-        if widget is None:
-            return
-        ts = datetime.now().strftime("%H:%M:%S")
-        text = str(message)
-        lines = text.splitlines() or [""]
-        try:
-            widget.configure(state="normal")
-            for line in lines:
-                widget.insert("end", f"[{ts}] {line}\n")
-            line_count = int(widget.index("end-1c").split(".")[0])
-            if line_count > 1800:
-                widget.delete("1.0", f"{line_count - 1500}.0")
-            widget.see("end")
-            widget.configure(state="disabled")
-        except tk.TclError:
-            pass
-
-    def _toggle_log(self) -> None:
-        self._set_log_expanded(not getattr(self, "log_expanded", False))
-
-    def _set_log_expanded(self, expanded: bool) -> None:
-        self.log_expanded = bool(expanded)
-        try:
-            if self.log_expanded:
-                self.log_wrap.pack(side="bottom", fill="x", pady=(4, 0))
-                self.log_text_wrap.pack(fill="x", pady=(8, 2))
-                self.log_toggle_btn.configure(text="▾ 收起日志")
-                self.log_clear_btn.pack(side="right", padx=(0, 6))
-                self.log_copy_btn.pack(side="right", padx=(0, 6))
-                self.log_text.see("end")
-            else:
-                self.log_text_wrap.pack_forget()
-                self.log_wrap.pack_forget()
-                self.log_clear_btn.pack_forget()
-                self.log_copy_btn.pack_forget()
-                self.log_toggle_btn.configure(text="▸ 运行日志")
-        except tk.TclError:
-            pass
-
-    def _copy_log(self) -> None:
-        try:
-            text = self.log_text.get("1.0", "end-1c")
-        except tk.TclError:
-            return
-        copy_to_clipboard(self.root, text)
-        self.show_toast("运行日志已复制", kind="success")
-        self.log("运行日志已复制到剪贴板")
-
-    def _clear_log(self) -> None:
-        try:
-            self.log_text.configure(state="normal")
-            self.log_text.delete("1.0", "end")
-            self.log_text.configure(state="disabled")
-        except tk.TclError:
-            pass
-
-    def emit(self, event: str, *args) -> None:
-        try:
-            self.plugins.emit(event, *args)
-        except Exception as exc:  # noqa: BLE001
-            self.log(f"触发插件钩子 {event} 失败：{exc}")
-
-    # ------------------------------------------------------------------ 快捷键
-    def _on_primary_shortcut(self, _event=None):
-        try:
-            key = self.current_key
-            widget = self.tab_widgets.get(key) if key else None
-            handler = getattr(widget, "run_primary", None)
-            if callable(handler) and handler():
-                return "break"
-        except Exception as exc:  # noqa: BLE001
-            self.log(f"快捷键执行失败：{exc}")
-        return None
-
-    def _on_focus_path_shortcut(self, _event=None):
-        try:
-            key = self.current_key
-            widget = self.tab_widgets.get(key) if key else None
-            handler = getattr(widget, "focus_primary_path", None)
-            if callable(handler) and handler():
-                return "break"
-        except Exception as exc:  # noqa: BLE001
-            self.log(f"聚焦路径输入框失败：{exc}")
-        return None
-
-    # ------------------------------------------------------------------ 配置保存
-    def _on_root_configure(self, event) -> None:
-        if event.widget is not self.root:
-            return
-        if self._geometry_job is not None:
-            try:
-                self.root.after_cancel(self._geometry_job)
-            except tk.TclError:
-                pass
-        try:
-            self._geometry_job = self.root.after(500, self._remember_geometry)
-        except tk.TclError:
-            self._geometry_job = None
-
-    def _remember_geometry(self) -> None:
-        self._geometry_job = None
-        try:
-            if self.root.state() == "normal":
-                self.config.set("geometry", self.root.geometry())
-        except tk.TclError:
-            pass
-
-    def save_config(self) -> None:
-        self._remember_geometry()
-        self.config.save()
-
-    # ------------------------------------------------------------------ 后台任务与队列
-    def post(self, callback: Callable[[], None]) -> None:
-        self._queue.put(("callback", callback))
-
-    def post_log(self, message: str) -> None:
-        self._queue.put(("log", message))
-
-    def post_progress(self, fraction: float, text: str = "") -> None:
-        self._queue.put(("progress", float(fraction), text))
-
-    def run_task(self, title: str, func: Callable[[], Any],
+    # ------------------------------------------------------------------ 后台任务
+    def run_task(self, title: str, worker: Callable[[], Any],
                  on_success: Optional[Callable[[Any], None]] = None,
                  on_error: Optional[Callable[[Exception, str], None]] = None,
-                 cancelable: bool = False) -> bool:
+                 cancelable: bool = True) -> bool:
         if self.busy:
-            self.show_toast("已有任务正在运行，请等待完成或取消", kind="warning")
+            self.toast("已有后台任务正在运行，请等待完成或取消", "warning")
             return False
         self.busy = True
         self.cancel_event.clear()
-        self._task_serial += 1
-        serial = self._task_serial
-        try:
-            self.status_var.set(f"正在执行：{title}")
-            self.progress.configure(mode="indeterminate", maximum=100, value=0)
-            self.progress.start(12)
-            self.cancel_btn.configure(state="normal" if cancelable else "disabled")
-            self._update_task_badge(True)
-        except tk.TclError:
-            pass
-        self.log(f"开始任务：{title}")
+        self.progress.setValue(0)
+        self.status_label.setText(f"{title}中…")
+        self.task_badge.setText(f"● {title}")
+        self.task_badge.setObjectName("warning")
+        self._restyle(self.task_badge)
+        self.cancel_btn.setEnabled(bool(cancelable))
+        thread = TaskThread(worker, self)
+        self._thread = thread
+        thread.succeeded.connect(lambda result, t=title, cb=on_success: self._on_task_success(t, cb, result))
+        thread.failed.connect(lambda exc, tb, t=title, cb=on_error: self._on_task_failed(t, cb, exc, tb))
+        thread.finished.connect(thread.deleteLater)
+        thread.start()
         self.emit("task_started", title)
-
-        def runner():
-            try:
-                result = func()
-                self._queue.put(("success", title, result, on_success, serial))
-            except Exception as exc:  # noqa: BLE001
-                self._queue.put(("error", title, exc, traceback.format_exc(), on_error, serial))
-
-        threading.Thread(target=runner, daemon=True, name=f"qcore-task-{serial}").start()
         return True
 
-    def _finish_task(self) -> None:
+    def _reset_task_state(self) -> None:
         self.busy = False
+        self.cancel_btn.setEnabled(False)
+        self.progress.setValue(0)
+        self.task_badge.setText("● 就绪")
+        self.task_badge.setObjectName("success")
+        self._restyle(self.task_badge)
+        self._thread = None
+
+    @staticmethod
+    def _restyle(widget: QWidget) -> None:
         try:
-            self.progress.stop()
-            self.progress.configure(mode="determinate", value=0)
-            self.status_var.set("就绪")
-            self.cancel_btn.configure(state="disabled")
-            self._update_task_badge(False)
-        except tk.TclError:
+            widget.style().unpolish(widget)
+            widget.style().polish(widget)
+        except Exception:  # noqa: BLE001
             pass
+
+    def _on_task_success(self, title: str, callback: Optional[Callable[[Any], None]], result: Any) -> None:
+        self._reset_task_state()
+        self.status_label.setText(f"{title}完成")
+        if callback is not None:
+            try:
+                callback(result)
+            except Exception as exc:  # noqa: BLE001
+                self.log(f"{title}结果处理失败：{exc}\n{traceback.format_exc()}")
+                self.toast(f"{title}结果处理失败：{exc}", "error")
+        self.emit("task_finished", title, True)
+
+    def _on_task_failed(self, title: str, callback: Optional[Callable[[Exception, str], None]],
+                        exc: Exception, tb: str) -> None:
+        self._reset_task_state()
+        message = getattr(exc, "message", str(exc))
+        self.status_label.setText(f"{title}失败")
+        self.log(f"{title}失败：{message}\n{tb}")
+        if callback is not None:
+            try:
+                callback(exc, tb)
+            except Exception:  # noqa: BLE001
+                self.log(f"{title}错误回调异常：{traceback.format_exc()}")
+        else:
+            self.toast(f"{title}失败：{message}", "error")
+        self.emit("task_finished", title, False)
 
     def cancel_current(self) -> None:
         if not self.busy:
             return
         self.cancel_event.set()
-        try:
-            self.status_var.set("正在取消任务，等待当前项完成…")
-            self._update_task_badge(True)
-        except tk.TclError:
-            pass
+        self.status_label.setText("正在取消任务…")
         self.log("已请求取消当前任务")
 
-    def _poll_queue(self) -> None:
-        """处理后台任务队列；单条消息异常不得中断后续轮询与界面操作。"""
-        if self._closing:
-            return
-        try:
-            for _ in range(200):
-                try:
-                    item = self._queue.get_nowait()
-                except queue.Empty:
-                    break
-                kind = item[0]
-                try:
-                    if kind == "callback":
-                        _, callback = item
-                        callback()
-                    elif kind == "log":
-                        self.log(item[1])
-                    elif kind == "progress":
-                        _, fraction, text = item
-                        if str(self.progress.cget("mode")) != "determinate":
-                            self.progress.stop()
-                            self.progress.configure(mode="determinate", maximum=100)
-                        self.progress["value"] = max(0.0, min(100.0, fraction * 100.0))
-                        if text:
-                            self.status_var.set(text)
-                    elif kind == "success":
-                        _, title, result, on_success, _serial = item
-                        self._finish_task()
-                        if on_success is not None:
-                            try:
-                                on_success(result)
-                            except Exception as exc:  # noqa: BLE001
-                                self.log(f"任务“{title}”结果处理失败：{exc}\n{traceback.format_exc()}")
-                        self.log(f"任务完成：{title}")
-                        try:
-                            self.emit("task_finished", title, result)
-                        except Exception as exc:  # noqa: BLE001
-                            self.log(f"任务“{title}”完成事件分发失败：{exc}")
-                    elif kind == "error":
-                        _, title, exc, tb_text, on_error, _serial = item
-                        self._finish_task()
-                        try:
-                            self._update_task_badge(False, error=True)
-                        except Exception:  # noqa: BLE001
-                            pass
-                        if on_error is not None:
-                            try:
-                                on_error(exc, tb_text)
-                            except Exception as callback_exc:  # noqa: BLE001
-                                self.log(f"任务“{title}”错误回调失败：{callback_exc}\n{tb_text}")
-                        else:
-                            self.log(f"任务失败：{title}：{exc}\n{tb_text}")
-                        try:
-                            self.emit("task_finished", title, {"error": str(exc)})
-                        except Exception as emit_exc:  # noqa: BLE001
-                            self.log(f"任务“{title}”完成事件分发失败：{emit_exc}")
-                except tk.TclError:
-                    # 控件可能正在销毁或临时不可用；跳过该消息，保持队列继续运行。
-                    continue
-                except Exception as exc:  # noqa: BLE001
-                    try:
-                        self.log(f"后台消息处理失败：{exc}\n{traceback.format_exc()}")
-                    except Exception:  # noqa: BLE001
-                        pass
-        finally:
-            if not self._closing:
-                try:
-                    self.root.after(80, self._poll_queue)
-                except tk.TclError:
-                    pass
+    def emit(self, event: str, *args, **kwargs) -> None:
+        manager = getattr(self, "plugins", None)
+        if manager is not None:
+            try:
+                manager.emit(event, *args, **kwargs)
+            except Exception:  # noqa: BLE001
+                pass
 
+    # ------------------------------------------------------------------ 拖拽与快捷键
+    def dragEnterEvent(self, event) -> None:  # noqa: N802
+        if event.mimeData().hasUrls():
+            event.acceptProposedAction()
+        else:
+            event.ignore()
+
+    def dropEvent(self, event) -> None:  # noqa: N802
+        paths = [url.toLocalFile() for url in event.mimeData().urls() if url.isLocalFile()]
+        if paths and self._on_drop_paths(paths):
+            event.acceptProposedAction()
+        else:
+            event.ignore()
+
+    def _on_drop_paths(self, paths: list[str]) -> bool:
+        cleaned = [str(Path(p).expanduser()) for p in paths if p]
+        if not cleaned:
+            return False
+        dirs = [p for p in cleaned if Path(p).is_dir()]
+        files = [p for p in cleaned if Path(p).is_file()]
+        if dirs:
+            if self.current_key != "batch":
+                self._select_tab("batch")
+            batch = self.tab_instances.get("batch")
+            if batch is not None and hasattr(batch, "on_drop_paths"):
+                return bool(batch.on_drop_paths(cleaned))
+            return False
+        valid = [p for p in cleaned if Path(p).exists()]
+        if not valid:
+            return False
+        tab = self.tab_instances.get(self.current_key or "")
+        if tab is not None and hasattr(tab, "on_drop_paths"):
+            try:
+                if tab.on_drop_paths(valid):
+                    return True
+            except Exception:  # noqa: BLE001
+                pass
+        images = [p for p in valid if is_image_path(p)]
+        if not images:
+            return False
+        if self.current_key == "generate":
+            gen = self.tab_instances["generate"]
+            gen.on_drop_paths([images[0]])
+            return True
+        if self.current_key in ("extract", "attack", "recovery"):
+            self.tab_instances[self.current_key].on_drop_paths([images[0]])
+            return True
+        if self.current_key == "blind":
+            self.tab_instances["blind"].on_drop_paths([images[0]])
+            return True
+        self._select_tab("batch")
+        batch = self.tab_instances["batch"]
+        return bool(batch.on_drop_paths(images))
+
+    def _on_primary_shortcut(self) -> None:
+        tab = self.tab_instances.get(self.current_key or "")
+        action = getattr(tab, "primary_action", None)
+        if callable(action):
+            action()
+
+    def _on_focus_path_shortcut(self) -> None:
+        tab = self.tab_instances.get(self.current_key or "")
+        if tab is not None and hasattr(tab, "focus_primary_path"):
+            tab.focus_primary_path()
+
+    # ------------------------------------------------------------------ 关闭
     def _on_close(self) -> None:
-        self._cancel_drop_hide()
-        if self.busy:
-            if not messagebox.askyesno("退出确认", "仍有任务正在运行，确定退出吗？", parent=self.root):
-                return
-            self.cancel_event.set()
-        for widget in list(self.tab_widgets.values()):
-            handler = getattr(widget, "on_close", None)
-            if callable(handler):
-                try:
-                    handler()
-                except Exception:  # noqa: BLE001
-                    pass
-        try:
-            self.save_config()
-        except Exception:  # noqa: BLE001
-            pass
         self._closing = True
         try:
-            self.root.destroy()
-        except tk.TclError:
+            self.config.set("last_tab", self.current_key or "generate")
+            self.config.set("theme", self.theme.name)
+            geo = bytes(self.saveGeometry().toHex()).decode("ascii")
+            self.config.set("geometry", geo)
+            self.config.save()
+        except Exception:  # noqa: BLE001
             pass
+        if self.busy:
+            self.cancel_event.set()
+            thread = self._thread
+            if thread is not None:
+                try:
+                    thread.wait(1500)
+                except Exception:  # noqa: BLE001
+                    pass
+        for key, tab in list(self.tab_instances.items()):
+            try:
+                if hasattr(tab, "on_close"):
+                    tab.on_close()
+            except Exception:  # noqa: BLE001
+                pass
+        self.close()
+
+    def closeEvent(self, event) -> None:  # noqa: N802
+        if not self._closing:
+            self._on_close()
+            event.ignore()
+            return
+        event.accept()
 
 
 def main(argv: Optional[list[str]] = None) -> int:
-    parser = argparse.ArgumentParser(
-        prog="qcore-watermark-gui",
-        description="QcoreScanKit 图片水印跨平台图形界面（Tkinter）",
-    )
-    parser.add_argument("--theme", choices=["light", "dark"], default=None,
-                        help="初始主题（默认读取上次保存的主题）")
-    parser.add_argument("--plugin-dir", action="append", default=None,
-                        help="额外插件目录，可重复指定；默认加载 ~/.qcore_watermark/plugins")
-    parser.add_argument("--tab", choices=[spec[0] for spec in BUILTIN_TABS],
-                        default=None, help="启动后打开的功能页")
-    parser.add_argument("--version", action="store_true", help="打印版本并退出")
+    parser = argparse.ArgumentParser(description="QcoreScanKit 图片水印图形界面（PySide6）")
+    parser.add_argument("--theme", choices=["light", "dark"], default=None, help="启动主题（默认读取配置）")
+    parser.add_argument("--tab", default=None, help="启动时打开的页签 key，例如 generate / extract / api")
+    parser.add_argument("--plugin-dir", action="append", default=[], help="额外插件目录（可重复）")
+    parser.add_argument("--config", default=None, help="配置文件路径")
+    parser.add_argument("--version", action="store_true", help="打印版本后退出")
     args = parser.parse_args(argv)
-
     if args.version:
         from .. import __version__
         print(f"qcore-watermark-gui {__version__}")
         return 0
-
-    try:
-        root = tk.Tk()
-    except tk.TclError as exc:
-        print(f"无法启动图形界面（缺少显示环境或 Tkinter 不可用）：{exc}", file=sys.stderr)
-        return 2
-
-    try:
-        app = WatermarkApp(root, theme_name=args.theme, plugin_dirs=args.plugin_dir,
-                           initial_tab=args.tab)
-
-        def report_exception(exc_type, exc_value, exc_tb):
-            text = "".join(traceback.format_exception(exc_type, exc_value, exc_tb))
-            try:
-                app.log(f"未捕获异常：{text}")
-            except Exception:  # noqa: BLE001
-                pass
-            try:
-                messagebox.showerror("程序异常", f"{exc_type.__name__}: {exc_value}", parent=root)
-            except Exception:  # noqa: BLE001
-                pass
-
-        root.report_callback_exception = report_exception
-    except Exception as exc:  # noqa: BLE001
-        print(f"图形界面初始化失败：{exc}\n{traceback.format_exc()}", file=sys.stderr)
-        try:
-            root.destroy()
-        except tk.TclError:
-            pass
-        return 1
-
-    root.mainloop()
-    return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())
+    app = QApplication.instance() or QApplication(sys.argv[:1])
+    window = WatermarkApp(theme_name=args.theme, plugin_dirs=args.plugin_dir,
+                          initial_tab=args.tab, config_path=args.config)
+    window.show()
+    return int(app.exec())

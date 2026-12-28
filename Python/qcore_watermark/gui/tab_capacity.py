@@ -1,4 +1,4 @@
-"""容量与 JSON 裁剪页签：容量查询、上传元数据构造、紧凑 JSON 与按容量自动裁剪。"""
+"""容量与 JSON 裁剪页签（PySide6）：容量查询、上传元数据构造、紧凑 JSON 与按容量自动裁剪。"""
 
 from __future__ import annotations
 
@@ -6,17 +6,20 @@ import json
 import secrets
 from datetime import datetime
 from pathlib import Path
-
-from tkinter import filedialog, messagebox, ttk
-import tkinter as tk
+from typing import Any, Optional
 
 from PIL import Image
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtWidgets import (
+    QCheckBox, QFileDialog, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit,
+    QVBoxLayout, QWidget,
+)
 
 from .. import blind, watermark
 from .common import (
-    BaseTab, PathPicker, ScrollableFrame, copy_to_clipboard, make_text, parse_int,
+    BaseTab, Card, copy_to_clipboard, make_button, make_label, make_scroll_body,
+    make_text_edit, parse_int,
 )
-
 
 SAMPLE_METADATA = {
     "schema": "qcore.watermark",
@@ -37,177 +40,181 @@ SAMPLE_METADATA = {
 class CapacityTab(BaseTab):
     title = "容量与 JSON"
 
-    def build(self) -> None:
-        scroll = ScrollableFrame(self, self.theme)
-        scroll.pack(fill="both", expand=True)
-        body = scroll.inner
-        body.columnconfigure(0, weight=1, uniform="cap")
-        body.columnconfigure(1, weight=1, uniform="cap")
+    def __init__(self, parent: Optional[QWidget], app: Any) -> None:
+        super().__init__(parent, app)
+        self._last_capacity_bytes: Optional[int] = None
+        self._query_job: Optional[QTimer] = None
+        self._build_ui()
+        self._sync_capacity_entry()
+        self._query_capacity()
 
-        ttk.Label(body, text="容量查询与元数据 JSON 裁剪", style="Title.TLabel").grid(
-            row=0, column=0, columnspan=2, sticky="w")
-        ttk.Label(body, text="按图片像素尺寸实时计算可嵌入容量，并支持把上传元数据规范化为紧凑 JSON、按容量逐项裁剪。",
-                  style="Subtitle.TLabel").grid(row=1, column=0, columnspan=2, sticky="w", pady=(2, 10))
+    # ------------------------------------------------------------------ 界面
+    def _build_ui(self) -> None:
+        body = make_scroll_body(self)
+        body.addWidget(make_label("容量查询与元数据 JSON 裁剪", "title"))
+        sub = make_label("按图片像素尺寸实时计算可嵌入容量，并支持把上传元数据规范化为紧凑 JSON、按容量逐项裁剪。", "hint")
+        sub.setWordWrap(True)
+        body.addWidget(sub)
 
-        # 左：容量
-        cap = ttk.Labelframe(body, text="图片容量查询", padding=10)
-        cap.grid(row=2, column=0, sticky="nsew", padx=(0, 8))
-        row = ttk.Frame(cap)
-        row.pack(fill="x")
-        ttk.Label(row, text="宽").pack(side="left")
-        self.width_var = tk.StringVar(value="600")
-        self.height_var = tk.StringVar(value="600")
-        ttk.Entry(row, textvariable=self.width_var, width=6).pack(side="left", padx=(4, 8))
-        ttk.Label(row, text="高").pack(side="left")
-        ttk.Entry(row, textvariable=self.height_var, width=6).pack(side="left", padx=(4, 8))
-        ttk.Button(row, text="计算", style="Accent.TButton", command=self._query_capacity).pack(side="left")
-        size_tools = ttk.Frame(cap)
-        size_tools.pack(fill="x", pady=(6, 0))
-        ttk.Button(size_tools, text="读取图片尺寸", style="Small.TButton",
-                   command=self._fill_from_image).pack(side="left")
-        self.width_var.trace_add("write", lambda *_: self._schedule_query())
-        self.height_var.trace_add("write", lambda *_: self._schedule_query())
-        presets = ttk.Frame(cap)
-        presets.pack(fill="x", pady=(8, 0))
-        ttk.Label(presets, text="常用尺寸", style="Muted.TLabel").pack(anchor="w")
-        preset_grid = ttk.Frame(presets)
-        preset_grid.pack(fill="x", pady=(4, 0))
-        for col in range(2):
-            preset_grid.columnconfigure(col, weight=1, uniform="cap_preset")
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(12)
+        grid.setVerticalSpacing(10)
+        body.addLayout(grid)
+        left_card = Card("图片容量查询")
+        right_card = Card("上传元数据 JSON 与裁剪")
+        grid.addWidget(left_card, 0, 0)
+        grid.addWidget(right_card, 0, 1)
+        grid.setColumnStretch(0, 1)
+        grid.setColumnStretch(1, 1)
+
+        # 左：容量查询
+        row = QHBoxLayout()
+        row.addWidget(make_label("宽", "muted"))
+        self.width_edit = QLineEdit("600")
+        self.width_edit.setFixedWidth(64)
+        self.width_edit.textChanged.connect(self._schedule_query)
+        row.addWidget(self.width_edit)
+        row.addWidget(make_label("高", "muted"))
+        self.height_edit = QLineEdit("600")
+        self.height_edit.setFixedWidth(64)
+        self.height_edit.textChanged.connect(self._schedule_query)
+        row.addWidget(self.height_edit)
+        self.query_btn = make_button("计算", "primary", self._query_capacity)
+        row.addWidget(self.query_btn)
+        self.fill_size_btn = make_button("读取图片尺寸", "secondary", self._fill_from_image)
+        row.addWidget(self.fill_size_btn)
+        row.addStretch(1)
+        left_card.body.addLayout(row)
+
+        left_card.body.addWidget(make_label("常用尺寸", "muted"))
+        preset_grid = QGridLayout()
+        preset_grid.setHorizontalSpacing(6)
+        preset_grid.setVerticalSpacing(4)
         for idx, (text, w, h) in enumerate((
             ("640×480", 640, 480), ("1080×1920", 1080, 1920),
             ("1200×1200", 1200, 1200), ("2000×2000", 2000, 2000),
             ("4000×3000", 4000, 3000), ("4800万像素", 8000, 6000),
         )):
-            ttk.Button(preset_grid, text=text, style="Small.TButton",
-                       command=lambda a=w, b=h: self._set_size(a, b)).grid(
-                row=idx // 2, column=idx % 2, sticky="ew", padx=2, pady=2)
-        self.capacity_text = make_text(cap, self.theme, height=13)
-        self.capacity_text.pack(fill="both", expand=True, pady=(8, 0))
-        self._last_capacity_bytes = None
-        self._query_job = None
-        self.capacity_text.insert("1.0", "点击“计算”查看容量")
+            btn = make_button(text, "secondary", lambda a=w, b=h: self._set_size(a, b))
+            preset_grid.addWidget(btn, idx // 3, idx % 3)
+        left_card.body.addLayout(preset_grid)
 
-        # 文本占用检查
-        usage_box = ttk.Labelframe(cap, text="载荷占用检查", padding=8)
-        usage_box.pack(fill="x", pady=(8, 0))
-        usage_row = ttk.Frame(usage_box)
-        usage_row.pack(fill="x")
-        ttk.Label(usage_row, text="待检查文本").pack(side="left")
-        self.usage_var = tk.StringVar(value="")
-        self.usage_entry = ttk.Entry(usage_row, textvariable=self.usage_var, width=12)
-        self.usage_entry.pack(side="left", fill="x", expand=True, padx=(6, 6))
-        self.usage_var.trace_add("write", lambda *_: self._update_usage())
-        self.go_generate_btn = ttk.Button(usage_row, text="去生成水印", style="Accent.TButton",
-                                          command=self._go_generate)
-        self.go_generate_btn.pack(side="left")
-        self.usage_label_var = tk.StringVar(value="")
-        self._usage_holder = ttk.Frame(usage_box, height=42)
-        self._usage_holder.pack(fill="x", pady=(4, 0))
-        self._usage_holder.pack_propagate(False)
-        self.usage_label = ttk.Label(self._usage_holder, textvariable=self.usage_label_var,
-                                     style="Muted.TLabel", wraplength=390, justify="left",
-                                     anchor="nw")
-        self.usage_label.pack(fill="both", expand=True)
+        self.capacity_text = make_text_edit("点击“计算”查看容量", readonly=True)
+        self.capacity_text.setMinimumHeight(230)
+        self.capacity_text.setMaximumHeight(310)
+        left_card.body.addWidget(self.capacity_text, 1)
+
+        usage_row = QHBoxLayout()
+        usage_row.addWidget(make_label("待检查文本", "muted"))
+        self.usage_edit = QLineEdit("")
+        self.usage_edit.setPlaceholderText("输入要嵌入的水印文本或 JSON，实时检查 UTF-8 字节占用")
+        self.usage_edit.textChanged.connect(self._update_usage)
+        usage_row.addWidget(self.usage_edit, 1)
+        self.go_generate_btn = make_button("去生成水印", "primary", self._go_generate)
+        usage_row.addWidget(self.go_generate_btn)
+        left_card.body.addLayout(usage_row)
+        self.usage_label = QLabel("")
+        self.usage_label.setObjectName("muted")
+        self.usage_label.setWordWrap(True)
+        self.usage_label.setFixedHeight(46)
+        self.usage_label.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
+        left_card.body.addWidget(self.usage_label)
 
         # 右：元数据
-        meta_box = ttk.Labelframe(body, text="上传元数据 JSON 与裁剪", padding=10)
-        meta_box.grid(row=2, column=1, sticky="nsew", padx=(8, 0))
-        tools = ttk.Frame(meta_box)
-        tools.pack(fill="x")
-        ttk.Button(tools, text="填入示例", command=self._fill_sample).pack(side="left")
-        ttk.Button(tools, text="刷新时间 / traceId", command=self._refresh_upload_fields).pack(side="left", padx=(8, 0))
-        tools2 = ttk.Frame(meta_box)
-        tools2.pack(fill="x", pady=(6, 0))
-        ttk.Button(tools2, text="格式化 JSON", style="Small.TButton", command=self._format_json).pack(side="left")
-        self.metadata_text = make_text(meta_box, self.theme, height=12)
-        self.metadata_text.pack(fill="both", expand=True, pady=(6, 6))
-        self.metadata_text.insert("1.0", json.dumps(self._fresh_metadata(), ensure_ascii=False, indent=2))
+        tools = QHBoxLayout()
+        self.sample_btn = make_button("填入示例", "secondary", self._fill_sample)
+        self.refresh_btn = make_button("刷新时间 / traceId", "secondary", self._refresh_upload_fields)
+        self.format_btn = make_button("格式化 JSON", "secondary", self._format_json)
+        tools.addWidget(self.sample_btn)
+        tools.addWidget(self.refresh_btn)
+        tools.addWidget(self.format_btn)
+        tools.addStretch(1)
+        right_card.body.addLayout(tools)
+        self.metadata_text = make_text_edit("输入上传元数据 JSON…")
+        self.metadata_text.setMinimumHeight(200)
+        self.metadata_text.setMaximumHeight(280)
+        self.metadata_text.setPlainText(json.dumps(self._fresh_metadata(), ensure_ascii=False, indent=2))
+        right_card.body.addWidget(self.metadata_text, 1)
 
-        opt_row = ttk.Frame(meta_box)
-        opt_row.pack(fill="x")
-        self.use_capacity = tk.BooleanVar(value=True)
-        ttk.Checkbutton(opt_row, text="使用左侧计算出的容量", variable=self.use_capacity,
-                        command=self._sync_capacity_entry).pack(side="left")
-        ttk.Label(opt_row, text="容量（字节）").pack(side="left", padx=(10, 4))
-        self.capacity_bytes_var = tk.StringVar(value="120")
-        self.capacity_entry = ttk.Entry(opt_row, textvariable=self.capacity_bytes_var, width=8)
-        self.capacity_entry.pack(side="left")
-        ttk.Label(meta_box, text="丢弃顺序（逗号分隔，按顺序逐项删除次要字段，可留空使用默认顺序）",
-                  style="Muted.TLabel", wraplength=350, justify="left").pack(anchor="w", pady=(6, 2))
-        self.drop_order_var = tk.StringVar(value=", ".join(watermark.DEFAULT_FIELD_DROP_ORDER))
-        ttk.Entry(meta_box, textvariable=self.drop_order_var).pack(fill="x")
-        act = ttk.Frame(meta_box)
-        act.pack(fill="x", pady=(10, 0))
-        ttk.Button(act, text="紧凑化并按容量裁剪", style="Accent.TButton", command=self._fit_metadata).pack(side="left")
-        ttk.Button(act, text="仅紧凑化不裁剪", command=self._compact_only).pack(side="left", padx=(8, 0))
-        act2 = ttk.Frame(meta_box)
-        act2.pack(fill="x", pady=(8, 0))
-        ttk.Button(act2, text="复制结果", style="Small.TButton", command=self._copy_result).pack(side="left")
-        ttk.Button(act2, text="保存结果…", style="Small.TButton", command=self._save_result).pack(side="left", padx=(8, 0))
+        opt_row = QHBoxLayout()
+        self.use_capacity = QCheckBox("使用左侧计算出的容量")
+        self.use_capacity.setChecked(True)
+        self.use_capacity.toggled.connect(self._sync_capacity_entry)
+        opt_row.addWidget(self.use_capacity)
+        opt_row.addSpacing(10)
+        opt_row.addWidget(make_label("容量（字节）", "muted"))
+        self.capacity_bytes_edit = QLineEdit("120")
+        self.capacity_bytes_edit.setFixedWidth(84)
+        opt_row.addWidget(self.capacity_bytes_edit)
+        opt_row.addStretch(1)
+        right_card.body.addLayout(opt_row)
+        drop_hint = make_label("丢弃顺序（逗号分隔，按顺序逐项删除次要字段，可留空使用默认顺序）", "muted")
+        drop_hint.setWordWrap(True)
+        right_card.body.addWidget(drop_hint)
+        self.drop_order_edit = QLineEdit(", ".join(watermark.DEFAULT_FIELD_DROP_ORDER))
+        right_card.body.addWidget(self.drop_order_edit)
+        act = QHBoxLayout()
+        self.fit_btn = make_button("紧凑化并按容量裁剪", "primary", self._fit_metadata)
+        self.compact_btn = make_button("仅紧凑化不裁剪", "secondary", self._compact_only)
+        self.copy_result_btn = make_button("复制结果", "secondary", self._copy_result)
+        self.save_result_btn = make_button("保存结果…", "secondary", self._save_result)
+        for b in (self.fit_btn, self.compact_btn, self.copy_result_btn, self.save_result_btn):
+            act.addWidget(b)
+        act.addStretch(1)
+        right_card.body.addLayout(act)
 
-        # 下：结果
-        result_box = ttk.Labelframe(body, text="处理结果", padding=10)
-        result_box.grid(row=3, column=0, columnspan=2, sticky="nsew", pady=(10, 0))
-        self.result_info_var = tk.StringVar(value="尚未处理")
-        ttk.Label(result_box, textvariable=self.result_info_var, style="Section.TLabel").pack(anchor="w")
-        self.result_text = make_text(result_box, self.theme, height=8)
-        self.result_text.pack(fill="both", expand=True, pady=(6, 0))
-
-        self._sync_capacity_entry()
-        self._query_capacity()
+        # 结果
+        result_card = Card("处理结果")
+        self.result_info_label = make_label("尚未处理", "section")
+        self.result_info_label.setWordWrap(True)
+        result_card.body.addWidget(self.result_info_label)
+        self.result_text = make_text_edit("", readonly=True)
+        self.result_text.setMinimumHeight(130)
+        self.result_text.setMaximumHeight(200)
+        result_card.body.addWidget(self.result_text)
+        body.addWidget(result_card)
+        body.addStretch(1)
 
     # ------------------------------------------------------------------ 容量
-    def _schedule_query(self):
+    def _schedule_query(self, *_args) -> None:
         if self._query_job is not None:
-            try:
-                self.after_cancel(self._query_job)
-            except tk.TclError:
-                pass
-        try:
-            self._query_job = self.after(120, self._run_scheduled_query)
-        except tk.TclError:
-            self._query_job = None
+            self._query_job.stop()
+        self._query_job = QTimer(self)
+        self._query_job.setSingleShot(True)
+        self._query_job.timeout.connect(self._query_capacity)
+        self._query_job.start(120)
 
-    def _run_scheduled_query(self):
-        self._query_job = None
+    def _set_size(self, w: int, h: int) -> None:
+        self.width_edit.setText(str(w))
+        self.height_edit.setText(str(h))
         self._query_capacity()
 
-    def _set_size(self, w: int, h: int):
-        self.width_var.set(str(w))
-        self.height_var.set(str(h))
-        self._query_capacity()
-
-    def _fill_from_image(self):
-        initial = None
-        if self.config is not None:
-            initial = self.config.recent_dir("image") or None
-        path = filedialog.askopenfilename(parent=self, title="选择图片读取尺寸", initialdir=initial or None,
-                                          filetypes=[("图片文件", "*.png *.jpg *.jpeg *.bmp *.webp *.tif *.tiff"),
-                                                     ("所有文件", "*.*")])
+    def _fill_from_image(self) -> None:
+        initial = self.config.recent_dir("image") or str(Path.home())
+        path, _ = QFileDialog.getOpenFileName(
+            self, "选择图片读取尺寸", initial,
+            "图片文件 (*.png *.jpg *.jpeg *.bmp *.webp *.tif *.tiff *.heic);;所有文件 (*)")
         if not path:
             return
         try:
             with Image.open(path) as img:
-                self.width_var.set(str(img.width))
-                self.height_var.set(str(img.height))
+                self.width_edit.setText(str(img.width))
+                self.height_edit.setText(str(img.height))
             self._query_capacity()
-            if self.config is not None:
-                self.config.push_recent_dir(Path(path).parent, "image")
-            self.toast(f"已读取尺寸：{self.width_var.get()}×{self.height_var.get()}", kind="success")
+            self.config.push_recent_dir(Path(path).parent, "image")
+            self.toast(f"已读取尺寸：{self.width_edit.text()}×{self.height_edit.text()}", "success")
         except Exception as exc:  # noqa: BLE001
-            self.usage_label_var.set(f"读取失败：{exc}")
-            self.toast(f"读取失败：{exc}", kind="error")
+            self.usage_label.setText(f"读取失败：{exc}")
+            self.toast(f"读取失败：{exc}", "error")
 
-    def _query_capacity(self):
+    def _query_capacity(self) -> None:
         try:
-            w = parse_int(self.width_var.get(), "宽度")
-            h = parse_int(self.height_var.get(), "高度")
+            w = parse_int(self.width_edit.text(), "宽度")
+            h = parse_int(self.height_edit.text(), "高度")
             if w <= 0 or h <= 0:
                 raise ValueError("宽高必须大于 0")
         except Exception as exc:  # noqa: BLE001
-            self.capacity_text.delete("1.0", "end")
-            self.capacity_text.insert("1.0", f"参数错误：{exc}")
+            self.capacity_text.setPlainText(f"参数错误：{exc}")
             self._last_capacity_bytes = None
             self._update_usage()
             return
@@ -229,65 +236,78 @@ class CapacityTab(BaseTab):
             "",
             "说明：扩展嵌入按像素尺寸计算容量；不裁剪、不缩放，小图可把容量设置为较小值并配合 JSON 裁剪。",
         ]
-        self.capacity_text.delete("1.0", "end")
-        self.capacity_text.insert("1.0", "\n".join(lines))
+        self.capacity_text.setPlainText("\n".join(lines))
         if rec > 0:
             self._last_capacity_bytes = int(rec)
-            if self.use_capacity.get():
-                self.capacity_bytes_var.set(str(self._last_capacity_bytes))
+            if self.use_capacity.isChecked():
+                self.capacity_bytes_edit.setText(str(self._last_capacity_bytes))
         self._update_usage()
 
-    def _update_usage(self):
-        if not hasattr(self, "usage_label_var"):
+    def _update_usage(self, *_args) -> None:
+        if not hasattr(self, "usage_label"):
             return
-        text = self.usage_var.get()
+        text = self.usage_edit.text()
         size = len(text.encode("utf-8"))
         cap = self._last_capacity_bytes
         if cap is None:
-            self.usage_label_var.set(f"当前文本：{size} 字节（UTF-8）")
+            self.usage_label.setText(f"当前文本：{size} 字节（UTF-8）")
             return
         remain = cap - size
         if size == 0:
-            self.usage_label_var.set(f"当前文本：0 字节（UTF-8）；推荐容量：{cap} 字节")
+            self.usage_label.setText(f"当前文本：0 字节（UTF-8）；推荐容量：{cap} 字节")
         elif remain >= 0:
-            self.usage_label_var.set(f"当前文本：{size} 字节（UTF-8）；推荐容量：{cap} 字节；剩余：{remain} 字节")
+            self.usage_label.setText(f"当前文本：{size} 字节（UTF-8）；推荐容量：{cap} 字节；剩余：{remain} 字节")
         else:
-            self.usage_label_var.set(f"当前文本：{size} 字节（UTF-8）；超过推荐容量 {cap} 字节（超出 {-remain} 字节），请缩短文本或使用更大图片")
+            self.usage_label.setText(f"当前文本：{size} 字节（UTF-8）；超过推荐容量 {cap} 字节（超出 {-remain} 字节），请缩短文本或使用更大图片")
 
-    def _go_generate(self):
+    def _go_generate(self) -> None:
         try:
-            w = parse_int(self.width_var.get(), "宽度")
-            h = parse_int(self.height_var.get(), "高度")
+            w = parse_int(self.width_edit.text(), "宽度")
+            h = parse_int(self.height_edit.text(), "高度")
             if w <= 0 or h <= 0:
                 raise ValueError("宽高必须大于 0")
         except Exception as exc:  # noqa: BLE001
-            self.toast(f"参数错误：{exc}", kind="error")
+            self.toast(f"参数错误：{exc}", "error")
             return
         gen = self.app.tab_widgets.get("generate")
         if gen is None:
             return
-        payload = self.usage_var.get() or self.result_text.get("1.0", "end-1c").strip()
-        if payload:
-            gen.payload_text.delete("1.0", "end")
-            gen.payload_text.insert("1.0", payload)
-        gen.source_mode.set("blank")
-        gen._sync_source()
-        gen.width_var.set(str(w))
-        gen.height_var.set(str(h))
-        try:
-            gen.size_preset.set(f"{w} x {h}" if f"{w} x {h}" in gen.size_preset.cget("values") else "自定义")
-        except tk.TclError:
-            pass
-        gen.algorithm.current(0)
-        gen._update_capacity()
+        payload = self.usage_edit.text() or self.result_text.toPlainText().strip()
+        if payload and hasattr(gen, "payload_text"):
+            gen.payload_text.setPlainText(payload)
+        if hasattr(gen, "blank_radio"):
+            gen.blank_radio.setChecked(True)
+        if hasattr(gen, "_sync_source"):
+            gen._sync_source()
+        if hasattr(gen, "width_spin"):
+            gen.width_spin.blockSignals(True)
+            gen.width_spin.setValue(w)
+            gen.width_spin.blockSignals(False)
+        if hasattr(gen, "height_spin"):
+            gen.height_spin.blockSignals(True)
+            gen.height_spin.setValue(h)
+            gen.height_spin.blockSignals(False)
+        if hasattr(gen, "size_preset"):
+            preset = f"{w} x {h}"
+            idx = gen.size_preset.findText(preset)
+            gen.size_preset.blockSignals(True)
+            if idx >= 0:
+                gen.size_preset.setCurrentIndex(idx)
+            else:
+                gen.size_preset.setCurrentText("自定义")
+            gen.size_preset.blockSignals(False)
+        if hasattr(gen, "algorithm"):
+            gen.algorithm.setCurrentIndex(0)
+        if hasattr(gen, "_update_capacity"):
+            gen._update_capacity()
         self.app._select_tab("generate")
-        self.toast("已带入尺寸与载荷，可直接点击“生成并保存”", kind="success")
+        self.toast("已带入尺寸与载荷，可直接点击“生成并保存”", "success")
         self.log(f"已把容量参数 {w}×{h} 与载荷带入生成页")
 
-    def _sync_capacity_entry(self):
-        if self.use_capacity.get() and self._last_capacity_bytes:
-            self.capacity_bytes_var.set(str(self._last_capacity_bytes))
-        self.capacity_entry.configure(state="disabled" if self.use_capacity.get() else "normal")
+    def _sync_capacity_entry(self, *_args) -> None:
+        if self.use_capacity.isChecked() and self._last_capacity_bytes:
+            self.capacity_bytes_edit.setText(str(self._last_capacity_bytes))
+        self.capacity_bytes_edit.setEnabled(not self.use_capacity.isChecked())
         self._update_usage()
 
     # ------------------------------------------------------------------ 元数据
@@ -298,102 +318,111 @@ class CapacityTab(BaseTab):
         data["traceId"] = now.strftime("%Y%m%d%H%M%S") + secrets.token_hex(3)
         return data
 
-    def _fill_sample(self):
-        self.metadata_text.delete("1.0", "end")
-        self.metadata_text.insert("1.0", json.dumps(self._fresh_metadata(), ensure_ascii=False, indent=2))
+    def _fill_sample(self) -> None:
+        self.metadata_text.setPlainText(json.dumps(self._fresh_metadata(), ensure_ascii=False, indent=2))
 
-    def _refresh_upload_fields(self):
+    def _refresh_upload_fields(self) -> None:
         try:
             data = self._read_metadata()
         except Exception as exc:  # noqa: BLE001
-            messagebox.showerror("JSON 解析失败", str(exc), parent=self)
+            self._show_error("JSON 解析失败", str(exc))
             return
         now = datetime.now().astimezone()
         data["uploadTime"] = now.isoformat(timespec="seconds")
         data["traceId"] = now.strftime("%Y%m%d%H%M%S") + secrets.token_hex(3)
-        self.metadata_text.delete("1.0", "end")
-        self.metadata_text.insert("1.0", json.dumps(data, ensure_ascii=False, indent=2))
+        self.metadata_text.setPlainText(json.dumps(data, ensure_ascii=False, indent=2))
         self.log(f"已刷新 uploadTime={data['uploadTime']} traceId={data['traceId']}")
 
-    def _format_json(self):
+    def _format_json(self) -> None:
         try:
             data = self._read_metadata()
         except Exception as exc:  # noqa: BLE001
-            messagebox.showerror("JSON 解析失败", str(exc), parent=self)
+            self._show_error("JSON 解析失败", str(exc))
             return
-        self.metadata_text.delete("1.0", "end")
-        self.metadata_text.insert("1.0", json.dumps(data, ensure_ascii=False, indent=2))
+        self.metadata_text.setPlainText(json.dumps(data, ensure_ascii=False, indent=2))
+
+    def _show_error(self, title: str, message: str) -> None:
+        self.result_info_label.setText(f"{title}：{message}")
+        self.toast(f"{title}：{message}", "error")
 
     def _read_metadata(self) -> dict:
-        raw = self.metadata_text.get("1.0", "end-1c")
+        raw = self.metadata_text.toPlainText()
         data = json.loads(raw)
         if not isinstance(data, dict):
             raise ValueError("顶层 JSON 必须是对象 { ... }")
         return data
 
     def _drop_order(self) -> list[str]:
-        raw = self.drop_order_var.get()
+        raw = self.drop_order_edit.text()
         return [item.strip() for item in raw.replace("，", ",").split(",") if item.strip()]
 
     def _capacity_value(self) -> int:
-        value = parse_int(self.capacity_bytes_var.get(), "容量（字节）")
+        value = parse_int(self.capacity_bytes_edit.text(), "容量（字节）")
         if value <= 0:
             raise ValueError("容量必须大于 0")
         return value
 
-    def _compact_only(self):
+    def _compact_only(self) -> None:
         try:
             data = self._read_metadata()
             raw = watermark._compact_json_data(data)  # noqa: SLF001
             if raw is None:
                 raise ValueError("无法规范化该 JSON")
             text = raw.decode("utf-8")
-            self.result_info_var.set(f"紧凑 JSON：{len(raw)} 字节，未裁剪")
-            self.result_text.delete("1.0", "end")
-            self.result_text.insert("1.0", text)
+            self.result_info_label.setText(f"紧凑 JSON：{len(raw)} 字节，未裁剪")
+            self.result_text.setPlainText(text)
         except Exception as exc:  # noqa: BLE001
-            messagebox.showerror("处理失败", str(exc), parent=self)
+            self._show_error("处理失败", str(exc))
 
-    def _fit_metadata(self):
+    def _fit_metadata(self) -> None:
         try:
             data = self._read_metadata()
             capacity = self._capacity_value()
-            drop = self._drop_order() or list(watermark.DEFAULT_FIELD_DROP_ORDER)
+            _drop = self._drop_order() or list(watermark.DEFAULT_FIELD_DROP_ORDER)
             full = watermark.compact_payload_data_fitting_capacity(data, capacity)
             if full is None:
                 raise RuntimeError(f"在 {capacity} 字节容量下无法容纳该元数据的任何必要字段")
             payload, truncated = full
             text = payload.decode("utf-8")
-            self.result_info_var.set(
+            self.result_info_label.setText(
                 f"裁剪完成：{len(payload)} 字节 <= 容量 {capacity} 字节，"
                 f"是否截断：{'是' if truncated else '否'}（始终输出紧凑 JSON，按字段重要性逐项裁剪）")
-            self.result_text.delete("1.0", "end")
-            self.result_text.insert("1.0", text)
+            self.result_text.setPlainText(text)
             self.log(f"JSON 裁剪完成：{len(payload)} 字节，truncated={truncated}")
         except Exception as exc:  # noqa: BLE001
-            self.result_info_var.set(f"处理失败：{exc}")
-            messagebox.showerror("处理失败", str(exc), parent=self)
+            self.result_info_label.setText(f"处理失败：{exc}")
+            self.toast(f"处理失败：{exc}", "error")
 
-    def _copy_result(self):
-        text = self.result_text.get("1.0", "end-1c")
+    def _copy_result(self) -> None:
+        text = self.result_text.toPlainText()
         if text:
             copy_to_clipboard(self, text)
             self.log("已复制结果到剪贴板")
-            self.toast("已复制处理结果", kind="success")
+            self.toast("已复制处理结果", "success")
         else:
-            self.toast("暂无结果可复制", kind="warning")
+            self.toast("暂无结果可复制", "warning")
 
-    def _save_result(self):
-        text = self.result_text.get("1.0", "end-1c")
+    def _save_result(self) -> None:
+        text = self.result_text.toPlainText()
         if not text:
-            messagebox.showinfo("提示", "尚无结果可保存", parent=self)
+            self.toast("尚无结果可保存", "warning")
             return
-        path = filedialog.asksaveasfilename(parent=self, title="保存处理结果", initialfile="watermark_payload.json",
-                                            defaultextension=".json", filetypes=[("JSON/文本", "*.json *.txt"), ("所有文件", "*.*")])
+        initial = self.config.get("default_output_dir", "") or str(Path.home())
+        path, _ = QFileDialog.getSaveFileName(self, "保存处理结果", str(Path(initial) / "watermark_payload.json"),
+                                              "JSON/文本 (*.json *.txt);;所有文件 (*)")
         if not path:
             return
         try:
             Path(path).write_text(text, encoding="utf-8")
             self.log(f"结果已保存：{path}")
+            self.toast("结果已保存", "success")
         except Exception as exc:  # noqa: BLE001
-            messagebox.showerror("保存失败", str(exc), parent=self)
+            self._show_error("保存失败", str(exc))
+
+    def focus_primary_path(self) -> bool:
+        self.width_edit.setFocus()
+        self.width_edit.selectAll()
+        return True
+
+    def primary_action(self) -> None:
+        self._query_capacity()

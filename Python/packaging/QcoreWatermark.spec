@@ -33,14 +33,9 @@ def _read_version() -> str:
 
 VERSION = _read_version()
 HIDDEN_IMPORTS = collect_submodules("qcore_watermark") + [
-    "tkinter",
-    "tkinter.ttk",
-    "tkinter.filedialog",
-    "tkinter.messagebox",
-    "tkinter.font",
-    "tkinterdnd2",
-    "tkinterdnd2.TkinterDnD",
-    "PIL._tkinter_finder",
+    "PySide6.QtCore",
+    "PySide6.QtGui",
+    "PySide6.QtWidgets",
 ]
 
 icon_path = ""

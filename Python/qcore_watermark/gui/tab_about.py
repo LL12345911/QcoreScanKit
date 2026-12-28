@@ -1,23 +1,26 @@
-"""关于页签：功能概览、环境信息、目录路径与开放接口说明。"""
+"""设置与关于页签（PySide6）：功能概览、环境信息、目录路径与开放接口说明。"""
 
 from __future__ import annotations
 
 import platform
 import sys
 from pathlib import Path
+from typing import Any, Optional
 
-from tkinter import messagebox, ttk
-import tkinter as tk
-
-import numpy
 import PIL
+import numpy
+import PySide6
+from PySide6.QtCore import Qt, qVersion
+from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QLabel, QMessageBox, QWidget
 
 from .. import __version__
-from .common import BaseTab, PathPicker, ScrollableFrame, make_text, open_path_external
+from .common import (
+    BaseTab, Card, PathPicker, make_button, make_label, make_scroll_body, make_text_edit,
+    open_path_external,
+)
 from .plugins import EXAMPLE_PLUGIN_SOURCE
 
-
-ABOUT_TEXT = """QcoreScanKit 图片水印工具（跨平台 Python 版）
+ABOUT_TEXT = """QcoreScanKit 图片水印工具（跨平台 Python 版 · PySide6 界面）
 
 功能概览：
 • 生成水印：默认载体 / 已有图片载体，标准 DCT / 抗攻击盲水印 / 自动选择，强度、仅亮度，实时容量显示，一键复制 Python 代码与 CLI 命令。
@@ -26,10 +29,11 @@ ABOUT_TEXT = """QcoreScanKit 图片水印工具（跨平台 Python 版）
 • 攻击模拟：crop、crop_pixels、resize、bright、shelter、salt_pepper、rotate、cut_height、cut_width、cut_screenshot、pad_to_size、tile_to_size，可攻击后自动提取验证。
 • 几何恢复：无原图裁剪自动恢复（普通 / 旋转感知 / 超时控制）、无原图缩放+旋转联合搜索（固定帧，支持缩放/带填充角小角度旋转/90°+缩放）、旋转自动恢复、透视自动恢复、原图+模板裁剪匹配、手动旋转/透视恢复。
 • 批量处理：统一目录/图片选择器（同时多选目录与图片、自动递归子目录、跳过隐藏目录）、列表排序与空状态、按“所选目录名/子目录”保留输出结构、覆盖/跳过/冲突重命名、进度与取消、只看失败/跳过、失败重试、结果导出 JSON/CSV（含相对路径与耗时）。
+• 接口批量提取：接口分页自动遍历与 URL 文本两种来源，字段路径解析、多 URL 分隔符拆分、并发下载、结果预览与复制、导出 JSON/CSV。
 • 容量与 JSON：按像素尺寸实时容量查询、常用尺寸预设、载荷占用检查与一键带入生成页、上传元数据（traceId/uploadTime 按本地时区）构造、紧凑 JSON 与按容量逐项裁剪。
 • 插件中心：扫描插件目录、添加任意 .py 插件、安装示例插件、重新加载、执行插件工具、插件加载失败详情查看；支持注册自定义工具、页签与事件钩子。
 • 脚本控制台：内置核心模块命名空间、保留变量、捕获输出、运行历史与恢复、示例片段，可执行任意 Python 脚本。
-• 界面体验：明/暗主题、统一字体与配色、可滚动页面、右上角非阻塞提示、内联参数校验、快捷键 Cmd/Ctrl+Enter 执行当前主操作、Cmd/Ctrl+L 聚焦路径输入框、配置持久化（主题/窗口/最近目录/参数）。
+• 界面体验：明/暗主题、统一字体与配色、可滚动页面、右上角非阻塞提示、内联参数校验、快捷键 Cmd/Ctrl+Enter 执行当前主操作、Cmd/Ctrl+L 聚焦路径输入框、支持拖拽文件与目录、配置持久化（主题/窗口/最近目录/参数）。
 
 跨端一致性：
 Python 实现与 iOS QcoreScanKit 算法保持对齐，包含确定性载体渲染、DCT 标准水印、盲水印固定帧/核心重复帧/扩展自由水印、紧凑 JSON 裁剪与几何恢复等能力。
@@ -39,158 +43,173 @@ Python 实现与 iOS QcoreScanKit 算法保持对齐，包含确定性载体渲�
 也可通过环境变量 QCORE_WATERMARK_PLUGIN_DIR 或界面“添加插件文件…”扩展。
 """
 
-EXAMPLE_SHOW = """示例插件源码（安装后可修改并重新加载）：
-
-""" + EXAMPLE_PLUGIN_SOURCE
+EXAMPLE_SHOW = "示例插件源码（安装后可修改并重新加载）：\n\n" + EXAMPLE_PLUGIN_SOURCE
 
 
 class AboutTab(BaseTab):
     title = "设置与关于"
 
-    def build(self) -> None:
-        scroll = ScrollableFrame(self, self.theme)
-        scroll.pack(fill="both", expand=True)
-        body = scroll.inner
-
-        ttk.Label(body, text="QcoreScanKit 图片水印 GUI", style="Title.TLabel").pack(anchor="w")
-        ttk.Label(body, text=f"版本 {__version__}  ·  跨平台 Python / Tkinter 图形界面",
-                  style="Subtitle.TLabel").pack(anchor="w", pady=(2, 12))
-
-        # 设置
-        settings_box = ttk.Labelframe(body, text="界面与默认设置", padding=10)
-        settings_box.pack(fill="x", pady=(0, 10))
-        theme_row = ttk.Frame(settings_box)
-        theme_row.pack(fill="x")
-        ttk.Label(theme_row, text="主题").pack(side="left")
-        self.theme_var = tk.StringVar(value="")
-        self.theme_label = ttk.Label(theme_row, textvariable=self.theme_var, style="Accent.TLabel")
-        self.theme_label.pack(side="left", padx=(12, 12))
-        ttk.Button(theme_row, text="切换明暗主题", style="Small.TButton",
-                   command=self._toggle_theme).pack(side="left")
-        config_path = self.config.path if self.config is not None else Path.home() / ".qcore_watermark" / "gui_config.json"
-        ttk.Label(settings_box, text=f"配置文件：{config_path}", style="Muted.TLabel",
-                  wraplength=840, justify="left").pack(anchor="w", pady=(8, 0))
-
-        self._loading_settings = True
-        out_row = ttk.Frame(settings_box)
-        out_row.pack(fill="x", pady=(8, 0))
-        self.default_out_picker = PathPicker(out_row, self.theme, "默认输出目录", mode="dir",
-                                             on_change=self._on_default_out_changed)
-        self.default_out_picker.pack(fill="x")
-        default_out = ""
-        if self.config is not None:
-            default_out = str(self.config.get("default_output_dir", "") or "")
-        if default_out:
-            self.default_out_picker.set(default_out)
-
-        btns = ttk.Frame(settings_box)
-        btns.pack(fill="x", pady=(10, 4))
-        ttk.Button(btns, text="环境自检", style="Accent.TButton",
-                   command=self._run_self_check).pack(side="left")
-        ttk.Button(btns, text="清除最近目录", style="Small.TButton",
-                   command=self._clear_recent).pack(side="left", padx=(8, 0))
-        ttk.Button(btns, text="恢复默认设置", style="Small.TButton",
-                   command=self._reset_settings).pack(side="left", padx=(6, 0))
-        ttk.Button(btns, text="打开配置目录", style="Small.TButton",
-                   command=self._open_config_dir).pack(side="left", padx=(6, 0))
-        ttk.Label(settings_box, text="说明：主题、窗口尺寸、最近目录、生成/提取/批量/攻击页参数会自动保存；修改默认输出目录后，新建任务优先使用该目录。",
-                  style="Muted.TLabel", wraplength=840, justify="left").pack(anchor="w", pady=(2, 0))
-        self.check_text = make_text(settings_box, self.theme, height=6, wrap="word")
-        self.check_text.pack(fill="x", pady=(6, 0))
-        self.check_text.insert("1.0", "点击“环境自检”检查 Tk、Pillow、NumPy 与水印核心模块是否可用。\n")
-        self.check_text.configure(state="disabled")
+    def __init__(self, parent: Optional[QWidget], app: Any) -> None:
+        super().__init__(parent, app)
         self._loading_settings = False
+        self._build_ui()
         self._update_theme_label()
 
-        info_box = ttk.Labelframe(body, text="运行环境", padding=10)
-        info_box.pack(fill="x", pady=(0, 10))
-        tk_ver = self.tk.call("info", "patchlevel")
+    # ------------------------------------------------------------------ 界面
+    def _build_ui(self) -> None:
+        body = make_scroll_body(self)
+        body.addWidget(make_label("QcoreScanKit 图片水印 GUI", "title"))
+        body.addWidget(make_label(f"版本 {__version__}  ·  跨平台 Python / PySide6 图形界面", "subtitle"))
+
+        # 设置
+        settings = Card("界面与默认设置")
+        theme_row = QHBoxLayout()
+        theme_row.addWidget(make_label("主题", "muted"))
+        self.theme_label = make_label("", "success")
+        theme_row.addWidget(self.theme_label)
+        self.toggle_theme_btn = make_button("切换明暗主题", "secondary", self._toggle_theme)
+        theme_row.addWidget(self.toggle_theme_btn)
+        theme_row.addStretch(1)
+        settings.body.addLayout(theme_row)
+        config_path = self.config.path if self.config is not None else Path.home() / ".qcore_watermark" / "gui_config.json"
+        cfg_label = make_label(f"配置文件：{config_path}", "muted")
+        cfg_label.setWordWrap(True)
+        cfg_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        settings.body.addWidget(cfg_label)
+
+        self._loading_settings = True
+        self.default_out_picker = PathPicker(settings, "默认输出目录", "dir", on_change=self._on_default_out_changed)
+        default_out = str(self.config.get("default_output_dir", "") or "") if self.config is not None else ""
+        if default_out:
+            self.default_out_picker.set(default_out)
+        settings.body.addWidget(self.default_out_picker)
+
+        btns = QHBoxLayout()
+        btns.setSpacing(8)
+        self.self_check_btn = make_button("环境自检", "primary", self._run_self_check)
+        self.clear_recent_btn = make_button("清除最近目录", "secondary", self._clear_recent)
+        self.reset_settings_btn = make_button("恢复默认设置", "secondary", self._reset_settings)
+        self.open_config_dir_btn = make_button("打开配置目录", "secondary", self._open_config_dir)
+        for b in (self.self_check_btn, self.clear_recent_btn, self.reset_settings_btn, self.open_config_dir_btn):
+            btns.addWidget(b)
+        btns.addStretch(1)
+        settings.body.addLayout(btns)
+        note = make_label("说明：主题、窗口尺寸、最近目录、生成/提取/批量/攻击页参数会自动保存；修改默认输出目录后，新建任务优先使用该目录。", "hint")
+        note.setWordWrap(True)
+        settings.body.addWidget(note)
+        self.check_text = make_text_edit("点击“环境自检”检查 PySide6、Pillow、NumPy 与水印核心模块是否可用。", readonly=True)
+        self.check_text.setFixedHeight(130)
+        settings.body.addWidget(self.check_text)
+        self._loading_settings = False
+        body.addWidget(settings)
+
+        # 运行环境
+        env_card = Card("运行环境")
         lines = [
             f"Python：{sys.version.split()[0]}  ({sys.executable})",
             f"平台：{platform.platform()}",
-            f"Tk：{tk_ver}",
+            f"PySide6：{PySide6.__version__}    Qt：{qVersion()}",
             f"NumPy：{numpy.__version__}    Pillow：{PIL.__version__}",
             f"插件目录：{self.app.plugins.default_dir}",
-            f"配置文件：{self.config.path if self.config is not None else (Path.home() / '.qcore_watermark' / 'gui_config.json')}",
-            f"环境变量：QCORE_WATERMARK_PLUGIN_DIR / QCORE_WATERMARK_GUI_CONFIG",
+            f"配置文件：{config_path}",
+            "环境变量：QCORE_WATERMARK_PLUGIN_DIR / QCORE_WATERMARK_GUI_CONFIG",
         ]
-        ttk.Label(info_box, text="\n".join(lines), style="PanelMuted.TLabel", justify="left",
-                  wraplength=840).pack(anchor="w")
+        env_label = QLabel("\n".join(lines))
+        env_label.setObjectName("muted")
+        env_label.setWordWrap(True)
+        env_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        env_card.body.addWidget(env_label)
+        env_btns = QHBoxLayout()
+        env_btns.setSpacing(8)
+        self.open_plugin_dir_btn = make_button("打开插件目录", "secondary", lambda: self._open(self.app.plugins.default_dir))
+        self.open_python_dir_btn = make_button("打开项目 Python 目录", "secondary",
+                                               lambda: self._open(Path(__file__).resolve().parents[2]))
+        self.toggle_theme_btn2 = make_button("切换明暗主题", "secondary", self._toggle_theme)
+        for b in (self.open_plugin_dir_btn, self.open_python_dir_btn, self.toggle_theme_btn2):
+            env_btns.addWidget(b)
+        env_btns.addStretch(1)
+        env_card.body.addLayout(env_btns)
+        body.addWidget(env_card)
 
-        btns = ttk.Frame(body)
-        btns.pack(fill="x", pady=(0, 10))
-        ttk.Button(btns, text="打开插件目录", command=lambda: self._open(self.app.plugins.default_dir)).pack(side="left")
-        ttk.Button(btns, text="打开项目 Python 目录", command=lambda: self._open(Path(__file__).resolve().parents[2])).pack(
-            side="left", padx=(8, 0))
-        ttk.Button(btns, text="切换明暗主题", command=self._toggle_theme).pack(side="left", padx=(8, 0))
+        about_card = Card("功能说明")
+        about_text = make_text_edit("", readonly=True)
+        about_text.setPlainText(ABOUT_TEXT)
+        about_text.setMinimumHeight(260)
+        about_card.body.addWidget(about_text)
+        body.addWidget(about_card)
 
-        about_box = ttk.Labelframe(body, text="功能说明", padding=10)
-        about_box.pack(fill="x", pady=(0, 10))
-        about_text = make_text(about_box, self.theme, height=18, wrap="word")
-        about_text.pack(fill="both", expand=True)
-        about_text.insert("1.0", ABOUT_TEXT)
-        about_text.configure(state="disabled")
+        ex_card = Card("示例插件源码")
+        example_text = make_text_edit("", readonly=True)
+        example_text.setLineWrapMode(example_text.LineWrapMode.NoWrap)
+        example_text.setPlainText(EXAMPLE_SHOW)
+        example_text.setMinimumHeight(230)
+        ex_card.body.addWidget(example_text)
+        body.addWidget(ex_card)
+        body.addStretch(1)
 
-        example_box = ttk.Labelframe(body, text="示例插件源码", padding=10)
-        example_box.pack(fill="both", expand=True)
-        example_text = make_text(example_box, self.theme, height=18, wrap="none")
-        example_text.pack(fill="both", expand=True)
-        example_text.insert("1.0", EXAMPLE_SHOW)
-        example_text.configure(state="disabled")
-        self._update_theme_label()
-
-    def _open(self, path: Path):
+    # ------------------------------------------------------------------ 设置
+    def _open(self, path: Path) -> None:
         try:
             path.mkdir(parents=True, exist_ok=True)
         except OSError:
             pass
         open_path_external(path)
-    def on_theme_changed(self):
+
+    def on_theme_changed(self) -> None:
         self._update_theme_label()
 
-    def _update_theme_label(self):
-        if hasattr(self, "theme_var"):
-            self.theme_var.set("深色" if self.app.theme.name == "dark" else "浅色")
+    def _update_theme_label(self) -> None:
+        if hasattr(self, "theme_label"):
+            self.theme_label.setText("深色" if self.app.theme.name == "dark" else "浅色")
 
-    def _toggle_theme(self):
+    def _toggle_theme(self) -> None:
         self.app.toggle_theme()
         self._update_theme_label()
-        self.toast("已切换主题", kind="success")
+        self.toast("已切换主题", "success")
 
-    def _on_default_out_changed(self, value: str):
+    def _on_default_out_changed(self, value: str) -> None:
         if getattr(self, "_loading_settings", False) or self.config is None:
             return
         self.config.set("default_output_dir", value.strip())
         self.config.save()
 
-    def _clear_recent(self):
+    def _clear_recent(self) -> None:
         if self.config is None:
             return
         self.config.clear_recent_dirs()
         self.config.save()
-        self.toast("已清除最近目录记录", kind="success")
+        self.toast("已清除最近目录记录", "success")
         self.log("已清除最近目录记录")
 
-    def _reset_settings(self):
+    def _reset_settings(self) -> None:
         if self.config is None:
             return
-        if not messagebox.askyesno("恢复默认设置", "将恢复主题、窗口尺寸、最近目录以及各页签默认参数。\n是否继续？", parent=self):
+        reply = QMessageBox.question(self, "恢复默认设置",
+                                     "将恢复主题、窗口尺寸、最近目录以及各页签默认参数。\n是否继续？",
+                                     QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                                     QMessageBox.StandardButton.No)
+        if reply != QMessageBox.StandardButton.Yes:
             return
         self.config.reset()
         self.config.set("last_tab", "about")
         self.config.save()
-        self.app.theme.set(self.config.get("theme", "light"))
-        self.app.refresh_theme()
+        try:
+            self.app.theme.name = "dark" if self.config.get("theme", "light") == "dark" else "light"
+            self.app.theme.apply()
+            if hasattr(self.app, "_update_theme_button"):
+                self.app._update_theme_button()
+        except Exception:  # noqa: BLE001
+            pass
         self._loading_settings = True
         try:
             self.default_out_picker.set("")
         finally:
             self._loading_settings = False
         self._update_theme_label()
-        self.toast("已恢复默认设置（主题与默认目录立即生效，其余页签参数下次启动生效）", kind="success", duration=3600)
+        self.toast("已恢复默认设置（主题与默认目录立即生效，其余页签参数下次启动生效）", "success")
         self.log("已恢复默认设置")
 
-    def _open_config_dir(self):
+    def _open_config_dir(self) -> None:
         if self.config is None:
             return
         parent = self.config.path.parent
@@ -200,7 +219,8 @@ class AboutTab(BaseTab):
             pass
         open_path_external(parent)
 
-    def _run_self_check(self):
+    # ------------------------------------------------------------------ 环境自检
+    def _run_self_check(self) -> None:
         results: list[str] = []
 
         def check(name: str, func):
@@ -210,7 +230,7 @@ class AboutTab(BaseTab):
             except Exception as exc:  # noqa: BLE001
                 results.append(f"[失败] {name}：{exc}")
 
-        check("Tkinter / Tk", lambda: self.tk.call("info", "patchlevel"))
+        check("PySide6 / Qt", lambda: f"{PySide6.__version__} / {qVersion()}")
         check("Pillow 图像库", lambda: PIL.__version__)
         check("NumPy 数值库", lambda: numpy.__version__)
         try:
@@ -251,11 +271,8 @@ class AboutTab(BaseTab):
             except Exception as exc:  # noqa: BLE001
                 results.append(f"[失败] 目录不可写：{path}：{exc}")
         results.append(f"主题：{self.app.theme.name}    插件：{len(self.app.plugins.records)} 个 / 工具 {len(self.app.plugins.tools)} 个")
-        self.check_text.configure(state="normal")
-        self.check_text.delete("1.0", "end")
-        self.check_text.insert("1.0", "\n".join(results) + "\n")
-        self.check_text.configure(state="disabled")
+        self.check_text.setPlainText("\n".join(results) + "\n")
         failed = any(line.startswith("[失败]") for line in results)
         self.toast("环境自检完成" + ("：存在失败项" if failed else "：全部通过"),
-                   kind="warning" if failed else "success")
+                   "warning" if failed else "success")
         self.log("环境自检结果：\n" + "\n".join(results))

@@ -1,467 +1,532 @@
-"""生成水印页签：支持默认载体与自定义图片载体、DCT/盲水印/自动算法与代码导出。"""
+"""生成水印页签：默认载体 / 已有图片载体、容量校验、结果预览与代码导出。"""
 
 from __future__ import annotations
 
 import time
 from pathlib import Path
-
-from tkinter import filedialog, messagebox, ttk
-import tkinter as tk
+from typing import Any, Optional
 
 from PIL import Image
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtWidgets import (
+    QButtonGroup, QCheckBox, QComboBox, QFileDialog, QGroupBox, QHBoxLayout, QLabel,
+    QMessageBox, QRadioButton, QSizePolicy, QSlider, QSpinBox, QVBoxLayout, QWidget,
+)
 
 from .. import watermark
-from ..errors import WatermarkOptions
+from .._image import load_image
 from .common import (
-    BaseTab, ImagePreview, PathPicker, ResultPanel, ScrollableFrame, copy_to_clipboard,
-    first_image_path, format_bytes, make_text, parse_float, parse_int, parse_size, q,
-    save_image_smart,
+    BaseTab, Card, ImagePreview, PathPicker, ResultPanel, copy_to_clipboard,
+    first_image_path, make_button, make_label, make_scroll_body, make_text_edit,
+    open_path_external, parse_float, parse_int, parse_size, q, save_image_smart,
 )
+from ..watermark import WatermarkOptions
+
+SAMPLE_JSON = ('{"schema":"qcore.watermark","version":1,"traceId":"202612260001",'
+               '"uploadTime":"2026-12-26T12:00:00+08:00","folder":"uploads/2026/12",'
+               '"app":"QcoreScanKitDemo","note":"水印元数据示例"}')
+
+SIZE_PRESETS = ["600 x 600", "800 x 800", "1080 x 1920", "1920 x 1080", "1200 x 1200",
+                "2000 x 2000", "自定义"]
 
 
 class GenerateTab(BaseTab):
     title = "生成水印"
 
-    def build(self) -> None:
-        scroll = ScrollableFrame(self, self.theme)
-        scroll.pack(fill="both", expand=True)
-        body = scroll.inner
-        body.columnconfigure(0, weight=3)
-        body.columnconfigure(1, weight=2)
-        body.rowconfigure(0, weight=1)
-
-        left = ttk.Frame(body)
-        left.grid(row=0, column=0, sticky="nsew", padx=(0, 14))
-        right = ttk.Frame(body)
-        right.grid(row=0, column=1, sticky="nsew")
-
-        ttk.Label(left, text="生成带隐藏水印的图片", style="Title.TLabel").pack(anchor="w")
-        ttk.Label(left, text="支持标准 DCT、抗攻击盲水印、自动选择，以及把水印嵌入已有图片；所有参数修改后会实时校验。",
-                  style="Subtitle.TLabel", wraplength=520, justify="left").pack(anchor="w", pady=(2, 12))
-
-        # 载体来源
-        src_box = ttk.Labelframe(left, text="载体来源", padding=12)
-        src_box.pack(fill="x", pady=(0, 10))
-        self.source_mode = tk.StringVar(value="blank")
-        row = ttk.Frame(src_box)
-        row.pack(fill="x")
-        ttk.Radiobutton(row, text="生成默认载体", variable=self.source_mode,
-                        value="blank", command=self._sync_source).pack(side="left")
-        ttk.Radiobutton(row, text="使用已有图片作为载体", variable=self.source_mode,
-                        value="custom", command=self._sync_source).pack(side="left", padx=(16, 0))
-        self.carrier_picker = PathPicker(src_box, self.theme, "载体图片",
-                                         on_change=self._on_carrier_changed)
-        self.carrier_picker.pack(fill="x", pady=(8, 0))
-
-        size_row = ttk.Frame(src_box)
-        size_row.pack(fill="x", pady=(8, 0))
-        ttk.Label(size_row, text="载体尺寸", width=14).pack(side="left")
-        self.size_preset = ttk.Combobox(size_row, state="readonly", width=15,
-                                        values=("600 x 600", "800 x 800", "1080 x 1920", "1920 x 1080",
-                                                "1200 x 1200", "2000 x 2000", "自定义"))
-        self.size_preset.set("600 x 600")
-        self.size_preset.pack(side="left", padx=(4, 8))
-        self.size_preset.bind("<<ComboboxSelected>>", self._on_preset)
-        self.width_var = tk.StringVar(value="600")
-        self.height_var = tk.StringVar(value="600")
-        self.width_entry = ttk.Entry(size_row, textvariable=self.width_var, width=7)
-        self.width_entry.pack(side="left")
-        ttk.Label(size_row, text="×").pack(side="left", padx=4)
-        self.height_entry = ttk.Entry(size_row, textvariable=self.height_var, width=7)
-        self.height_entry.pack(side="left")
-        self.width_var.trace_add("write", lambda *_: self._schedule_capacity())
-        self.height_var.trace_add("write", lambda *_: self._schedule_capacity())
-
-        # 载荷
-        payload_box = ttk.Labelframe(left, text="水印文本 / 元数据", padding=12)
-        payload_box.pack(fill="x", pady=(0, 10))
-        self.payload_text = make_text(payload_box, self.theme, height=6)
-        self.payload_text.pack(fill="x")
-        self.payload_text.insert("1.0", "QcoreScanKit-水印")
-        self.payload_text.bind("<KeyRelease>", lambda *_: self._schedule_capacity())
-        tools = ttk.Frame(payload_box)
-        tools.pack(fill="x", pady=(6, 0))
-        ttk.Button(tools, text="从文本文件载入…", style="Small.TButton",
-                   command=self._load_payload_file).pack(side="left")
-        ttk.Button(tools, text="插入示例 JSON", style="Small.TButton",
-                   command=self._insert_json).pack(side="left", padx=(6, 0))
-        ttk.Button(tools, text="清空", style="Small.TButton",
-                   command=self._clear_payload).pack(side="left", padx=(6, 0))
-        self.capacity_var = tk.StringVar(value="")
-        ttk.Label(payload_box, textvariable=self.capacity_var, style="Muted.TLabel",
-                  wraplength=520, justify="left").pack(anchor="w", pady=(6, 0))
-        self.payload_status_var = tk.StringVar(value="")
-        self.payload_status_label = ttk.Label(payload_box, textvariable=self.payload_status_var,
-                                              style="Error.TLabel", wraplength=520, justify="left")
-        self.payload_status_label.pack(anchor="w", pady=(3, 0))
-
-        # 算法与参数
-        opt_box = ttk.Labelframe(left, text="算法与参数", padding=12)
-        opt_box.pack(fill="x", pady=(0, 10))
-        grid = ttk.Frame(opt_box)
-        grid.pack(fill="x")
-        ttk.Label(grid, text="算法").grid(row=0, column=0, sticky="w", pady=4)
-        self.algorithm = ttk.Combobox(grid, state="readonly", width=38, values=(
-            "自动（按载荷长度选择）",
-            "标准 DCT（8×8 中频差分）",
-            "抗攻击盲水印（DWT + SVD）",
-        ))
-        self.algorithm.current(0)
-        self.algorithm.grid(row=0, column=1, sticky="w", padx=(8, 0), pady=4)
-        self.algorithm.bind("<<ComboboxSelected>>", lambda *_: self._schedule_capacity())
-        self.algo_desc_var = tk.StringVar(value="")
-        ttk.Label(grid, textvariable=self.algo_desc_var, style="Muted.TLabel",
-                  wraplength=480, justify="left").grid(row=1, column=1, sticky="w", padx=(8, 0), pady=(0, 4))
-        ttk.Label(grid, text="强度 strength").grid(row=2, column=0, sticky="w", pady=4)
-        strength_row = ttk.Frame(grid)
-        strength_row.grid(row=2, column=1, sticky="w", padx=(8, 0), pady=4)
-        self.strength_var = tk.StringVar(value="24")
-        self.strength_slider_var = tk.DoubleVar(value=24.0)
-        strength_spin = ttk.Spinbox(strength_row, from_=8, to=64, increment=1,
-                                    textvariable=self.strength_var, width=6,
-                                    command=self._sync_strength_slider)
-        strength_spin.pack(side="left")
-        self.strength_scale = ttk.Scale(strength_row, from_=8, to=64,
-                                        variable=self.strength_slider_var, length=220,
-                                        command=self._on_strength_scale)
-        self.strength_scale.pack(side="left", padx=(10, 0))
-        self.strength_var.trace_add("write", lambda *_: self._sync_strength_slider())
-        ttk.Label(grid, text="（8..64，DCT 默认 24；盲水印映射 d1=strength×1.5）",
-                  style="Muted.TLabel").grid(row=3, column=1, sticky="w", padx=(8, 0))
-        self.luma_only = tk.BooleanVar(value=False)
-        ttk.Checkbutton(grid, text="抗攻击盲水印仅修改亮度通道 Y（lumaOnly）",
-                        variable=self.luma_only).grid(row=4, column=1, sticky="w", padx=(8, 0), pady=(4, 0))
-
-        # 输出
-        out_box = ttk.Labelframe(left, text="输出", padding=12)
-        out_box.pack(fill="x", pady=(0, 10))
-        self.output_picker = PathPicker(out_box, self.theme, "保存为",
-                                        mode="save",
-                                        filetypes=[("PNG 图片", "*.png"), ("JPEG 图片", "*.jpg *.jpeg"), ("所有文件", "*.*")])
-        self.output_picker.pack(fill="x")
-        self.error_var = tk.StringVar(value="")
-        self.error_label = ttk.Label(out_box, textvariable=self.error_var, style="Error.TLabel",
-                                     wraplength=520, justify="left")
-        self.error_label.pack(anchor="w", pady=(4, 0))
-        actions = ttk.Frame(out_box)
-        actions.pack(fill="x", pady=(10, 0))
-        self.run_btn = ttk.Button(actions, text="生成并保存", style="Accent.TButton", command=self._run_generate)
-        self.run_btn.pack(side="left")
-        tools_row = ttk.Frame(out_box)
-        tools_row.pack(fill="x", pady=(8, 0))
-        ttk.Button(tools_row, text="复制 Python 代码", style="Small.TButton", command=self._copy_python).pack(side="left")
-        ttk.Button(tools_row, text="复制 CLI 命令", style="Small.TButton", command=self._copy_cli).pack(side="left", padx=(8, 0))
-        ttk.Button(tools_row, text="打开输出目录", style="Small.TButton", command=self._open_output_dir).pack(side="left", padx=(8, 0))
-
-        # 右侧预览与结果
-        ttk.Label(right, text="生成结果预览", style="Section.TLabel").pack(anchor="w")
-        self.preview = ImagePreview(right, self.theme)
-        self.preview.pack(fill="x", pady=(6, 10))
-        ttk.Label(right, text="执行结果", style="Section.TLabel").pack(anchor="w")
-        self.result_panel = ResultPanel(right, self.theme, height=6, show_copy=False,
-                                        placeholder="生成完成后，这里显示输出文件路径。")
-        self.result_panel.pack(fill="both", expand=True, pady=(6, 0))
-        self.result_panel.set_hint("操作步骤：① 选择载体来源  ② 填写水印文本  ③ 选择保存位置  ④ 点击“生成并保存”。")
-        self.result_text = self.result_panel.text
-        result_actions = ttk.Frame(right)
-        result_actions.pack(fill="x", pady=(6, 0))
-        ttk.Button(result_actions, text="复制结果摘要", style="Small.TButton",
-                   command=self._copy_summary).pack(side="left")
-        ttk.Button(result_actions, text="打开输出文件", style="Small.TButton",
-                   command=self._open_output_file).pack(side="left", padx=(6, 0))
-
-        self._last_info: dict = {}
-        self.primary_action = self._run_generate
+    def __init__(self, parent: Optional[QWidget], app: Any) -> None:
+        super().__init__(parent, app)
+        self._last_info: dict[str, Any] = {}
+        self._updating = False
+        self._auto_output_path = ""
+        self._build_ui()
         self._apply_config()
         self._sync_source()
         self._update_capacity()
 
+    # ------------------------------------------------------------------ 界面
+    def _build_ui(self) -> None:
+        body = make_scroll_body(self)
+        self.body = body
+        top = Card("载体图片")
+        self.carrier_card = top
+        row = QHBoxLayout()
+        row.setSpacing(16)
+        left = QVBoxLayout()
+        left.setSpacing(10)
+
+        mode_row = QHBoxLayout()
+        self.blank_radio = QRadioButton("生成默认载体")
+        self.custom_radio = QRadioButton("使用已有图片作为载体")
+        self.mode_group = QButtonGroup(self)
+        self.mode_group.addButton(self.blank_radio, 0)
+        self.mode_group.addButton(self.custom_radio, 1)
+        self.blank_radio.setChecked(True)
+        mode_row.addWidget(self.blank_radio)
+        mode_row.addWidget(self.custom_radio)
+        mode_row.addStretch(1)
+        left.addLayout(mode_row)
+
+        self.carrier_picker = PathPicker(self, "载体图片", mode="open",
+                                         on_change=self._on_carrier_changed,
+                                         placeholder="选择已有图片，或直接拖拽图片到窗口")
+        self.carrier_picker.setMinimumWidth(360)
+        left.addWidget(self.carrier_picker)
+
+        size_box = QGroupBox("默认载体尺寸")
+        self.size_box = size_box
+        size_layout = QVBoxLayout(size_box)
+        row_preset = QHBoxLayout()
+        row_preset.addWidget(make_label("尺寸预设", "muted"))
+        self.size_preset = QComboBox()
+        self.size_preset.addItems(SIZE_PRESETS)
+        self.size_preset.currentTextChanged.connect(self._on_preset)
+        row_preset.addWidget(self.size_preset, 1)
+        size_layout.addLayout(row_preset)
+        row_wh = QHBoxLayout()
+        row_wh.addWidget(make_label("宽", "muted"))
+        self.width_spin = QSpinBox()
+        self.width_spin.setRange(16, 20000)
+        self.width_spin.setValue(600)
+        self.width_spin.setSuffix(" px")
+        self.width_spin.valueChanged.connect(self._on_size_spin_changed)
+        row_wh.addWidget(self.width_spin)
+        row_wh.addWidget(make_label("高", "muted"))
+        self.height_spin = QSpinBox()
+        self.height_spin.setRange(16, 20000)
+        self.height_spin.setValue(600)
+        self.height_spin.setSuffix(" px")
+        self.height_spin.valueChanged.connect(self._on_size_spin_changed)
+        row_wh.addWidget(self.height_spin)
+        row_wh.addStretch(1)
+        size_layout.addLayout(row_wh)
+        left.addWidget(size_box)
+        left.addStretch(1)
+
+        right = QVBoxLayout()
+        self.preview = ImagePreview(self, min_height=230)
+        self.preview.setMinimumWidth(320)
+        right.addWidget(self.preview)
+        row.addLayout(left, 3)
+        row.addLayout(right, 2)
+        top.body.addLayout(row)
+        body.addWidget(top)
+
+        # 载荷与算法
+        self.payload_card = Card("水印载荷与算法")
+        payload_body = self.payload_card.body
+        payload_head = QHBoxLayout()
+        payload_head.addWidget(make_label("水印文本 / 元数据 JSON", "section"))
+        payload_head.addStretch(1)
+        self.load_file_btn = make_button("从文本文件载入", "ghost", self._load_payload_file)
+        self.sample_btn = make_button("插入示例 JSON", "ghost", self._insert_json)
+        self.clear_payload_btn = make_button("清空", "ghost", self._clear_payload)
+        self.reset_payload_btn = make_button("重置默认", "ghost", self._reset_payload)
+        for btn in (self.load_file_btn, self.sample_btn, self.clear_payload_btn, self.reset_payload_btn):
+            payload_head.addWidget(btn)
+        payload_body.addLayout(payload_head)
+        self.payload_text = make_text_edit("输入水印文本或 JSON 元数据…")
+        self.payload_text.setMinimumHeight(96)
+        self.payload_text.setMaximumHeight(170)
+        self.payload_text.textChanged.connect(self._schedule_capacity)
+        payload_body.addWidget(self.payload_text)
+
+        self.capacity_label = QLabel("")
+        self.capacity_label.setWordWrap(True)
+        setattr(self.capacity_label, "_role", "muted")
+        self.capacity_label.setObjectName("muted")
+        payload_body.addWidget(self.capacity_label)
+        self.algo_desc_label = QLabel("")
+        self.algo_desc_label.setObjectName("hint")
+        self.algo_desc_label.setWordWrap(True)
+        payload_body.addWidget(self.algo_desc_label)
+
+        opt_row = QHBoxLayout()
+        opt_row.setSpacing(12)
+        opt_row.addWidget(make_label("算法", "muted"))
+        self.algorithm = QComboBox()
+        self.algorithm.addItem("自动：按载荷长度选择算法")
+        self.algorithm.addItem("标准 DCT：载荷上限 158 字节，适合短文本")
+        self.algorithm.addItem("抗攻击盲水印：容量更大，适合 JSON/元数据与抗攻击场景")
+        self.algorithm.setMinimumWidth(280)
+        self.algorithm.currentIndexChanged.connect(self._schedule_capacity)
+        opt_row.addWidget(self.algorithm, 2)
+        opt_row.addWidget(make_label("强度", "muted"))
+        self.strength_spin = QSpinBox()
+        self.strength_spin.setRange(8, 64)
+        self.strength_spin.setValue(24)
+        self.strength_spin.setSingleStep(1)
+        self.strength_spin.valueChanged.connect(self._on_strength_spin)
+        opt_row.addWidget(self.strength_spin)
+        self.strength_slider = QSlider(Qt.Orientation.Horizontal)
+        self.strength_slider.setRange(8, 64)
+        self.strength_slider.setValue(24)
+        self.strength_slider.setMinimumWidth(120)
+        self.strength_slider.valueChanged.connect(self._on_strength_slider)
+        opt_row.addWidget(self.strength_slider, 1)
+        self.luma_only = QCheckBox("仅嵌入亮度分量")
+        self.luma_only.toggled.connect(lambda _c: self._update_capacity())
+        opt_row.addWidget(self.luma_only)
+        payload_body.addLayout(opt_row)
+
+        self.error_label = QLabel("")
+        self.error_label.setObjectName("error")
+        self.error_label.setWordWrap(True)
+        self.error_label.setVisible(False)
+        payload_body.addWidget(self.error_label)
+        body.addWidget(self.payload_card)
+
+        # 输出
+        self.output_card = Card("输出与操作")
+        self.output_picker = PathPicker(self, "输出图片路径", mode="save", on_change=self._on_output_changed,
+                                        placeholder="例如 /Users/you/Desktop/watermarked.png")
+        self.output_card.body.addWidget(self.output_picker)
+        btns = QHBoxLayout()
+        btns.setSpacing(8)
+        self.run_btn = make_button("生成并保存", "primary", self._run_generate)
+        self.copy_py_btn = make_button("复制 Python 代码", "secondary", self._copy_python)
+        self.copy_cli_btn = make_button("复制 CLI 命令", "secondary", self._copy_cli)
+        self.open_dir_btn = make_button("打开输出目录", "secondary", self._open_output_dir)
+        self.open_file_btn = make_button("打开输出文件", "secondary", self._open_output_file)
+        for btn in (self.run_btn, self.copy_py_btn, self.copy_cli_btn, self.open_dir_btn, self.open_file_btn):
+            btns.addWidget(btn)
+        btns.addStretch(1)
+        self.output_card.body.addLayout(btns)
+        body.addWidget(self.output_card)
+
+        # 结果
+        result_row = QHBoxLayout()
+        result_row.setSpacing(12)
+        self.result_panel = ResultPanel(self, height=150, copy_text="复制结果摘要",
+                                        placeholder="生成结果摘要将显示在这里")
+        result_row.addWidget(self.result_panel, 1)
+        self.result_preview = ImagePreview(self, min_height=190)
+        self.result_preview.setMinimumWidth(280)
+        self.result_preview.setMaximumHeight(250)
+        result_row.addWidget(self.result_preview, 1)
+        body.addLayout(result_row)
+
     # ------------------------------------------------------------------ 配置
-    def _apply_config(self):
-        if self.config is None:
-            return
-        section = self.config.get("generate", {}) or {}
+    def _apply_config(self) -> None:
+        section = self.config.section("generate") or {}
+        self._updating = True
         try:
             mode = section.get("source_mode", "blank")
-            if mode in ("blank", "custom"):
-                self.source_mode.set(mode)
-            preset = section.get("size_preset", "600 x 600")
-            if preset:
-                self.size_preset.set(str(preset))
-            self.width_var.set(str(section.get("width", "600")))
-            self.height_var.set(str(section.get("height", "600")))
-            self.strength_var.set(str(section.get("strength", "24")))
-            algo = int(section.get("algorithm", 0))
-            if 0 <= algo <= 2:
-                self.algorithm.current(algo)
-            self.luma_only.set(bool(section.get("luma_only", False)))
+            (self.custom_radio if mode == "custom" else self.blank_radio).setChecked(True)
+            self.width_spin.setValue(int(str(section.get("width", "600"))))
+            self.height_spin.setValue(int(str(section.get("height", "600"))))
+            self.strength_spin.setValue(int(float(str(section.get("strength", "24")))))
+            self.algorithm.setCurrentIndex(int(section.get("algorithm", 0)))
+            self.luma_only.setChecked(bool(section.get("luma_only", False)))
+            preset = str(section.get("size_preset", "600 x 600"))
+            idx = self.size_preset.findText(preset)
+            self.size_preset.setCurrentIndex(idx if idx >= 0 else 0)
+            if preset == "自定义":
+                self.size_preset.currentTextChanged.disconnect(self._on_preset)
+                self.size_preset.blockSignals(True)
+            self.size_preset.blockSignals(False)
+            if preset == "自定义":
+                try:
+                    self.size_preset.currentTextChanged.connect(self._on_preset)
+                except Exception:  # noqa: BLE001
+                    pass
+            self.payload_text.setPlainText("QcoreScanKit-水印")
+            self.output_picker.set(self._default_output_path(), notify=False)
+            self._auto_output_path = self.output_picker.get()
         except Exception:  # noqa: BLE001
             pass
+        finally:
+            self._updating = False
 
-    def _save_config(self):
-        if self.config is None:
+    def _save_config(self) -> None:
+        section = self.config.section("generate") or {}
+        section.update({
+            "source_mode": "custom" if self.custom_radio.isChecked() else "blank",
+            "width": str(self.width_spin.value()),
+            "height": str(self.height_spin.value()),
+            "size_preset": self.size_preset.currentText(),
+            "strength": str(self.strength_spin.value()),
+            "algorithm": self.algorithm.currentIndex(),
+            "luma_only": self.luma_only.isChecked(),
+        })
+        self.config.set("generate", section)
+
+    def on_close(self) -> None:
+        self._save_config()
+
+    def _output_dir(self) -> Path:
+        configured = str(self.config.get("default_output_dir", "") or "").strip()
+        if configured:
+            return Path(configured).expanduser()
+        recent = self.config.recent_dir("save") if hasattr(self.config, "recent_dir") else ""
+        if recent:
+            return Path(recent)
+        return Path.home() / "QcoreWatermarkOutput"
+
+    def _default_output_path(self) -> str:
+        return str(self._output_dir() / "watermarked.png")
+
+    def _on_strength_spin(self, value: int) -> None:
+        if self.strength_slider.value() != value:
+            self.strength_slider.blockSignals(True)
+            self.strength_slider.setValue(int(value))
+            self.strength_slider.blockSignals(False)
+
+    def _on_strength_slider(self, value: int) -> None:
+        if self.strength_spin.value() != value:
+            self.strength_spin.blockSignals(True)
+            self.strength_spin.setValue(int(value))
+            self.strength_spin.blockSignals(False)
+
+    # ------------------------------------------------------------------ 尺寸与来源
+    def _on_preset(self, text: str) -> None:
+        if self._updating or text == "自定义":
             return
-        self.config.update_section(
-            "generate",
-            source_mode=self.source_mode.get(),
-            size_preset=self.size_preset.get(),
-            width=self.width_var.get(),
-            height=self.height_var.get(),
-            strength=self.strength_var.get(),
-            algorithm=self.algorithm.current(),
-            luma_only=bool(self.luma_only.get()),
-        )
-        self.config.save()
-
-    # ------------------------------------------------------------------ UI 同步
-    def _on_strength_scale(self, value):
-        try:
-            number = float(value)
-            text = str(int(round(number))) if abs(number - round(number)) < 0.05 else f"{number:.1f}"
-            if self.strength_var.get() != text:
-                self.strength_var.set(text)
-        except (ValueError, tk.TclError):
-            pass
-
-    def _sync_strength_slider(self):
-        try:
-            value = float(self.strength_var.get())
-            if 8.0 <= value <= 64.0:
-                self.strength_slider_var.set(value)
-        except (ValueError, tk.TclError):
-            pass
-        self._schedule_capacity()
-
-    def _on_preset(self, _event=None):
-        value = self.size_preset.get().replace(" ", "")
+        value = text.replace(" ", "")
         if "x" in value:
             try:
                 w, h = parse_size(value)
-                self.width_var.set(str(w))
-                self.height_var.set(str(h))
             except Exception:  # noqa: BLE001
-                pass
+                return
+            self._updating = True
+            try:
+                self.width_spin.setValue(w)
+                self.height_spin.setValue(h)
+            finally:
+                self._updating = False
+            self._update_capacity()
 
-    def _sync_source(self):
-        custom = self.source_mode.get() == "custom"
-        state = "normal" if custom else "disabled"
-        for widget in (self.carrier_picker.entry, self.carrier_picker.btn):
-            try:
-                widget.configure(state=state)
-            except tk.TclError:
-                pass
-        size_state = "disabled" if custom else "normal"
-        for widget in (self.size_preset, self.width_entry, self.height_entry):
-            try:
-                widget.configure(state=size_state if widget is not self.size_preset else ("disabled" if custom else "readonly"))
-            except tk.TclError:
-                pass
+    def _on_size_spin_changed(self, _value: int) -> None:
+        if self._updating:
+            return
+        self._updating = True
+        try:
+            idx = self.size_preset.findText(f"{self.width_spin.value()} x {self.height_spin.value()}")
+            if idx >= 0:
+                self.size_preset.setCurrentIndex(idx)
+            else:
+                self.size_preset.setCurrentText("自定义")
+        finally:
+            self._updating = False
+        self._update_capacity()
+
+    def _sync_source(self) -> None:
+        custom = self.custom_radio.isChecked()
+        self.carrier_picker.setEnabled(custom)
+        self.size_box.setEnabled(not custom)
+        if custom:
+            path = self.carrier_picker.get()
+            if path and Path(path).exists():
+                self._on_carrier_changed(path)
+            else:
+                self.preview.clear("请选择载体图片")
+        else:
+            self.preview.clear(f"默认空白载体\n{self.width_spin.value()} × {self.height_spin.value()} 像素")
+        self._update_capacity()
+
+    def _on_carrier_changed(self, path: str) -> None:
+        if self.custom_radio.isChecked():
+            if path and Path(path).exists():
+                try:
+                    self.preview.set_image(path)
+                except Exception as exc:  # noqa: BLE001
+                    self.preview.clear(f"预览失败：{exc}")
+                stem = Path(path).stem + "_watermarked.png"
+                current = self.output_picker.get()
+                if not current or current == self._auto_output_path or Path(current).parent == Path(path).parent:
+                    new_path = str(Path(path).with_name(stem))
+                    self.output_picker.set(new_path, notify=False)
+                    self._auto_output_path = new_path
+                if self.app is not None:
+                    try:
+                        self.app.set_current_image(path)
+                    except Exception:  # noqa: BLE001
+                        pass
+            elif path:
+                self.preview.clear("图片不存在或路径无效")
+            else:
+                self.preview.clear("请选择载体图片")
         self._update_capacity()
 
     def on_drop_paths(self, paths: list[str]) -> bool:
-        """拖入图片时自动切换为“已有图片作为载体”并载入预览。"""
         image = first_image_path(paths)
         if not image:
-            self.toast("生成页仅支持拖入图片文件；目录请拖到“批量处理”页", kind="warning")
+            self.toast("生成页仅支持拖入图片文件；目录请拖到“批量处理”页", "warning")
             return False
-        self.source_mode.set("custom")
+        self.custom_radio.setChecked(True)
         self._sync_source()
         self.carrier_picker.set(image)
-        self.toast(f"已将拖入图片设为载体：{Path(image).name}", kind="success")
+        self.toast(f"已将拖入图片设为载体：{Path(image).name}", "success")
         self.log(f"拖入载体图片：{image}")
         return True
 
-    def _on_carrier_changed(self, path: str):
-        self._update_capacity()
-        if path and Path(path).exists():
-            try:
-                self.preview.set_image(path)
-            except Exception:  # noqa: BLE001
-                pass
+    def on_current_image_changed(self, path: str) -> None:
+        # 仅当没有选择自定义载体时，同步当前图片方便快速使用；不强制切换来源
+        if not self.carrier_picker.get() and self.custom_radio.isChecked() and path:
+            self.carrier_picker.set(path)
 
-    def _schedule_capacity(self):
-        try:
-            self.after_idle(self._update_capacity)
-        except tk.TclError:
-            pass
+    # ------------------------------------------------------------------ 载荷与校验
+    def _payload(self) -> str:
+        return self.payload_text.toPlainText()
 
-    def _current_size(self):
-        if self.source_mode.get() == "custom":
+    def _current_size(self) -> tuple[int, int]:
+        if self.custom_radio.isChecked():
             path = self.carrier_picker.get()
             if not path:
                 raise ValueError("请选择载体图片")
             with Image.open(path) as img:
                 return img.width, img.height
-        return parse_int(self.width_var.get(), "宽度"), parse_int(self.height_var.get(), "高度")
+        return int(self.width_spin.value()), int(self.height_spin.value())
 
-    def _payload(self) -> str:
-        return self.payload_text.get("1.0", "end-1c")
+    def _schedule_capacity(self, *_args) -> None:
+        QTimer.singleShot(0, self._update_capacity)
 
-    def _update_capacity(self):
+    def _resolved_algorithm(self, payload: str) -> int:
+        mode = self.algorithm.currentIndex()
+        if mode == 0:
+            return 1 if len(payload.encode("utf-8")) > watermark.MAX_PAYLOAD_BYTES else 0
+        return 1 if mode == 2 else 0
+
+    def _build_options(self, payload: str) -> WatermarkOptions:
+        strength = float(self.strength_spin.value())
+        if not (8.0 <= strength <= 64.0):
+            raise ValueError("强度 strength 需在 8..64 之间")
+        return WatermarkOptions(strength=strength, algorithm=self._resolved_algorithm(payload),
+                                luma_only=bool(self.luma_only.isChecked()))
+
+    def _update_capacity(self) -> None:
         try:
             payload = self._payload()
             size = len(payload.encode("utf-8"))
-            mode = self.algorithm.current()
+            mode = self.algorithm.currentIndex()
             algo_text = {
                 0: "自动：按载荷长度选择算法",
-                1: "标准 DCT：载荷上限 158 字节，适合短文本",
+                1: f"标准 DCT：载荷上限 {watermark.MAX_PAYLOAD_BYTES} 字节，适合短文本",
                 2: "抗攻击盲水印：容量更大，适合 JSON/元数据与抗攻击场景",
             }.get(mode, "")
-            self.algo_desc_var.set(algo_text)
-            if self.source_mode.get() == "custom" and not self.carrier_picker.get():
-                self.capacity_var.set(f"当前载荷：{size} 字节（UTF-8）；请选择载体图片查看容量")
-                self._refresh_validation()
+            self.algo_desc_label.setText(algo_text)
+            if self.custom_radio.isChecked() and not self.carrier_picker.get():
+                self.capacity_label.setText(f"当前载荷：{size} 字节（UTF-8）；请选择载体图片查看容量")
+                self.capacity_label.setObjectName("muted")
                 return
             w, h = self._current_size()
             ext_max = watermark.extended_max_payload_bytes(w, h)
             rec = watermark.recommended_payload_capacity(w, h)
             dct_max = watermark.MAX_PAYLOAD_BYTES
-            self.capacity_var.set(
+            self.capacity_label.setText(
                 f"当前载荷：{size} 字节（UTF-8）   载体：{w}×{h}   "
                 f"DCT 最大：{dct_max} 字节   盲水印扩展最大：{ext_max} 字节   推荐容量：{rec} 字节"
             )
-            resolved = self._resolved_algorithm(payload) if payload else 0
+            self.capacity_label.setObjectName("muted")
             if mode == 0 and payload:
-                self.algo_desc_var.set(f"{algo_text}；按当前载荷将使用：{'抗攻击盲水印' if resolved == 1 else '标准 DCT'}")
+                resolved = self._resolved_algorithm(payload)
+                self.algo_desc_label.setText(
+                    f"{algo_text}；按当前载荷将使用：{'抗攻击盲水印' if resolved == 1 else '标准 DCT'}"
+                )
         except Exception as exc:  # noqa: BLE001
-            self.capacity_var.set(f"容量信息暂不可用：{exc}")
+            self.capacity_label.setText(f"容量信息暂不可用：{exc}")
         finally:
             self._refresh_validation()
 
-    def _refresh_validation(self):
+    def _refresh_validation(self) -> bool:
         errors: list[str] = []
         payload = self._payload()
         if not payload:
             errors.append("请输入水印文本或元数据")
         else:
             size = len(payload.encode("utf-8"))
-            mode = self.algorithm.current()
+            mode = self.algorithm.currentIndex()
             resolved = self._resolved_algorithm(payload)
             if mode == 1 and size > watermark.MAX_PAYLOAD_BYTES:
                 errors.append(f"载荷超过标准 DCT 上限：当前 {size} 字节，上限 {watermark.MAX_PAYLOAD_BYTES} 字节；请缩短内容或改用抗攻击盲水印")
             if mode == 2 or (mode == 0 and resolved == 1):
                 try:
-                    if self.source_mode.get() == "custom" and not self.carrier_picker.get():
+                    if self.custom_radio.isChecked() and not self.carrier_picker.get():
                         errors.append("请选择载体图片")
                     else:
                         w, h = self._current_size()
                         ext_max = watermark.extended_max_payload_bytes(w, h)
                         if ext_max > 0 and size > ext_max:
                             errors.append(f"载荷超过当前图片盲水印容量：当前 {size} 字节，上限 {ext_max} 字节；请缩短内容或换用更大图片")
-                except Exception:
+                except Exception:  # noqa: BLE001
                     pass
-        try:
-            strength = float(self.strength_var.get())
-            if not (8.0 <= strength <= 64.0):
-                errors.append("强度 strength 需在 8..64 之间")
-        except ValueError:
-            errors.append("强度 strength 必须是数字")
-        if self.source_mode.get() == "custom":
+        if self.custom_radio.isChecked():
             carrier = self.carrier_picker.get()
             if not carrier:
                 errors.append("请选择载体图片")
             elif not Path(carrier).exists():
                 errors.append("载体图片不存在")
         else:
-            try:
-                w, h = parse_int(self.width_var.get(), "宽度"), parse_int(self.height_var.get(), "高度")
-                if w <= 0 or h <= 0:
-                    errors.append("载体尺寸必须大于 0")
-            except ValueError as exc:
-                errors.append(str(exc))
+            if self.width_spin.value() <= 0 or self.height_spin.value() <= 0:
+                errors.append("载体尺寸必须大于 0")
         message = errors[0] if errors else ""
-        self.error_var.set(message)
-        if errors:
-            self.payload_status_var.set("")
-        else:
-            self.payload_status_var.set("")
-        try:
-            self.run_btn.configure(state="normal" if not errors else "disabled")
-        except tk.TclError:
-            pass
+        self.error_label.setText(message)
+        self.error_label.setVisible(bool(message))
+        self.run_btn.setEnabled(not errors and not self.app.busy)
+        if self.app.busy:
+            self.run_btn.setEnabled(False)
         return not errors
 
-    # ------------------------------------------------------------------ 载荷辅助
-    def _load_payload_file(self):
-        initial = None
-        if self.config is not None:
-            initial = self.config.recent_dir("text") or None
-        path = filedialog.askopenfilename(parent=self, title="选择文本/JSON 文件",
-                                          initialdir=initial,
-                                          filetypes=[("文本文件", "*.txt *.json"), ("所有文件", "*.*")])
+    # ------------------------------------------------------------------ 载荷操作
+    def _load_payload_file(self) -> None:
+        initial = ""
+        if hasattr(self.config, "recent_dir"):
+            initial = self.config.recent_dir("text") or ""
+        path, _ = QFileDialog.getOpenFileName(self, "选择文本/JSON 文件", initial or str(Path.home()),
+                                              "文本文件 (*.txt *.json);;所有文件 (*)")
         if not path:
             return
         try:
             text = Path(path).read_text(encoding="utf-8")
-            self.payload_text.delete("1.0", "end")
-            self.payload_text.insert("1.0", text)
+            self.payload_text.setPlainText(text)
             self._update_capacity()
-            if self.config is not None:
+            if hasattr(self.config, "push_recent_dir"):
                 self.config.push_recent_dir(Path(path).parent, "text")
-            self.toast("已载入载荷文件", kind="success")
+            self.toast("已载入载荷文件", "success")
         except Exception as exc:  # noqa: BLE001
-            self.error_var.set(f"读取失败：{exc}")
-            self.toast("读取载荷文件失败", kind="error")
+            self.error_label.setText(f"读取失败：{exc}")
+            self.error_label.setVisible(True)
+            self.toast("读取载荷文件失败", "error")
 
-    def _insert_json(self):
-        sample = ('{"schema":"qcore.watermark","version":1,"traceId":"202612260001",'
-                  '"uploadTime":"2026-12-26T12:00:00+08:00","folder":"uploads/2026/12",'
-                  '"app":"QcoreScanKitDemo","note":"水印元数据示例"}')
+    def _insert_json(self) -> None:
         if self._payload().strip():
-            if not messagebox.askyesno("替换确认", "当前载荷不为空，是否替换为示例 JSON？", parent=self):
+            answer = QMessageBox.question(self, "替换确认", "当前载荷不为空，是否替换为示例 JSON？",
+                                          QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
+            if answer != QMessageBox.StandardButton.Yes:
                 return
-        self.payload_text.delete("1.0", "end")
-        self.payload_text.insert("1.0", sample)
+        self.payload_text.setPlainText(SAMPLE_JSON)
         self._update_capacity()
 
-    def _clear_payload(self):
-        self.payload_text.delete("1.0", "end")
+    def _clear_payload(self) -> None:
+        self.payload_text.clear()
         self._update_capacity()
 
-    def _resolved_algorithm(self, payload: str) -> int:
-        mode = self.algorithm.current()
-        if mode == 0:
-            return 1 if len(payload.encode("utf-8")) > watermark.MAX_PAYLOAD_BYTES else 0
-        return 1 if mode == 2 else 0
+    def _reset_payload(self) -> None:
+        self.payload_text.setPlainText("QcoreScanKit-水印")
+        self._update_capacity()
 
-    def _build_options(self, payload: str) -> WatermarkOptions:
-        strength = parse_float(self.strength_var.get(), "强度 strength")
-        if not (8.0 <= strength <= 64.0):
-            raise ValueError("强度 strength 需在 8..64 之间")
-        return WatermarkOptions(strength=strength,
-                                algorithm=self._resolved_algorithm(payload),
-                                luma_only=bool(self.luma_only.get()))
+    # ------------------------------------------------------------------ 输出路径
+    def _on_output_changed(self, _path: str) -> None:
+        pass
 
     def _ensure_output_path(self) -> str:
         path = self.output_picker.get()
-        if path:
-            if not Path(path).suffix:
-                path += ".png"
-                self.output_picker.set(path)
-            return path
-        initial = "watermarked.png"
-        if self.source_mode.get() == "custom" and self.carrier_picker.get():
-            initial = Path(self.carrier_picker.get()).with_name(Path(self.carrier_picker.get()).stem + "_watermarked.png").name
-        initialdir = None
-        if self.config is not None:
-            initialdir = self.config.get("default_output_dir", "") or self.config.recent_dir("save") or None
-        path = filedialog.asksaveasfilename(parent=self, title="保存带水印图片", initialfile=initial,
-                                            initialdir=initialdir or None,
-                                            defaultextension=".png",
-                                            filetypes=[("PNG 图片", "*.png"), ("JPEG 图片", "*.jpg *.jpeg")])
-        if path:
-            self.output_picker.set(path)
-            if self.config is not None:
-                self.config.push_recent_dir(Path(path).parent, "save")
+        if not path:
+            path = self._default_output_path()
+        if not Path(path).suffix:
+            path += ".png"
+        self.output_picker.set(path, notify=False)
         return path
 
     # ------------------------------------------------------------------ 生成
-    def _run_generate(self):
+    def primary_action(self) -> None:
+        self._run_generate()
+
+    def _run_generate(self) -> None:
         if self.app.busy:
-            self.toast("已有后台任务正在运行，请等待完成或取消", kind="warning")
+            self.toast("已有后台任务正在运行，请等待完成或取消", "warning")
             return
         if not self._refresh_validation():
-            self.toast(self.error_var.get() or "参数不正确", kind="error")
+            self.toast(self.error_label.text() or "参数不正确", "error")
             return
         payload = self._payload()
         try:
@@ -470,22 +535,24 @@ class GenerateTab(BaseTab):
             if not output_path:
                 return
             if Path(output_path).exists():
-                if not messagebox.askyesno("覆盖确认", f"输出文件已存在：\n{output_path}\n是否覆盖？", parent=self):
+                answer = QMessageBox.question(self, "覆盖确认", f"输出文件已存在：\n{output_path}\n是否覆盖？",
+                                              QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
+                if answer != QMessageBox.StandardButton.Yes:
                     return
-            custom = self.source_mode.get() == "custom"
+            custom = self.custom_radio.isChecked()
             carrier_path = self.carrier_picker.get() if custom else ""
             width, height = (0, 0) if custom else self._current_size()
         except Exception as exc:  # noqa: BLE001
-            self.error_var.set(str(exc))
-            self.toast(str(exc), kind="error")
+            self.error_label.setText(str(exc))
+            self.error_label.setVisible(True)
+            self.toast(str(exc), "error")
             return
         self._save_config()
 
         def worker():
             started = time.perf_counter()
             if custom:
-                img = Image.open(carrier_path)
-                img.load()
+                img = load_image(carrier_path)
                 out = watermark.embed_image(img, payload, opts)
                 final_w, final_h = out.size
             else:
@@ -504,20 +571,24 @@ class GenerateTab(BaseTab):
                 "elapsed": time.perf_counter() - started,
             }
 
-        self.run_btn.configure(state="disabled")
+        self.run_btn.setEnabled(False)
         self.result_panel.set_status("busy", "正在生成水印…")
         started = self.run_task("生成水印", worker,
                                 on_success=self._on_generate_success,
                                 on_error=self._on_generate_error,
                                 cancelable=False)
         if not started:
-            self.run_btn.configure(state="normal")
-            self.result_panel.set_status("idle")
+            self._refresh_validation()
+            self.result_panel.set_status("idle", "就绪")
 
-    def _on_generate_success(self, info: dict):
+    def _on_generate_success(self, info: dict) -> None:
         self._last_info = info
         self._refresh_validation()
-        self.preview.set_image(info["path"])
+        try:
+            self.preview.set_image(info["path"])
+            self.result_preview.set_image(info["path"])
+        except Exception:  # noqa: BLE001
+            pass
         algo_name = "抗攻击盲水印" if info["algorithm"] == 1 else "标准 DCT"
         self.result_panel.set_status("success", "水印生成成功")
         self.result_panel.set_note(f"耗时 {info.get('elapsed', 0):.2f} 秒")
@@ -530,49 +601,34 @@ class GenerateTab(BaseTab):
             ("载体来源", f"已有图片 {info['carrier']}" if info["custom"] else "默认生成载体"),
         ])
         self.result_panel.set_hint("下一步：点击“打开输出文件”查看图片；可到“提取水印”页验证水印是否可恢复。")
-        self.reveal_widget(self.result_panel)
         self.log(f"生成水印成功：{info['path']} ({algo_name}, {info['payload_bytes']} 字节, {info.get('elapsed', 0):.2f}s)")
-        self.toast("水印生成成功", kind="success")
-        self.app.set_current_image(info["path"])
+        self.toast("水印生成成功", "success")
+        try:
+            self.app.set_current_image(info["path"])
+        except Exception:  # noqa: BLE001
+            pass
         self.app.emit("result", "generate", info)
 
-    def _on_generate_error(self, exc: Exception, tb: str):
+    def _on_generate_error(self, exc: Exception, tb: str) -> None:
         self._refresh_validation()
         message = getattr(exc, "message", str(exc))
-        self.error_var.set(f"生成失败：{message}")
+        self.error_label.setText(f"生成失败：{message}")
+        self.error_label.setVisible(True)
         self.result_panel.set_status("error", "水印生成失败")
         self.result_panel.set_note("")
         self.result_panel.set_result(message)
         self.result_panel.set_details([("错误类型", type(exc).__name__)])
         self.result_panel.set_hint("排查建议：检查输出目录是否有写入权限、载体图片是否可读；若提示容量不足，请增大载体尺寸或缩短水印文本。")
-        self.reveal_widget(self.result_panel)
         self.log(f"生成失败：{message}\n{tb}")
-        self.toast(f"生成失败：{message}", kind="error")
+        self.toast(f"生成失败：{message}", "error")
 
-    def _copy_summary(self):
-        text = self.result_panel.summary()
-        if not text:
-            self.toast("暂无结果可复制", kind="warning")
-            return
-        copy_to_clipboard(self, text)
-        self.toast("已复制结果摘要", kind="success")
-        self.log("已复制生成结果摘要到剪贴板")
-
-    def _open_output_file(self):
-        path = self._last_info.get("path") or self.output_picker.get()
-        if path and Path(path).exists():
-            from .common import open_path_external
-            open_path_external(Path(path))
-        else:
-            self.toast("输出文件尚不存在", kind="warning")
-
-    # ------------------------------------------------------------------ 代码导出
+    # ------------------------------------------------------------------ 代码导出与打开
     def _python_snippet(self) -> str:
         payload = self._payload()
         try:
             opts = self._build_options(payload)
             out_path = self.output_picker.get() or "watermarked.png"
-            if self.source_mode.get() == "custom":
+            if self.custom_radio.isChecked():
                 carrier = self.carrier_picker.get() or "carrier.png"
                 return (
                     "from PIL import Image\n"
@@ -596,10 +652,9 @@ class GenerateTab(BaseTab):
         except Exception as exc:  # noqa: BLE001
             return f"# 参数尚不完整：{exc}"
 
-    def _copy_python(self):
-        snippet = self._python_snippet()
-        copy_to_clipboard(self, snippet)
-        self.toast("已复制 Python 代码", kind="success")
+    def _copy_python(self) -> None:
+        copy_to_clipboard(self, self._python_snippet())
+        self.toast("已复制 Python 代码", "success")
         self.log("已复制 Python 代码到剪贴板")
 
     def _cli_snippet(self) -> str:
@@ -607,33 +662,39 @@ class GenerateTab(BaseTab):
         try:
             opts = self._build_options(payload)
             out_path = self.output_picker.get() or "watermarked.png"
-            if self.source_mode.get() == "custom":
+            if self.custom_radio.isChecked():
                 return "# CLI generate 使用默认载体；自定义载体请使用 Python API 或桌面界面"
             w, h = self._current_size()
             algo = "blind" if opts.algorithm == 1 else "dct"
             parts = ["qcore-watermark", "generate", repr(payload), "-o", repr(out_path),
-                     "--size", f"{w}x{h}", "--algorithm", algo, "--strength", str(opts.strength)]
+                     "--size", f"{w}x{h}", "--algorithm", algo, "--strength", str(int(opts.strength))]
             if opts.luma_only:
                 parts.append("--luma-only")
             return " ".join(parts)
         except Exception as exc:  # noqa: BLE001
             return f"# 参数尚不完整：{exc}"
 
-    def _copy_cli(self):
+    def _copy_cli(self) -> None:
         copy_to_clipboard(self, self._cli_snippet())
-        self.toast("已复制 CLI 命令", kind="success")
+        self.toast("已复制 CLI 命令", "success")
         self.log("已复制 CLI 命令到剪贴板")
 
-    def _open_output_dir(self):
+    def _open_output_dir(self) -> None:
         path = self.output_picker.get()
         if path:
-            from .common import open_path_external
-            open_path_external(Path(path).parent)
+            open_path_external(Path(path).expanduser().parent)
         else:
-            self.toast("尚未设置输出路径", kind="warning")
+            self.toast("尚未设置输出路径", "warning")
+
+    def _open_output_file(self) -> None:
+        path = self._last_info.get("path") or self.output_picker.get()
+        if path and Path(path).exists():
+            open_path_external(Path(path))
+        else:
+            self.toast("输出文件尚不存在", "warning")
 
     def focus_primary_path(self) -> bool:
-        if self.source_mode.get() == "custom":
+        if self.custom_radio.isChecked():
             self.carrier_picker.focus_entry()
         else:
             self.output_picker.focus_entry()

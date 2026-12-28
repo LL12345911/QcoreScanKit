@@ -4,174 +4,202 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-
-from tkinter import filedialog, messagebox, ttk
-import tkinter as tk
+from typing import Any, Optional
 
 from PIL import Image
+from PySide6.QtWidgets import (
+    QCheckBox, QComboBox, QFileDialog, QGridLayout, QGroupBox, QHBoxLayout, QLabel,
+    QLineEdit, QSpinBox, QVBoxLayout, QWidget,
+)
 
 from .. import blind, watermark
 from .._image import load_image, rotate_quarter_rgba
-from ..errors import BlindWatermarkOptions
+from ..errors import BlindWatermarkOptions, WatermarkResult
 from .common import (
-    BaseTab, ImagePreview, PathPicker, ResultPanel, ScrollableFrame, copy_to_clipboard,
-    first_image_path, make_text, parse_float, parse_int, parse_key_values,
+    BaseTab, Card, ImagePreview, PathPicker, ResultPanel, copy_to_clipboard,
+    first_image_path, make_button, make_label, make_scroll_body, set_label_kind,
+)
+
+MODE_LABELS = ("自动（DCT → 盲水印/扩展）", "仅抗攻击盲水印（固定帧）", "仅标准 DCT（含旋转回退）")
+
+TIP_TEXT = (
+    "提示\n"
+    "• 自动模式会先尝试标准 DCT，再回退到抗攻击盲水印/扩展帧。\n"
+    "• 仅标准 DCT 模式会自动尝试 0°/90°/180°/270° 四个方向。\n"
+    "• 图片被裁剪、遮挡、透视变形或缩放/小角度旋转后，请先到“几何恢复”页处理。\n"
+    "• 快捷键：Cmd/Ctrl+Enter 执行提取，Cmd/Ctrl+L 聚焦图片路径。"
 )
 
 
 class ExtractTab(BaseTab):
     title = "提取水印"
 
-    def build(self) -> None:
-        scroll = ScrollableFrame(self, self.theme)
-        scroll.pack(fill="both", expand=True)
-        body = scroll.inner
-        body.columnconfigure(0, weight=3)
-        body.columnconfigure(1, weight=2)
-
-        left = ttk.Frame(body)
-        left.grid(row=0, column=0, sticky="nsew", padx=(0, 14))
-        right = ttk.Frame(body)
-        right.grid(row=0, column=1, sticky="nsew")
-
-        ttk.Label(left, text="从图片提取隐藏水印", style="Title.TLabel").pack(anchor="w")
-        ttk.Label(left, text="自动模式会先尝试标准 DCT，再回退抗攻击盲水印/扩展自由水印；也可指定单一模式。",
-                  style="Subtitle.TLabel", wraplength=520, justify="left").pack(anchor="w", pady=(2, 12))
-
-        img_box = ttk.Labelframe(left, text="待检测图片", padding=12)
-        img_box.pack(fill="x", pady=(0, 10))
-        self.image_picker = PathPicker(img_box, self.theme, "图片路径", on_change=self._on_path_changed)
-        self.image_picker.pack(fill="x")
-        quick = ttk.Frame(img_box)
-        quick.pack(fill="x", pady=(10, 0))
-        ttk.Button(quick, text="选择并预览", command=self._choose_image).pack(side="left")
-        self.run_btn = ttk.Button(quick, text="提取水印", style="Accent.TButton", command=self._run_extract)
-        self.run_btn.pack(side="left", padx=(10, 0))
-        quick2 = ttk.Frame(img_box)
-        quick2.pack(fill="x", pady=(8, 0))
-        ttk.Button(quick2, text="复制提取文本", style="Small.TButton", command=self._copy_result).pack(side="left")
-        ttk.Button(quick2, text="复制结果 JSON", style="Small.TButton", command=self._copy_json).pack(side="left", padx=(8, 0))
-        ttk.Button(quick2, text="保存结果 JSON…", style="Small.TButton", command=self._save_json).pack(side="left", padx=(8, 0))
-        ttk.Button(quick2, text="清空结果", style="Small.TButton", command=self._clear_result).pack(side="left", padx=(8, 0))
-
-        mode_box = ttk.Labelframe(left, text="提取模式", padding=12)
-        mode_box.pack(fill="x", pady=(0, 10))
-        self.mode = ttk.Combobox(mode_box, state="readonly",
-                                 values=("自动（DCT → 盲水印/扩展）", "仅抗攻击盲水印（固定帧）", "仅标准 DCT（含旋转回退）"))
-        self.mode.current(0)
-        self.mode.pack(anchor="w", fill="x")
-        self.mode.bind("<<ComboboxSelected>>", lambda *_: self._save_mode_config())
-
-        self.show_adv = tk.BooleanVar(value=False)
-        ttk.Checkbutton(mode_box, text="显示盲水印高级参数", variable=self.show_adv,
-                        command=self._toggle_adv).pack(anchor="w", pady=(8, 0))
-        self.adv_frame = ttk.Frame(mode_box)
-        self._build_adv(self.adv_frame)
-
-        result_box = ttk.Labelframe(left, text="提取结果", padding=12)
-        result_box.pack(fill="both", expand=True, pady=(0, 10))
-        self.hint_var = tk.StringVar(value="")
-        self.result_panel = ResultPanel(result_box, self.theme, height=5, show_copy=False,
-                                        hint_var=self.hint_var)
-        self.result_panel.pack(fill="both", expand=True)
-        self.result_text = self.result_panel.text
-        self.result_panel.set_hint("选择图片后点击“提取水印”（快捷键 Cmd/Ctrl + Enter），结果将显示在这里。")
-        jump_row = ttk.Frame(result_box)
-        jump_row.pack(fill="x", pady=(4, 0))
-        ttk.Button(jump_row, text="去几何恢复页", style="Small.TButton",
-                   command=lambda: self.app._select_tab("recovery")).pack(side="left")
-        ttk.Button(jump_row, text="去攻击模拟页", style="Small.TButton",
-                   command=lambda: self.app._select_tab("attack")).pack(side="left", padx=(6, 0))
-
-        ttk.Label(right, text="原图预览", style="Section.TLabel").pack(anchor="w")
-        self.preview = ImagePreview(right, self.theme)
-        self.preview.pack(fill="x", pady=(6, 10))
-        tip = (
-            "提示\n"
-            "• 自动模式对原图、旋转 90°/180°/270°、常见缩放以及盲水印扩展帧均会自动尝试。\n"
-            "• 若图片被裁剪、遮挡或透视变形，请前往“几何恢复”或“攻击模拟”页处理后再提取；\n"
-            "  整体缩放或带纯色填充角的小角度旋转，请用“几何恢复”页的“无原图缩放+旋转联合搜索”。\n"
-            "• 提取文本可复制，也可保存为 JSON 便于审计。\n"
-            "• 快捷键：Cmd/Ctrl+Enter 执行提取，Cmd/Ctrl+L 聚焦图片路径。"
-        )
-        ttk.Label(right, text=tip, style="Muted.TLabel", justify="left", wraplength=265).pack(anchor="w")
-
-        self._last_result = None
-        self._last_info: dict = {}
-        if self.config is not None:
-            try:
-                mode = int((self.config.get("extract", {}) or {}).get("mode", 0))
-                if 0 <= mode <= 2:
-                    self.mode.current(mode)
-            except Exception:  # noqa: BLE001
-                pass
-        self.primary_action = self._run_extract
+    def __init__(self, parent: Optional[QWidget], app: Any) -> None:
+        super().__init__(parent, app)
+        self._last_result: Optional[dict[str, Any]] = None
+        self._last_info: dict[str, Any] = {}
+        self._building = True
+        self._build_ui()
+        self._load_config()
+        self._building = False
         self._toggle_adv()
+        self._apply_default_hint()
 
-    def _build_adv(self, parent):
-        fields = ttk.Frame(parent)
-        fields.pack(fill="x", pady=(6, 0))
-        self.adv_vars = {
-            "d1": tk.StringVar(value="36"),
-            "d2": tk.StringVar(value="20"),
-            "password_image": tk.StringVar(value="1"),
-            "password_watermark": tk.StringVar(value="1"),
-        }
-        defs = [("d1", "d1（8..128）"), ("d2", "d2（0..64）"),
-                ("password_image", "passwordImage"), ("password_watermark", "passwordWatermark")]
-        for row, (key, label) in enumerate(defs):
-            ttk.Label(fields, text=label, width=20).grid(row=row, column=0, sticky="w", pady=2)
-            ttk.Entry(fields, textvariable=self.adv_vars[key], width=12).grid(row=row, column=1, sticky="w", pady=2)
-        checks = ttk.Frame(parent)
-        checks.pack(fill="x", pady=(4, 0))
-        self.adv_flags = {
-            "fast_mode": tk.BooleanVar(value=False),
-            "luma_only": tk.BooleanVar(value=False),
-            "adaptive_strength": tk.BooleanVar(value=False),
-        }
-        labels = {"fast_mode": "fastMode 快速模式", "luma_only": "lumaOnly 仅亮度",
-                  "adaptive_strength": "adaptiveStrength 自适应强度"}
-        for key, var in self.adv_flags.items():
-            ttk.Checkbutton(checks, text=labels[key], variable=var).pack(side="left", padx=(0, 14))
+    # ------------------------------------------------------------------ 界面
+    def _build_ui(self) -> None:
+        body = make_scroll_body(self)
+        top = QHBoxLayout()
+        top.setSpacing(12)
 
-    def _toggle_adv(self):
-        if self.show_adv.get():
-            self.adv_frame.pack(fill="x")
-        else:
-            self.adv_frame.pack_forget()
+        left_card = Card("待检测图片与提取模式")
+        self.image_picker = PathPicker(left_card, "图片路径", mode="open",
+                                       on_change=self._on_path_changed,
+                                       placeholder="选择图片，或直接拖拽图片到窗口")
+        left_card.body.addWidget(self.image_picker)
 
-    def _save_mode_config(self):
-        if self.config is not None:
-            self.config.update_section("extract", mode=self.mode.current())
-            self.config.save()
+        row1 = QHBoxLayout()
+        self.choose_btn = make_button("选择并预览", "secondary", self._choose_image)
+        self.run_btn = make_button("提取水印", "primary", self._run_extract)
+        row1.addWidget(self.choose_btn)
+        row1.addWidget(self.run_btn)
+        row1.addStretch(1)
+        left_card.body.addLayout(row1)
+
+        mode_row = QHBoxLayout()
+        mode_row.addWidget(make_label("提取模式", "muted"))
+        self.mode = QComboBox()
+        self.mode.addItems(MODE_LABELS)
+        self.mode.setMinimumWidth(280)
+        self.mode.currentIndexChanged.connect(self._on_mode_changed)
+        mode_row.addWidget(self.mode, 1)
+        left_card.body.addLayout(mode_row)
+
+        self.show_adv = QCheckBox("显示盲水印高级参数")
+        self.show_adv.toggled.connect(self._toggle_adv)
+        left_card.body.addWidget(self.show_adv)
+
+        self.adv_frame = QGroupBox("盲水印高级参数")
+        adv_layout = QGridLayout(self.adv_frame)
+        adv_layout.setContentsMargins(12, 14, 12, 10)
+        adv_layout.setHorizontalSpacing(12)
+        adv_layout.setVerticalSpacing(8)
+        self.d1_spin = QSpinBox()
+        self.d1_spin.setRange(8, 128)
+        self.d1_spin.setValue(36)
+        self.d2_spin = QSpinBox()
+        self.d2_spin.setRange(0, 64)
+        self.d2_spin.setValue(20)
+        self.pwd_image_edit = QLineEdit("1")
+        self.pwd_image_edit.setMaximumWidth(110)
+        self.pwd_wm_edit = QLineEdit("1")
+        self.pwd_wm_edit.setMaximumWidth(110)
+        adv_layout.addWidget(make_label("d1（8..128）", "muted"), 0, 0)
+        adv_layout.addWidget(self.d1_spin, 0, 1)
+        adv_layout.addWidget(make_label("d2（0..64）", "muted"), 0, 2)
+        adv_layout.addWidget(self.d2_spin, 0, 3)
+        adv_layout.addWidget(make_label("passwordImage", "muted"), 1, 0)
+        adv_layout.addWidget(self.pwd_image_edit, 1, 1)
+        adv_layout.addWidget(make_label("passwordWatermark", "muted"), 1, 2)
+        adv_layout.addWidget(self.pwd_wm_edit, 1, 3)
+        flags_row = QHBoxLayout()
+        self.fast_mode_cb = QCheckBox("fastMode 快速模式")
+        self.luma_only_cb = QCheckBox("lumaOnly 仅亮度")
+        self.adaptive_cb = QCheckBox("adaptiveStrength 自适应强度")
+        for cb in (self.fast_mode_cb, self.luma_only_cb, self.adaptive_cb):
+            flags_row.addWidget(cb)
+        flags_row.addStretch(1)
+        adv_layout.addLayout(flags_row, 2, 0, 1, 4)
+        left_card.body.addWidget(self.adv_frame)
+
+        self.adv_desc = make_label("固定帧盲水印高级参数仅在“仅抗攻击盲水印”或自动回退时生效。", "hint")
+        self.adv_desc.setWordWrap(True)
+        left_card.body.addWidget(self.adv_desc)
+
+        right_card = Card("图片预览")
+        self.preview = ImagePreview(right_card, min_height=260)
+        self.preview.setMinimumWidth(300)
+        right_card.body.addWidget(self.preview)
+        tip = make_label(TIP_TEXT, "muted")
+        tip.setWordWrap(True)
+        right_card.body.addWidget(tip)
+
+        top.addWidget(left_card, 3)
+        top.addWidget(right_card, 2)
+        body.addLayout(top)
+
+        # 结果区
+        self.result_panel = ResultPanel(self, height=170, show_copy=False,
+                                        placeholder="提取结果将显示在这里")
+        self.result_text = self.result_panel.text_edit
+        body.addWidget(self.result_panel)
+
+        action_row = QHBoxLayout()
+        action_row.setSpacing(8)
+        self.copy_text_btn = make_button("复制提取文本", "secondary", self._copy_result)
+        self.copy_json_btn = make_button("复制结果 JSON", "secondary", self._copy_json)
+        self.save_json_btn = make_button("保存结果 JSON…", "secondary", self._save_json)
+        self.clear_btn = make_button("清空结果", "secondary", self._clear_result)
+        self.recovery_btn = make_button("去几何恢复页", "ghost", lambda: self.app._select_tab("recovery"))
+        self.attack_btn = make_button("去攻击模拟页", "ghost", lambda: self.app._select_tab("attack"))
+        for btn in (self.copy_text_btn, self.copy_json_btn, self.save_json_btn, self.clear_btn):
+            action_row.addWidget(btn)
+        action_row.addStretch(1)
+        action_row.addWidget(self.recovery_btn)
+        action_row.addWidget(self.attack_btn)
+        body.addLayout(action_row)
+        self.jump_row = action_row
+
+    def _apply_default_hint(self) -> None:
+        self.result_panel.set_hint("选择图片后点击“提取水印”（快捷键 Cmd/Ctrl + Enter），结果将显示在这里。")
+
+    def _load_config(self) -> None:
+        section = self.config.section("extract") or {}
+        try:
+            mode = int(section.get("mode", 0))
+            if 0 <= mode <= len(MODE_LABELS) - 1:
+                self.mode.setCurrentIndex(mode)
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _on_mode_changed(self, _index: int) -> None:
+        if self._building:
+            return
+        self._save_mode_config()
+
+    def _save_mode_config(self) -> None:
+        section = self.config.section("extract") or {}
+        section["mode"] = int(self.mode.currentIndex())
+        self.config.set("extract", section)
+
+    def _toggle_adv(self, *_args) -> None:
+        self.adv_frame.setVisible(bool(self.show_adv.isChecked()))
 
     # ------------------------------------------------------------------ 图片
     def on_drop_paths(self, paths: list[str]) -> bool:
-        """拖入图片时填入待检测路径并加载预览。"""
         image = first_image_path(paths)
         if not image:
-            self.toast("提取页仅支持拖入图片文件；目录请拖到“批量处理”页", kind="warning")
+            self.toast("提取页仅支持拖入图片文件；目录请拖到“批量处理”页", "warning")
             return False
         self.image_picker.set(image)
         self._load_preview(image, from_user=True)
-        self.toast(f"已载入拖入图片：{Path(image).name}", kind="success")
+        self.toast(f"已载入拖入图片：{Path(image).name}", "success")
         self.log(f"拖入待检测图片：{image}")
         return True
 
-    def _choose_image(self):
-        initial = None
-        if self.config is not None:
-            initial = self.config.recent_dir("image") or None
-        path = filedialog.askopenfilename(
-            parent=self, title="选择待检测图片", initialdir=initial or None,
-            filetypes=[("图片文件", "*.png *.jpg *.jpeg *.bmp *.webp *.tif *.tiff *.heic"), ("所有文件", "*.*")])
+    def _choose_image(self) -> None:
+        initial = ""
+        if hasattr(self.config, "recent_dir"):
+            initial = self.config.recent_dir("image") or ""
+        path, _ = QFileDialog.getOpenFileName(
+            self, "选择待检测图片", initial or str(Path.home()),
+            "图片文件 (*.png *.jpg *.jpeg *.bmp *.webp *.tif *.tiff *.gif *.heic);;所有文件 (*)")
         if path:
             self.image_picker.set(path)
             self._load_preview(path, from_user=True)
-            if self.config is not None:
+            if hasattr(self.config, "push_recent_dir"):
                 self.config.push_recent_dir(Path(path).parent, "image")
 
-    def _on_path_changed(self, path: str):
+    def _on_path_changed(self, path: str) -> None:
         if not path:
             self.image_picker.clear_error()
             return
@@ -185,66 +213,78 @@ class ExtractTab(BaseTab):
         self.image_picker.clear_error()
         self._load_preview(path, from_user=False)
 
-    def _load_preview(self, path: str, from_user: bool):
+    def _load_preview(self, path: str, from_user: bool) -> None:
         if not path or not Path(path).exists():
             return
         try:
             self.preview.set_image(path)
-            if from_user:
-                self.app.set_current_image(path)
-            self.app.emit("image_loaded", path)
         except Exception as exc:  # noqa: BLE001
             self.image_picker.set_error(f"图片无法打开：{exc}")
+            return
+        if from_user:
+            try:
+                self.app.set_current_image(path)
+            except Exception:  # noqa: BLE001
+                pass
+        self.app.emit("image_loaded", path)
 
-    def on_current_image_changed(self, path: str):
+    def on_current_image_changed(self, path: str) -> None:
         try:
             if Path(path).exists() and self.image_picker.get() != path:
                 self.image_picker.set(path)
+                self._load_preview(path, from_user=False)
         except Exception:  # noqa: BLE001
             pass
 
     # ------------------------------------------------------------------ 参数
     def _blind_options(self) -> BlindWatermarkOptions:
-        d1 = parse_float(self.adv_vars["d1"].get(), "d1")
-        d2 = parse_float(self.adv_vars["d2"].get(), "d2")
+        d1 = float(self.d1_spin.value())
+        d2 = float(self.d2_spin.value())
         if not (8.0 <= d1 <= 128.0):
             raise ValueError("d1 需在 8..128 之间")
         if not (0.0 <= d2 <= 64.0):
             raise ValueError("d2 需在 0..64 之间")
+        def _int(text: str, name: str) -> int:
+            try:
+                return int(str(text).strip())
+            except Exception as exc:  # noqa: BLE001
+                raise ValueError(f"{name} 需为整数") from exc
         return BlindWatermarkOptions(
             d1=d1, d2=d2,
-            password_image=parse_int(self.adv_vars["password_image"].get(), "passwordImage"),
-            password_watermark=parse_int(self.adv_vars["password_watermark"].get(), "passwordWatermark"),
-            fast_mode=bool(self.adv_flags["fast_mode"].get()),
-            luma_only=bool(self.adv_flags["luma_only"].get()),
-            adaptive_strength=bool(self.adv_flags["adaptive_strength"].get()),
+            password_image=_int(self.pwd_image_edit.text(), "passwordImage"),
+            password_watermark=_int(self.pwd_wm_edit.text(), "passwordWatermark"),
+            fast_mode=bool(self.fast_mode_cb.isChecked()),
+            luma_only=bool(self.luma_only_cb.isChecked()),
+            adaptive_strength=bool(self.adaptive_cb.isChecked()),
         )
 
     # ------------------------------------------------------------------ 提取
-    def _run_extract(self):
+    def primary_action(self) -> None:
+        self._run_extract()
+
+    def _run_extract(self) -> None:
         if self.app.busy:
-            self.toast("已有后台任务正在运行，请等待完成或取消", kind="warning")
+            self.toast("已有后台任务正在运行，请等待完成或取消", "warning")
             return
         path = self.image_picker.get()
         if not path:
             self.image_picker.set_error("请先选择一张图片")
-            self.toast("请先选择一张图片", kind="warning")
+            self.toast("请先选择一张图片", "warning")
             return
         if not Path(path).exists():
             self.image_picker.set_error("图片不存在，请检查路径")
-            self.toast("图片不存在", kind="error")
+            self.toast("图片不存在", "error")
             return
         self.image_picker.clear_error()
-        mode = self.mode.current()
+        mode = self.mode.currentIndex()
         try:
             blind_opts = self._blind_options()
         except Exception as exc:  # noqa: BLE001
-            self.hint_var.set(str(exc))
-            self.toast(str(exc), kind="error")
+            self.result_panel.set_hint(str(exc))
+            self.toast(str(exc), "error")
             return
         self._save_mode_config()
-        self.hint_var.set("")
-        self.run_btn.configure(state="disabled")
+        self.run_btn.setEnabled(False)
 
         def worker():
             img = Image.open(path)
@@ -265,7 +305,6 @@ class ExtractTab(BaseTab):
                 candidate = rotate_quarter_rgba(rgba, turns) if turns else rgba
                 text, conf, blocks = watermark._decode_dct_pixels(candidate)  # noqa: SLF001
                 if text:
-                    from ..errors import WatermarkResult
                     result = WatermarkResult(text=text, confidence=conf, block_count=blocks,
                                              algorithm=0, frame_bits=0, extended=False)
                     return {"mode": "dct", "result": result, "blind": False}
@@ -275,16 +314,19 @@ class ExtractTab(BaseTab):
         started = self.run_task("提取水印", worker, on_success=self._on_success,
                                 on_error=self._on_error, cancelable=False)
         if not started:
-            self.run_btn.configure(state="normal")
-            self.result_panel.set_status("idle")
+            self._refresh_run_button()
+            self.result_panel.set_status("idle", "就绪")
 
-    def _on_success(self, data: dict):
-        self.run_btn.configure(state="normal")
+    def _refresh_run_button(self) -> None:
+        self.run_btn.setEnabled(not self.app.busy)
+
+    def _on_success(self, data: dict) -> None:
+        self._refresh_run_button()
         result = data["result"]
         self._last_result = data
         self._last_info = {}
+        text = result.text or ""
         if data["blind"]:
-            text = result.text or ""
             meta = [
                 ("识别模式", "仅抗攻击盲水印（固定帧）"),
                 ("置信度", f"{result.confidence:.4f}（valid={result.valid}）"),
@@ -292,9 +334,7 @@ class ExtractTab(BaseTab):
                 ("载荷", f"{len(result.payload_data)} 字节 · hex {result.payload_data.hex()}"),
                 ("文本长度", f"{len(text.encode('utf-8'))} 字节（UTF-8）"),
             ]
-            self._last_info = result.json_dict()
         else:
-            text = result.text or ""
             algo = "抗攻击盲水印/扩展" if result.algorithm == 1 else "标准 DCT"
             meta = [
                 ("识别模式", "自动（DCT → 盲水印/扩展）" if data["mode"] == "auto" else "仅标准 DCT"),
@@ -303,87 +343,89 @@ class ExtractTab(BaseTab):
                 ("帧信息", f"frame_bits={result.frame_bits} · block_count={result.block_count} · 扩展帧：{'是' if result.extended else '否'}"),
                 ("文本长度", f"{len(text.encode('utf-8'))} 字节（UTF-8）"),
             ]
+        try:
             self._last_info = result.json_dict()
+        except Exception:  # noqa: BLE001
+            self._last_info = {"text": text}
         self.result_panel.set_status("success", "水印提取成功")
         self.result_panel.set_note("")
         self.result_panel.set_result(text, "（提取成功，但文本为空）")
-        self._set_meta(meta)
-        self.result_panel.set_hint("下一步：可复制提取文本，或“保存结果 JSON”用于审计。")
-        self.reveal_widget(self.result_panel)
+        self.result_panel.set_details(meta)
+        self.result_panel.set_hint("下一步：可复制提取文本、复制/保存结果 JSON 用于审计；图片被裁剪/变形可去“几何恢复”页。")
         self.log(f"提取成功：{len(text.encode('utf-8'))} 字节，来源模式={data['mode']}")
-        self.toast("提取成功", kind="success")
+        self.toast("提取成功", "success")
         self.app.emit("result", "extract", data)
 
-    def _on_error(self, exc: Exception, tb: str):
-        self.run_btn.configure(state="normal")
+    def _on_error(self, exc: Exception, tb: str) -> None:
+        self._refresh_run_button()
         code = getattr(exc, "code", None)
         msg = getattr(exc, "message", str(exc))
         self.result_panel.set_status("error", "水印提取失败")
         self.result_panel.set_note("")
         self.result_panel.set_result(msg)
-        self._set_meta([("错误类型", type(exc).__name__), ("错误码", str(code) if code is not None else "无")])
+        self.result_panel.set_details([
+            ("错误类型", type(exc).__name__),
+            ("错误码", str(code) if code is not None else "无"),
+        ])
         self.result_panel.set_hint("排查建议：确认图片为含水印的原图；若图片被裁剪、透视变形，或被整体缩放/带纯色填充角的小角度旋转，"
                                    "请先到“几何恢复”页对应模式处理后再提取。")
-        self.reveal_widget(self.result_panel)
         self.log(f"提取失败：{msg}\n{tb}")
-        self.toast(f"提取失败：{msg}", kind="error")
+        self.toast(f"提取失败：{msg}", "error")
 
-    def _set_meta(self, meta) -> None:
-        """设置技术明细；支持 (字段, 值) 列表或旧的整段文本。"""
-        pairs = meta if isinstance(meta, (list, tuple)) else parse_key_values(str(meta))
-        self.result_panel.set_details(pairs)
-
-    def _copy_result(self):
-        text = self.result_text.get("1.0", "end-1c").strip()
+    # ------------------------------------------------------------------ 结果操作
+    def _copy_result(self) -> None:
+        text = self.result_text.toPlainText().strip()
         if not text:
-            self.toast("暂无提取结果可复制", kind="warning")
+            self.toast("暂无提取结果可复制", "warning")
             return
         copy_to_clipboard(self, text)
-        self.toast("已复制提取文本", kind="success")
+        self.toast("已复制提取文本", "success")
         self.log("已复制提取文本到剪贴板")
 
-    def _copy_json(self):
+    def _result_payload(self) -> dict:
+        return {"source": self.image_picker.get(), "mode": self._last_result["mode"] if self._last_result else "",
+                "result": self._last_info}
+
+    def _copy_json(self) -> None:
         if not self._last_result:
-            self.toast("暂无提取结果可复制", kind="warning")
+            self.toast("暂无提取结果可复制", "warning")
             return
-        payload = {"source": self.image_picker.get(), "mode": self._last_result["mode"],
-                   "result": self._last_info}
-        copy_to_clipboard(self, json.dumps(payload, ensure_ascii=False, indent=2))
-        self.toast("已复制结果 JSON", kind="success")
+        copy_to_clipboard(self, json.dumps(self._result_payload(), ensure_ascii=False, indent=2))
+        self.toast("已复制结果 JSON", "success")
         self.log("已复制提取结果 JSON 到剪贴板")
 
-    def _clear_result(self):
+    def _clear_result(self) -> None:
         self._last_result = None
         self._last_info = {}
-        self.result_text.delete("1.0", "end")
-        self._set_meta("")
-        self.hint_var.set("")
+        self.result_text.clear()
+        self.result_panel.set_details([])
+        self.result_panel.set_status("idle", "就绪")
+        self.result_panel.set_note("")
+        self._apply_default_hint()
         self.toast("已清空提取结果")
 
-    def _save_json(self):
+    def _save_json(self) -> None:
         if not self._last_result:
-            self.toast("尚无提取结果", kind="warning")
+            self.toast("尚无提取结果", "warning")
             return
-        initialdir = None
-        if self.config is not None:
-            initialdir = self.config.recent_dir("save") or None
-        path = filedialog.asksaveasfilename(parent=self, title="保存提取结果 JSON",
-                                            initialdir=initialdir or None,
-                                            initialfile="extract_result.json",
-                                            defaultextension=".json", filetypes=[("JSON", "*.json")])
+        initial_dir = ""
+        if hasattr(self.config, "recent_dir"):
+            initial_dir = self.config.recent_dir("save") or ""
+        env_dir = str(self.config.get("default_output_dir", "") or "")
+        path, _ = QFileDialog.getSaveFileName(
+            self, "保存提取结果 JSON", initial_dir or env_dir or str(Path.home()),
+            "JSON (*.json);;所有文件 (*)")
         if not path:
             return
-        payload = {"source": self.image_picker.get(), "mode": self._last_result["mode"],
-                   "result": self._last_info}
         try:
-            Path(path).write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-            if self.config is not None:
+            Path(path).write_text(json.dumps(self._result_payload(), ensure_ascii=False, indent=2), encoding="utf-8")
+            if hasattr(self.config, "push_recent_dir"):
                 self.config.push_recent_dir(Path(path).parent, "save")
-            self.toast("提取结果已保存", kind="success")
+            self.toast("提取结果已保存", "success")
             self.log(f"提取结果已保存：{path}")
         except Exception as exc:  # noqa: BLE001
-            self.hint_var.set(f"保存失败：{exc}")
-            self.toast("保存提取结果失败", kind="error")
+            self.result_panel.set_hint(f"保存失败：{exc}")
+            self.toast("保存提取结果失败", "error")
 
     def focus_primary_path(self) -> bool:
         self.image_picker.focus_entry()

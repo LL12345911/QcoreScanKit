@@ -1,4 +1,4 @@
-"""图形界面的开放插件系统：插件目录、钩子、自定义工具与自定义页签。"""
+"""图形界面的开放插件系统：插件目录、钩子、自定义工具与自定义页签（PySide6）。"""
 
 from __future__ import annotations
 
@@ -6,12 +6,11 @@ import importlib.util
 import os
 import sys
 import traceback
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Optional
 
 from .. import attack, blind, recovery, watermark
-from ..errors import BlindWatermarkOptions, WatermarkOptions
 
 HOOK_EVENTS = ("image_loaded", "result", "task_started", "task_finished", "app_ready")
 
@@ -52,9 +51,9 @@ class PluginAPI:
     - `api.register_hook(event, callback)`，事件见 `HOOK_EVENTS`
     - `api.current_image_path` / `api.log(text)` / `api.refresh()` / `api.root`
     - `api.watermark` / `api.blind` / `api.attack` / `api.recovery`
-    注意：工具 callback 在后台线程执行，只做计算与文件处理，不要直接操作 Tk 控件；
+    注意：工具 callback 在后台线程执行，只做计算与文件处理，不要直接操作 Qt 控件；
     需要更新界面时返回文本/字典/图片，或通过 api.log / api.refresh 投递到主线程。
-    页签 factory 在主线程构建，可使用任意 ttk/tk 控件。
+    页签 factory 在主线程构建，可使用任意 PySide6 控件；参数 parent 为页签容器。
     """
 
     manager: "PluginManager"
@@ -74,7 +73,8 @@ class PluginAPI:
 
     @property
     def root(self):
-        return self.manager.app.root
+        app = self.manager.app
+        return getattr(app, "root", app)
 
     @property
     def current_image_path(self) -> Optional[str]:
@@ -85,14 +85,14 @@ class PluginAPI:
         app = self.manager.app
         if hasattr(app, "post_log"):
             app.post_log(text)
-        else:
+        elif hasattr(app, "log"):
             app.log(text)
 
     def refresh(self) -> None:
         app = self.manager.app
         if hasattr(app, "post"):
             app.post(app.refresh_plugins_ui)
-        else:
+        elif hasattr(app, "refresh_plugins_ui"):
             app.refresh_plugins_ui()
 
     def register_tool(self, name: str, callback: Callable[["PluginAPI"], Any],
@@ -155,6 +155,9 @@ class PluginManager:
     def directories(self) -> list[Path]:
         return list(self.extra_dirs)
 
+    def api_for(self, plugin_name: str) -> PluginAPI:
+        return PluginAPI(self, plugin_name)
+
     def load_all(self) -> list[PluginRecord]:
         self.tools.clear()
         self.tabs.clear()
@@ -185,9 +188,10 @@ class PluginManager:
                 continue
             seen_paths.add(key)
             self.load_file(path, reloading=True)
-        self.app.log(f"插件加载完成：{len(self.records)} 个文件，"
-                     f"{sum(1 for r in self.records if r.error is None)} 个成功，"
-                     f"{len(self.tools)} 个工具，{len(self.tabs)} 个页签")
+        if hasattr(self.app, "log"):
+            self.app.log(f"插件加载完成：{len(self.records)} 个文件，"
+                         f"{sum(1 for r in self.records if r.error is None)} 个成功，"
+                         f"{len(self.tools)} 个工具，{len(self.tabs)} 个页签")
         return list(self.records)
 
     def load_file(self, path: Path, reloading: bool = False) -> PluginRecord:
@@ -203,8 +207,8 @@ class PluginManager:
             sys.modules[module_name] = module
             spec.loader.exec_module(module)
             record.module = module
-            record.description = str(getattr(module, "__doc__", "") or "").strip().splitlines()[0:1]
-            record.description = record.description[0] if record.description else ""
+            description = str(getattr(module, "__doc__", "") or "").strip().splitlines()
+            record.description = description[0] if description else ""
             api = PluginAPI(self, path.stem)
             if hasattr(module, "register"):
                 module.register(api)
@@ -214,9 +218,10 @@ class PluginManager:
                 record.error = "插件缺少 register(api) 入口"
         except Exception as exc:  # noqa: BLE001
             record.error = f"{type(exc).__name__}: {exc}"
-            self.app.log(f"插件加载失败 {path.name}：{record.error}\n{traceback.format_exc()}")
+            if hasattr(self.app, "log"):
+                self.app.log(f"插件加载失败 {path.name}：{record.error}\n{traceback.format_exc()}")
         self.records.append(record)
-        if not reloading:
+        if not reloading and hasattr(self.app, "refresh_plugins_ui"):
             self.app.refresh_plugins_ui()
         return record
 
@@ -225,7 +230,8 @@ class PluginManager:
             try:
                 callback(*args, **kwargs)
             except Exception as exc:  # noqa: BLE001
-                self.app.log(f"[插件:{plugin_name}] 钩子 {event} 执行失败：{exc}")
+                if hasattr(self.app, "log"):
+                    self.app.log(f"[插件:{plugin_name}] 钩子 {event} 执行失败：{exc}")
 
     def run_tool(self, tool: ToolInfo) -> Any:
         api = PluginAPI(self, tool.plugin_name)
@@ -248,8 +254,7 @@ EXAMPLE_PLUGIN_SOURCE = '''"""QcoreScanKit 水印 GUI 示例插件。
 演示如何注册自定义工具、页签与事件钩子。可直接修改后点击“重新加载插件”。
 """
 
-import tkinter as tk
-from tkinter import ttk
+from PySide6.QtWidgets import QLabel, QPushButton, QVBoxLayout
 
 PLUGIN_VERSION = "1.0"
 
@@ -277,25 +282,32 @@ def register(api):
     api.register_hook("image_loaded", lambda path, _api=api: _api.log(f"打开图片：{path}"))
 
     def build_tab(parent, plugin_api):
-        frame = ttk.Frame(parent, padding=16)
-        ttk.Label(frame, text="示例插件页签", style="Title.TLabel").pack(anchor="w")
-        ttk.Label(
-            frame,
-            text="这是由插件动态注册的页签，可自由放置任意 ttk / tk 控件并调用 watermark、blind、attack、recovery。",
-            style="Subtitle.TLabel",
-            wraplength=720,
-        ).pack(anchor="w", pady=(6, 12))
-        info = tk.StringVar(value="点击下方按钮调用核心 API")
-        ttk.Label(frame, textvariable=info, style="Section.TLabel").pack(anchor="w", pady=(4, 8))
+        layout = QVBoxLayout(parent)
+        layout.setContentsMargins(20, 16, 20, 16)
+        layout.setSpacing(10)
+        title = QLabel("示例插件页签")
+        title.setObjectName("title")
+        layout.addWidget(title)
+        desc = QLabel("这是由插件动态注册的页签，可自由放置任意 PySide6 控件并调用 watermark、blind、attack、recovery。")
+        desc.setObjectName("hint")
+        desc.setWordWrap(True)
+        layout.addWidget(desc)
+        info = QLabel("点击下方按钮调用核心 API")
+        info.setObjectName("section")
+        info.setWordWrap(True)
+        layout.addWidget(info)
 
         def show_capacity():
             max_ext = plugin_api.watermark.extended_max_payload_bytes(1200, 1200)
             rec = plugin_api.watermark.recommended_payload_capacity(1200, 1200)
-            info.set(f"1200x1200：扩展最大 {max_ext} 字节，推荐容量 {rec} 字节")
-            plugin_api.log(info.get())
+            info.setText(f"1200x1200：扩展最大 {max_ext} 字节，推荐容量 {rec} 字节")
+            plugin_api.log(info.text())
 
-        ttk.Button(frame, text="计算 1200x1200 容量", command=show_capacity).pack(anchor="w")
-        return frame
+        btn = QPushButton("计算 1200x1200 容量")
+        btn.clicked.connect(show_capacity)
+        layout.addWidget(btn)
+        layout.addStretch(1)
+        return parent
 
     api.register_tab("示例插件", build_tab, description="插件自定义页签示例")
 '''

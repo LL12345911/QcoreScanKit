@@ -1,4 +1,4 @@
-"""QcoreScanKit 图片水印跨平台图形界面（Tkinter）。
+"""QcoreScanKit 图片水印跨平台图形界面（PySide6）。
 
 入口：
     qcore-watermark-gui

@@ -1,15 +1,18 @@
-"""目录 / 图片统一选择对话框，以及递归遍历目录图片的工具函数。"""
+"""目录 / 图片统一选择对话框（PySide6），以及递归遍历目录图片的纯工具函数。"""
 
 from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import Iterable, List, Sequence, Tuple
+from typing import Iterable, List, Optional, Sequence, Tuple
 
-from tkinter import filedialog, ttk
-import tkinter as tk
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (
+    QAbstractItemView, QDialog, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
+    QPushButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
+)
 
-IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".bmp", ".webp", ".tif", ".tiff", ".gif"}
+IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".bmp", ".webp", ".tif", ".tiff", ".gif", ".heic"}
 
 
 def _is_skipped_dir(name: str) -> bool:
@@ -125,248 +128,222 @@ def _format_size(size: int) -> str:
     return f"{size} B"
 
 
-class ImageAndDirectoryChooser(tk.Toplevel):
+class ImageAndDirectoryChooser(QDialog):
     """统一选择目录和图片的模态对话框（支持多选目录、图片及子目录递归）。"""
 
-    def __init__(self, parent: tk.Misc, theme, initial_dir: str | None = None,
-                 title: str = "选择目录和图片（递归子目录）"):
+    def __init__(self, parent: Optional[QWidget] = None, theme: Optional[QWidget] = None,
+                 initial_dir: Optional[str] = None) -> None:
         super().__init__(parent)
-        self.parent = parent
-        self.theme = theme
+        self.setWindowTitle("选择目录或图片（支持多选）")
+        self.resize(780, 580)
         self.result: List[Tuple[str, str]] = []
-        self.title(title)
-        self.geometry("860x580")
-        self.minsize(680, 460)
-        pal = self.theme.palette
-        self.configure(bg=pal["bg"])
-        try:
-            self.transient(parent.winfo_toplevel())
-        except tk.TclError:
-            pass
         start = Path(initial_dir).expanduser() if initial_dir else Path.home()
-        if not start.exists() or not start.is_dir():
+        if initial_dir and Path(initial_dir).is_file():
+            start = Path(initial_dir).parent
+        if not start.is_dir():
             start = Path.home()
         self.current_dir: Path = start.resolve()
-        self._rows: dict[str, Tuple[str, bool]] = {}
-        self._build()
-        self._navigate(self.current_dir)
-        self.protocol("WM_DELETE_WINDOW", self._cancel)
-        self.bind("<Escape>", lambda _e: self._cancel())
-        self.update_idletasks()
-        self._center_over_parent()
+        self._rows: dict[int, Tuple[str, bool]] = {}
+        self._items: List[QTreeWidgetItem] = []
 
-    def _center_over_parent(self) -> None:
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(14, 12, 14, 12)
+        outer.setSpacing(8)
+        title = QLabel("选择目录或图片（支持多选）")
+        title.setObjectName("section")
+        outer.addWidget(title)
+        tip = QLabel("勾选“递归遍历子目录”后，选中的目录会展开其中所有子目录内的图片；也可点击“添加当前目录全部图片”。")
+        tip.setObjectName("muted")
+        tip.setWordWrap(True)
+        outer.addWidget(tip)
+
+        nav = QHBoxLayout()
+        nav.setSpacing(6)
+        self.up_btn = QPushButton("上级目录")
+        self.up_btn.clicked.connect(self._go_up)
+        nav.addWidget(self.up_btn)
+        self.browse_btn = QPushButton("输入目录…")
+        self.browse_btn.clicked.connect(self._browse_directory)
+        nav.addWidget(self.browse_btn)
+        self.path_edit = QLineEdit(str(self.current_dir))
+        self.path_edit.returnPressed.connect(self._go_entry)
+        nav.addWidget(self.path_edit, 1)
+        self.go_btn = QPushButton("转到")
+        self.go_btn.clicked.connect(self._go_entry)
+        nav.addWidget(self.go_btn)
+        self.refresh_btn = QPushButton("刷新")
+        self.refresh_btn.clicked.connect(self._reload)
+        nav.addWidget(self.refresh_btn)
+        outer.addLayout(nav)
+
+        self.tree = QTreeWidget()
+        self.tree.setColumnCount(3)
+        self.tree.setHeaderLabels(["名称", "类型", "大小"])
+        self.tree.setRootIsDecorated(False)
+        self.tree.setAlternatingRowColors(True)
+        self.tree.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        self.tree.header().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        self.tree.header().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        self.tree.header().setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        self.tree.itemDoubleClicked.connect(self._on_double_click)
+        self.tree.itemSelectionChanged.connect(self._update_status)
+        outer.addWidget(self.tree, 1)
+
+        status_row = QHBoxLayout()
+        self.status_label = QLabel("")
+        self.status_label.setObjectName("muted")
+        self.status_label.setWordWrap(True)
+        status_row.addWidget(self.status_label, 1)
+        self.select_images_btn = QPushButton("全选图片")
+        self.select_images_btn.clicked.connect(self._select_all_images)
+        status_row.addWidget(self.select_images_btn)
+        outer.addLayout(status_row)
+
+        action_row = QHBoxLayout()
+        action_row.setSpacing(8)
+        self.recursive_cb = QPushButton("递归遍历子目录：开")
+        self.recursive_cb.setCheckable(True)
+        self.recursive_cb.setChecked(True)
+        self.recursive_cb.toggled.connect(self._on_recursive_toggled)
+        action_row.addWidget(self.recursive_cb)
+        action_row.addStretch(1)
+        self.add_current_btn = QPushButton("添加当前目录全部图片")
+        self.add_current_btn.clicked.connect(self._add_current_recursive)
+        action_row.addWidget(self.add_current_btn)
+        self.cancel_btn = QPushButton("取消")
+        self.cancel_btn.clicked.connect(self.reject)
+        action_row.addWidget(self.cancel_btn)
+        self.add_selected_btn = QPushButton("添加选中项（目录递归）")
+        self.add_selected_btn.setObjectName("primary")
+        self.add_selected_btn.clicked.connect(self._add_selected)
+        action_row.addWidget(self.add_selected_btn)
+        outer.addLayout(action_row)
+
+        self._navigate(self.current_dir)
+
+    # ------------------------------------------------------------------ 导航
+    def _on_recursive_toggled(self, checked: bool) -> None:
+        self.recursive_cb.setText(f"递归遍历子目录：{'开' if checked else '关'}")
+
+    def _navigate(self, path: str | Path) -> bool:
+        target = Path(path).expanduser()
+        if not target.exists() or not target.is_dir():
+            self.status_label.setText(f"目录不存在或不可访问：{target}")
+            return False
         try:
-            parent = self.parent.winfo_toplevel()
-            px, py = parent.winfo_rootx(), parent.winfo_rooty()
-            pw, ph = parent.winfo_width(), parent.winfo_height()
-            w, h = self.winfo_width(), self.winfo_height()
-            x = max(0, px + (pw - w) // 2)
-            y = max(0, py + (ph - h) // 2)
-            self.geometry(f"{w}x{h}+{x}+{y}")
-        except tk.TclError:
-            pass
-
-    # ------------------------------------------------------------------ UI
-    def _build(self) -> None:
-        outer = ttk.Frame(self, padding=12)
-        outer.pack(fill="both", expand=True)
-
-        ttk.Label(outer, text="选择目录或图片（支持多选）", style="Section.TLabel").pack(anchor="w")
-        ttk.Label(
-            outer,
-            text="双击文件夹进入；按住 Command/Ctrl 或 Shift 可同时多选目录与图片；"
-                 "所选目录会按“递归遍历子目录”选项自动查找其中全部图片，并按目录结构输出。",
-            style="Muted.TLabel", wraplength=800, justify="left",
-        ).pack(anchor="w", pady=(2, 8))
-
-        nav = ttk.Frame(outer)
-        nav.pack(fill="x", pady=(0, 8))
-        ttk.Button(nav, text="上级目录", command=self._go_up).pack(side="left")
-        ttk.Button(nav, text="选择目录…", command=self._browse_directory).pack(side="left", padx=(6, 0))
-        self.path_var = tk.StringVar(value=str(self.current_dir))
-        self.path_entry = ttk.Entry(nav, textvariable=self.path_var)
-        self.path_entry.pack(side="left", fill="x", expand=True, padx=(8, 6))
-        self.path_entry.bind("<Return>", lambda _e: self._go_entry())
-        ttk.Button(nav, text="转到", command=self._go_entry).pack(side="left")
-        ttk.Button(nav, text="刷新", command=self._reload).pack(side="left", padx=(6, 0))
-
-        tree_wrap = ttk.Frame(outer)
-        tree_wrap.pack(fill="both", expand=True)
-        self.tree = ttk.Treeview(tree_wrap, columns=("name", "kind", "size"),
-                                 show="headings", selectmode="extended", height=16)
-        self.tree.heading("name", text="名称")
-        self.tree.heading("kind", text="类型")
-        self.tree.heading("size", text="大小")
-        self.tree.column("name", width=520, stretch=True)
-        self.tree.column("kind", width=90, stretch=False, anchor="center")
-        self.tree.column("size", width=110, stretch=False, anchor="e")
-        vsb = ttk.Scrollbar(tree_wrap, orient="vertical", command=self.tree.yview)
-        self.tree.configure(yscrollcommand=vsb.set)
-        self.tree.pack(side="left", fill="both", expand=True)
-        vsb.pack(side="right", fill="y")
-        self.tree.bind("<Double-1>", self._on_double_click)
-        self.tree.bind("<<TreeviewSelect>>", lambda _e: self._update_status())
-        self.tree.bind("<Return>", lambda _e: self._add_selected())
-
-        status_row = ttk.Frame(outer)
-        status_row.pack(fill="x", pady=(8, 6))
-        self.status_var = tk.StringVar(value="")
-        ttk.Label(status_row, textvariable=self.status_var, style="Muted.TLabel").pack(side="left", fill="x", expand=True)
-
-        action_row = ttk.Frame(outer)
-        action_row.pack(fill="x")
-        self.recursive_var = tk.BooleanVar(value=True)
-        ttk.Checkbutton(action_row, text="递归遍历子目录", variable=self.recursive_var).pack(side="left")
-        ttk.Button(action_row, text="取消", command=self._cancel).pack(side="right")
-        ttk.Button(action_row, text="添加选中项（目录递归）", style="Accent.TButton",
-                   command=self._add_selected).pack(side="right", padx=(0, 8))
-        ttk.Button(action_row, text="添加当前目录全部图片…", command=self._add_current_recursive).pack(
-            side="right", padx=(0, 8))
-        ttk.Button(action_row, text="全选图片", command=self._select_all_images).pack(side="right", padx=(0, 8))
-
-    # ------------------------------------------------------------------ 数据加载
-    def _reload(self) -> None:
-        self._navigate(self.current_dir)
-
-    def _go_entry(self) -> None:
-        self._navigate(self.path_var.get().strip())
+            self.current_dir = target.resolve()
+        except OSError:
+            self.current_dir = target
+        self.path_edit.setText(str(self.current_dir))
+        self._reload()
+        return True
 
     def _go_up(self) -> None:
-        parent = self.current_dir.parent
-        if parent != self.current_dir:
-            self._navigate(parent)
+        self._navigate(self.current_dir.parent)
+
+    def _go_entry(self) -> None:
+        self._navigate(self.path_edit.text().strip())
 
     def _browse_directory(self) -> None:
-        chosen = filedialog.askdirectory(parent=self, title="选择目录", initialdir=str(self.current_dir))
+        from PySide6.QtWidgets import QFileDialog as _QFileDialog
+        chosen = _QFileDialog.getExistingDirectory(self, "选择目录", str(self.current_dir))
         if chosen:
             self._navigate(chosen)
 
-    def _navigate(self, directory: str | Path) -> None:
-        path = Path(directory).expanduser()
-        try:
-            if not path.exists() or not path.is_dir():
-                self.status_var.set(f"目录不存在：{path}")
-                try:
-                    self.bell()
-                except tk.TclError:
-                    pass
-                return
-            path = path.resolve()
-            subdirs: List[Path] = []
-            images: List[Path] = []
-            for item in sorted(path.iterdir(), key=lambda p: p.name.casefold()):
-                if item.name.startswith("."):
-                    continue
-                try:
-                    if item.is_dir() and not item.is_symlink():
-                        subdirs.append(item)
-                    elif item.is_file() and item.suffix.lower() in IMAGE_EXTS:
-                        images.append(item)
-                except OSError:
-                    continue
-        except OSError as exc:
-            self.status_var.set(f"无法读取目录：{exc}")
-            return
-        self.current_dir = path
-        self.path_var.set(str(path))
-        self.tree.delete(*self.tree.get_children())
+    def _reload(self) -> None:
+        self.tree.clear()
         self._rows.clear()
-        idx = 0
-        for folder in subdirs:
-            iid = str(idx)
-            idx += 1
-            self._rows[iid] = (str(folder), True)
-            self.tree.insert("", "end", iid=iid, values=(folder.name, "文件夹", ""))
-        for image in images:
-            iid = str(idx)
-            idx += 1
-            self._rows[iid] = (str(image), False)
+        self._items.clear()
+        rows: List[Tuple[Path, bool]] = []
+        try:
+            entries = sorted(self.current_dir.iterdir(), key=lambda p: p.name.casefold())
+        except OSError as exc:
+            self.status_label.setText(f"无法读取目录：{exc}")
+            return
+        for entry in entries:
+            if entry.name.startswith("."):
+                continue
             try:
-                size_text = _format_size(image.stat().st_size)
+                if entry.is_dir():
+                    if entry.is_symlink() or _is_skipped_dir(entry.name):
+                        continue
+                    rows.append((entry, True))
+                elif entry.is_file() and entry.suffix.lower() in IMAGE_EXTS:
+                    rows.append((entry, False))
             except OSError:
-                size_text = ""
-            self.tree.insert("", "end", iid=iid, values=(image.name, "图片", size_text))
-        self.info_counts = (len(subdirs), len(images))
+                continue
+        subs = sum(1 for _p, is_dir in rows if is_dir)
+        imgs = len(rows) - subs
+        for path, is_dir in rows:
+            size_text = ""
+            if not is_dir:
+                try:
+                    size_text = _format_size(path.stat().st_size)
+                except OSError:
+                    size_text = ""
+            item = QTreeWidgetItem([path.name, "文件夹" if is_dir else "图片", size_text])
+            item.setData(0, Qt.ItemDataRole.UserRole, (str(path), is_dir))
+            self.tree.addTopLevelItem(item)
+            self._items.append(item)
+        self.info_counts = (subs, imgs)
         self._update_status()
 
     def _update_status(self) -> None:
         subs, imgs = getattr(self, "info_counts", (0, 0))
-        selected = len(self.tree.selection())
+        selected = len(self.tree.selectedItems())
         base = f"当前目录：{subs} 个子目录，{imgs} 张图片"
         if selected:
             base += f"    已选 {selected} 项"
         base += "（非图片文件不显示）"
-        self.status_var.set(base)
+        try:
+            self.status_label.setText(base)
+        except Exception:  # noqa: BLE001
+            pass
 
     # ------------------------------------------------------------------ 交互
-    def _on_double_click(self, event) -> None:
-        row_id = self.tree.identify_row(event.y)
-        if not row_id:
+    def _on_double_click(self, item: QTreeWidgetItem, _column: int) -> None:
+        data = item.data(0, Qt.ItemDataRole.UserRole)
+        if not data:
             return
-        info = self._rows.get(row_id)
-        if not info:
-            return
-        path_str, is_dir = info
+        path_str, is_dir = data
         if is_dir:
             self._navigate(path_str)
         else:
             self.result = [(str(Path(path_str).resolve()), Path(path_str).name)]
-            self._close()
+            self.accept()
 
     def _select_all_images(self) -> None:
-        image_iids = [iid for iid, (_path, is_dir) in self._rows.items() if not is_dir]
-        if image_iids:
-            self.tree.selection_set(image_iids)
+        self.tree.clearSelection()
+        for item in self._items:
+            data = item.data(0, Qt.ItemDataRole.UserRole)
+            if data and not data[1]:
+                item.setSelected(True)
         self._update_status()
 
     def _collect_selected(self) -> List[Tuple[str, str]]:
-        selected = []
-        for iid in self.tree.selection():
-            info = self._rows.get(iid)
-            if info:
-                selected.append(info)
-        return selection_entries(selected, recursive=bool(self.recursive_var.get()))
+        selected: List[Tuple[str, bool]] = []
+        for item in self.tree.selectedItems():
+            data = item.data(0, Qt.ItemDataRole.UserRole)
+            if data:
+                selected.append((str(data[0]), bool(data[1])))
+        return selection_entries(selected, recursive=bool(self.recursive_cb.isChecked()))
 
     def _add_selected(self) -> None:
         entries = self._collect_selected()
         if not entries:
-            self.status_var.set("没有可添加的图片：请先选中图片或包含图片的目录（可勾选递归遍历子目录）")
-            try:
-                self.bell()
-            except tk.TclError:
-                pass
+            self.status_label.setText("没有可添加的图片：请先选中图片或包含图片的目录（可勾选递归遍历子目录）")
             return
         self.result = entries
-        self._close()
+        self.accept()
 
     def _add_current_recursive(self) -> None:
-        entries = directory_image_entries(self.current_dir, recursive=bool(self.recursive_var.get()))
+        entries = directory_image_entries(self.current_dir, recursive=bool(self.recursive_cb.isChecked()))
         if not entries:
-            self.status_var.set("当前目录（及子目录）下没有找到支持的图片文件")
-            try:
-                self.bell()
-            except tk.TclError:
-                pass
+            self.status_label.setText("当前目录（及子目录）下没有找到支持的图片文件")
             return
         self.result = entries
-        self._close()
+        self.accept()
 
-    def _cancel(self) -> None:
-        self.result = []
-        self._close()
-
-    def _close(self) -> None:
-        try:
-            self.grab_release()
-        except tk.TclError:
-            pass
-        self.destroy()
-
-    def show(self) -> List[Tuple[str, str]]:
-        try:
-            self.grab_set()
-        except tk.TclError:
-            pass
-        self.wait_window(self)
+    def show(self) -> List[Tuple[str, str]]:  # noqa: D401 - 保持与旧接口一致
+        self.exec()
         return self.result

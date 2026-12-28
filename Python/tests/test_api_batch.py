@@ -15,26 +15,7 @@ from pathlib import Path
 from PIL import Image
 
 from qcore_watermark import api_batch, watermark
-
-try:
-    import tkinter as tk
-    TK_AVAILABLE = True
-except Exception:  # noqa: BLE001
-    tk = None  # type: ignore[assignment]
-    TK_AVAILABLE = False
-
-
-def _tk_usable() -> bool:
-    if not TK_AVAILABLE:
-        return False
-    try:
-        root = tk.Tk()
-        root.withdraw()
-        root.destroy()
-        return True
-    except Exception:  # noqa: BLE001
-        return False
-
+from tests._qt_helpers import close_app, make_app, pump, qt_available
 
 def _png_bytes(image: Image.Image) -> bytes:
     buf = io.BytesIO()
@@ -420,69 +401,62 @@ class ApiBatchTests(unittest.TestCase):
         )
 
     def test_11_gui_result_selection_layout_is_stable(self):
-        """选中不同结果时，列表宽度、详情宽度、结果区高度与页面滚动位置不得抖动。"""
-        if not _tk_usable():
-            self.skipTest("当前环境无法创建 Tk 窗口")
-        from qcore_watermark.gui.app import WatermarkApp
-        with tempfile.TemporaryDirectory(prefix="qcore_api_gui_layout_") as tmp:
-            root = tk.Tk()
-            try:
-                root.attributes("-alpha", 0.0)
-            except tk.TclError:
-                pass
-            root.geometry("1180x760+20+20")
-            try:
-                app = WatermarkApp(
-                    root, theme_name="light", plugin_dirs=[],
-                    default_plugin_dir=str(Path(tmp) / "plugins"),
-                    config_path=str(Path(tmp) / "gui_config.json"),
-                )
-                app._select_tab("api")
-                root.update()
-                tab = app.tab_widgets["api"]
-                scroll = tab.winfo_children()[0]
-                records = [
-                    {
-                        "status": "成功", "text": "短水印", "url": "/img/a.jpg",
-                        "algorithm": 1, "algorithm_name": "blind", "confidence": 0.92,
-                        "extended": False, "width": 100, "height": 100,
-                        "size_bytes": 1000, "elapsed_ms": 12, "index": 1,
-                    },
-                    {
-                        "status": "成功", "text": "长水印文本" * 20,
-                        "url": "https://api.example.com/Upload/Images/2026/09/03/" + "a" * 90 + "/image_141018_ID5.jpg",
-                        "algorithm": 2, "algorithm_name": "blind_watermark_extended", "confidence": 0.98,
-                        "extended": True, "width": 4000, "height": 3000,
-                        "size_bytes": 2345678, "elapsed_ms": 1234, "index": 2,
-                    },
-                ]
-                items = []
-                for rec in records:
-                    rid = tab.tree.insert("", "end", values=(rec["index"], rec["status"], rec["text"], rec["url"], ""))
-                    tab._item_records[rid] = rec
-                    items.append(rid)
-                root.update()
-                snapshots = []
-                for rid in items:
-                    tab.tree.selection_set(rid)
-                    tab._on_select()
-                    root.update()
-                    root.update_idletasks()
-                    snapshots.append((
-                        tab.tree.winfo_width(), tab.tree.winfo_height(),
-                        tab.result_panel.winfo_width(), tab.result_panel.winfo_height(),
-                        tab.result_panel.master.winfo_height(),
-                        tuple(round(v, 4) for v in scroll.canvas.yview()),
-                    ))
-                self.assertEqual(snapshots[0], snapshots[1])
-                self.assertGreaterEqual(tab.result_panel.winfo_width(), 320)
-            finally:
-                try:
-                    if "app" in locals():
-                        app._closing = True
-                    root.destroy()
-                except Exception:  # noqa: BLE001
-                    pass
+        """选中不同结果时，列表/详情区尺寸与分隔条位置不得抖动。"""
+        if not qt_available():
+            self.skipTest("当前环境未安装 PySide6")
+        qt_app, app, tmp, tmp_path, _ = make_app("qcore_api_gui_layout_")
+        try:
+            app.show()
+            app._select_tab("api")
+            qt_app.processEvents()
+            tab = app.tab_instances["api"]
+            records = [
+                {"status": "成功", "text": "短水印", "url": "/img/a.jpg",
+                 "algorithm": 1, "algorithm_name": "blind", "confidence": 0.92,
+                 "extended": False, "width": 100, "height": 100,
+                 "size_bytes": 1000, "elapsed_ms": 12, "index": 1},
+                {"status": "成功", "text": "长水印文本" * 20,
+                 "url": "https://api.example.com/Upload/Images/2026/09/03/" + "a" * 90 + "/image_141018_ID5.jpg",
+                 "algorithm": 2, "algorithm_name": "blind_watermark_extended", "confidence": 0.98,
+                 "extended": True, "width": 4000, "height": 3000,
+                 "size_bytes": 2345678, "elapsed_ms": 1234, "index": 2},
+            ]
+            items = [tab._insert_record(rec) for rec in records]
+            tab._update_empty_state()
+            qt_app.processEvents()
+            snapshots = []
+            for item in items:
+                tab.tree.setCurrentItem(item)
+                tab._on_select()
+                qt_app.processEvents()
+                snapshots.append((
+                    tab.tree.width(), tab.preview_holder.height(),
+                    tab.result_panel.height(), tab.result_panel.text_edit.height(),
+                    tuple(tab.splitter.sizes()),
+                ))
+            self.assertEqual(snapshots[0], snapshots[1])
+            self.assertGreaterEqual(tab.splitter.sizes()[1], 340)
+        finally:
+            close_app(qt_app, app, tmp)
+
+    def test_10_total_count_field_pagination(self):
+        cfg = api_batch.ApiBatchConfig(
+            url_template=self.base("/api/template?page={page}&page_size={page_size}"),
+            data_path="data.list",
+            url_field="images",
+            separator="|",
+            pagination_mode="auto",
+            page_size=2,
+            total_count_path="TotalAccount",
+            workers=2,
+            timeout=10,
+        )
+        res = api_batch.run_api_batch(cfg)
+        self.assertEqual(res["fetch"]["pages_fetched"], 2)
+        self.assertEqual(res["fetch"]["stop_reason"], "total_count")
+        self.assertEqual(len(res["urls"]), 3)
+        self.assertEqual(res["summary"]["success"], 3)
+        self.assertEqual([entry[2] for entry in self.server.request_log], [1, 2])
 
     def test_12_preview_cache_copy_and_export_visibility(self):
         """下载后应生成预览缓存；选中可看图片与可复制水印；导出后路径与打开按钮可见。"""
@@ -508,166 +482,90 @@ class ApiBatchTests(unittest.TestCase):
                     self.assertGreater(img.width, 0)
                     self.assertGreater(img.height, 0)
 
-            if not _tk_usable():
-                self.skipTest("当前环境无法创建 Tk 窗口")
-            from qcore_watermark.gui.app import WatermarkApp
-            root = tk.Tk()
+            if not qt_available():
+                self.skipTest("当前环境未安装 PySide6")
+            qt_app, app, tmp_obj, tmp_path, _ = make_app("qcore_api_preview_gui_")
             try:
-                root.attributes("-alpha", 0.0)
-            except tk.TclError:
-                pass
-            root.geometry("1180x760+20+20")
-            try:
-                app = WatermarkApp(
-                    root, theme_name="light", plugin_dirs=[],
-                    default_plugin_dir=str(Path(tmp) / "plugins"),
-                    config_path=str(Path(tmp) / "gui_config.json"),
-                )
+                app.show()
                 app._select_tab("api")
-                root.update()
-                tab = app.tab_widgets["api"]
-                tab.url_var.set(cfg.url_template)
-                tab.data_path_var.set("data.list")
-                tab.url_field_var.set("images")
-                tab.separator_var.set("|")
-                tab.total_count_path_var.set("TotalAccount")
-                tab.page_size_var.set("2")
-                tab.workers_var.set("2")
+                qt_app.processEvents()
+                tab = app.tab_instances["api"]
+                tab.url_edit.setText(cfg.url_template)
+                tab.data_path_edit.setText("data.list")
+                tab.url_field_edit.setText("images")
+                tab.separator_box.setCurrentText("|")
+                tab.total_count_path_edit.setText("TotalAccount")
+                tab.page_size_spin.setValue(2)
+                tab.workers_spin.setValue(2)
                 tab._run()
-                deadline = time.time() + 30
-                while time.time() < deadline:
-                    root.update()
-                    if not app.busy and len(tab._results) >= 3:
-                        break
-                    time.sleep(0.02)
-                root.update()
+                self.assertTrue(pump(qt_app, app, 30, lambda: not app.busy and len(tab._results) >= 3))
                 self.assertEqual(len(tab._results), 3)
-                children = tab.tree.get_children()
-                self.assertTrue(children)
-                first = children[0]
-                tab.tree.selection_set(first)
-                tab.tree.focus(first)
+                self.assertEqual(tab.tree.topLevelItemCount(), 3)
+                first = tab.tree.topLevelItem(0)
+                tab.tree.setCurrentItem(first)
                 tab._on_select()
-                root.update()
-                record = tab._item_records[first]
+                qt_app.processEvents()
+                record = first.data(0, 0x0100)  # Qt.ItemDataRole.UserRole
                 self.assertTrue(Path(record["preview_path"]).is_file())
                 self.assertIsNotNone(tab.result_preview.image)
-                self.assertIn("原图 300 × 300 像素", tab.result_preview.info_var.get())
-                self.assertTrue(tab.copy_text_btn.instate(["!disabled"]))
-                self.assertTrue(tab.copy_url_btn.instate(["!disabled"]))
+                self.assertIn("原图 300 × 300 像素", tab.preview_info_label.text())
+                self.assertTrue(tab.copy_text_btn.isEnabled())
+                self.assertTrue(tab.copy_url_btn.isEnabled())
                 tab._copy_selected_text()
-                self.assertEqual(root.clipboard_get(), record["text"])
+                self.assertEqual(qt_app.clipboard().text(), record["text"])
 
-                out_path = Path(tmp) / "导出结果.json"
+                out_path = tmp_path / "导出结果.json"
                 returned = tab._export_to_path(str(out_path), "json", reveal=False)
-                self.assertEqual(returned, str(out_path.resolve()))
+                self.assertEqual(Path(returned).resolve(), out_path.resolve())
                 self.assertTrue(out_path.is_file())
                 exported = json.loads(out_path.read_text(encoding="utf-8"))
                 self.assertEqual(len(exported["results"]), 3)
                 self.assertTrue(all("preview_path" not in r for r in exported["results"]))
-                self.assertIn("导出结果.json", tab.export_path_var.get())
-                self.assertTrue(tab.open_export_btn.instate(["!disabled"]))
-                self.assertTrue(tab.reveal_export_btn.instate(["!disabled"]))
-                self.assertEqual(tab._last_export_path, str(out_path.resolve()))
+                self.assertIn("导出结果.json", tab.export_path_label.text())
+                self.assertTrue(tab.open_export_btn.isEnabled())
+                self.assertTrue(tab.reveal_export_btn.isEnabled())
+                self.assertEqual(Path(tab._last_export_path).resolve(), out_path.resolve())
             finally:
-                try:
-                    if "app" in locals():
-                        for widget in list(app.tab_widgets.values()):
-                            handler = getattr(widget, "on_close", None)
-                            if callable(handler):
-                                handler()
-                        app._closing = True
-                    root.destroy()
-                except Exception:  # noqa: BLE001
-                    pass
-
-    def test_10_total_count_field_pagination(self):
-        cfg = api_batch.ApiBatchConfig(
-            url_template=self.base("/api/template?page={page}&page_size={page_size}"),
-            data_path="data.list",
-            url_field="images",
-            separator="|",
-            pagination_mode="auto",
-            page_size=2,
-            total_count_path="TotalAccount",
-            workers=2,
-            timeout=10,
-        )
-        res = api_batch.run_api_batch(cfg)
-        self.assertEqual(res["fetch"]["pages_fetched"], 2)
-        self.assertEqual(res["fetch"]["stop_reason"], "total_count")
-        self.assertEqual(len(res["urls"]), 3)
-        self.assertEqual(res["summary"]["success"], 3)
-        self.assertEqual([entry[2] for entry in self.server.request_log], [1, 2])
+                close_app(qt_app, app, tmp_obj)
 
     def test_08_gui_tab_integration(self):
-        if not _tk_usable():
-            self.skipTest("当前环境无法创建 Tk 窗口")
-        from qcore_watermark.gui.app import WatermarkApp
-        with tempfile.TemporaryDirectory(prefix="qcore_api_gui_") as tmp:
-            root = tk.Tk()
-            root.withdraw()
-            try:
-                app = WatermarkApp(
-                    root, theme_name="light", plugin_dirs=[],
-                    default_plugin_dir=str(Path(tmp) / "plugins"),
-                    config_path=str(Path(tmp) / "gui_config.json"),
-                )
-                root.update()
-                self.assertIn("api", app.tab_instances)
-                app._select_tab("api")
-                root.update()
-                tab = app.tab_widgets["api"]
-                tab.url_var.set(self.base("/api/template?page={page}&page_size={page_size}"))
-                tab.data_path_var.set("data.list")
-                tab.url_field_var.set("images")
-                tab.separator_var.set("|")
-                tab.total_pages_path_var.set("data.totalPages")
-                tab.page_size_var.set("2")
-                tab.workers_var.set("2")
-                tab._run()
-                deadline = time.time() + 30
-                while time.time() < deadline:
-                    root.update()
-                    if not app.busy and len(tab._results) >= 3:
-                        break
-                    time.sleep(0.02)
-                root.update()
-                self.assertEqual(len(tab._results), 3)
-                self.assertEqual(tab._url_total, 3)
-                self.assertEqual(tab._last_summary.get("success"), 3)
-                self.assertEqual({r["text"] for r in tab._results}, {"API-水印-1", "API-水印-2", "API-水印-3"})
-                children = tab.tree.get_children()
-                self.assertEqual(len(children), 3)
-                tab.tree.selection_set(children[0])
-                tab.tree.focus(children[0])
-                tab._on_select()
-                self.assertIn(tab.result_text.get("1.0", "end-1c").strip(), {"API-水印-1", "API-水印-2", "API-水印-3"})
-                # 配置已持久化
-                saved = json.loads((Path(tmp) / "gui_config.json").read_text(encoding="utf-8"))
-                self.assertEqual(saved["api"]["data_path"], "data.list")
-                self.assertEqual(saved["api"]["separator"], "|")
-                self.assertEqual(saved["api"]["total_pages_path"], "data.totalPages")
-                # 清空结果
-                tab._clear_results()
-                self.assertEqual(len(tab._results), 0)
-                self.assertEqual(tab.tree.get_children(), ())
-                # 参数校验错误内联提示
-                tab.url_var.set("")
-                tab._preview()
-                self.assertIn("参数错误", tab.error_var.get())
-            finally:
-                try:
-                    if "app" in locals():
-                        for widget in list(app.tab_widgets.values()):
-                            handler = getattr(widget, "on_close", None)
-                            if callable(handler):
-                                handler()
-                        app._closing = True
-                    root.destroy()
-                except Exception:  # noqa: BLE001
-                    pass
-
+        if not qt_available():
+            self.skipTest("当前环境未安装 PySide6")
+        qt_app, app, tmp, tmp_path, _ = make_app("qcore_api_gui_")
+        try:
+            self.assertIn("api", app.tab_instances)
+            app._select_tab("api")
+            tab = app.tab_instances["api"]
+            tab.url_edit.setText(self.base("/api/template?page={page}&page_size={page_size}"))
+            tab.data_path_edit.setText("data.list")
+            tab.url_field_edit.setText("images")
+            tab.separator_box.setCurrentText("|")
+            tab.total_pages_path_edit.setText("data.totalPages")
+            tab.page_size_spin.setValue(2)
+            tab.workers_spin.setValue(2)
+            tab._run()
+            self.assertTrue(pump(qt_app, app, 30, lambda: not app.busy and len(tab._results) >= 3))
+            self.assertEqual(len(tab._results), 3)
+            self.assertEqual(tab._url_total, 3)
+            self.assertEqual(tab._last_summary.get("success"), 3)
+            self.assertEqual({r["text"] for r in tab._results}, {"API-水印-1", "API-水印-2", "API-水印-3"})
+            self.assertEqual(tab.tree.topLevelItemCount(), 3)
+            first = tab.tree.topLevelItem(0)
+            tab.tree.setCurrentItem(first)
+            tab._on_select()
+            self.assertIn(tab.result_text.toPlainText().strip(), {"API-水印-1", "API-水印-2", "API-水印-3"})
+            saved = json.loads((tmp_path / "gui_config.json").read_text(encoding="utf-8"))
+            self.assertEqual(saved["api"]["data_path"], "data.list")
+            self.assertEqual(saved["api"]["separator"], "|")
+            self.assertEqual(saved["api"]["total_pages_path"], "data.totalPages")
+            tab._clear_results()
+            self.assertEqual(len(tab._results), 0)
+            self.assertEqual(tab.tree.topLevelItemCount(), 0)
+            tab.url_edit.setText("")
+            tab._preview()
+            self.assertIn("参数错误", tab.error_label.text())
+        finally:
+            close_app(qt_app, app, tmp)
 
     def test_13_parse_url_text_handles_brackets_parentheses_and_dedupe(self):
         sample = (
@@ -738,97 +636,61 @@ class ApiBatchTests(unittest.TestCase):
             self.assertEqual(empty_events[0]["url_count"], 0)
 
     def test_15_gui_url_text_mode_integration(self):
-        if not _tk_usable():
-            self.skipTest("当前环境无法创建 Tk 窗口")
-        from qcore_watermark.gui.app import WatermarkApp
-        with tempfile.TemporaryDirectory(prefix="qcore_url_gui_") as tmp:
-            root = tk.Tk()
-            root.withdraw()
-            try:
-                app = WatermarkApp(
-                    root, theme_name="light", plugin_dirs=[],
-                    default_plugin_dir=str(Path(tmp) / "plugins"),
-                    config_path=str(Path(tmp) / "gui_config.json"),
-                )
-                app._select_tab("api")
-                root.update()
-                tab = app.tab_widgets["api"]
-                # 默认仍为接口分页模式，不影响既有接口配置
-                self.assertEqual(tab._source_key(), "api")
-                self.assertTrue(tab.api_box.winfo_manager())
-                self.assertFalse(tab.url_text_box.winfo_manager())
-                # 切到 URL 文本模式
-                tab.source_key_var.set("url_text")
-                tab._toggle_source()
-                root.update()
-                self.assertFalse(tab.api_box.winfo_manager())
-                self.assertFalse(tab.fields_box.winfo_manager())
-                self.assertTrue(tab.url_text_box.winfo_manager())
-                self.assertFalse(tab.preview_btn.winfo_manager())
-                # 未识别到 URL 时给出内联错误，不启动任务
-                tab.url_text.insert("1.0", "没有链接")
-                tab._run()
-                self.assertIn("未识别到有效的图片 URL", tab.error_var.get())
-                self.assertFalse(app.busy)
-                # 输入带括号与重复的 URL 文本并提取
-                text = (
-                    f"【{self.base('/img/good1.png')}\n"
-                    f"{self.base('/img/good2.png')}\n"
-                    f"{self.base('/img/good1.png')}】"
-                )
-                tab.url_text.delete("1.0", "end")
-                tab.url_text.insert("1.0", text)
-                tab._update_url_count()
-                self.assertIn("识别到 2 个 URL", tab.url_text_count_var.get())
-                tab.workers_var.set("2")
-                tab.timeout_var.set("10")
-                tab._run()
-                deadline = time.time() + 30
-                while time.time() < deadline:
-                    root.update()
-                    if not app.busy and len(tab._results) >= 2:
-                        break
-                    time.sleep(0.02)
-                root.update()
-                self.assertEqual(tab.error_var.get(), "")
-                self.assertEqual(len(tab._results), 2)
-                self.assertEqual(tab._url_total, 2)
-                self.assertEqual(tab._last_fetch.get("source"), "url_text")
-                self.assertEqual({r["text"] for r in tab._results}, {"API-水印-1", "API-水印-2"})
-                self.assertIn("URL 文本", tab.stats_var.get())
-                children = tab.tree.get_children()
-                tab.tree.selection_set(children[0])
-                tab.tree.focus(children[0])
-                tab._on_select()
-                self.assertIn(tab.result_text.get("1.0", "end-1c").strip(), {"API-水印-1", "API-水印-2"})
-                saved = json.loads((Path(tmp) / "gui_config.json").read_text(encoding="utf-8"))
-                self.assertEqual(saved["api"]["source_mode"], "url_text")
-                self.assertIn("/img/good1.png", saved["api"]["url_text"])
-                # 参数校验
-                tab.url_text.delete("1.0", "end")
-                tab.url_text.insert("1.0", self.base("/img/good1.png"))
-                tab.workers_var.set("0")
-                tab._run()
-                self.assertIn("并发数", tab.error_var.get())
-                # 切回接口模式恢复原配置区
-                tab.source_key_var.set("api")
-                tab._toggle_source()
-                root.update()
-                self.assertTrue(tab.api_box.winfo_manager())
-                self.assertTrue(tab.fields_box.winfo_manager())
-                self.assertFalse(tab.url_text_box.winfo_manager())
-                self.assertTrue(tab.preview_btn.winfo_manager())
-            finally:
-                try:
-                    if "app" in locals():
-                        for widget in list(app.tab_widgets.values()):
-                            handler = getattr(widget, "on_close", None)
-                            if callable(handler):
-                                handler()
-                        app._closing = True
-                    root.destroy()
-                except Exception:  # noqa: BLE001
-                    pass
+        if not qt_available():
+            self.skipTest("当前环境未安装 PySide6")
+        qt_app, app, tmp, tmp_path, _ = make_app("qcore_url_gui_")
+        try:
+            app._select_tab("api")
+            tab = app.tab_instances["api"]
+            self.assertEqual(tab._source_key(), "api")
+            self.assertTrue(tab.api_box.isVisibleTo(tab))
+            self.assertFalse(tab.url_text_box.isVisibleTo(tab))
+            tab.source_url_radio.setChecked(True)
+            tab._toggle_source()
+            self.assertFalse(tab.api_box.isVisibleTo(tab))
+            self.assertFalse(tab.fields_box.isVisibleTo(tab))
+            self.assertTrue(tab.url_text_box.isVisibleTo(tab))
+            self.assertFalse(tab.preview_btn.isVisibleTo(tab))
+            tab.url_text.setPlainText("没有链接")
+            tab._run()
+            self.assertIn("未识别到有效的图片 URL", tab.error_label.text())
+            self.assertFalse(app.busy)
+            text = (
+                f"【{self.base('/img/good1.png')}\n"
+                f"{self.base('/img/good2.png')}\n"
+                f"{self.base('/img/good1.png')}】"
+            )
+            tab.url_text.setPlainText(text)
+            tab._update_url_count()
+            self.assertIn("识别到 2 个 URL", tab.url_count_label.text())
+            tab.url_workers_spin.setValue(2)
+            tab.url_timeout_spin.setValue(10.0)
+            tab._run()
+            self.assertTrue(pump(qt_app, app, 30, lambda: not app.busy and len(tab._results) >= 2))
+            self.assertEqual(tab.error_label.text(), "")
+            self.assertEqual(len(tab._results), 2)
+            self.assertEqual(tab._url_total, 2)
+            self.assertEqual(tab._last_fetch.get("source"), "url_text")
+            self.assertEqual({r["text"] for r in tab._results}, {"API-水印-1", "API-水印-2"})
+            self.assertIn("URL 文本", tab.stats_label.text())
+            children = [tab.tree.topLevelItem(i) for i in range(tab.tree.topLevelItemCount())]
+            tab.tree.setCurrentItem(children[0])
+            tab._on_select()
+            self.assertIn(tab.result_text.toPlainText().strip(), {"API-水印-1", "API-水印-2"})
+            saved = json.loads((tmp_path / "gui_config.json").read_text(encoding="utf-8"))
+            self.assertEqual(saved["api"]["source_mode"], "url_text")
+            self.assertIn("/img/good1.png", saved["api"]["url_text"])
+            tab.url_text.setPlainText("仍然没有链接")
+            tab._run()
+            self.assertIn("未识别到有效的图片 URL", tab.error_label.text())
+            tab.source_api_radio.setChecked(True)
+            tab._toggle_source()
+            self.assertTrue(tab.api_box.isVisibleTo(tab))
+            self.assertTrue(tab.fields_box.isVisibleTo(tab))
+            self.assertFalse(tab.url_text_box.isVisibleTo(tab))
+            self.assertTrue(tab.preview_btn.isVisibleTo(tab))
+        finally:
+            close_app(qt_app, app, tmp)
 
 
 if __name__ == "__main__":

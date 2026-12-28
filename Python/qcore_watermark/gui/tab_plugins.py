@@ -1,16 +1,22 @@
-"""插件中心页签：管理插件目录、查看已加载插件/工具/钩子、执行插件工具并安装示例插件。"""
+"""插件中心页签（PySide6）：管理插件目录、查看已加载插件/工具/钩子、执行插件工具并安装示例插件。"""
 
 from __future__ import annotations
 
 import json
 from pathlib import Path
-
-from tkinter import filedialog, messagebox, ttk
-import tkinter as tk
+from typing import Any, Optional
 
 from PIL import Image
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (
+    QAbstractItemView, QFileDialog, QGridLayout, QHBoxLayout, QLabel, QMessageBox,
+    QPlainTextEdit, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
+)
 
-from .common import BaseTab, ImagePreview, ScrollableFrame, copy_to_clipboard, make_text, open_path_external
+from .common import (
+    BaseTab, ImagePreview, copy_to_clipboard, make_button, make_label, make_scroll_body,
+    make_text_edit, open_path_external,
+)
 from .plugins import EXAMPLE_PLUGIN_SOURCE, HOOK_EVENTS, ToolInfo
 
 
@@ -18,10 +24,11 @@ API_DOC = """插件开放接口（在插件 .py 文件中定义 register(api)）
 
 可用 API：
   api.register_tool(name, callback, description="", group="插件")
-      callback(api) 在后台线程执行，只做计算/文件处理，不要直接操作 Tk 控件；
+      callback(api) 在后台线程执行，只做计算/文件处理，不要直接操作 Qt 控件；
       可返回文本、字典（可含 text/image/path）或 PIL.Image，由主线程展示
   api.register_tab(title, factory, description="")
-      factory(parent, api) -> 返回一个 ttk.Frame 作为新页签，可自由使用 Tkinter/ttk 与核心 API
+      factory(parent, api) -> 在 parent 上构建 PySide6 界面并返回 parent 即可；
+      可自由使用 PySide6 控件与核心 API
   api.register_hook(event, callback)
       事件：image_loaded(path)、result(kind, data)、task_started(title)、
             task_finished(title, data)、app_ready()
@@ -34,136 +41,158 @@ API_DOC = """插件开放接口（在插件 .py 文件中定义 register(api)）
   也可点击“添加插件文件…”加载任意位置的 .py 文件。
 
 最小示例：
+  from PySide6.QtWidgets import QLabel, QVBoxLayout
+
   def register(api):
       def hello(plugin_api):
           return {"text": "Hello from plugin"}
       api.register_tool("问候", hello, group="示例")
+
+      def build_tab(parent, plugin_api):
+          layout = QVBoxLayout(parent)
+          layout.addWidget(QLabel("Hello Plugin"))
+          return parent
+      api.register_tab("示例页签", build_tab)
 """
 
 
 class PluginsTab(BaseTab):
     title = "插件中心"
 
-    def build(self) -> None:
-        scroll = ScrollableFrame(self, self.theme, padding=0)
-        scroll.pack(fill="both", expand=True)
-        outer = ttk.Frame(scroll.inner, padding=20)
-        outer.pack(fill="both", expand=True)
-        ttk.Label(outer, text="插件中心（开放式扩展）", style="Title.TLabel").pack(anchor="w")
-        ttk.Label(outer, text="插件可以用纯 Python 注册新工具、新页签和事件钩子，扩展图形界面与自动化流程。",
-                  style="Subtitle.TLabel", wraplength=860, justify="left").pack(anchor="w", pady=(2, 4))
-        self.summary_var = tk.StringVar(value="")
-        ttk.Label(outer, textvariable=self.summary_var, style="Muted.TLabel",
-                  wraplength=860, justify="left").pack(anchor="w", pady=(0, 6))
-
-        dir_row = ttk.Frame(outer)
-        dir_row.pack(fill="x", pady=(0, 6))
-        ttk.Button(dir_row, text="重新加载插件", style="Accent.TButton", command=self._reload).pack(side="left")
-        ttk.Button(dir_row, text="添加插件文件…", command=self._add_plugin_file).pack(side="left", padx=(8, 0))
-        ttk.Button(dir_row, text="安装示例插件", command=self._install_example).pack(side="left", padx=(8, 0))
-        ttk.Button(dir_row, text="打开插件目录", command=self._open_dir).pack(side="left", padx=(8, 0))
-        ttk.Label(outer, text="插件目录：", style="Muted.TLabel").pack(anchor="w")
-        self.dir_var = tk.StringVar(value="")
-        ttk.Label(outer, textvariable=self.dir_var, style="Muted.TLabel", wraplength=860,
-                  justify="left").pack(anchor="w", pady=(0, 8))
-
-        main = ttk.Frame(outer)
-        main.pack(fill="x", pady=(0, 8))
-        main.columnconfigure(0, weight=3)
-        main.columnconfigure(1, weight=2)
-        left = ttk.Frame(main)
-        left.grid(row=0, column=0, sticky="nsew", padx=(0, 12))
-        right = ttk.Frame(main)
-        right.grid(row=0, column=1, sticky="nsew")
-
-        # 已加载插件
-        pl_box = ttk.Labelframe(left, text="已加载插件", padding=8)
-        pl_box.pack(fill="x")
-        wrap = ttk.Frame(pl_box)
-        wrap.pack(fill="both", expand=True)
-        wrap.rowconfigure(0, weight=1)
-        wrap.columnconfigure(0, weight=1)
-        self.plugin_tree = ttk.Treeview(wrap, columns=("name", "status", "desc", "path"), show="headings", height=4)
-        for col, text, width in (("name", "插件", 100), ("status", "状态", 60),
-                                 ("desc", "说明", 140), ("path", "路径", 200)):
-            self.plugin_tree.heading(col, text=text)
-            self.plugin_tree.column(col, width=width, stretch=(col in ("desc", "path")))
-        ysb = ttk.Scrollbar(wrap, orient="vertical", command=self.plugin_tree.yview)
-        xsb = ttk.Scrollbar(wrap, orient="horizontal", command=self.plugin_tree.xview)
-        self.plugin_tree.configure(yscrollcommand=ysb.set, xscrollcommand=xsb.set)
-        self.plugin_tree.grid(row=0, column=0, sticky="nsew")
-        ysb.grid(row=0, column=1, sticky="ns")
-        xsb.grid(row=1, column=0, sticky="ew")
-        self.plugin_tree.bind("<Double-1>", self._on_plugin_double_click)
-
-        # 已注册工具（整行展示，避免被预览区挤占）
-        tl_box = ttk.Labelframe(outer, text="已注册工具", padding=8)
-        tl_box.pack(fill="x", pady=(0, 8))
-        wrap2 = ttk.Frame(tl_box)
-        wrap2.pack(fill="both", expand=True)
-        wrap2.rowconfigure(0, weight=1)
-        wrap2.columnconfigure(0, weight=1)
-        self.tool_tree = ttk.Treeview(wrap2, columns=("name", "group", "plugin", "desc"), show="headings", height=4)
-        for col, text, width in (("name", "工具名称", 160), ("group", "分组", 90),
-                                 ("plugin", "来自插件", 130), ("desc", "说明", 300)):
-            self.tool_tree.heading(col, text=text)
-            self.tool_tree.column(col, width=width, stretch=(col == "desc"))
-        ysb2 = ttk.Scrollbar(wrap2, orient="vertical", command=self.tool_tree.yview)
-        xsb2 = ttk.Scrollbar(wrap2, orient="horizontal", command=self.tool_tree.xview)
-        self.tool_tree.configure(yscrollcommand=ysb2.set, xscrollcommand=xsb2.set)
-        self.tool_tree.grid(row=0, column=0, sticky="nsew")
-        ysb2.grid(row=0, column=1, sticky="ns")
-        xsb2.grid(row=1, column=0, sticky="ew")
-        self.tool_tree.bind("<Double-1>", lambda *_: self._run_selected())
-        tools_btn = ttk.Frame(tl_box)
-        tools_btn.pack(fill="x", pady=(6, 0))
-        ttk.Button(tools_btn, text="执行选中工具", style="Accent.TButton",
-                   command=self._run_selected).pack(side="left")
-        ttk.Label(tools_btn, text="双击工具也可执行", style="Muted.TLabel").pack(side="left", padx=(8, 0))
-
-        # 右侧：结果与文档
-        res_box = ttk.Labelframe(right, text="插件工具结果", padding=8)
-        res_box.pack(fill="x", pady=(0, 8))
-        self.preview = ImagePreview(res_box, self.theme, max_size=(260, 160))
-        self.preview.pack(fill="x")
-        res_tools = ttk.Frame(res_box)
-        res_tools.pack(fill="x", pady=(6, 0))
-        ttk.Button(res_tools, text="复制结果", style="Small.TButton", command=self._copy_result).pack(side="left")
-        ttk.Button(res_tools, text="清空结果", style="Small.TButton", command=self._clear_result).pack(side="left", padx=(6, 0))
-        self.result_text = make_text(res_box, self.theme, height=5)
-        self.result_text.pack(fill="x", pady=(6, 0))
-
-        doc_box = ttk.Labelframe(outer, text="插件开发说明", padding=8)
-        doc_box.pack(fill="x")
-        self.doc_text = make_text(doc_box, self.theme, height=9, wrap="word")
-        self.doc_text.pack(fill="both", expand=True)
-        self.doc_text.insert("1.0", API_DOC)
-        self.doc_text.configure(state="disabled")
-
+    def __init__(self, parent: Optional[QWidget], app: Any) -> None:
+        super().__init__(parent, app)
+        self._tools: list[ToolInfo] = []
+        self._build_ui()
         self.refresh()
 
-    def refresh(self):
+    # ------------------------------------------------------------------ 界面
+    def _build_ui(self) -> None:
+        body = make_scroll_body(self)
+        body.addWidget(make_label("插件中心（开放式扩展）", "title"))
+        sub = make_label("插件可以用纯 Python 注册新工具、新页签和事件钩子，扩展图形界面与自动化流程。", "hint")
+        sub.setWordWrap(True)
+        body.addWidget(sub)
+        self.summary_label = make_label("", "muted")
+        self.summary_label.setWordWrap(True)
+        body.addWidget(self.summary_label)
+
+        tools = QHBoxLayout()
+        tools.setSpacing(8)
+        self.reload_btn = make_button("重新加载插件", "primary", self._reload)
+        self.add_plugin_btn = make_button("添加插件文件…", "secondary", self._add_plugin_file)
+        self.install_example_btn = make_button("安装示例插件", "secondary", self._install_example)
+        self.open_dir_btn = make_button("打开插件目录", "secondary", self._open_dir)
+        for b in (self.reload_btn, self.add_plugin_btn, self.install_example_btn, self.open_dir_btn):
+            tools.addWidget(b)
+        tools.addStretch(1)
+        body.addLayout(tools)
+        self.dir_label = make_label("", "muted")
+        self.dir_label.setWordWrap(True)
+        self.dir_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        body.addWidget(self.dir_label)
+
+        main = QGridLayout()
+        main.setHorizontalSpacing(10)
+        main.setVerticalSpacing(8)
+        body.addLayout(main)
+        left_card = _SectionCard("已加载插件")
+        right_card = _SectionCard("插件工具结果")
+        main.addWidget(left_card, 0, 0)
+        main.addWidget(right_card, 0, 1)
+        main.setColumnStretch(0, 3)
+        main.setColumnStretch(1, 2)
+
+        self.plugin_tree = QTreeWidget()
+        self.plugin_tree.setColumnCount(4)
+        self.plugin_tree.setHeaderLabels(["插件", "状态", "说明", "路径"])
+        self.plugin_tree.setRootIsDecorated(False)
+        self.plugin_tree.setAlternatingRowColors(True)
+        self.plugin_tree.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.plugin_tree.setFixedHeight(160)
+        for col, width in ((0, 100), (1, 60), (2, 140), (3, 200)):
+            self.plugin_tree.setColumnWidth(col, width)
+        self.plugin_tree.header().setStretchLastSection(True)
+        self.plugin_tree.itemDoubleClicked.connect(self._on_plugin_double_click)
+        self.plugin_tree.setToolTip("双击插件行查看详情与错误信息")
+        left_card.body.addWidget(self.plugin_tree)
+
+        self.preview_holder = QWidget()
+        self.preview_holder.setFixedHeight(160)
+        ph = QVBoxLayout(self.preview_holder)
+        ph.setContentsMargins(0, 0, 0, 0)
+        self.preview = ImagePreview(self.preview_holder, min_height=150)
+        ph.addWidget(self.preview)
+        right_card.body.addWidget(self.preview_holder)
+        rbtns = QHBoxLayout()
+        self.copy_result_btn = make_button("复制结果", "secondary", self._copy_result)
+        self.clear_result_btn = make_button("清空结果", "secondary", self._clear_result)
+        rbtns.addWidget(self.copy_result_btn)
+        rbtns.addWidget(self.clear_result_btn)
+        rbtns.addStretch(1)
+        right_card.body.addLayout(rbtns)
+        self.result_text = make_text_edit("", readonly=True)
+        self.result_text.setFixedHeight(110)
+        right_card.body.addWidget(self.result_text)
+
+        tools_card = _SectionCard("已注册工具")
+        body.addWidget(tools_card)
+        self.tool_tree = QTreeWidget()
+        self.tool_tree.setColumnCount(4)
+        self.tool_tree.setHeaderLabels(["工具名称", "分组", "来自插件", "说明"])
+        self.tool_tree.setRootIsDecorated(False)
+        self.tool_tree.setAlternatingRowColors(True)
+        self.tool_tree.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.tool_tree.setFixedHeight(150)
+        self.tool_tree.setColumnWidth(0, 160)
+        self.tool_tree.setColumnWidth(1, 90)
+        self.tool_tree.setColumnWidth(2, 130)
+        self.tool_tree.header().setStretchLastSection(True)
+        self.tool_tree.itemDoubleClicked.connect(lambda *_: self._run_selected())
+        tools_card.body.addWidget(self.tool_tree)
+        trow = QHBoxLayout()
+        self.run_tool_btn = make_button("执行选中工具", "primary", self._run_selected)
+        trow.addWidget(self.run_tool_btn)
+        trow.addWidget(make_label("双击工具也可执行", "hint"))
+        trow.addStretch(1)
+        tools_card.body.addLayout(trow)
+
+        doc_card = _SectionCard("插件开发说明")
+        self.doc_text = make_text_edit("", readonly=True)
+        self.doc_text.setPlainText(API_DOC)
+        self.doc_text.setFixedHeight(220)
+        doc_card.body.addWidget(self.doc_text)
+        body.addWidget(doc_card)
+        body.addStretch(1)
+
+    # ------------------------------------------------------------------ 数据刷新
+    def refresh(self) -> None:
         manager = self.app.plugins
         dirs = manager.directories
         manual = [str(p) for p in manager.manual_files]
         text = "  |  ".join([str(d) for d in dirs] + manual)
-        self.dir_var.set(text or "（无）")
-        self.plugin_tree.delete(*self.plugin_tree.get_children())
+        self.dir_label.setText("插件目录：" + (text or "（无）"))
+        self.plugin_tree.clear()
         failed = 0
         for rec in manager.records:
             status = "已加载" if rec.error is None else "失败"
             if rec.error is not None:
                 failed += 1
-            self.plugin_tree.insert("", "end", values=(
+            item = QTreeWidgetItem([
                 rec.name, status, rec.description or "—",
                 str(rec.path) + (f"  [{rec.error}]" if rec.error else ""),
-            ))
-        self.tool_tree.delete(*self.tool_tree.get_children())
-        self._tools: list[ToolInfo] = list(manager.tools)
+            ])
+            item.setData(0, Qt.ItemDataRole.UserRole, rec)
+            item.setToolTip(2, rec.description or "")
+            item.setToolTip(3, str(rec.path) + (f"\n{rec.error}" if rec.error else ""))
+            self.plugin_tree.addTopLevelItem(item)
+        self.tool_tree.clear()
+        self._tools = list(manager.tools)
         for idx, tool in enumerate(self._tools):
-            self.tool_tree.insert("", "end", iid=str(idx),
-                                  values=(tool.name, tool.group, tool.plugin_name, tool.description or "—"))
-        self.summary_var.set(
+            item = QTreeWidgetItem([tool.name, tool.group, tool.plugin_name, tool.description or "—"])
+            item.setData(0, Qt.ItemDataRole.UserRole, idx)
+            item.setToolTip(3, tool.description or "")
+            self.tool_tree.addTopLevelItem(item)
+        self.summary_label.setText(
             f"插件：已加载 {len(manager.records) - failed} / 共 {len(manager.records)} 个"
             + (f" · 加载失败 {failed} 个（双击插件行查看错误）" if failed else "")
             + f" · 已注册工具 {len(self._tools)} 个 · 插件页签 {len(manager.tabs)} 个"
@@ -171,60 +200,54 @@ class PluginsTab(BaseTab):
         if failed:
             self.log(f"插件中心：{failed} 个插件加载失败，可双击插件行查看错误详情")
 
-    def _on_plugin_double_click(self, _event=None):
-        item = self.plugin_tree.focus()
-        if not item:
-            return
-        values = self.plugin_tree.item(item, "values")
-        if not values:
-            return
-        manager = self.app.plugins
-        rec = next((r for r in manager.records if r.name == values[0]), None)
-        lines = [
-            f"插件：{values[0]}",
-            f"状态：{values[1]}",
-            f"路径：{rec.path if rec else values[3]}",
-            f"说明：{rec.description if rec and rec.description else '（无）'}",
-        ]
-        if rec and rec.error:
-            lines.append("")
-            lines.append("加载错误：")
-            lines.append(rec.error)
-        self.result_text.delete("1.0", "end")
-        self.result_text.insert("1.0", "\n".join(lines))
-        self.log(f"查看插件详情：{values[0]}")
+    refresh_view = refresh
 
-    def _copy_result(self):
-        text = self.result_text.get("1.0", "end-1c").strip()
+    def _on_plugin_double_click(self, item: QTreeWidgetItem, _column: int) -> None:
+        rec = item.data(0, Qt.ItemDataRole.UserRole) if item is not None else None
+        if rec is None:
+            return
+        lines = [
+            f"插件：{rec.name}",
+            f"状态：{'已加载' if rec.error is None else '失败'}",
+            f"路径：{rec.path}",
+            f"说明：{rec.description or '（无）'}",
+        ]
+        if rec.error:
+            lines.extend(["", "加载错误：", rec.error])
+        self.result_text.setPlainText("\n".join(lines))
+        self.log(f"查看插件详情：{rec.name}")
+
+    def _copy_result(self) -> None:
+        text = self.result_text.toPlainText().strip()
         if not text:
-            self.toast("暂无结果可复制", kind="warning")
+            self.toast("暂无结果可复制", "warning")
             return
         copy_to_clipboard(self, text)
-        self.toast("已复制插件结果", kind="success")
+        self.toast("已复制插件结果", "success")
 
-    def _clear_result(self):
-        self.result_text.delete("1.0", "end")
+    def _clear_result(self) -> None:
+        self.result_text.clear()
         self.preview.clear()
         self.toast("已清空插件结果")
 
-    def _open_dir(self):
+    def _open_dir(self) -> None:
         manager = self.app.plugins
         manager.default_dir.mkdir(parents=True, exist_ok=True)
         open_path_external(manager.default_dir)
 
-    def _reload(self):
+    def _reload(self) -> None:
         self.app.plugins.load_all()
         self.refresh()
         self.app.refresh_plugins_ui()
         failed = sum(1 for rec in self.app.plugins.records if rec.error is not None)
         if failed:
-            self.toast(f"插件已重新加载，其中 {failed} 个失败（双击插件行查看原因）", kind="warning", duration=3600)
+            self.toast(f"插件已重新加载，其中 {failed} 个失败（双击插件行查看原因）", "warning")
         else:
-            self.toast("插件已重新加载", kind="success")
+            self.toast("插件已重新加载", "success")
 
-    def _add_plugin_file(self):
-        path = filedialog.askopenfilename(parent=self, title="选择 Python 插件文件",
-                                          filetypes=[("Python 插件", "*.py"), ("所有文件", "*.*")])
+    def _add_plugin_file(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(self, "选择 Python 插件文件", str(Path.home()),
+                                              "Python 插件 (*.py);;所有文件 (*)")
         if not path:
             return
         try:
@@ -232,56 +255,65 @@ class PluginsTab(BaseTab):
             self._reload()
             rec = next((r for r in self.app.plugins.records if str(r.path) == str(Path(path).resolve())), None)
             if rec is None:
-                self.toast("插件文件已加入列表，但未能加载", kind="warning")
+                self.toast("插件文件已加入列表，但未能加载", "warning")
             elif rec.error:
-                self.result_text.delete("1.0", "end")
-                self.result_text.insert("1.0", f"插件加载失败：{rec.error}")
-                self.toast("插件加载失败，错误详情已显示在结果区", kind="error", duration=3600)
+                self.result_text.setPlainText(f"插件加载失败：{rec.error}")
+                self.toast("插件加载失败，错误详情已显示在结果区", "error")
                 self.log(f"插件加载失败：{rec.error}")
             else:
                 self.log(f"插件文件已加载：{path}")
-                self.toast("插件文件已加载", kind="success")
+                self.toast("插件文件已加载", "success")
         except Exception as exc:  # noqa: BLE001
-            self.result_text.delete("1.0", "end")
-            self.result_text.insert("1.0", f"加载失败：{exc}")
-            self.toast(f"加载失败：{exc}", kind="error")
+            self.result_text.setPlainText(f"加载失败：{exc}")
+            self.toast(f"加载失败：{exc}", "error")
 
-    def _install_example(self):
+    def _install_example(self) -> None:
         target = self.app.plugins.default_dir / "example_plugin.py"
         if target.exists():
-            if not messagebox.askyesno("覆盖确认", f"示例插件已存在：\n{target}\n是否覆盖？", parent=self):
+            reply = QMessageBox.question(self, "覆盖确认", f"示例插件已存在：\n{target}\n是否覆盖？",
+                                         QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                                         QMessageBox.StandardButton.No)
+            if reply != QMessageBox.StandardButton.Yes:
                 return
         try:
             path = self.app.plugins.install_example()
             self._reload()
             self.log(f"示例插件已写入：{path}")
-            self.toast(f"示例插件已安装：{path}", kind="success", duration=3200)
+            self.toast(f"示例插件已安装：{path}", "success")
         except Exception as exc:  # noqa: BLE001
-            self.toast(f"安装失败：{exc}", kind="error")
+            self.toast(f"安装失败：{exc}", "error")
 
-    def _run_selected(self):
+    def _run_selected(self) -> None:
         if self.app.busy:
-            self.toast("已有后台任务正在运行，请等待完成或取消", kind="warning")
+            self.toast("已有后台任务正在运行，请等待完成或取消", "warning")
             return
-        sel = self.tool_tree.selection()
-        if not sel:
-            self.toast("请先在“已注册工具”中选中一个工具", kind="warning")
+        item = self.tool_tree.currentItem()
+        if item is None:
+            selected = self.tool_tree.selectedItems()
+            item = selected[0] if selected else None
+        if item is None:
+            self.toast("请先在“已注册工具”中选中一个工具", "warning")
             return
+        idx = item.data(0, Qt.ItemDataRole.UserRole)
         try:
-            tool = self._tools[int(sel[0])]
+            tool = self._tools[int(idx)]
         except Exception:  # noqa: BLE001
             return
+        if not hasattr(self.app.plugins, "run_tool"):
+            self.toast("当前插件管理器不支持执行工具", "warning")
+            return
         self.log(f"执行插件工具：{tool.plugin_name} / {tool.name}")
-        self.result_text.delete("1.0", "end")
-        self.result_text.insert("1.0", f"正在执行：{tool.plugin_name} / {tool.name} …")
+        self.result_text.setPlainText(f"正在执行：{tool.plugin_name} / {tool.name} …")
 
         def worker():
             return self.app.plugins.run_tool(tool)
 
-        self.run_task(f"插件工具：{tool.name}", worker, on_success=self._on_tool_result,
-                      on_error=lambda exc, tb: self._on_tool_error(exc, tb))
+        started = self.run_task(f"插件工具：{tool.name}", worker, on_success=self._on_tool_result,
+                                on_error=lambda exc, tb: self._on_tool_error(exc, tb))
+        if not started:
+            self.result_text.setPlainText("任务启动失败")
 
-    def _on_tool_result(self, result):
+    def _on_tool_result(self, result: Any) -> None:
         lines = []
         image = None
         if isinstance(result, Image.Image):
@@ -308,8 +340,7 @@ class PluginsTab(BaseTab):
                         image = str(p)
                     except Exception:  # noqa: BLE001
                         pass
-            extra = {k: v for k, v in result.items()
-                     if k not in ("text", "message", "image", "path")}
+            extra = {k: v for k, v in result.items() if k not in ("text", "message", "image", "path")}
             if extra:
                 try:
                     lines.append(json.dumps(extra, ensure_ascii=False, default=str))
@@ -319,17 +350,28 @@ class PluginsTab(BaseTab):
             lines.append(str(result))
         if not lines:
             lines.append("（工具执行完成，无返回内容）")
-        self.result_text.delete("1.0", "end")
-        self.result_text.insert("1.0", "\n".join(lines))
+        self.result_text.setPlainText("\n".join(lines))
         if image is not None:
             self.preview.set_image(image)
         else:
             self.preview.clear()
         self.log("插件工具执行完成")
-        self.toast("插件工具执行完成", kind="success")
+        self.toast("插件工具执行完成", "success")
 
-    def _on_tool_error(self, exc: Exception, tb: str):
-        self.result_text.delete("1.0", "end")
-        self.result_text.insert("1.0", f"插件工具执行失败：{exc}\n\n{tb}")
+    def _on_tool_error(self, exc: Exception, tb: str) -> None:
+        self.result_text.setPlainText(f"插件工具执行失败：{exc}\n\n{tb}")
         self.log(f"插件工具执行失败：{exc}\n{tb}")
-        self.toast(f"插件工具执行失败：{exc}", kind="error")
+        self.toast(f"插件工具执行失败：{exc}", "error")
+
+
+class _SectionCard(QWidget):
+    """带标题边框的简单卡片，供插件页使用。"""
+
+    def __init__(self, title: str, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("card")
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(12, 10, 12, 10)
+        layout.setSpacing(6)
+        layout.addWidget(make_label(title, "section"))
+        self.body = layout

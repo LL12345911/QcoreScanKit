@@ -1,4 +1,4 @@
-"""脚本控制台页签：内置核心模块命名空间，可执行 Python 代码并保留变量与捕获输出。"""
+"""脚本控制台页签（PySide6）：内置核心模块命名空间，可执行 Python 代码并保留变量与捕获输出。"""
 
 from __future__ import annotations
 
@@ -8,17 +8,19 @@ import json as json_module
 import time
 import traceback
 from pathlib import Path
-
-from tkinter import messagebox, ttk
-import tkinter as tk
+from typing import Any, Optional
 
 import numpy as np
 from PIL import Image
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QKeySequence, QShortcut
+from PySide6.QtWidgets import QComboBox, QHBoxLayout, QWidget
 
 from .. import _carrier, api_batch, attack, blind, recovery, watermark
 from ..errors import BlindWatermarkOptions, WatermarkOptions
-from .common import BaseTab, ImagePreview, ScrollableFrame, copy_to_clipboard, make_text
-
+from .common import (
+    BaseTab, copy_to_clipboard, make_button, make_label, make_scroll_body, make_text_edit,
+)
 
 EXAMPLES = {
     "容量查询": (
@@ -74,68 +76,84 @@ EXAMPLES = {
 class ConsoleTab(BaseTab):
     title = "脚本控制台"
 
-    def build(self) -> None:
-        outer = ttk.Frame(self, padding=20)
-        outer.pack(fill="both", expand=True)
-        ttk.Label(outer, text="Python 脚本控制台", style="Title.TLabel").pack(anchor="w")
-        ttk.Label(outer, text="内置 watermark / blind / attack / recovery / api_batch / Image / Path / json / np 等命名空间，"
-                             "变量在多次运行间保留。",
-                  style="Subtitle.TLabel", wraplength=860, justify="left").pack(anchor="w", pady=(2, 8))
-
-        bar = ttk.Frame(outer)
-        bar.pack(fill="x", pady=(0, 6))
-        ttk.Label(bar, text="插入示例：").pack(side="left")
-        self.example_choice = ttk.Combobox(bar, state="readonly", values=list(EXAMPLES.keys()), width=26)
-        self.example_choice.current(1)
-        self.example_choice.pack(side="left", padx=(4, 8))
-        ttk.Button(bar, text="插入示例", command=self._insert_example).pack(side="left")
-        self.run_btn = ttk.Button(bar, text="运行代码", style="Accent.TButton", command=self._run_code)
-        self.run_btn.pack(side="left", padx=(12, 0))
-        bar2 = ttk.Frame(outer)
-        bar2.pack(fill="x", pady=(0, 8))
-        for text, cmd in (
-            ("复制代码", self._copy_code),
-            ("复制输出", self._copy_output),
-            ("清空代码", self._clear_code),
-            ("清空输出", self._clear_output),
-            ("重置变量", self._reset_namespace),
-        ):
-            ttk.Button(bar2, text=text, style="Small.TButton", command=cmd).pack(side="left", padx=(0, 8))
-
-        hist_row = ttk.Frame(outer)
-        hist_row.pack(fill="x", pady=(0, 6))
-        ttk.Label(hist_row, text="运行历史：").pack(side="left")
-        self.history_choice = ttk.Combobox(hist_row, state="readonly", width=42, values=[])
-        self.history_choice.pack(side="left", padx=(4, 6))
-        self.history_choice.set("（暂无历史）")
-        self.history_choice.bind("<<ComboboxSelected>>", lambda *_: self._restore_history())
-        self.var_count_var = tk.StringVar(value="")
-        ttk.Label(hist_row, textvariable=self.var_count_var, style="Muted.TLabel").pack(side="right")
+    def __init__(self, parent: Optional[QWidget], app: Any) -> None:
+        super().__init__(parent, app)
         self._history: list[dict] = []
-        if self.config is not None:
-            raw_hist = (self.config.get("console", {}) or {}).get("history", [])
-            if isinstance(raw_hist, list):
-                for item in raw_hist[-10:]:
-                    if isinstance(item, dict) and isinstance(item.get("source"), str) and item["source"].strip():
-                        self._history.append(item)
-        self._refresh_history_choices()
-
-        ttk.Label(outer, text="代码", style="Section.TLabel").pack(anchor="w")
-        self.code = make_text(outer, self.theme, height=12, wrap="none")
-        self.code.pack(fill="both", expand=True, pady=(4, 8))
-        self.code.insert("1.0", EXAMPLES["生成与提取（内存中）"])
-
-        ttk.Label(outer, text="输出", style="Section.TLabel").pack(anchor="w")
-        self.output = make_text(outer, self.theme, height=12, log=True, wrap="word")
-        self.output.pack(fill="both", expand=True, pady=(4, 0))
-        self.output.insert("1.0", "控制台就绪。按 Cmd/Ctrl+Enter 也可以运行代码。\n")
-        self.code.bind("<Command-Return>", lambda _e: (self._run_code(), "break")[1])
-        self.code.bind("<Control-Return>", lambda _e: (self._run_code(), "break")[1])
-
-        self.primary_action = self._run_code
+        self._loading_history = False
+        self._build_ui()
+        self._load_history()
         self._reset_namespace()
 
-    def _reset_namespace(self):
+    # ------------------------------------------------------------------ 界面
+    def _build_ui(self) -> None:
+        body = make_scroll_body(self)
+        body.addWidget(make_label("Python 脚本控制台", "title"))
+        sub = make_label("内置 watermark / blind / attack / recovery / api_batch / Image / Path / json / np 等命名空间，"
+                         "变量在多次运行间保留。", "hint")
+        sub.setWordWrap(True)
+        body.addWidget(sub)
+
+        bar = QHBoxLayout()
+        bar.setSpacing(8)
+        bar.addWidget(make_label("插入示例：", "muted"))
+        self.example_choice = QComboBox()
+        self.example_choice.addItems(list(EXAMPLES.keys()))
+        self.example_choice.setCurrentIndex(1)
+        self.example_choice.setMinimumWidth(220)
+        bar.addWidget(self.example_choice)
+        self.insert_example_btn = make_button("插入示例", "secondary", self._insert_example)
+        self.run_btn = make_button("运行代码", "primary", self._run_code)
+        bar.addWidget(self.insert_example_btn)
+        bar.addWidget(self.run_btn)
+        bar.addStretch(1)
+        body.addLayout(bar)
+
+        bar2 = QHBoxLayout()
+        bar2.setSpacing(8)
+        self.copy_code_btn = make_button("复制代码", "secondary", self._copy_code)
+        self.copy_output_btn = make_button("复制输出", "secondary", self._copy_output)
+        self.clear_code_btn = make_button("清空代码", "secondary", self._clear_code)
+        self.clear_output_btn = make_button("清空输出", "secondary", self._clear_output)
+        self.reset_vars_btn = make_button("重置变量", "secondary", self._reset_namespace)
+        for b in (self.copy_code_btn, self.copy_output_btn, self.clear_code_btn,
+                  self.clear_output_btn, self.reset_vars_btn):
+            bar2.addWidget(b)
+        bar2.addStretch(1)
+        body.addLayout(bar2)
+
+        hist_row = QHBoxLayout()
+        hist_row.setSpacing(8)
+        hist_row.addWidget(make_label("运行历史：", "muted"))
+        self.history_choice = QComboBox()
+        self.history_choice.setMinimumWidth(380)
+        self.history_choice.addItem("（暂无历史）")
+        self.history_choice.currentIndexChanged.connect(self._restore_history)
+        hist_row.addWidget(self.history_choice)
+        hist_row.addStretch(1)
+        self.var_count_label = make_label("", "muted")
+        hist_row.addWidget(self.var_count_label)
+        body.addLayout(hist_row)
+
+        body.addWidget(make_label("代码（Ctrl/Cmd+Enter 运行）", "section"))
+        self.code = make_text_edit("输入要运行的 Python 脚本…")
+        self.code.setMinimumHeight(220)
+        self.code.setLineWrapMode(self.code.LineWrapMode.NoWrap)
+        self.code.setPlainText(EXAMPLES["生成与提取（内存中）"])
+        body.addWidget(self.code, 1)
+
+        body.addWidget(make_label("输出", "section"))
+        self.output = make_text_edit("", readonly=True)
+        self.output.setMinimumHeight(220)
+        self.output.setPlainText("控制台就绪。按 Cmd/Ctrl+Enter 也可以运行代码。\n")
+        body.addWidget(self.output, 1)
+
+        for seq in ("Ctrl+Return", "Meta+Return", "Ctrl+Enter", "Meta+Enter"):
+            sc = QShortcut(QKeySequence(seq), self.code)
+            sc.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+            sc.activated.connect(self._run_code)
+
+    # ------------------------------------------------------------------ 命名空间与历史
+    def _reset_namespace(self) -> None:
         self.namespace = {
             "__name__": "__qcore_console__",
             "watermark": watermark,
@@ -154,83 +172,102 @@ class ConsoleTab(BaseTab):
         self.log("脚本控制台变量已重置（保留默认模块命名空间）")
         self._update_var_count()
 
-    def _update_var_count(self):
-        if hasattr(self, "var_count_var"):
-            self.var_count_var.set(f"当前命名空间变量：{len(getattr(self, 'namespace', {}))} 个")
+    def _update_var_count(self) -> None:
+        if hasattr(self, "var_count_label"):
+            self.var_count_label.setText(f"当前命名空间变量：{len(getattr(self, 'namespace', {}))} 个")
 
-    def _insert_example(self):
-        snippet = EXAMPLES.get(self.example_choice.get(), "")
-        self.code.delete("1.0", "end")
-        self.code.insert("1.0", snippet)
+    def _load_history(self) -> None:
+        raw_hist = (self.config.get("console", {}) or {}).get("history", [])
+        if isinstance(raw_hist, list):
+            for item in raw_hist[-10:]:
+                if isinstance(item, dict) and isinstance(item.get("source"), str) and item["source"].strip():
+                    self._history.append(item)
+        self._refresh_history_choices()
 
-    def _copy_code(self):
-        text = self.code.get("1.0", "end-1c")
-        if not text.strip():
-            self.toast("当前没有代码可复制", kind="warning")
+    def _refresh_history_choices(self) -> None:
+        self._loading_history = True
+        try:
+            self.history_choice.clear()
+            values = []
+            for item in reversed(self._history):
+                src = item.get("source", "")
+                first_line = src.strip().splitlines()[0] if src.strip() else ""
+                when = item.get("time", "")
+                values.append(f"{when} · {first_line[:54]}")
+            if values:
+                self.history_choice.addItems(values)
+                self.history_choice.setCurrentIndex(0)
+            else:
+                self.history_choice.addItem("（暂无历史）")
+        finally:
+            self._loading_history = False
+
+    def _restore_history(self, idx: int) -> None:
+        if self._loading_history or idx < 0 or not self._history:
             return
-        copy_to_clipboard(self, text)
-        self.toast("已复制代码", kind="success")
-
-    def _copy_output(self):
-        text = self.output.get("1.0", "end-1c").strip()
-        if not text:
-            self.toast("当前没有输出可复制", kind="warning")
+        items = list(reversed(self._history))
+        if idx >= len(items):
             return
-        copy_to_clipboard(self, text)
-        self.toast("已复制输出", kind="success")
-
-    def _clear_code(self):
-        self.code.delete("1.0", "end")
-
-    def _clear_output(self):
-        self.output.delete("1.0", "end")
-        self.toast("已清空输出")
-
-    def _refresh_history_choices(self):
-        if not hasattr(self, "history_choice"):
-            return
-        values = []
-        for item in reversed(self._history):
-            src = item.get("source", "")
-            first_line = src.strip().splitlines()[0] if src.strip() else ""
-            when = item.get("time", "")
-            values.append(f"{when} · {first_line[:54]}")
-        self.history_choice.configure(values=values or ["（暂无历史）"])
-        self.history_choice.set(values[0] if values else "（暂无历史）")
-
-    def _restore_history(self):
-        idx = self.history_choice.current()
-        if idx < 0 or not self._history:
-            return
-        item = list(reversed(self._history))[idx]
-        src = item.get("source", "")
+        src = items[idx].get("source", "")
         if src:
-            self.code.delete("1.0", "end")
-            self.code.insert("1.0", src)
+            self.code.setPlainText(src)
             self.toast("已载入历史代码")
 
-    def _record_history(self, source: str):
+    def _record_history(self, source: str) -> None:
         self._history = [item for item in self._history if item.get("source") != source]
         self._history.append({"source": source, "time": time.strftime("%H:%M:%S")})
         self._history = self._history[-10:]
         self._refresh_history_choices()
-        if self.config is not None:
+        try:
             self.config.update_section("console", history=self._history[-10:])
             self.config.save()
+        except Exception:  # noqa: BLE001
+            pass
 
-    def _append_output(self, text: str):
-        self.output.insert("end", text)
+    def _insert_example(self) -> None:
+        snippet = EXAMPLES.get(self.example_choice.currentText(), "")
+        self.code.setPlainText(snippet)
+
+    def _copy_code(self) -> None:
+        text = self.code.toPlainText()
+        if not text.strip():
+            self.toast("当前没有代码可复制", "warning")
+            return
+        copy_to_clipboard(self, text)
+        self.toast("已复制代码", "success")
+
+    def _copy_output(self) -> None:
+        text = self.output.toPlainText().strip()
+        if not text:
+            self.toast("当前没有输出可复制", "warning")
+            return
+        copy_to_clipboard(self, text)
+        self.toast("已复制输出", "success")
+
+    def _clear_code(self) -> None:
+        self.code.clear()
+
+    def _clear_output(self) -> None:
+        self.output.clear()
+        self.toast("已清空输出")
+
+    def _append_output(self, text: str) -> None:
+        cursor = self.output.textCursor()
+        cursor.movePosition(cursor.MoveOperation.End)
+        self.output.setTextCursor(cursor)
+        self.output.insertPlainText(text)
         if text and not text.endswith("\n"):
-            self.output.insert("end", "\n")
-        self.output.see("end")
+            self.output.insertPlainText("\n")
+        self.output.ensureCursorVisible()
 
-    def _run_code(self):
-        source = self.code.get("1.0", "end-1c")
+    # ------------------------------------------------------------------ 运行
+    def _run_code(self) -> None:
+        source = self.code.toPlainText()
         if not source.strip():
-            self.toast("请输入要运行的 Python 脚本", kind="warning")
+            self.toast("请输入要运行的 Python 脚本", "warning")
             return
         if self.app.busy:
-            self.toast("已有后台任务正在运行，请等待完成", kind="warning")
+            self.toast("已有后台任务正在运行，请等待完成", "warning")
             return
         self._record_history(source)
         namespace = self.namespace
@@ -265,13 +302,13 @@ class ConsoleTab(BaseTab):
         started = self.run_task("脚本控制台", worker, on_success=self._on_run_done,
                                 on_error=self._on_run_error)
         if not started:
-            self.toast("已有后台任务正在运行，请等待完成或取消", kind="warning")
+            self.toast("已有后台任务正在运行，请等待完成或取消", "warning")
 
-    def _on_run_error(self, exc: Exception, tb: str):
+    def _on_run_error(self, exc: Exception, tb: str) -> None:
         self._append_output(f"执行异常：{exc}\n{tb}")
-        self.toast(f"执行异常：{exc}", kind="error")
+        self.toast(f"执行异常：{exc}", "error")
 
-    def _on_run_done(self, data: dict):
+    def _on_run_done(self, data: dict) -> None:
         lines = ["—" * 60]
         if data.get("stdout"):
             lines.append(data["stdout"].rstrip())
@@ -286,5 +323,11 @@ class ConsoleTab(BaseTab):
         self._append_output("\n".join(lines) + "\n")
         ok = bool(data.get("ok"))
         self.log("脚本控制台执行成功" if ok else "脚本控制台执行失败")
-        self.toast("脚本运行成功" if ok else "脚本运行失败，详情见输出区",
-                   kind="success" if ok else "error")
+        self.toast("脚本运行成功" if ok else "脚本运行失败，详情见输出区", "success" if ok else "error")
+
+    def focus_primary_path(self) -> bool:
+        self.code.setFocus()
+        return True
+
+    def primary_action(self) -> None:
+        self._run_code()

@@ -1,23 +1,23 @@
-"""几何恢复页签：无原图裁剪自动恢复、旋转/透视自动与手动恢复、原图+模板裁剪匹配。"""
+"""几何恢复页签（PySide6）：无原图裁剪自动恢复、旋转/透视自动与手动恢复、原图+模板裁剪匹配。"""
 
 from __future__ import annotations
 
-from typing import Optional
-
 import json
 from pathlib import Path
-
-from tkinter import filedialog, messagebox, ttk
-import tkinter as tk
+from typing import Any, Optional
 
 from PIL import Image
+from PySide6.QtWidgets import (
+    QCheckBox, QComboBox, QFileDialog, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
+    QStackedWidget, QVBoxLayout, QWidget,
+)
 
 from .. import recovery, watermark
 from .common import (
-    BaseTab, ImagePreview, PathPicker, ResultPanel, ScrollableFrame, copy_to_clipboard,
-    first_image_path, make_text, parse_float, parse_int, save_image_smart,
+    BaseTab, Card, ImagePreview, PathPicker, ResultPanel, copy_to_clipboard,
+    first_image_path, make_button, make_label, make_scroll_body, parse_float,
+    parse_int, save_image_smart,
 )
-
 
 MODES = [
     "no_original_crop_auto（无原图裁切自动提取）",
@@ -44,214 +44,6 @@ MODE_LABELS = {
 class RecoveryTab(BaseTab):
     title = "几何恢复"
 
-    def build(self) -> None:
-        scroll = ScrollableFrame(self, self.theme)
-        scroll.pack(fill="both", expand=True)
-        body = scroll.inner
-        body.columnconfigure(0, weight=3)
-        body.columnconfigure(1, weight=2)
-        left = ttk.Frame(body)
-        left.grid(row=0, column=0, sticky="nsew", padx=(0, 14))
-        right = ttk.Frame(body)
-        right.grid(row=0, column=1, sticky="nsew")
-
-        ttk.Label(left, text="几何恢复与裁剪检测", style="Title.TLabel").pack(anchor="w")
-        ttk.Label(left, text="从旋转、透视、裁剪、截屏边框中恢复水印或重建原图。",
-                  style="Subtitle.TLabel").pack(anchor="w", pady=(2, 10))
-
-        img_box = ttk.Labelframe(left, text="输入图片", padding=10)
-        img_box.pack(fill="x", pady=(0, 10))
-        self.image_picker = PathPicker(img_box, self.theme, "图片路径", on_change=self._on_image_changed)
-        self.image_picker.pack(fill="x")
-
-        cfg = ttk.Labelframe(left, text="恢复模式与参数", padding=10)
-        cfg.pack(fill="x", pady=(0, 10))
-        self.mode_choice = ttk.Combobox(cfg, state="readonly", values=MODES)
-        self.mode_choice.current(0)
-        self.mode_choice.pack(fill="x")
-        self.mode_choice.bind("<<ComboboxSelected>>", lambda *_: self._show_mode())
-        self.mode_desc_var = tk.StringVar(value="")
-        self._mode_desc_holder = ttk.Frame(cfg, height=44)
-        self._mode_desc_holder.pack(fill="x", pady=(4, 0))
-        self._mode_desc_holder.pack_propagate(False)
-        ttk.Label(self._mode_desc_holder, textvariable=self.mode_desc_var, style="Muted.TLabel",
-                  wraplength=520, justify="left", anchor="nw").pack(fill="both", expand=True)
-        self.holder = ttk.Frame(cfg)
-        self.holder.pack(fill="x", pady=(8, 0))
-        self.frames: dict[str, ttk.Frame] = {}
-
-        # crop_auto
-        f = ttk.Frame(self.holder)
-        self.frames["crop_auto"] = f
-        self.crop_rotation_aware = tk.BooleanVar(value=True)
-        ttk.Checkbutton(f, text="启用旋转感知搜索（rotation-aware，较慢但覆盖旋转裁剪）",
-                        variable=self.crop_rotation_aware).pack(anchor="w")
-        row = ttk.Frame(f)
-        row.pack(fill="x", pady=(6, 0))
-        ttk.Label(row, text="超时秒数（0 表示不限时）").pack(side="left")
-        self.crop_timeout = tk.StringVar(value="60")
-        ttk.Entry(row, textvariable=self.crop_timeout, width=8).pack(side="left", padx=(8, 0))
-        ttk.Label(f, text="直接输出提取结果（无原图裁剪自动恢复只返回水印文本与置信度，不重建图片）",
-                  style="Muted.TLabel").pack(anchor="w", pady=(6, 0))
-
-        # scale_rotate_auto（缩放 + 旋转联合搜索）
-        f = ttk.Frame(self.holder)
-        self.frames["scale_rotate_auto"] = f
-        row = ttk.Frame(f)
-        row.pack(fill="x")
-        ttk.Label(row, text="超时秒数").pack(side="left")
-        self.geo_timeout = tk.StringVar(value="10")
-        ttk.Entry(row, textvariable=self.geo_timeout, width=8).pack(side="left", padx=(8, 14))
-        self.geo_allow_upscale = tk.BooleanVar(value=True)
-        ttk.Checkbutton(row, text="允许放大还原（图片被缩小后需要）",
-                        variable=self.geo_allow_upscale).pack(side="left")
-        ttk.Label(f, text="适用：固定帧盲水印（载荷 ≤ 58 字节）经整体缩放、带纯色填充角的小角度旋转（约 0.15°..20°）、"
-                          "两者叠加或 90° 整转 + 缩放。",
-                  style="Muted.TLabel", wraplength=520, justify="left").pack(anchor="w", pady=(6, 0))
-
-        # rotation_auto
-        f = ttk.Frame(self.holder)
-        self.frames["rotation_auto"] = f
-        row = ttk.Frame(f)
-        row.pack(fill="x")
-        ttk.Label(row, text="输出尺寸（留空则使用原图尺寸）").pack(side="left")
-        self.rot_auto_w = tk.StringVar(value="")
-        self.rot_auto_h = tk.StringVar(value="")
-        ttk.Entry(row, textvariable=self.rot_auto_w, width=7).pack(side="left", padx=(8, 3))
-        ttk.Label(row, text="×").pack(side="left")
-        ttk.Entry(row, textvariable=self.rot_auto_h, width=7).pack(side="left", padx=(3, 0))
-
-        # perspective_auto
-        f = ttk.Frame(self.holder)
-        self.frames["perspective_auto"] = f
-        row = ttk.Frame(f)
-        row.pack(fill="x")
-        ttk.Label(row, text="输出尺寸（留空则使用原图尺寸）").pack(side="left")
-        self.pers_auto_w = tk.StringVar(value="")
-        self.pers_auto_h = tk.StringVar(value="")
-        ttk.Entry(row, textvariable=self.pers_auto_w, width=7).pack(side="left", padx=(8, 3))
-        ttk.Label(row, text="×").pack(side="left")
-        ttk.Entry(row, textvariable=self.pers_auto_h, width=7).pack(side="left", padx=(3, 0))
-
-        # crop_template
-        f = ttk.Frame(self.holder)
-        self.frames["crop_template"] = f
-        self.template_picker = PathPicker(f, self.theme, "模板/裁剪图")
-        self.template_picker.pack(fill="x")
-        self.original_for_template = PathPicker(f, self.theme, "原图（可选）")
-        self.original_for_template.pack(fill="x", pady=(4, 0))
-        row = ttk.Frame(f)
-        row.pack(fill="x", pady=(4, 0))
-        ttk.Label(row, text="minScale").pack(side="left")
-        self.min_scale = tk.StringVar(value="0.5")
-        ttk.Entry(row, textvariable=self.min_scale, width=7).pack(side="left", padx=(4, 12))
-        ttk.Label(row, text="maxScale").pack(side="left")
-        self.max_scale = tk.StringVar(value="2.0")
-        ttk.Entry(row, textvariable=self.max_scale, width=7).pack(side="left", padx=(4, 12))
-        ttk.Label(row, text="searchCount").pack(side="left")
-        self.search_count = tk.StringVar(value="200")
-        ttk.Entry(row, textvariable=self.search_count, width=7).pack(side="left", padx=(4, 0))
-        ttk.Label(f, text="若填写原图则直接按“原图+模板”估算裁剪区域并恢复；否则使用当前输入图片作为原图。",
-                  style="Muted.TLabel", wraplength=520, justify="left").pack(anchor="w", pady=(6, 0))
-
-        # rotate_manual
-        f = ttk.Frame(self.holder)
-        self.frames["rotate_manual"] = f
-        row = ttk.Frame(f)
-        row.pack(fill="x")
-        ttk.Label(row, text="旋转角度（逆时针为正，可负）").pack(side="left")
-        self.manual_angle = tk.StringVar(value="15")
-        ttk.Entry(row, textvariable=self.manual_angle, width=8).pack(side="left", padx=(8, 12))
-        ttk.Label(row, text="输出宽 × 高").pack(side="left")
-        self.manrot_w = tk.StringVar(value="")
-        self.manrot_h = tk.StringVar(value="")
-        ttk.Entry(row, textvariable=self.manrot_w, width=7).pack(side="left", padx=(4, 3))
-        ttk.Label(row, text="×").pack(side="left")
-        ttk.Entry(row, textvariable=self.manrot_h, width=7).pack(side="left", padx=(3, 0))
-
-        # perspective_manual
-        f = ttk.Frame(self.holder)
-        self.frames["perspective_manual"] = f
-        self.corner_vars = {
-            "top_left": tk.StringVar(value="0,0"),
-            "top_right": tk.StringVar(value="0,0"),
-            "bottom_left": tk.StringVar(value="0,0"),
-            "bottom_right": tk.StringVar(value="0,0"),
-        }
-        self.pers_w = tk.StringVar(value="600")
-        self.pers_h = tk.StringVar(value="600")
-        grid = ttk.Frame(f)
-        grid.pack(fill="x")
-        labels = [("top_left", "左上 x,y"), ("top_right", "右上 x,y"),
-                  ("bottom_left", "左下 x,y"), ("bottom_right", "右下 x,y")]
-        for i, (key, label) in enumerate(labels):
-            row, col = divmod(i, 2)
-            ttk.Label(grid, text=label).grid(row=row, column=col * 2, sticky="w", padx=(0, 4), pady=2)
-            ttk.Entry(grid, textvariable=self.corner_vars[key], width=12).grid(
-                row=row, column=col * 2 + 1, sticky="w", padx=(0, 18), pady=2)
-        size_row = ttk.Frame(f)
-        size_row.pack(fill="x", pady=(6, 0))
-        ttk.Label(size_row, text="输出宽 × 高").pack(side="left")
-        ttk.Entry(size_row, textvariable=self.pers_w, width=7).pack(side="left", padx=(8, 3))
-        ttk.Label(size_row, text="×").pack(side="left")
-        ttk.Entry(size_row, textvariable=self.pers_h, width=7).pack(side="left", padx=(3, 0))
-
-        opts = ttk.Labelframe(left, text="执行与验证", padding=10)
-        opts.pack(fill="x", pady=(0, 10))
-        self.auto_extract = tk.BooleanVar(value=True)
-        ttk.Checkbutton(opts, text="恢复后尝试提取水印验证", variable=self.auto_extract).pack(anchor="w")
-        buttons = ttk.Frame(opts)
-        buttons.pack(fill="x", pady=(10, 0))
-        self.run_btn = ttk.Button(buttons, text="执行恢复", style="Accent.TButton", command=self._run)
-        self.run_btn.pack(side="left")
-        tools_row = ttk.Frame(opts)
-        tools_row.pack(fill="x", pady=(8, 0))
-        ttk.Button(tools_row, text="保存恢复图…", style="Small.TButton", command=self._save_image).pack(side="left")
-        ttk.Button(tools_row, text="复制结果信息", style="Small.TButton", command=self._copy_info).pack(side="left", padx=(8, 0))
-        ttk.Button(tools_row, text="复制结果 JSON", style="Small.TButton", command=self._copy_json).pack(side="left", padx=(8, 0))
-        ttk.Button(tools_row, text="导出结果 JSON…", style="Small.TButton", command=self._export_json).pack(side="left", padx=(8, 0))
-        self.error_var = tk.StringVar(value="")
-        self.error_label = ttk.Label(opts, textvariable=self.error_var, style="Error.TLabel",
-                                     wraplength=520, justify="left")
-        self.error_label.pack(anchor="w", pady=(6, 0))
-
-        ttk.Label(right, text="恢复结果预览", style="Section.TLabel").pack(anchor="w")
-        self.preview = ImagePreview(right, self.theme)
-        self.preview.pack(fill="x", pady=(6, 10))
-        ttk.Label(right, text="恢复结果", style="Section.TLabel").pack(anchor="w")
-        self.result_panel = ResultPanel(right, self.theme, height=4, show_copy=False)
-        self.result_panel.pack(fill="both", expand=True, pady=(6, 0))
-        self.info_text = self.result_panel.text
-        self.result_panel.set_hint("选择待恢复图片与恢复模式后点击“执行恢复”，这里将显示纠正参数与水印验证结果。")
-
-        self._last_image = None
-        self._last_data: dict = {}
-        self.primary_action = self._run
-        self._show_mode()
-        self.after_idle(self._stabilize_mode_height)
-
-    def _stabilize_mode_height(self):
-        """把所有恢复模式的参数区固定为最高一项的高度，切换模式时页面不跳动。"""
-        try:
-            self.update_idletasks()
-            heights = [frame.winfo_reqheight() for frame in self.frames.values()]
-            if heights:
-                self.holder.configure(height=max(heights))
-                self.holder.pack_propagate(False)
-        except tk.TclError:
-            pass
-
-    def on_drop_paths(self, paths: list[str]) -> bool:
-        """拖入图片时填入待恢复图片并加载预览。"""
-        image = first_image_path(paths)
-        if not image:
-            self.toast("几何恢复页仅支持拖入图片文件；目录请拖到“批量处理”页", kind="warning")
-            return False
-        self.image_picker.set(image)
-        self.toast(f"已载入拖入图片：{Path(image).name}", kind="success")
-        self.log(f"拖入待恢复图片：{image}")
-        return True
-
     MODE_DESCRIPTIONS = {
         "crop_auto": "无需原图：自动搜索裁剪区域并尝试 64 相位/旋转感知恢复水印文本，仅返回检测结果。",
         "scale_rotate_auto": "无需原图：从纯色填充角估计旋转角，按候选宽度在四个 90° 方向打分并验证固定帧水印，输出几何参数、还原图与提取结果。",
@@ -262,105 +54,358 @@ class RecoveryTab(BaseTab):
         "perspective_manual": "已知四角坐标时手动做透视矫正，坐标为原图像素坐标。",
     }
 
-    def _show_mode(self):
-        for frame in self.frames.values():
-            frame.pack_forget()
-        key = MODE_KEYS[self.mode_choice.current()]
-        self.frames[key].pack(fill="x", pady=(2, 0))
-        self.mode_desc_var.set(self.MODE_DESCRIPTIONS.get(key, ""))
-        self.error_var.set("")
+    def __init__(self, parent: Optional[QWidget], app: Any) -> None:
+        super().__init__(parent, app)
+        self._last_image: Optional[Image.Image] = None
+        self._last_data: dict = {}
+        self.frames: dict[str, QWidget] = {}
+        self._build_ui()
+        self._show_mode()
+        self._stabilize_mode_height()
 
-    def _on_image_changed(self, path: str):
+    # ------------------------------------------------------------------ 界面
+    def _build_ui(self) -> None:
+        body = make_scroll_body(self)
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(14)
+        grid.setVerticalSpacing(10)
+        body.addLayout(grid)
+        left_col = QVBoxLayout()
+        left_col.setSpacing(10)
+        right_col = QVBoxLayout()
+        right_col.setSpacing(10)
+        grid.addLayout(left_col, 0, 0)
+        grid.addLayout(right_col, 0, 1)
+        grid.setColumnStretch(0, 3)
+        grid.setColumnStretch(1, 2)
+
+        left_col.addWidget(make_label("几何恢复与裁剪检测", "title"))
+        sub = make_label("从旋转、透视、裁剪、截屏边框中恢复水印或重建原图。", "hint")
+        sub.setWordWrap(True)
+        left_col.addWidget(sub)
+
+        img_card = Card("输入图片")
+        self.image_picker = PathPicker(img_card, "", "open", on_change=self._on_image_changed)
+        img_card.body.addWidget(self.image_picker)
+        left_col.addWidget(img_card)
+
+        cfg_card = Card("恢复模式与参数")
+        self.mode_choice = QComboBox()
+        self.mode_choice.addItems(MODES)
+        self.mode_choice.currentIndexChanged.connect(self._show_mode)
+        cfg_card.body.addWidget(self.mode_choice)
+        self.mode_desc_label = QLabel("")
+        self.mode_desc_label.setObjectName("hint")
+        self.mode_desc_label.setWordWrap(True)
+        self.mode_desc_label.setFixedHeight(44)
+        self.mode_desc_label.setAlignment(self.mode_desc_label.alignment() | 0x40)  # AlignLeft|AlignTop
+        cfg_card.body.addWidget(self.mode_desc_label)
+        self.holder = QStackedWidget()
+        self._build_mode_frames()
+        cfg_card.body.addWidget(self.holder)
+        left_col.addWidget(cfg_card)
+
+        opts_card = Card("执行与验证")
+        self.auto_extract = QCheckBox("恢复后尝试提取水印验证")
+        self.auto_extract.setChecked(True)
+        opts_card.body.addWidget(self.auto_extract)
+        btns = QHBoxLayout()
+        btns.setSpacing(8)
+        self.run_btn = make_button("执行恢复", "primary", self._run)
+        self.save_btn = make_button("保存恢复图…", "secondary", self._save_image)
+        self.copy_info_btn = make_button("复制结果信息", "secondary", self._copy_info)
+        self.copy_json_btn = make_button("复制结果 JSON", "secondary", self._copy_json)
+        self.export_json_btn = make_button("导出结果 JSON…", "secondary", self._export_json)
+        for b in (self.run_btn, self.save_btn, self.copy_info_btn, self.copy_json_btn, self.export_json_btn):
+            btns.addWidget(b)
+        btns.addStretch(1)
+        opts_card.body.addLayout(btns)
+        self.error_label = QLabel("")
+        self.error_label.setObjectName("error")
+        self.error_label.setWordWrap(True)
+        self.error_label.setVisible(False)
+        opts_card.body.addWidget(self.error_label)
+        left_col.addWidget(opts_card)
+        left_col.addStretch(1)
+
+        right_col.addWidget(make_label("恢复结果预览", "section"))
+        self.preview = ImagePreview(None, min_height=260)
+        self.preview.setMinimumHeight(270)
+        right_col.addWidget(self.preview)
+        right_col.addWidget(make_label("恢复结果", "section"))
+        self.result_panel = ResultPanel(None, height=180, show_copy=False)
+        self.info_text = self.result_panel.text
+        self.result_panel.set_hint("选择待恢复图片与恢复模式后点击“执行恢复”，这里将显示纠正参数与水印验证结果。")
+        right_col.addWidget(self.result_panel, 1)
+
+    def _line_edit(self, text: str, width: int = 72) -> QLineEdit:
+        e = QLineEdit(text)
+        e.setFixedWidth(width)
+        return e
+
+    def _build_mode_frames(self) -> None:
+        # crop_auto
+        f = QWidget()
+        lay = QVBoxLayout(f)
+        lay.setContentsMargins(0, 4, 0, 0)
+        self.crop_rotation_aware = QCheckBox("启用旋转感知搜索（rotation-aware，较慢但覆盖旋转裁剪）")
+        self.crop_rotation_aware.setChecked(True)
+        lay.addWidget(self.crop_rotation_aware)
+        row = QHBoxLayout()
+        row.addWidget(make_label("超时秒数（0 表示不限时）", "muted"))
+        self.crop_timeout = self._line_edit("60")
+        row.addWidget(self.crop_timeout)
+        row.addStretch(1)
+        lay.addLayout(row)
+        note = make_label("直接输出提取结果（无原图裁剪自动恢复只返回水印文本与置信度，不重建图片）", "hint")
+        note.setWordWrap(True)
+        lay.addWidget(note)
+        self.frames["crop_auto"] = f
+        self.holder.addWidget(f)
+
+        # scale_rotate_auto
+        f = QWidget()
+        lay = QVBoxLayout(f)
+        lay.setContentsMargins(0, 4, 0, 0)
+        row = QHBoxLayout()
+        row.addWidget(make_label("超时秒数", "muted"))
+        self.geo_timeout = self._line_edit("10")
+        row.addWidget(self.geo_timeout)
+        self.geo_allow_upscale = QCheckBox("允许放大还原（图片被缩小后需要）")
+        self.geo_allow_upscale.setChecked(True)
+        row.addWidget(self.geo_allow_upscale)
+        row.addStretch(1)
+        lay.addLayout(row)
+        note = make_label("适用：固定帧盲水印（载荷 ≤ 58 字节）经整体缩放、带纯色填充角的小角度旋转（约 0.15°..20°）、"
+                          "两者叠加或 90° 整转 + 缩放。", "hint")
+        note.setWordWrap(True)
+        lay.addWidget(note)
+        self.frames["scale_rotate_auto"] = f
+        self.holder.addWidget(f)
+
+        # rotation_auto
+        f = QWidget()
+        lay = QHBoxLayout(f)
+        lay.setContentsMargins(0, 4, 0, 0)
+        lay.addWidget(make_label("输出尺寸（留空则使用原图尺寸）", "muted"))
+        self.rot_auto_w = self._line_edit("")
+        self.rot_auto_h = self._line_edit("")
+        lay.addWidget(self.rot_auto_w)
+        lay.addWidget(make_label("×", "muted"))
+        lay.addWidget(self.rot_auto_h)
+        lay.addStretch(1)
+        self.frames["rotation_auto"] = f
+        self.holder.addWidget(f)
+
+        # perspective_auto
+        f = QWidget()
+        lay = QHBoxLayout(f)
+        lay.setContentsMargins(0, 4, 0, 0)
+        lay.addWidget(make_label("输出尺寸（留空则使用原图尺寸）", "muted"))
+        self.pers_auto_w = self._line_edit("")
+        self.pers_auto_h = self._line_edit("")
+        lay.addWidget(self.pers_auto_w)
+        lay.addWidget(make_label("×", "muted"))
+        lay.addWidget(self.pers_auto_h)
+        lay.addStretch(1)
+        self.frames["perspective_auto"] = f
+        self.holder.addWidget(f)
+
+        # crop_template
+        f = QWidget()
+        lay = QVBoxLayout(f)
+        lay.setContentsMargins(0, 4, 0, 0)
+        self.template_picker = PathPicker(f, "模板/裁剪图", "open")
+        self.original_for_template = PathPicker(f, "原图（可选）", "open")
+        lay.addWidget(self.template_picker)
+        lay.addWidget(self.original_for_template)
+        row = QHBoxLayout()
+        row.addWidget(make_label("minScale", "muted"))
+        self.min_scale = self._line_edit("0.5")
+        row.addWidget(self.min_scale)
+        row.addWidget(make_label("maxScale", "muted"))
+        self.max_scale = self._line_edit("2.0")
+        row.addWidget(self.max_scale)
+        row.addWidget(make_label("searchCount", "muted"))
+        self.search_count = self._line_edit("200")
+        row.addWidget(self.search_count)
+        row.addStretch(1)
+        lay.addLayout(row)
+        note = make_label("若填写原图则直接按“原图+模板”估算裁剪区域并恢复；否则使用当前输入图片作为原图。", "hint")
+        note.setWordWrap(True)
+        lay.addWidget(note)
+        self.frames["crop_template"] = f
+        self.holder.addWidget(f)
+
+        # rotate_manual
+        f = QWidget()
+        lay = QHBoxLayout(f)
+        lay.setContentsMargins(0, 4, 0, 0)
+        lay.addWidget(make_label("旋转角度（逆时针为正，可负）", "muted"))
+        self.manual_angle = self._line_edit("15")
+        lay.addWidget(self.manual_angle)
+        lay.addWidget(make_label("输出宽 × 高", "muted"))
+        self.manrot_w = self._line_edit("")
+        self.manrot_h = self._line_edit("")
+        lay.addWidget(self.manrot_w)
+        lay.addWidget(make_label("×", "muted"))
+        lay.addWidget(self.manrot_h)
+        lay.addStretch(1)
+        self.frames["rotate_manual"] = f
+        self.holder.addWidget(f)
+
+        # perspective_manual
+        f = QWidget()
+        lay = QVBoxLayout(f)
+        lay.setContentsMargins(0, 4, 0, 0)
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(8)
+        grid.setVerticalSpacing(4)
+        labels = [("top_left", "左上 x,y"), ("top_right", "右上 x,y"),
+                  ("bottom_left", "左下 x,y"), ("bottom_right", "右下 x,y")]
+        self.corner_edits: dict[str, QLineEdit] = {}
+        for i, (key, label) in enumerate(labels):
+            row, col = divmod(i, 2)
+            grid.addWidget(make_label(label, "muted"), row, col * 2)
+            e = QLineEdit("0,0")
+            e.setFixedWidth(120)
+            self.corner_edits[key] = e
+            grid.addWidget(e, row, col * 2 + 1)
+        lay.addLayout(grid)
+        size_row = QHBoxLayout()
+        size_row.addWidget(make_label("输出宽 × 高", "muted"))
+        self.pers_w = self._line_edit("600")
+        self.pers_h = self._line_edit("600")
+        size_row.addWidget(self.pers_w)
+        size_row.addWidget(make_label("×", "muted"))
+        size_row.addWidget(self.pers_h)
+        size_row.addStretch(1)
+        lay.addLayout(size_row)
+        self.frames["perspective_manual"] = f
+        self.holder.addWidget(f)
+
+    def _stabilize_mode_height(self) -> None:
+        """把各恢复模式的参数区固定为最高一项的高度，切换模式时页面不跳动。"""
+        heights = []
+        for i in range(self.holder.count()):
+            w = self.holder.widget(i)
+            if w is not None:
+                w.adjustSize()
+                heights.append(w.sizeHint().height())
+        if heights:
+            self.holder.setFixedHeight(max(heights) + 4)
+
+    def _set_error(self, message: str) -> None:
+        self.error_label.setText(message or "")
+        self.error_label.setVisible(bool(message))
+
+    def on_drop_paths(self, paths: list[str]) -> bool:
+        image = first_image_path(paths)
+        if not image:
+            self.toast("几何恢复页仅支持拖入图片文件；目录请拖到“批量处理”页", "warning")
+            return False
+        self.image_picker.set(image)
+        self.toast(f"已载入拖入图片：{Path(image).name}", "success")
+        self.log(f"拖入待恢复图片：{image}")
+        return True
+
+    def _show_mode(self, *_args) -> None:
+        index = self.mode_choice.currentIndex()
+        key = MODE_KEYS[index] if 0 <= index < len(MODE_KEYS) else MODE_KEYS[0]
+        self.holder.setCurrentWidget(self.frames[key])
+        self.mode_desc_label.setText(self.MODE_DESCRIPTIONS.get(key, ""))
+        self._set_error("")
+
+    def _on_image_changed(self, path: str) -> None:
         if not path:
             return
-        candidate = Path(path)
+        candidate = Path(path).expanduser()
         if not candidate.exists():
             self.image_picker.set_error("图片不存在，请检查路径")
             return
         try:
-            self.preview.set_image(path)
+            self.preview.set_image(str(candidate))
             self.image_picker.clear_error()
-            self.error_var.set("")
-            self._write_info(f"已载入图片：{path}", status="idle", title="图片已载入")
+            self._set_error("")
+            self._write_info(f"已载入图片：{candidate}", status="idle", title="图片已载入")
         except Exception as exc:  # noqa: BLE001
             self.image_picker.set_error(f"图片读取失败：{exc}")
 
-    def on_current_image_changed(self, path: str):
+    def on_current_image_changed(self, path: str) -> None:
         if Path(path).exists() and self.image_picker.get() != path:
             self.image_picker.set(path)
 
-    def _parse_corners(self):
+    def _parse_corners(self) -> list[tuple[float, float]]:
         corners = []
         for key in ("top_left", "top_right", "bottom_left", "bottom_right"):
-            raw = self.corner_vars[key].get().replace("，", ",")
+            raw = self.corner_edits[key].text().replace("，", ",")
             parts = [p for p in raw.split(",") if p.strip()]
             if len(parts) != 2:
                 raise ValueError(f"{key} 格式应为 x,y")
             corners.append((parse_float(parts[0], f"{key}.x"), parse_float(parts[1], f"{key}.y")))
         return corners
 
-    def _output_size(self, w_var, h_var, fallback: tuple[int, int]):
-        w_text = w_var.get().strip()
-        h_text = h_var.get().strip()
+    @staticmethod
+    def _output_size(w_text: str, h_text: str, fallback: tuple[int, int]) -> tuple[int, int]:
         if not w_text and not h_text:
             return fallback
         return parse_int(w_text, "输出宽"), parse_int(h_text, "输出高")
 
-    def _run(self):
+    def _run(self) -> None:
         if self.app.busy:
-            self.toast("已有后台任务正在运行，请等待完成或取消", kind="warning")
+            self.toast("已有后台任务正在运行，请等待完成或取消", "warning")
             return
-        self.error_var.set("")
+        self._set_error("")
         src = self.image_picker.get()
-        if not src or not Path(src).exists():
+        if not src or not Path(src).expanduser().exists():
             self.image_picker.set_error("请先选择输入图片")
-            self.error_var.set("请先选择输入图片")
-            self.toast("请先选择输入图片", kind="warning")
+            self._set_error("请先选择输入图片")
+            self.toast("请先选择输入图片", "warning")
             return
-        mode = MODE_KEYS[self.mode_choice.current()]
-        verify = bool(self.auto_extract.get())
+        mode = MODE_KEYS[self.mode_choice.currentIndex()]
+        verify = bool(self.auto_extract.isChecked())
         try:
             params: dict = {}
             if mode == "crop_auto":
-                timeout = parse_float(self.crop_timeout.get(), "超时秒数")
+                timeout = parse_float(self.crop_timeout.text(), "超时秒数")
                 if timeout < 0:
                     raise ValueError("超时秒数不能为负")
-                params = {"rotation_aware": bool(self.crop_rotation_aware.get()), "timeout": timeout}
+                params = {"rotation_aware": bool(self.crop_rotation_aware.isChecked()), "timeout": timeout}
             elif mode == "scale_rotate_auto":
-                timeout = parse_float(self.geo_timeout.get(), "超时秒数")
+                timeout = parse_float(self.geo_timeout.text(), "超时秒数")
                 if timeout <= 0:
                     raise ValueError("超时秒数需大于 0（建议 10 秒左右）")
-                params = {"timeout": timeout, "allow_upscale": bool(self.geo_allow_upscale.get())}
+                params = {"timeout": timeout, "allow_upscale": bool(self.geo_allow_upscale.isChecked())}
             elif mode == "rotation_auto":
-                params = {"w": self.rot_auto_w.get().strip(), "h": self.rot_auto_h.get().strip()}
+                params = {"w": self.rot_auto_w.text().strip(), "h": self.rot_auto_h.text().strip()}
             elif mode == "perspective_auto":
-                params = {"w": self.pers_auto_w.get().strip(), "h": self.pers_auto_h.get().strip()}
+                params = {"w": self.pers_auto_w.text().strip(), "h": self.pers_auto_h.text().strip()}
             elif mode == "crop_template":
                 template = self.template_picker.get()
-                if not template or not Path(template).exists():
+                if not template or not Path(template).expanduser().exists():
                     raise ValueError("请选择模板/裁剪图")
                 params = {
                     "template": template,
                     "original": self.original_for_template.get().strip(),
-                    "min_scale": parse_float(self.min_scale.get(), "minScale"),
-                    "max_scale": parse_float(self.max_scale.get(), "maxScale"),
-                    "search_count": parse_int(self.search_count.get(), "searchCount"),
+                    "min_scale": parse_float(self.min_scale.text(), "minScale"),
+                    "max_scale": parse_float(self.max_scale.text(), "maxScale"),
+                    "search_count": parse_int(self.search_count.text(), "searchCount"),
                 }
                 if params["min_scale"] <= 0 or params["max_scale"] < params["min_scale"] or params["search_count"] <= 0:
                     raise ValueError("裁剪搜索参数非法：需 0 < minScale <= maxScale 且 searchCount > 0")
             elif mode == "rotate_manual":
-                params = {"angle": parse_float(self.manual_angle.get(), "旋转角度"),
-                          "w": self.manrot_w.get().strip(), "h": self.manrot_h.get().strip()}
+                params = {"angle": parse_float(self.manual_angle.text(), "旋转角度"),
+                          "w": self.manrot_w.text().strip(), "h": self.manrot_h.text().strip()}
             else:
                 params = {"corners": self._parse_corners(),
-                          "w": parse_int(self.pers_w.get(), "输出宽"),
-                          "h": parse_int(self.pers_h.get(), "输出高")}
+                          "w": parse_int(self.pers_w.text(), "输出宽"),
+                          "h": parse_int(self.pers_h.text(), "输出高")}
         except Exception as exc:  # noqa: BLE001
-            self.error_var.set(f"参数错误：{exc}")
-            self.toast(f"参数错误：{exc}", kind="error")
+            self._set_error(f"参数错误：{exc}")
+            self.toast(f"参数错误：{exc}", "error")
             return
 
-        self.run_btn.configure(state="disabled")
+        self.run_btn.setEnabled(False)
 
         def worker():
             img = Image.open(src)
@@ -385,18 +430,17 @@ class RecoveryTab(BaseTab):
                 estimate = recovery.estimate_geometry_auto(img, params["timeout"], params["allow_upscale"])
                 out_img = recovery.apply_geometry(img, estimate)
                 details["geometry"] = {
-                    "width": int(estimate.width),
-                    "height": int(estimate.height),
+                    "width": int(estimate.width), "height": int(estimate.height),
                     "rotation_degrees": round(float(estimate.rotation_degrees), 3),
                     "quarter_turns": int(estimate.quarter_turns),
                     "score": round(float(estimate.score), 4),
                 }
             elif mode == "rotation_auto":
-                size = self._output_size(_SimpleVar(params["w"]), _SimpleVar(params["h"]), orig_size)
+                size = self._output_size(params["w"], params["h"], orig_size)
                 out_img, angle = recovery.recover_rotation_auto(img, size)
                 details["angle"] = angle
             elif mode == "perspective_auto":
-                size = self._output_size(_SimpleVar(params["w"]), _SimpleVar(params["h"]), orig_size)
+                size = self._output_size(params["w"], params["h"], orig_size)
                 out_img, quad = recovery.recover_perspective_auto(img, size)
                 details["quad"] = {
                     "top_left": quad.top_left, "top_right": quad.top_right,
@@ -422,7 +466,7 @@ class RecoveryTab(BaseTab):
                     details["result"] = res.json_dict() if res is not None else None
                 return {"mode": mode, "image": out_img, "details": details, "params": params}
             elif mode == "rotate_manual":
-                size = self._output_size(_SimpleVar(params["w"]), _SimpleVar(params["h"]), orig_size)
+                size = self._output_size(params["w"], params["h"], orig_size)
                 out_img = recovery.recover_rotation(img, params["angle"], size)
             else:
                 out_img = recovery.recover_perspective(img, params["corners"], (params["w"], params["h"]))
@@ -437,10 +481,10 @@ class RecoveryTab(BaseTab):
         started = self.run_task("几何恢复", worker, on_success=self._on_done,
                                 on_error=lambda exc, tb: self._on_error(exc, tb))
         if not started:
-            self.run_btn.configure(state="normal")
+            self.run_btn.setEnabled(True)
 
-    def _on_done(self, data: dict):
-        self.run_btn.configure(state="normal")
+    def _on_done(self, data: dict) -> None:
+        self.run_btn.setEnabled(True)
         self._last_data = data
         details = data["details"]
         out_img = data.get("image")
@@ -501,119 +545,104 @@ class RecoveryTab(BaseTab):
             warning_text = ""
             self.result_panel.set_hint("下一步：可“保存恢复图”，或到“提取水印”页对恢复图再次提取。")
         if verify_skipped:
-            self.error_var.set("")
+            self._set_error("")
         elif result is not None and not isinstance(result, dict):
-            self.error_var.set("")
+            self._set_error("")
         elif isinstance(result, dict) and result.get("text") and "error" not in result:
-            self.error_var.set("")
+            self._set_error("")
         elif isinstance(result, dict) and "error" in result:
-            self.error_var.set(f"水印提取异常：{result['error']}")
+            self._set_error(f"水印提取异常：{result['error']}")
         elif result is None or (isinstance(result, dict) and "error" not in result and not result.get("valid", True)):
-            self.error_var.set(warning_text)
+            self._set_error(warning_text)
         else:
-            self.error_var.set("")
-        self.reveal_widget(self.result_panel)
+            self._set_error("")
         self.log(f"几何恢复完成：{mode}")
-        self.toast("几何恢复完成", kind="success" if kind != "error" else "error")
+        self.toast("几何恢复完成", "success" if kind != "error" else "error")
         self.app.emit("result", "recovery", {"mode": mode, **details})
 
-    def _on_error(self, exc: Exception, tb: str):
-        self.run_btn.configure(state="normal")
+    def _on_error(self, exc: Exception, tb: str) -> None:
+        self.run_btn.setEnabled(True)
         msg = getattr(exc, "message", str(exc))
         code = getattr(exc, "code", None)
         self._write_info(f"几何恢复失败：{msg}\n错误码：{code if code is not None else '无'}",
                          status="error", title="几何恢复失败")
-        index = self.mode_choice.current()
+        index = self.mode_choice.currentIndex()
         mode = MODE_KEYS[index] if 0 <= index < len(MODE_KEYS) else ""
         if mode == "scale_rotate_auto":
             self.result_panel.set_hint("排查建议：该模式仅支持固定帧盲水印（载荷 ≤ 58 字节），旋转需带纯色填充角；"
                                        "可增大超时秒数后重试，或换用“无原图裁切自动提取”。")
         else:
             self.result_panel.set_hint("排查建议：确认“待恢复图片”与“原图/模板”选择正确；裁剪类恢复需要提供原图。")
-        self.error_var.set(f"几何恢复失败：{msg}")
-        self.reveal_widget(self.result_panel)
+        self._set_error(f"几何恢复失败：{msg}")
         self.log(f"几何恢复失败：{msg}\n{tb}")
-        self.toast(f"几何恢复失败：{msg}", kind="error")
+        self.toast(f"几何恢复失败：{msg}", "error")
 
-    def _save_image(self):
+    def _save_image(self) -> None:
         if self._last_image is None:
-            self.error_var.set("当前没有可保存的恢复图（无原图裁剪自动恢复只输出提取结果）")
-            self.toast("当前没有可保存的恢复图", kind="warning")
+            self._set_error("当前没有可保存的恢复图（无原图裁剪自动恢复只输出提取结果）")
+            self.toast("当前没有可保存的恢复图", "warning")
             return
-        initialdir = None
-        if self.config is not None:
-            initialdir = self.config.get("default_output_dir", "") or self.config.recent_dir("save") or None
-        path = filedialog.asksaveasfilename(parent=self, title="保存恢复图", initialdir=initialdir or None,
-                                            initialfile="recovered.png",
-                                            defaultextension=".png",
-                                            filetypes=[("PNG 图片", "*.png"), ("JPEG 图片", "*.jpg *.jpeg")])
+        initialdir = str(self.config.get("default_output_dir", "") or "") or (self.config.recent_dir("save") or "") or str(Path.home())
+        path, _ = QFileDialog.getSaveFileName(self, "保存恢复图", str(Path(initialdir) / "recovered.png"),
+                                              "PNG 图片 (*.png);;JPEG 图片 (*.jpg *.jpeg)")
         if not path:
             return
+        if not Path(path).suffix:
+            path += ".png"
         try:
             saved = save_image_smart(self._last_image, path)
-            if self.config is not None:
-                self.config.push_recent_dir(Path(path).parent, "save")
+            self.config.push_recent_dir(Path(path).parent, "save")
             self.log(f"恢复图已保存：{saved}")
-            self.toast("恢复图已保存", kind="success")
+            self.toast("恢复图已保存", "success")
         except Exception as exc:  # noqa: BLE001
-            self.error_var.set(f"保存失败：{exc}")
-            self.toast(f"保存失败：{exc}", kind="error")
+            self._set_error(f"保存失败：{exc}")
+            self.toast(f"保存失败：{exc}", "error")
 
     def _write_info(self, text: str, status: Optional[str] = None, title: str = "") -> None:
-        """写入结果区；自动把“字段：值”拆成明细，无字段的部分作为主结果。"""
-        self.result_panel.show_text_report(text, status=status, title=title)
+        self.result_panel.set_result(text)
+        self.result_panel.set_status(status or "idle", title or "恢复结果")
+        self.result_panel.set_details([])
 
-    def _copy_info(self):
-        text = self.info_text.get("1.0", "end-1c").strip()
+    def _copy_info(self) -> None:
+        text = self.info_text.toPlainText().strip()
         if not text:
-            self.toast("暂无恢复详情可复制", kind="warning")
+            self.toast("暂无恢复详情可复制", "warning")
             return
         copy_to_clipboard(self, text)
         self.log("已复制恢复详情")
-        self.toast("已复制恢复详情", kind="success")
+        self.toast("已复制恢复详情", "success")
 
-    def _copy_json(self):
+    def _copy_json(self) -> None:
         if not self._last_data:
-            self.toast("暂无恢复结果可复制", kind="warning")
+            self.toast("暂无恢复结果可复制", "warning")
             return
         copy_to_clipboard(self, json.dumps(self._last_data, ensure_ascii=False, indent=2, default=str))
-        self.toast("已复制恢复结果 JSON", kind="success")
+        self.toast("已复制恢复结果 JSON", "success")
         self.log("已复制恢复结果 JSON")
 
-    def _export_json(self):
+    def _export_json(self) -> None:
         if not self._last_data:
-            self.toast("暂无恢复结果可导出", kind="warning")
+            self.toast("暂无恢复结果可导出", "warning")
             return
-        initialdir = None
-        if self.config is not None:
-            initialdir = self.config.get("default_output_dir", "") or self.config.recent_dir("save") or None
-        path = filedialog.asksaveasfilename(parent=self, title="导出恢复结果 JSON",
-                                            initialdir=initialdir or None,
-                                            initialfile="recovery_result.json",
-                                            defaultextension=".json", filetypes=[("JSON", "*.json")])
+        initialdir = str(self.config.get("default_output_dir", "") or "") or (self.config.recent_dir("save") or "") or str(Path.home())
+        path, _ = QFileDialog.getSaveFileName(self, "导出恢复结果 JSON", str(Path(initialdir) / "recovery_result.json"),
+                                              "JSON (*.json)")
         if not path:
             return
+        if not Path(path).suffix:
+            path += ".json"
         try:
-            Path(path).write_text(json.dumps(self._last_data, ensure_ascii=False, indent=2, default=str),
-                                  encoding="utf-8")
-            if self.config is not None:
-                self.config.push_recent_dir(Path(path).parent, "save")
+            Path(path).write_text(json.dumps(self._last_data, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
+            self.config.push_recent_dir(Path(path).parent, "save")
             self.log(f"恢复结果已导出：{path}")
-            self.toast("恢复结果已导出", kind="success")
+            self.toast("恢复结果已导出", "success")
         except Exception as exc:  # noqa: BLE001
-            self.error_var.set(f"导出失败：{exc}")
-            self.toast(f"导出失败：{exc}", kind="error")
+            self._set_error(f"导出失败：{exc}")
+            self.toast(f"导出失败：{exc}", "error")
 
     def focus_primary_path(self) -> bool:
         self.image_picker.focus_entry()
         return True
 
-
-class _SimpleVar:
-    """让 _output_size 同时接受 StringVar 与纯字符串。"""
-
-    def __init__(self, text: str):
-        self._text = text
-
-    def get(self) -> str:
-        return self._text
+    def primary_action(self) -> None:
+        self._run()
