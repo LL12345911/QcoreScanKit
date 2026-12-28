@@ -5,12 +5,13 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import time
 import unittest
 from pathlib import Path
 
-from PIL import Image
+from PIL import Image, ImageOps
 
-from qcore_watermark import cli
+from qcore_watermark import barcode_gen, cli, qrcode_gen
 from qcore_watermark.decoder import (
     BarcodeResult, DecodeError, DecodeOptions, decode, decode_1d, decode_all,
     decode_2d, decode_aztec, decode_datamatrix, decode_maxicode, decode_oned,
@@ -48,6 +49,7 @@ class DecoderApiTests(unittest.TestCase):
             ("09_inverted.png", "balanced", "INVERTED-QR-2026"),
             ("10_mirrored.png", "balanced", "MIRRORED-QR-2026"),
             ("14_perspective_oblique.png", "balanced", "PERSPECTIVE-OBLIQUE-2026"),
+            ("25_glare_color_channel_deep.png", "balanced", "COLOR-CHANNEL-GLARE-2026"),
             ("16_curved_surface.png", "deep", "CURVED-SURFACE-QR-2026"),
             ("26_wrinkle_crease_deep.png", "deep", "WRINKLE-CREASE-ROBUSTNESS-2026"),
         ]
@@ -146,6 +148,102 @@ class DecoderApiTests(unittest.TestCase):
                              "--types", "1d"])
         self.assertEqual(code, 0)
         self.assertIn("4006381333931", buf.getvalue())
+
+    def test_09_enabled_types_filter_and_validation(self):
+        code128 = ONED_DIR / "03_code128_clean.png"
+        self.assertEqual(_texts(decode(code128, DecodeOptions(enabled_types=["1d"]))),
+                         ["Code128-2026"])
+        self.assertEqual(decode(code128, DecodeOptions(enabled_types=["qr"])), [])
+
+        dm_path = TWOD_DIR / "02_datamatrix_clean.png"
+        for types in (["datamatrix"], ["DataMatrix"], ["2d"]):
+            with self.subTest(namespace="facade", types=types):
+                self.assertEqual(_texts(decode(dm_path, DecodeOptions(enabled_types=types))),
+                                 ["DM-TEST-2026"])
+
+        ean_path = ONED_DIR / "01_ean13_clean.png"
+        upc_path = ONED_DIR / "02_upca_clean.png"
+        self.assertEqual(_texts(decode_oned(ean_path, DecodeOptions(enabled_types=["EAN-13"]))),
+                         ["4006381333931"])
+        self.assertEqual(decode_oned(upc_path, DecodeOptions(enabled_types=["EAN-13"])), [])
+        self.assertEqual(_texts(decode_oned(upc_path, DecodeOptions(enabled_types=["UPC-A"]))),
+                         ["036000291452"])
+        self.assertEqual(decode_oned(ean_path, DecodeOptions(enabled_types=["UPC-A"])), [])
+
+        qr_path = QR_DIR / "01_clean_v1_numeric.png"
+        for bad in ("bogus", ["qr", "bogus"]):
+            with self.subTest(bad=bad):
+                with self.assertRaises(DecodeError):
+                    decode(qr_path, symbologies=bad)
+        with self.assertRaises(DecodeError):
+            decode(qr_path, DecodeOptions(enabled_types=["bogus"]))
+
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = cli.main(["decode", str(qr_path), "--types", "bogus", "--json"])
+        self.assertEqual(code, 2)
+        self.assertFalse(json.loads(out.getvalue())["success"])
+        self.assertIn("unknown symbology", json.loads(out.getvalue())["error"])
+
+    def test_10_try_mirrored_option(self):
+        mirrored_path = QR_DIR / "10_mirrored.png"
+        enabled = decode(mirrored_path, DecodeOptions(try_mirrored=True))
+        self.assertEqual(_texts(enabled), ["MIRRORED-QR-2026"])
+        self.assertTrue(enabled[0].is_mirrored)
+        self.assertEqual(decode(mirrored_path, DecodeOptions(try_mirrored=False)), [])
+
+        normal_path = QR_DIR / "01_clean_v1_numeric.png"
+        self.assertEqual(_texts(decode(normal_path, DecodeOptions(try_mirrored=False))),
+                         ["0123456789012345"])
+
+        with Image.open(TWOD_DIR / "02_datamatrix_clean.png") as img:
+            flipped = ImageOps.mirror(img.convert("RGB"))
+        self.assertEqual(_texts(decode_datamatrix(flipped, DecodeOptions(try_mirrored=True))),
+                         ["DM-TEST-2026"])
+        self.assertEqual(decode_datamatrix(flipped, DecodeOptions(try_mirrored=False)), [])
+
+    def test_11_oned_multi_rejects_false_secondary_results(self):
+        results = decode(ONED_DIR / "15_ean13_isbn_addon5.png",
+                         DecodeOptions(effort="balanced", multi=True))
+        self.assertEqual([(r.symbology, r.text, r.addon_text) for r in results],
+                         [("EAN-13", "9787115428028", "25900")])
+        results = decode(ONED_DIR / "17_ean13_addon2.png",
+                         DecodeOptions(effort="balanced", multi=True))
+        self.assertEqual([(r.symbology, r.text, r.addon_text) for r in results],
+                         [("EAN-13", "9787115428028", "05")])
+
+        img = barcode_gen.generate_code_image(
+            "code39", "HELLO 123",
+            linear_opts=barcode_gen.LinearBarcodeOptions(),
+            matrix_opts=barcode_gen.MatrixBarcodeOptions())
+        results = decode_oned(img, DecodeOptions(effort="balanced", multi=True))
+        self.assertEqual([(r.symbology, r.text) for r in results],
+                         [("Code39", "HELLO 123")])
+
+    def test_12_styled_qr_presets(self):
+        for preset in ("forest", "violet", "classic", "ocean"):
+            with self.subTest(preset=preset):
+                img = qrcode_gen.render_qr_image(
+                    f"PRESET {preset}", qrcode_gen.QRGenerateOptions(pixel_size=400),
+                    qrcode_gen.preset_style(preset))
+                results = decode(img, DecodeOptions(effort="balanced"), symbologies="qr")
+                self.assertEqual(_texts(results), [f"PRESET {preset}"])
+
+    def test_13_aztec_eci_chinese_and_budget(self):
+        img = barcode_gen.generate_code_image(
+            "aztec", "中文-AZTEC-2026",
+            linear_opts=barcode_gen.LinearBarcodeOptions(),
+            matrix_opts=barcode_gen.MatrixBarcodeOptions(pixel_size=360))
+        for effort in ("fast", "balanced"):
+            with self.subTest(effort=effort):
+                started = time.perf_counter()
+                results = decode_aztec(img, DecodeOptions(effort=effort))
+                elapsed = time.perf_counter() - started
+                self.assertEqual(_texts(results), ["中文-AZTEC-2026"])
+                self.assertLess(elapsed, 5.0)
+        # ASCII/模式内容保持兼容
+        self.assertEqual(_texts(decode_aztec(TWOD_DIR / "03_aztec_clean.png")),
+                         ["AZTEC-TEST-2026"])
 
 
 class DecoderGuiTests(unittest.TestCase):
