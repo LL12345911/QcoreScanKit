@@ -17,7 +17,7 @@ from PIL import Image
 from .common import (
     BarcodeResult, DecodeOptions, binarize_adaptive, binarize_global, binarize_sauvola,
     fit_homography, load_gray, load_rgb, otsu_threshold, polygon_iou, project_points,
-    sample_bilinear,
+    sample_bilinear, type_filter_allows,
 )
 from .qr_decoder import QRDecodeResult, decode_qr_matrix
 
@@ -556,7 +556,7 @@ _SMALL_CROP_CACHE: dict = {}
 
 
 def _decode_small_module_crop(gray: np.ndarray, tl: FinderCandidate, tr: FinderCandidate,
-                              bl: FinderCandidate, effort: str) -> Optional[tuple[QRDecodeResult, tuple[tuple[float, float], ...]]]:
+                              bl: FinderCandidate, effort: str, try_mirrored: bool = True) -> Optional[tuple[QRDecodeResult, tuple[tuple[float, float], ...]]]:
     """远距离小模块（<2.6px）先在局部裁剪区域上采样后重新定位解码，避免采样相位误差。"""
     module = (tl.module + tr.module + bl.module) / 3.0
     if module <= 0 or module >= 2.6 or effort == "fast":
@@ -584,7 +584,7 @@ def _decode_small_module_crop(gray: np.ndarray, tl: FinderCandidate, tr: FinderC
         cands = _find_finder_candidates(b, effort)
         if len(cands) < 3:
             continue
-        out = _group_and_decode(up, b, cands, "balanced", False, None)
+        out = _group_and_decode(up, b, cands, "balanced", False, None, try_mirrored=try_mirrored)
         if out:
             res, pts = out[0]
             mapped = tuple((px / fac + x0, py / fac + y0) for px, py in pts)
@@ -594,11 +594,16 @@ def _decode_small_module_crop(gray: np.ndarray, tl: FinderCandidate, tr: FinderC
 
 def _try_decode_quad(gray: np.ndarray, binary: np.ndarray,
                      tl: FinderCandidate, tr: FinderCandidate, bl: FinderCandidate,
-                     effort: str) -> Optional[tuple[QRDecodeResult, tuple[tuple[float, float], ...]]]:
+                     effort: str, try_mirrored: bool = True) -> Optional[tuple[QRDecodeResult, tuple[tuple[float, float], ...]]]:
     d1 = math.hypot(tr.x - tl.x, tr.y - tl.y)
     d2 = math.hypot(bl.x - tl.x, bl.y - tl.y)
     module = (tl.module + tr.module + bl.module) / 3.0
     if module <= 0:
+        return None
+    # 图像坐标系（y 向下）中正向 QR 的 TL→TR→BL 叉积为正；
+    # 仅保留保向三定位点标注，镜像图会得到镜像矩阵并交由 try_mirrored 决定是否解码。
+    cross = (tr.x - tl.x) * (bl.y - tl.y) - (tr.y - tl.y) * (bl.x - tl.x)
+    if cross <= 0.0:
         return None
     raw_dim = (d1 + d2) / (2.0 * module) + 7.0
     if raw_dim < 18 or raw_dim > 180:
@@ -620,7 +625,7 @@ def _try_decode_quad(gray: np.ndarray, binary: np.ndarray,
                                              (round(tr.x, 1), round(tr.y, 1)),
                                              (round(bl.x, 1), round(bl.y, 1))))))
             if key not in _SMALL_CROP_CACHE:
-                _SMALL_CROP_CACHE[key] = _decode_small_module_crop(gray, tl, tr, bl, effort)
+                _SMALL_CROP_CACHE[key] = _decode_small_module_crop(gray, tl, tr, bl, effort, try_mirrored=try_mirrored)
             if _SMALL_CROP_CACHE[key] is not None:
                 return _SMALL_CROP_CACHE[key]
     # 变换前快速检查四点方向合理性
@@ -638,6 +643,9 @@ def _try_decode_quad(gray: np.ndarray, binary: np.ndarray,
         # 强透视下三定位点平行四边形近似会明显偏斜，此时改用对齐图案候选来放行
         quick_score = _quick_finder_consistency(binary, dim, h0)
         quick_ok = quick_score >= 0.72
+        # 圆形/星形码点和菱形码眼的艺术二维码定位一致性会低于标准 7x7 模板，
+        # 但格式位与 RS 校验仍然可靠，因此允许在合理下限上直接尝试一次宽松解码。
+        relaxed_ok = quick_score >= 0.38
         align_pts: list[Optional[tuple[float, float]]] = [None]
         min_cand_score = min(tl.score, tr.score, bl.score)
         if dim >= 25 and min_cand_score >= 5.0 and (quick_ok or quick_score >= 0.32):
@@ -649,7 +657,7 @@ def _try_decode_quad(gray: np.ndarray, binary: np.ndarray,
             acands = _alignment_candidates(binary, px, py, module, ex=ex_axis, ey=ey_axis)
             if acands:
                 align_pts = list(acands[:5])
-        if not quick_ok and len(align_pts) <= 1:
+        if not quick_ok and not relaxed_ok and len(align_pts) <= 1:
             continue
         for align_pt in align_pts:
             # 4 点单应（找到对齐图案时使用 4 点透视，否则退回 3 点平行四边形近似）
@@ -662,24 +670,23 @@ def _try_decode_quad(gray: np.ndarray, binary: np.ndarray,
             h_mat = fit_homography(src4, dst4)
             if h_mat is None:
                 continue
-            # 先二值采样（保留自适应阈值效果），失败再用灰度局部阈值
+            # 先二值采样（保留自适应阈值效果），失败再用灰度局部阈值；
+            # 最终结果始终由格式位/版本信息与 Reed-Solomon 强校验决定。
             mat = _sample_matrix_binary(binary, dim, h_mat)
             res = None
-            if _finder_consistency(mat, dim) >= 0.68:
+            fc = _finder_consistency(mat, dim)
+            if fc >= 0.68 or relaxed_ok or fc >= 0.40:
                 try:
-                    res = decode_qr_matrix(mat, max_format_dist=2)
+                    res = decode_qr_matrix(mat, max_format_dist=2, try_mirrored=try_mirrored)
                 except Exception:
-                    gmat, gconf = _sample_matrix(gray, binary, dim, h_mat)
-                    try:
-                        res = decode_qr_matrix(gmat, gconf, max_format_dist=2)
-                    except Exception:
-                        res = None
-            else:
-                # 定位图案少量遮挡时放宽一次，但随即仍由格式/RS 强约束
+                    res = None
+            if res is None:
                 gmat, gconf = _sample_matrix(gray, binary, dim, h_mat)
-                if _finder_consistency(gmat, dim) >= 0.56:
+                gfc = _finder_consistency(gmat, dim)
+                if gfc >= 0.56 or relaxed_ok or gfc >= 0.36:
                     try:
-                        res = decode_qr_matrix(gmat, gconf, max_format_dist=1)
+                        res = decode_qr_matrix(gmat, gconf, max_format_dist=2,
+                                               try_mirrored=try_mirrored)
                     except Exception:
                         res = None
             if res is None:
@@ -693,7 +700,8 @@ def _try_decode_quad(gray: np.ndarray, binary: np.ndarray,
 
 def _group_and_decode(gray: np.ndarray, binary: np.ndarray, cands: list[FinderCandidate],
                       effort: str, multi: bool,
-                      seen: Optional[list[tuple[QRDecodeResult, tuple[tuple[float, float], ...]]]] = None
+                      seen: Optional[list[tuple[QRDecodeResult, tuple[tuple[float, float], ...]]]] = None,
+                      try_mirrored: bool = True
                       ) -> list[tuple[QRDecodeResult, tuple[tuple[float, float], ...]]]:
     if len(cands) < 3:
         return []
@@ -752,7 +760,7 @@ def _group_and_decode(gray: np.ndarray, binary: np.ndarray, cands: list[FinderCa
             d2 = math.hypot(cbl.x - ctl.x, cbl.y - ctl.y)
             if d1 < 3 or d2 < 3 or not (0.5 <= d1 / d2 <= 2.0):
                 continue
-            out = _try_decode_quad(gray, binary, ctl, ctr, cbl, effort)
+            out = _try_decode_quad(gray, binary, ctl, ctr, cbl, effort, try_mirrored=try_mirrored)
             if out is not None:
                 res, pts = out
                 # 去重
@@ -783,7 +791,8 @@ def _upscale_gray(gray: np.ndarray, factor: float) -> np.ndarray:
 
 def _recover_two_finder(gray: np.ndarray, binary: np.ndarray,
                         cands: list[FinderCandidate], effort: str,
-                        seen: list[tuple[QRDecodeResult, tuple[tuple[float, float], ...]]]
+                        seen: list[tuple[QRDecodeResult, tuple[tuple[float, float], ...]]],
+                        try_mirrored: bool = True
                         ) -> list[tuple[QRDecodeResult, tuple[tuple[float, float], ...]]]:
     """强反光/遮挡导致一个定位图案缺失时，用两个对角定位点重建正方形其余两角并解码。"""
     if len(cands) < 2:
@@ -821,7 +830,7 @@ def _recover_two_finder(gray: np.ndarray, binary: np.ndarray,
                     tl = FinderCandidate(corners[tl_i][0], corners[tl_i][1], mod, a.score)
                     tr = FinderCandidate(corners[tr_i][0], corners[tr_i][1], mod, a.score)
                     bl = FinderCandidate(corners[bl_i][0], corners[bl_i][1], mod, a.score)
-                    quad = _try_decode_quad(gray, binary, tl, tr, bl, effort)
+                    quad = _try_decode_quad(gray, binary, tl, tr, bl, effort, try_mirrored=try_mirrored)
                     if quad is None:
                         continue
                     res, pts = quad
@@ -843,9 +852,11 @@ def _probe_binary(gray: np.ndarray, binary: np.ndarray, origin_scale: float,
     cands = _find_finder_candidates(binary, effort)
     if len(cands) < 3:
         return []
-    raw = _group_and_decode(gray, binary, cands, effort, multi, seen)
+    raw = _group_and_decode(gray, binary, cands, effort, multi, seen,
+                            try_mirrored=options.try_mirrored)
     if not raw and effort == "deep":
-        raw = _recover_two_finder(gray, binary, cands, effort, seen)
+        raw = _recover_two_finder(gray, binary, cands, effort, seen,
+                                  try_mirrored=options.try_mirrored)
     out: list[BarcodeResult] = []
     for res, pts in raw:
         if origin_scale != 1.0:
@@ -1119,7 +1130,8 @@ def _sample_mapped(gray: np.ndarray, binary: np.ndarray, dim: int,
     return bmat.tolist(), mat.tolist(), conf.tolist()
 
 
-def _decode_with_mapper(gray: np.ndarray, binary: np.ndarray, dim: int, mapper):
+def _decode_with_mapper(gray: np.ndarray, binary: np.ndarray, dim: int, mapper,
+                        try_mirrored: bool = True):
     g = np.arange(dim, dtype=np.float64) + 0.5
     rr, cc = np.meshgrid(g, g, indexing="ij")
     pts = np.stack([cc.ravel(), rr.ravel()], axis=1)
@@ -1128,17 +1140,20 @@ def _decode_with_mapper(gray: np.ndarray, binary: np.ndarray, dim: int, mapper):
     result = None
     if _finder_consistency(gmat, dim) >= 0.68:
         try:
-            result = decode_qr_matrix(gmat, conf, max_format_dist=2)
+            result = decode_qr_matrix(gmat, conf, max_format_dist=2,
+                                      try_mirrored=try_mirrored)
         except Exception:
             result = None
     if result is None:
         try:
-            result = decode_qr_matrix(bmat, max_format_dist=2)
+            result = decode_qr_matrix(bmat, max_format_dist=2,
+                                      try_mirrored=try_mirrored)
         except Exception:
             result = None
     if result is None:
         try:
-            result = decode_qr_matrix(gmat, conf, max_format_dist=1)
+            result = decode_qr_matrix(gmat, conf, max_format_dist=1,
+                                      try_mirrored=try_mirrored)
         except Exception:
             result = None
     if result is None:
@@ -1151,14 +1166,14 @@ def _decode_with_mapper(gray: np.ndarray, binary: np.ndarray, dim: int, mapper):
 
 def _decode_deformed_quad(gray: np.ndarray, binary: np.ndarray,
                           tl: FinderCandidate, tr: FinderCandidate,
-                          bl: FinderCandidate, dim: int):
+                          bl: FinderCandidate, dim: int, try_mirrored: bool = True):
     """曲面/褶皱兜底：轴向边界追踪 → Coons 曲面片 → 正则化 TPS（带右下对齐锚点）。"""
     traced = _trace_curved_boundaries(binary, tl, tr, bl, dim)
     if traced is None:
         return None
     top, bottom, left, right = traced
     coons = _coons_mapper(top, bottom, left, right, dim)
-    out = _decode_with_mapper(gray, binary, dim, coons)
+    out = _decode_with_mapper(gray, binary, dim, coons, try_mirrored=try_mirrored)
     if out is not None:
         return out
     pred = coons(np.array([[dim - 6.5, dim - 6.5]]))[0]
@@ -1169,17 +1184,18 @@ def _decode_deformed_quad(gray: np.ndarray, binary: np.ndarray,
         tps = _tps_mapper(top, bottom, left, right, dim, br)
         if tps is None:
             continue
-        out = _decode_with_mapper(gray, binary, dim, tps)
+        out = _decode_with_mapper(gray, binary, dim, tps, try_mirrored=try_mirrored)
         if out is not None:
             return out
     if not align_cands:
         tps = _tps_mapper(top, bottom, left, right, dim, None)
         if tps is not None:
-            return _decode_with_mapper(gray, binary, dim, tps)
+            return _decode_with_mapper(gray, binary, dim, tps, try_mirrored=try_mirrored)
     return None
 
 
-def _recover_deformed(gray: np.ndarray, seen: list[tuple[QRDecodeResult, tuple[tuple[float, float], ...]]]):
+def _recover_deformed(gray: np.ndarray, seen: list[tuple[QRDecodeResult, tuple[tuple[float, float], ...]]],
+                      try_mirrored: bool = True):
     """强曲面/褶皱深档兜底：仅在定位图案足够强时执行，避免噪声图开销。"""
     base_bin = binarize_global(gray)
     bt = otsu_threshold(gray)
@@ -1218,7 +1234,7 @@ def _recover_deformed(gray: np.ndarray, seen: list[tuple[QRDecodeResult, tuple[t
             for dim in dims:
                 if not (0.45 * dim * module <= min(d1, d2) <= 1.35 * dim * module):
                     continue
-                out = _decode_deformed_quad(gray, binary, tl, tr, bl, dim)
+                out = _decode_deformed_quad(gray, binary, tl, tr, bl, dim, try_mirrored=try_mirrored)
                 if out is None:
                     continue
                 res, pts_out = out
@@ -1233,6 +1249,8 @@ def decode_qr_all(image, options: Optional[DecodeOptions] = None,
                   multi: bool = True) -> list[BarcodeResult]:
     """检测并解码图中的全部 QR 码（支持反色、旋转、透视、低对比、彩色通道回退）。"""
     opts = options or DecodeOptions()
+    if not type_filter_allows(opts.enabled_types, "qr"):
+        return []
     gray = load_gray(image)
     rgb = None
     try:
@@ -1294,7 +1312,7 @@ def decode_qr_all(image, options: Optional[DecodeOptions] = None,
 
     # 强曲面/褶皱深档兜底：常规单应与局部网格失败后，尝试边界 Coons/TPS 反演采样
     if not results and effort == "deep":
-        raw_def = _recover_deformed(gray, seen)
+        raw_def = _recover_deformed(gray, seen, try_mirrored=opts.try_mirrored)
         for res, pts in raw_def:
             dup = any(old_res.text == res.text and polygon_iou(pts, old_pts) > 0.45
                       for old_res, old_pts in seen)

@@ -14,7 +14,10 @@ from __future__ import annotations
 
 from typing import Iterable, Optional
 
-from .common import BarcodeResult, DecodeError, DecodeOptions, load_gray, load_rgb
+from .common import (
+    ALL_SYMBOLOGIES, SYMBOLOGY_ALIASES, BarcodeResult, DecodeError, DecodeOptions,
+    normalize_symbologies, load_gray, load_rgb,
+)
 from .qr_detector import decode_qr, decode_qr_all
 from .oned import decode_oned
 from .datamatrix import decode_datamatrix
@@ -27,38 +30,16 @@ __all__ = [
     "decode", "decode_all",
     "decode_qr", "decode_qr_all", "decode_oned", "decode_1d",
     "decode_datamatrix", "decode_aztec", "decode_pdf417", "decode_maxicode",
-    "decode_2d", "load_gray", "load_rgb",
+    "decode_2d", "load_gray", "load_rgb", "normalize_symbologies",
 ]
 
-_SYMBOLOGY_ALIASES = {
-    "qr": "qr", "qrcode": "qr",
-    "oned": "1d", "1d": "1d", "barcode": "1d", "code128": "1d", "ean": "1d",
-    "datamatrix": "datamatrix", "dm": "datamatrix", "data-matrix": "datamatrix",
-    "aztec": "aztec",
-    "pdf417": "pdf417",
-    "maxicode": "maxicode",
-    "twod": "2d", "2d": "2d",
-}
-_ALL = ("qr", "1d", "datamatrix", "aztec", "pdf417", "maxicode")
+# 兼容旧私有名称：码制别名与规范化统一在 common.py 维护。
+_SYMBOLOGY_ALIASES = SYMBOLOGY_ALIASES
+_ALL = ALL_SYMBOLOGIES
 
 
 def _normalize_symbologies(symbologies) -> list[str]:
-    if not symbologies:
-        return list(_ALL)
-    if isinstance(symbologies, str):
-        symbologies = [symbologies]
-    out: list[str] = []
-    for raw in symbologies:
-        key = _SYMBOLOGY_ALIASES.get(str(raw).strip().lower())
-        if key is None:
-            continue
-        if key == "2d":
-            for item in ("datamatrix", "aztec", "pdf417", "maxicode"):
-                if item not in out:
-                    out.append(item)
-        elif key not in out:
-            out.append(key)
-    return out or list(_ALL)
+    return normalize_symbologies(symbologies)
 
 
 def _merge_results(results: Iterable[BarcodeResult], max_results: int = 0) -> list[BarcodeResult]:
@@ -101,13 +82,14 @@ def decode(image, options: Optional[DecodeOptions] = None,
     # 单码模式：按码制顺序尽早返回第一条结果，避免整图多码搜索浪费耗时。
     from dataclasses import replace
     if opts.multi:
-        sub_opts = replace(opts, multi=True, max_results=0)
+        sub_opts = replace(opts, multi=True, max_results=0, enabled_types=None)
     else:
-        sub_opts = replace(opts, multi=False)
+        sub_opts = replace(opts, multi=False, enabled_types=None)
     for kind in types:
         try:
             if kind == "qr":
-                got = decode_qr_all(gray, sub_opts, multi=bool(sub_opts.multi))
+                # QR 彩色通道反光回退需要原始 RGB 信息，不能提前降成灰度。
+                got = decode_qr_all(image, sub_opts, multi=bool(sub_opts.multi))
             elif kind == "1d":
                 got = decode_oned(gray, sub_opts)
             elif kind == "datamatrix":

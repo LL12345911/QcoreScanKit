@@ -822,7 +822,8 @@ def _decode_orientation(matrix, conf, dim: int, mirrored: bool,
 
 def decode_qr_matrix(matrix: Sequence[Sequence[bool | int]],
                      confidences: Optional[Sequence[Sequence[int]]] = None,
-                     max_format_dist: Optional[int] = None) -> QRDecodeResult:
+                     max_format_dist: Optional[int] = None,
+                     try_mirrored: bool = True) -> QRDecodeResult:
     """解码二值 QR 模块矩阵；先正常方向，失败后尝试镜像方向。
 
     max_format_dist 可用于检测阶段的快速拒绝（随机采样网格格式信息通常距离很大）。
@@ -835,6 +836,8 @@ def decode_qr_matrix(matrix: Sequence[Sequence[bool | int]],
     try:
         return _decode_orientation(matrix, confidences, dim, False, max_format_dist)
     except Exception as norm_err:
+        if not try_mirrored:
+            raise
         try:
             return _decode_orientation(matrix, confidences, dim, True, max_format_dist)
         except Exception:
