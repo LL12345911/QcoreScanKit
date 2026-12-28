@@ -1,0 +1,330 @@
+"""码生成算法与界面回归测试：QR 编码表/花式样式、一维码、Data Matrix、PDF417、Aztec、MaxiCode 与水印码。"""
+
+from __future__ import annotations
+
+import unittest
+
+from PIL import Image
+
+from qcore_watermark import barcode_gen, qrcode_gen
+from tests._qt_helpers import close_app, make_app, pump, qt_available
+
+
+def _extract_qr_codewords(matrix, dim: int, mask: int):
+    """按标准之字形顺序从矩阵提取并去掩码，返回码字列表（仅测试用）。"""
+
+    def is_function(r, c):
+        return (
+            (r < 9 and c < 9)
+            or (r < 9 and c >= dim - 8)
+            or (r >= dim - 8 and c < 9)
+            or r == 6
+            or c == 6
+        )
+
+    bits = []
+    col = dim - 1
+    upward = True
+    while col > 0:
+        if col == 6:
+            col -= 1
+        rows = range(dim - 1, -1, -1) if upward else range(dim)
+        for r in rows:
+            for dc in (0, -1):
+                c = col + dc
+                if is_function(r, c):
+                    continue
+                bit = matrix[r][c]
+                if qrcode_gen._apply_mask(mask, r, c):
+                    bit ^= 1
+                bits.append(bit)
+        upward = not upward
+        col -= 2
+    return [int("".join(str(b) for b in bits[i:i + 8]), 2) for i in range(0, len(bits) // 8 * 8, 8)]
+
+
+class CodeGenAlgorithmTests(unittest.TestCase):
+    def test_qr_ec_tables_total_and_v1_golden(self):
+        self.assertEqual(qrcode_gen._ec_spec(1, "L")[:4], (26, 7, 1, 19))
+        self.assertEqual(qrcode_gen._ec_spec(1, "M")[:4], (26, 10, 1, 16))
+        self.assertEqual(qrcode_gen._ec_spec(1, "Q")[:4], (26, 13, 1, 13))
+        self.assertEqual(qrcode_gen._ec_spec(1, "H")[:4], (26, 17, 1, 9))
+        for version in range(1, 41):
+            for level in ("L", "M", "Q", "H"):
+                total, ecc, g1c, g1d, g2c, g2d = qrcode_gen._ec_spec(version, level)[:6]
+                self.assertEqual(ecc * (g1c + g2c) + g1c * g1d + g2c * g2d, total,
+                                 f"v{version}-{level} EC 分块总码字数不一致")
+
+    def test_qr_hello_world_golden_codewords_and_syndrome(self):
+        info = qrcode_gen.encode_qr("HELLO WORLD", qrcode_gen.QRGenerateOptions(ec_level="M", mask_pattern=0))
+        self.assertEqual((info["version"], info["ec_level"], info["mask"]), (1, "M", 0))
+        cws = _extract_qr_codewords(info["matrix"], 21, 0)
+        expected = [
+            32, 91, 11, 120, 209, 114, 220, 77, 67, 64, 236, 17, 236, 17, 236, 17,
+            196, 35, 39, 119, 235, 215, 231, 226, 93, 23,
+        ]
+        self.assertEqual(cws[:26], expected)
+        self.assertEqual(qrcode_gen._rs_ecc(cws[:16], 10), expected[16:])
+
+    def test_qr_multiversion_and_levels_render(self):
+        samples = [
+            ("HELLO WORLD", "M", 0),
+            ("https://caroltech.cn/RoadDoctor/PatrolImgs/20261228-WM.jpg", "Q", 0),
+            ("你好，二维码 12345", "H", 0),
+            ("Mixed 中文 and ASCII 1234567890", "L", 3),
+            ("A" * 180, "M", 0),
+        ]
+        for text, level, version in samples:
+            for shape in ("square", "rounded", "circle"):
+                style = qrcode_gen.preset_style("ocean" if shape == "circle" else "classic")
+                style.module_shape = shape
+                img = qrcode_gen.render_qr_image(
+                    text,
+                    qrcode_gen.QRGenerateOptions(ec_level=level, version=version, pixel_size=360),
+                    style,
+                )
+                self.assertGreaterEqual(img.width, 200)
+                self.assertGreaterEqual(img.height, 200)
+                self.assertEqual(img.mode, "RGBA")
+
+    def test_qr_presets_and_style_options(self):
+        for name in ("classic", "rounded", "ocean", "sunset", "forest", "violet", "bars", "midnight"):
+            style = qrcode_gen.preset_style(name)
+            if name == "ocean":
+                self.assertEqual(style.module_shape, "circle")
+                self.assertEqual(style.dot_fill.mode, "gradient")
+            img = qrcode_gen.render_qr_image("PRESET-" + name, qrcode_gen.QRGenerateOptions(pixel_size=320), style)
+            self.assertEqual(img.mode, "RGBA")
+
+        style = qrcode_gen.QRCodeStyle(
+            module_shape="star",
+            eye_frame_shape="circle",
+            eye_ball_shape="diamond",
+            dot_fill=qrcode_gen.gradient("#2E6BE6", "#7B4DFF", 45),
+            custom_eye_colors=True,
+            eye_frame_fill=qrcode_gen.solid("#111111"),
+            eye_ball_fill=qrcode_gen.solid("#FF5500"),
+            background_fill=qrcode_gen.solid("#F5F7FB"),
+            logo_shape="circle",
+            logo_scale=0.24,
+            logo_padding=0.08,
+            logo_background=(255, 255, 255, 255),
+        )
+        logo = Image.new("RGBA", (120, 120), (220, 40, 40, 255))
+        img = qrcode_gen.render_qr_image(
+            "STYLE-CUSTOM-2026",
+            qrcode_gen.QRGenerateOptions(ec_level="H", pixel_size=400, quiet_zone=4),
+            style,
+            logo,
+        )
+        self.assertEqual(img.mode, "RGBA")
+        rgb = img.convert("RGB")
+        colors = rgb.getcolors(maxcolors=10_000_000) or []
+        self.assertGreater(len(colors), 8)
+
+    def test_qr_invalid_options_raise(self):
+        with self.assertRaises(ValueError):
+            qrcode_gen.encode_qr("", qrcode_gen.QRGenerateOptions())
+        with self.assertRaises(ValueError):
+            qrcode_gen.encode_qr("X" * 5000, qrcode_gen.QRGenerateOptions())
+
+    def test_barcode_kinds_generate_and_validate(self):
+        cases = [
+            ("ean13", "123456789012", None, None, (300, 80)),
+            ("upca", "12345678901", None, None, (300, 80)),
+            ("code128", "ABC123xyz", None, None, (200, 80)),
+            ("code39", "HELLO 123", None, None, (200, 80)),
+            ("itf", "1234567890123", None, None, (200, 80)),
+            ("codabar", "A1234B", None, None, (150, 80)),
+            ("datamatrix", "HELLO WORLD", None, barcode_gen.MatrixBarcodeOptions(pixel_size=320), (100, 100)),
+            ("pdf417", "PDF417 TEST 12345", None, barcode_gen.MatrixBarcodeOptions(pixel_size=480), (200, 50)),
+            ("aztec", "AZTEC TEST 123", None, barcode_gen.MatrixBarcodeOptions(pixel_size=400), (100, 100)),
+            ("maxicode", "MAXICODE TEST 12345", None, barcode_gen.MatrixBarcodeOptions(), (100, 100)),
+            ("watermark", "wm-payload-2026", None, barcode_gen.MatrixBarcodeOptions(pixel_size=360), (200, 200)),
+        ]
+        for kind, text, linear_opts, matrix_opts, minimum in cases:
+            img = barcode_gen.generate_code_image(
+                kind, text,
+                linear_opts=linear_opts or barcode_gen.LinearBarcodeOptions(),
+                matrix_opts=matrix_opts or barcode_gen.MatrixBarcodeOptions(),
+            )
+            self.assertGreaterEqual(img.width, minimum[0], kind)
+            self.assertGreaterEqual(img.height, minimum[1], kind)
+        wm = barcode_gen.generate_code_image(
+            "watermark", "wm-payload-2026",
+            matrix_opts=barcode_gen.MatrixBarcodeOptions(pixel_size=300),
+        )
+        self.assertEqual(wm.size, (300, 300))
+
+    def test_barcode_invalid_inputs_raise(self):
+        bad_cases = [
+            ("ean13", "12345"),
+            ("upca", "123"),
+            ("code128", "中文"),
+            ("itf", "12345"),
+            ("pdf417", ""),
+            ("aztec", ""),
+            ("qrcode", ""),
+        ]
+        for kind, text in bad_cases:
+            with self.assertRaises(Exception, msg=kind):
+                barcode_gen.generate_code_image(kind, text)
+
+
+@unittest.skipUnless(qt_available(), "当前环境未安装 PySide6")
+class CodeGenGuiTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.qt_app, cls.app, cls.tmp, cls.tmp_path, cls.plugin_dir = make_app("qcore_codegen_gui_")
+
+    @classmethod
+    def tearDownClass(cls):
+        close_app(cls.qt_app, cls.app, cls.tmp)
+
+    def _tab(self):
+        self.app._select_tab("codegen")
+        self.qt_app.processEvents()
+        return self.app.tab_instances["codegen"]
+
+    def test_01_initial_preview_and_all_kinds(self):
+        tab = self._tab()
+        self.assertEqual(tab.result.status_label.text(), "生成成功")
+        self.assertTrue(tab.save_btn.isEnabled())
+        cases = [
+            ("ean13", "123456789012"), ("upca", "12345678901"),
+            ("code128", "ABC123"), ("code39", "HELLO123"),
+            ("itf", "1234567890123"), ("codabar", "A1234B"),
+            ("datamatrix", "HELLO WORLD"), ("pdf417", "PDF417 TEST 12345"),
+            ("aztec", "AZTEC TEST 123"), ("maxicode", "MAXICODE TEST 12345"),
+            ("watermark", "wm-payload-2026"), ("qrcode", "https://caroltech.cn"),
+        ]
+        for kind, text in cases:
+            tab.kind_combo.setCurrentIndex(tab.kind_combo.findData(kind))
+            tab.content_edit.setPlainText(text)
+            tab.generate_preview()
+            self.assertEqual(tab.result.status_label.text(), "生成成功", kind)
+            self.assertIsNotNone(tab._last_image, kind)
+            self.assertEqual(tab.error_label.isVisible(), False, kind)
+            if kind == "qrcode":
+                self.assertFalse(tab.qr_card.isHidden())
+                self.assertTrue(tab.other_card.isHidden())
+            else:
+                self.assertTrue(tab.qr_card.isHidden())
+                self.assertFalse(tab.other_card.isHidden())
+        tab.kind_combo.setCurrentIndex(tab.kind_combo.findData("qrcode"))
+        tab.content_edit.setPlainText("")
+
+    def test_02_presets_custom_style_and_logo(self):
+        tab = self._tab()
+        tab.kind_combo.setCurrentIndex(tab.kind_combo.findData("qrcode"))
+        tab.content_edit.setPlainText("PRESET-TEST-2026")
+        for idx in range(tab.qr_preset.count()):
+            tab.qr_preset.setCurrentIndex(idx)
+            tab.generate_preview()
+            self.assertEqual(tab.result.status_label.text(), "生成成功", tab.qr_preset.currentText())
+        ocean = tab.qr_preset.findData("ocean")
+        tab.qr_preset.setCurrentIndex(ocean)
+        tab.generate_preview()
+        self.assertEqual(tab.qr_module.currentData(), "circle")
+        self.assertEqual(tab.dot_mode.currentData(), "gradient")
+
+        # 手动调整样式后预设切换为自定义
+        tab.dot_mode.setCurrentIndex(tab.dot_mode.findData("solid"))
+        tab.qr_module.setCurrentIndex(tab.qr_module.findData("star"))
+        tab.generate_preview()
+        self.assertEqual(tab.qr_preset.currentData(), "")
+        self.assertEqual(tab.result.status_label.text(), "生成成功")
+
+        # Logo 文件选择与清除
+        logo_path = self.tmp_path / "logo.png"
+        Image.new("RGBA", (96, 96), (30, 120, 220, 255)).save(logo_path)
+        tab.logo_edit.setText(str(logo_path))
+        tab.logo_shape.setCurrentIndex(tab.logo_shape.findData("circle"))
+        tab.logo_scale.setValue(20)
+        tab.generate_preview()
+        self.assertEqual(tab.result.status_label.text(), "生成成功")
+        self.assertIn("logo.png", dict(tab.result._details).get("Logo", "") or tab.result.get_text())
+        tab.logo_edit.clear()
+        tab.generate_preview()
+        self.assertEqual(tab.result.status_label.text(), "生成成功")
+
+        # 容错、版本、掩码与渐变角度组合
+        tab.qr_ec.setCurrentIndex(tab.qr_ec.findData("H"))
+        tab.qr_version.setValue(4)
+        tab.qr_mask.setCurrentIndex(tab.qr_mask.findData(3))
+        tab.qr_boost.setChecked(True)
+        tab.dot_mode.setCurrentIndex(tab.dot_mode.findData("gradient"))
+        tab.dot_angle.setValue(135)
+        tab.generate_preview()
+        self.assertEqual(tab.result.status_label.text(), "生成成功")
+        info = qrcode_gen.encode_qr("PRESET-TEST-2026", tab._qr_options())
+        self.assertEqual(info["version"], 4)
+        self.assertEqual(info["ec_level"], "H")
+        self.assertEqual(info["mask"], 3)
+
+    def test_03_error_state_save_and_copy_code(self):
+        from unittest import mock
+        from qcore_watermark.gui.common import copy_to_clipboard
+
+        tab = self._tab()
+        tab.kind_combo.setCurrentIndex(tab.kind_combo.findData("qrcode"))
+        tab.content_edit.setPlainText("")
+        tab.generate_preview()
+        self.assertEqual(tab.result.status_label.text(), "等待输入")
+        self.assertFalse(tab.save_btn.isEnabled())
+        self.assertTrue(tab.error_label.text())
+
+        tab.content_edit.setPlainText("SAVE-ME-2026")
+        tab.generate_preview()
+        self.assertEqual(tab.result.status_label.text(), "生成成功")
+        out = self.tmp_path / "saved_code.png"
+        with mock.patch("qcore_watermark.gui.tab_codegen.QFileDialog.getSaveFileName",
+                        return_value=(str(out), "PNG 图片 (*.png)")):
+            tab._save_image()
+        self.assertTrue(out.is_file())
+        with Image.open(out) as saved_img:
+            self.assertEqual(saved_img.size, tab._last_image.size)
+
+        with mock.patch("qcore_watermark.gui.tab_codegen.copy_to_clipboard") as cp:
+            tab._copy_python_code()
+        self.assertTrue(cp.called)
+        code = tab._python_code()
+        self.assertIn("render_qr_image", code)
+        self.assertIn("SAVE-ME-2026", code)
+
+    def test_04_responsive_layout_no_overflow_all_kinds(self):
+        from PySide6.QtWidgets import QScrollArea
+
+        app = self.app
+        app.show()
+        app.resize(1360, 900)
+        tab = self._tab()
+
+        def assert_no_overflow(label: str):
+            self.qt_app.processEvents()
+            for area in tab.findChildren(QScrollArea):
+                if not area.isVisible() or area.widget() is None:
+                    continue
+                self.assertLessEqual(area.widget().width(), area.viewport().width() + 1,
+                                     f"codegen {label} 出现横向溢出")
+
+        app.resize(1120, 720)
+        for idx in range(tab.kind_combo.count()):
+            tab.kind_combo.setCurrentIndex(idx)
+            tab.generate_preview()
+            assert_no_overflow(str(tab.kind_combo.currentData()))
+            if tab.kind_combo.currentData() == "qrcode":
+                for pidx in range(tab.qr_preset.count()):
+                    tab.qr_preset.setCurrentIndex(pidx)
+                    tab.generate_preview()
+                    assert_no_overflow("qr " + tab.qr_preset.currentText())
+        app.resize(1360, 860)
+        self.qt_app.processEvents()
+        tab.kind_combo.setCurrentIndex(tab.kind_combo.findData("qrcode"))
+        tab.qr_preset.setCurrentIndex(tab.qr_preset.findData("classic"))
+        tab.generate_preview()
+        app._select_tab("generate")
+
+
+if __name__ == "__main__":
+    unittest.main()

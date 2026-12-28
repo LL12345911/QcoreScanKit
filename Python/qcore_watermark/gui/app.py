@@ -27,6 +27,7 @@ from .plugins import PluginManager
 
 BUILTIN_TABS = [
     ("generate", "生成水印", "将隐藏水印嵌入默认载体或已有图片，并可复制 Python/CLI 代码"),
+    ("codegen", "码生成", "生成二维码（花式样式编辑器）、一维码、Data Matrix、PDF417、Aztec、MaxiCode 与水印码"),
     ("extract", "提取水印", "自动 / 仅盲水印 / 仅 DCT 提取隐藏水印并保存结果"),
     ("blind", "盲水印 / 自由水印", "固定帧盲水印、自由文本/比特流/水印图片"),
     ("batch", "批量处理", "批量提取或生成水印，支持目录递归、进度取消与导出"),
@@ -41,6 +42,7 @@ BUILTIN_TABS = [
 
 TAB_GROUPS = {
     "generate": "核心工具",
+    "codegen": "核心工具",
     "extract": "核心工具",
     "blind": "核心工具",
     "batch": "核心工具",
@@ -358,6 +360,7 @@ class WatermarkApp(QMainWindow):
         from .tab_batch import BatchTab
         from .tab_blind import BlindTab
         from .tab_capacity import CapacityTab
+        from .tab_codegen import CodeGenTab
         from .tab_console import ConsoleTab
         from .tab_extract import ExtractTab
         from .tab_generate import GenerateTab
@@ -365,7 +368,7 @@ class WatermarkApp(QMainWindow):
         from .tab_recovery import RecoveryTab
 
         classes = {
-            "generate": GenerateTab, "extract": ExtractTab, "blind": BlindTab,
+            "generate": GenerateTab, "codegen": CodeGenTab, "extract": ExtractTab, "blind": BlindTab,
             "batch": BatchTab, "api": ApiBatchTab, "attack": AttackTab,
             "recovery": RecoveryTab, "capacity": CapacityTab, "plugins": PluginsTab,
             "console": ConsoleTab, "about": AboutTab,

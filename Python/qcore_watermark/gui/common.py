@@ -213,7 +213,8 @@ def nav_icon(key: str) -> QIcon:
     normal_name = f"nav_{key}.png"
     active_name = f"nav_{key}_active.png"
     if not asset_path(normal_name).is_file():
-        normal_name, active_name = "nav_plugins.png", "nav_plugins_active.png"
+        fallback = "generate" if key == "codegen" else "plugins"
+        normal_name, active_name = f"nav_{fallback}.png", f"nav_{fallback}_active.png"
     return asset_icon(normal_name, active_name)
 
 

@@ -577,14 +577,24 @@ class GuiFeatureTests(unittest.TestCase):
                 self.assertLessEqual(area.widget().width(), area.viewport().width() + 1,
                                      f"{label} 出现横向溢出，右侧内容被裁切")
 
-        keys = ["generate", "extract", "blind", "batch", "api", "attack",
+        keys = ["generate", "codegen", "extract", "blind", "batch", "api", "attack",
                 "recovery", "capacity", "plugins", "console", "about"]
         for key in keys:
             app._select_tab(key)
             self.qt_app.processEvents()
             tab = app.tab_instances[key]
             assert_no_h_overflow(tab, key)
-            if key == "extract":
+            if key == "codegen":
+                tab.generate_preview()
+                assert_no_h_overflow(tab, "codegen 二维码样式")
+                current = tab.kind_combo.currentIndex()
+                for idx in range(tab.kind_combo.count()):
+                    tab.kind_combo.setCurrentIndex(idx)
+                    tab.generate_preview()
+                    assert_no_h_overflow(tab, "codegen " + str(tab.kind_combo.currentData()))
+                tab.kind_combo.setCurrentIndex(current)
+                tab.generate_preview()
+            elif key == "extract":
                 tab.show_adv.setChecked(True)
                 assert_no_h_overflow(tab, "extract 高级参数展开")
                 self.assertGreater(tab.right_card.geometry().top(), tab.left_card.geometry().top())
