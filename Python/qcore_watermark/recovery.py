@@ -1262,7 +1262,9 @@ GEO_COMMON_WIDTHS = (4032, 4000, 3840, 3264, 3024, 3000, 2560, 2448, 2160, 2048,
 _GEO_RATIOS = (4 / 3, 3 / 2, 2, 5 / 4, 5 / 2, 3, 4, 3 / 4, 2 / 3, 1 / 2, 2 / 5, 1 / 3, 1 / 4)
 _GEO_SWEEP_STEP = 3          # 原宽度容差为 -1..+2 像素，步长 3 保证至少一个候选落在容差内
 _GEO_MIN_SCORE = 0.30        # 横带 t 统计量低于此值视为噪声
-_GEO_EARLY_EXIT_SCORE = 0.55  # 达到该分值即提前进入全图精细验证
+_GEO_EARLY_EXIT_SCORE = 0.55  # 某方向最高分达到该值即提前进入全图精细验证
+_GEO_VERIFY_FLOOR = 0.40       # 进入全图验证的最低横带得分（防止纯噪声候选占用验证时间）
+_GEO_VERIFY_LIMIT = 6          # 每个方向进入全图验证的候选宽度上限（升序取最小的几个）
 _GEO_MAX_PIXELS = 64000000
 
 
@@ -1494,10 +1496,13 @@ def estimate_geometry_auto(image, timeout_seconds: float = GEO_DEFAULT_TIMEOUT_S
                     ranked.append((score, width))
             if ranked:
                 best_score = max(ranked)[0]
-                strong = [(score, width) for score, width in ranked if score >= max(_GEO_EARLY_EXIT_SCORE, 0.6 * best_score)]
+                # 放大候选因双线性平滑噪声而得分偏高，真值（最小宽度）得分可能只有 best 的一半左右，
+                # 因此验证门槛取相对值 0.5·best，并按宽度升序最多验证 _GEO_VERIFY_LIMIT 个候选。
+                strong = [(score, width) for score, width in ranked if score >= max(_GEO_VERIFY_FLOOR, 0.5 * best_score)]
                 if strong:
                     # 高分候选按宽度升序验证：放大整数倍的候选也会高分，最小宽度才是真实原图。
                     strong.sort(key=lambda item: item[1])
+                    strong = strong[:_GEO_VERIFY_LIMIT]
                     hit = _geo_verify(rgba, rotation, turns, strong, src_w, src_h, deadline)
                     if hit is not None:
                         return hit
@@ -1510,7 +1515,7 @@ def estimate_geometry_auto(image, timeout_seconds: float = GEO_DEFAULT_TIMEOUT_S
 def _geo_verify(rgba: np.ndarray, rotation: float, turns: int, strong: List[Tuple[float, int]],
                 src_w: int, src_h: int, deadline: float) -> Optional[GeometryEstimate]:
     """对高分候选做全图验证（宽度 ±1 像素；有旋转估计时再试 ±0.1°）。"""
-    for score, width in strong[:3]:
+    for score, width in strong[:_GEO_VERIFY_LIMIT]:
         for delta in (0, -1, 1):
             for dtheta in ((0.0, -0.1, 0.1) if rotation else (0.0,)):
                 if time.monotonic() > deadline:
