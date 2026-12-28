@@ -89,7 +89,8 @@ class ExtractTab(BaseTab):
         tip = (
             "提示\n"
             "• 自动模式对原图、旋转 90°/180°/270°、常见缩放以及盲水印扩展帧均会自动尝试。\n"
-            "• 若图片被裁剪、遮挡或透视变形，请前往“几何恢复”或“攻击模拟”页处理后再提取。\n"
+            "• 若图片被裁剪、遮挡或透视变形，请前往“几何恢复”或“攻击模拟”页处理后再提取；\n"
+            "  整体缩放或带纯色填充角的小角度旋转，请用“几何恢复”页的“无原图缩放+旋转联合搜索”。\n"
             "• 提取文本可复制，也可保存为 JSON 便于审计。\n"
             "• 快捷键：Cmd/Ctrl+Enter 执行提取，Cmd/Ctrl+L 聚焦图片路径。"
         )
@@ -321,7 +322,8 @@ class ExtractTab(BaseTab):
         self.result_panel.set_note("")
         self.result_panel.set_result(msg)
         self._set_meta([("错误类型", type(exc).__name__), ("错误码", str(code) if code is not None else "无")])
-        self.result_panel.set_hint("排查建议：确认图片为含水印的原图；若图片被裁剪、旋转或透视变形，请先到“几何恢复”页处理后再提取。")
+        self.result_panel.set_hint("排查建议：确认图片为含水印的原图；若图片被裁剪、透视变形，或被整体缩放/带纯色填充角的小角度旋转，"
+                                   "请先到“几何恢复”页对应模式处理后再提取。")
         self.reveal_widget(self.result_panel)
         self.log(f"提取失败：{msg}\n{tb}")
         self.toast(f"提取失败：{msg}", kind="error")

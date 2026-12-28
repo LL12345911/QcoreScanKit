@@ -35,6 +35,8 @@ ATTACK_SPECS = {
         ("ratio", "遮挡比例", "0.15"), ("count", "遮挡块数", "3"), ("seed", "随机种子", "0")]),
     "salt_pepper（椒盐噪声）": ("salt_pepper", [("ratio", "噪声比例", "0.02"), ("seed", "随机种子", "0")]),
     "rotate（旋转）": ("rotate", [("angle", "旋转角度（度）", "15")]),
+    "rotate_resize（旋转+缩放）": ("rotate_resize", [
+        ("angle", "旋转角度（度）", "2"), ("width", "目标宽", "576"), ("height", "目标高", "768")]),
     "cut_height（上下裁切）": ("cut_height", [("ratio", "裁切比例", "0.1")]),
     "cut_width（左右裁切）": ("cut_width", [("ratio", "裁切比例", "0.1")]),
     "cut_screenshot（截图裁剪）": ("cut_screenshot", [
@@ -226,6 +228,10 @@ class AttackTab(BaseTab):
                 vars_map[param].set(str(values[idx]))
         if key == "rotate":
             setv("angle", [5, 15, 30])
+        elif key == "rotate_resize":
+            setv("angle", [2, 5, 10])
+            setv("width", [576, 480, 384])
+            setv("height", [768, 640, 512])
         elif key in ("crop", "cut_screenshot"):
             r = [0.03, 0.08, 0.15][idx]
             setv("x", [r, r, r]); setv("y", [r, r, r])
@@ -300,6 +306,9 @@ class AttackTab(BaseTab):
             return {"ratio": parse_float(raw["ratio"], "ratio"), "seed": parse_int(raw["seed"], "seed")}
         if key == "rotate":
             return {"angle_degrees": parse_float(raw["angle"], "角度")}
+        if key == "rotate_resize":
+            return {"angle_degrees": parse_float(raw["angle"], "角度"),
+                    "width": parse_int(raw["width"], "宽度"), "height": parse_int(raw["height"], "高度")}
         if key in ("cut_height", "cut_width"):
             return {"ratio": parse_float(raw["ratio"], "ratio")}
         raise ValueError(f"未实现的攻击类型：{key}")
@@ -353,6 +362,9 @@ class AttackTab(BaseTab):
             extra = {}
             if key == "rotate":
                 result_image = attack.rotate(src, params["angle_degrees"])
+            elif key == "rotate_resize":
+                rotated = attack.rotate(src, params["angle_degrees"])
+                result_image = attack.resize(rotated, params["width"], params["height"])
             elif key == "shelter":
                 result_image = attack.shelter(src, params["ratio"], params["count"], params["seed"])
             elif key == "salt_pepper":
@@ -440,7 +452,11 @@ class AttackTab(BaseTab):
         kind = "success" if status in ("验证成功", "已攻击（未验证）") else "warning"
         self._write_info("\n".join(lines), status=kind, title="攻击模拟完成")
         if status == "未检出":
-            self.result_panel.set_hint("攻击后未检出水印：可到“几何恢复”页尝试恢复，或在生成时提高强度后重试。")
+            if info.get("key") == "rotate_resize":
+                self.result_panel.set_hint("缩放/旋转后的图片：请到“几何恢复”页选择“无原图缩放+旋转联合搜索”恢复并提取"
+                                           "（仅固定帧盲水印，载荷 ≤ 58 字节）。")
+            else:
+                self.result_panel.set_hint("攻击后未检出水印：可到“几何恢复”页尝试恢复，或在生成时提高强度后重试。")
         elif status == "验证异常":
             self.result_panel.set_hint("水印验证过程出错：请查看运行日志中的详细错误。")
         else:

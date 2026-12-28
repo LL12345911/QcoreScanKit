@@ -471,7 +471,7 @@ class GuiSmokeTests(unittest.TestCase):
         atk = app.tab_widgets["attack"]
         atk_scroll = atk.winfo_children()[0]
         atk_w, atk_h = atk_scroll.canvas.winfo_width(), atk_scroll.inner.winfo_reqheight()
-        for idx in range(6):
+        for idx in range(len(atk.attack_choice.cget("values"))):
             atk.attack_choice.current(idx)
             atk._show_params()
             self.root.update()
@@ -483,7 +483,7 @@ class GuiSmokeTests(unittest.TestCase):
         rec = app.tab_widgets["recovery"]
         rec_scroll = rec.winfo_children()[0]
         rec_w, rec_h = rec_scroll.canvas.winfo_width(), rec_scroll.inner.winfo_reqheight()
-        for idx in range(6):
+        for idx in range(len(rec.mode_choice.cget("values"))):
             rec.mode_choice.current(idx)
             rec._show_mode()
             self.root.update()

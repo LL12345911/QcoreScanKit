@@ -21,13 +21,24 @@ from .common import (
 
 MODES = [
     "no_original_crop_auto（无原图裁切自动提取）",
+    "scale_rotate_auto（无原图缩放+旋转联合搜索）",
     "rotation_auto（自动纠正旋转）",
     "perspective_auto（自动纠正透视）",
     "crop_template（原图+模板裁剪匹配）",
     "rotate_manual（手动旋转恢复）",
     "perspective_manual（手动透视恢复）",
 ]
-MODE_KEYS = ["crop_auto", "rotation_auto", "perspective_auto", "crop_template", "rotate_manual", "perspective_manual"]
+MODE_KEYS = ["crop_auto", "scale_rotate_auto", "rotation_auto", "perspective_auto",
+             "crop_template", "rotate_manual", "perspective_manual"]
+MODE_LABELS = {
+    "crop_auto": "无原图裁切自动提取",
+    "scale_rotate_auto": "无原图缩放+旋转联合搜索",
+    "rotation_auto": "自动纠正旋转",
+    "perspective_auto": "自动纠正透视",
+    "crop_template": "原图+模板裁剪匹配",
+    "rotate_manual": "手动旋转恢复",
+    "perspective_manual": "手动透视恢复",
+}
 
 
 class RecoveryTab(BaseTab):
@@ -82,6 +93,21 @@ class RecoveryTab(BaseTab):
         ttk.Entry(row, textvariable=self.crop_timeout, width=8).pack(side="left", padx=(8, 0))
         ttk.Label(f, text="直接输出提取结果（无原图裁剪自动恢复只返回水印文本与置信度，不重建图片）",
                   style="Muted.TLabel").pack(anchor="w", pady=(6, 0))
+
+        # scale_rotate_auto（缩放 + 旋转联合搜索）
+        f = ttk.Frame(self.holder)
+        self.frames["scale_rotate_auto"] = f
+        row = ttk.Frame(f)
+        row.pack(fill="x")
+        ttk.Label(row, text="超时秒数").pack(side="left")
+        self.geo_timeout = tk.StringVar(value="10")
+        ttk.Entry(row, textvariable=self.geo_timeout, width=8).pack(side="left", padx=(8, 14))
+        self.geo_allow_upscale = tk.BooleanVar(value=True)
+        ttk.Checkbutton(row, text="允许放大还原（图片被缩小后需要）",
+                        variable=self.geo_allow_upscale).pack(side="left")
+        ttk.Label(f, text="适用：固定帧盲水印（载荷 ≤ 58 字节）经整体缩放、带纯色填充角的小角度旋转（约 0.15°..20°）、"
+                          "两者叠加或 90° 整转 + 缩放。",
+                  style="Muted.TLabel", wraplength=520, justify="left").pack(anchor="w", pady=(6, 0))
 
         # rotation_auto
         f = ttk.Frame(self.holder)
@@ -228,6 +254,7 @@ class RecoveryTab(BaseTab):
 
     MODE_DESCRIPTIONS = {
         "crop_auto": "无需原图：自动搜索裁剪区域并尝试 64 相位/旋转感知恢复水印文本，仅返回检测结果。",
+        "scale_rotate_auto": "无需原图：从纯色填充角估计旋转角，按候选宽度在四个 90° 方向打分并验证固定帧水印，输出几何参数、还原图与提取结果。",
         "rotation_auto": "自动估计旋转角度并纠正，可留空输出尺寸使用原图尺寸，适合旋转后的整图。",
         "perspective_auto": "自动估计透视四角并做透视矫正，适合倾斜拍摄或梯形变形图片。",
         "crop_template": "已知原图或同时提供模板裁剪图时，通过尺度搜索匹配裁剪区域并重建原图。",
@@ -299,6 +326,11 @@ class RecoveryTab(BaseTab):
                 if timeout < 0:
                     raise ValueError("超时秒数不能为负")
                 params = {"rotation_aware": bool(self.crop_rotation_aware.get()), "timeout": timeout}
+            elif mode == "scale_rotate_auto":
+                timeout = parse_float(self.geo_timeout.get(), "超时秒数")
+                if timeout <= 0:
+                    raise ValueError("超时秒数需大于 0（建议 10 秒左右）")
+                params = {"timeout": timeout, "allow_upscale": bool(self.geo_allow_upscale.get())}
             elif mode == "rotation_auto":
                 params = {"w": self.rot_auto_w.get().strip(), "h": self.rot_auto_h.get().strip()}
             elif mode == "perspective_auto":
@@ -349,7 +381,17 @@ class RecoveryTab(BaseTab):
                         res = recovery.extract_crop_auto(img)
                 details["result"] = res.json_dict()
                 return {"mode": mode, "image": None, "details": details, "params": params}
-            if mode == "rotation_auto":
+            if mode == "scale_rotate_auto":
+                estimate = recovery.estimate_geometry_auto(img, params["timeout"], params["allow_upscale"])
+                out_img = recovery.apply_geometry(img, estimate)
+                details["geometry"] = {
+                    "width": int(estimate.width),
+                    "height": int(estimate.height),
+                    "rotation_degrees": round(float(estimate.rotation_degrees), 3),
+                    "quarter_turns": int(estimate.quarter_turns),
+                    "score": round(float(estimate.score), 4),
+                }
+            elif mode == "rotation_auto":
                 size = self._output_size(_SimpleVar(params["w"]), _SimpleVar(params["h"]), orig_size)
                 out_img, angle = recovery.recover_rotation_auto(img, size)
                 details["angle"] = angle
@@ -405,7 +447,12 @@ class RecoveryTab(BaseTab):
         if out_img is not None:
             self._last_image = out_img
             self.preview.set_image(out_img)
-        lines = [f"模式：{data['mode']}"]
+        mode = data["mode"]
+        lines = [f"模式：{MODE_LABELS.get(mode, mode)}"]
+        if "geometry" in details:
+            g = details["geometry"]
+            lines.append(f"几何参数：还原尺寸 {g['width']} × {g['height']}，逆时针旋转 {g['rotation_degrees']:.2f}°，"
+                         f"90° 整转 {g['quarter_turns']} 次，横带得分 {g['score']:.2f}")
         if "angle" in details:
             lines.append(f"检测/纠正角度：{details['angle']}°")
         if "quad" in details:
@@ -417,45 +464,58 @@ class RecoveryTab(BaseTab):
                          f"original={m['original_width']:.0f}×{m['original_height']:.0f} "
                          f"score={m['score']:.4f} scale={m['scale']:.4f}")
         result = details.get("result")
+        verify_skipped = "result" not in details and mode != "crop_auto"
         if result is not None:
             if "error" in result:
                 lines.append(f"水印提取异常：{result['error']}")
-            elif result is None:
-                lines.append("水印提取：未检测到水印")
             else:
                 lines.append(f"水印提取成功：文本={result.get('text')!r}")
                 lines.append(f"algorithm={result.get('algorithm')} extended={result.get('extended')} "
                              f"confidence={result.get('confidence')} block_count={result.get('block_count')}")
-        elif "result" not in details and data["mode"] != "crop_auto":
+        elif verify_skipped:
             lines.append("未执行水印提取验证")
         if out_img is not None:
             lines.append(f"恢复图尺寸：{out_img.width} × {out_img.height}")
         kind = "success"
         if isinstance(result, dict) and "error" in result:
             kind = "error"
+        elif verify_skipped:
+            kind = "success"
         elif result is None or (isinstance(result, dict) and "error" not in result and not result.get("valid", True)):
             kind = "warning"
         self._write_info("\n".join(lines), status=kind, title="几何恢复完成")
         if kind == "warning":
-            self.result_panel.set_hint("未检测到水印：可尝试“无原图裁切自动提取（启用旋转感知）”，或调整原图/模板参数后重试。")
+            if mode == "scale_rotate_auto":
+                warning_text = ("未检测到水印：该模式仅支持固定帧盲水印（载荷 ≤ 58 字节），旋转需带纯色填充角；"
+                                "可适当增大超时秒数后重试。")
+            else:
+                warning_text = "未检测到水印：可尝试“无原图裁切自动提取（启用旋转感知）”，或调整原图/模板参数后重试。"
+            self.result_panel.set_hint(warning_text)
         elif kind == "error":
+            warning_text = ""
             self.result_panel.set_hint("水印提取过程出错：请查看运行日志中的详细错误。")
+        elif verify_skipped:
+            warning_text = ""
+            self.result_panel.set_hint("已完成几何恢复：可“保存恢复图”，或勾选“恢复后尝试提取水印验证”重新执行。")
         else:
+            warning_text = ""
             self.result_panel.set_hint("下一步：可“保存恢复图”，或到“提取水印”页对恢复图再次提取。")
-        if result is not None and not isinstance(result, dict):
+        if verify_skipped:
+            self.error_var.set("")
+        elif result is not None and not isinstance(result, dict):
             self.error_var.set("")
         elif isinstance(result, dict) and result.get("text") and "error" not in result:
             self.error_var.set("")
-        elif result is None or (isinstance(result, dict) and "error" not in result and not result.get("valid", True)):
-            self.error_var.set("未检测到水印：可尝试“无原图裁切自动提取（启用旋转感知）”或调整原图/模板参数后重试。")
         elif isinstance(result, dict) and "error" in result:
             self.error_var.set(f"水印提取异常：{result['error']}")
+        elif result is None or (isinstance(result, dict) and "error" not in result and not result.get("valid", True)):
+            self.error_var.set(warning_text)
         else:
             self.error_var.set("")
         self.reveal_widget(self.result_panel)
-        self.log(f"几何恢复完成：{data['mode']}")
-        self.toast("几何恢复完成", kind="success")
-        self.app.emit("result", "recovery", {"mode": data["mode"], **details})
+        self.log(f"几何恢复完成：{mode}")
+        self.toast("几何恢复完成", kind="success" if kind != "error" else "error")
+        self.app.emit("result", "recovery", {"mode": mode, **details})
 
     def _on_error(self, exc: Exception, tb: str):
         self.run_btn.configure(state="normal")
@@ -463,7 +523,13 @@ class RecoveryTab(BaseTab):
         code = getattr(exc, "code", None)
         self._write_info(f"几何恢复失败：{msg}\n错误码：{code if code is not None else '无'}",
                          status="error", title="几何恢复失败")
-        self.result_panel.set_hint("排查建议：确认“待恢复图片”与“原图/模板”选择正确；裁剪类恢复需要提供原图。")
+        index = self.mode_choice.current()
+        mode = MODE_KEYS[index] if 0 <= index < len(MODE_KEYS) else ""
+        if mode == "scale_rotate_auto":
+            self.result_panel.set_hint("排查建议：该模式仅支持固定帧盲水印（载荷 ≤ 58 字节），旋转需带纯色填充角；"
+                                       "可增大超时秒数后重试，或换用“无原图裁切自动提取”。")
+        else:
+            self.result_panel.set_hint("排查建议：确认“待恢复图片”与“原图/模板”选择正确；裁剪类恢复需要提供原图。")
         self.error_var.set(f"几何恢复失败：{msg}")
         self.reveal_widget(self.result_panel)
         self.log(f"几何恢复失败：{msg}\n{tb}")

@@ -39,7 +39,7 @@ BUILTIN_TABS = [
     ("batch", "批量处理", BatchTab, "批量提取或生成水印，支持目录递归、进度取消与导出"),
     ("api", "接口批量提取", ApiBatchTab, "请求接口自动遍历分页，从字段解析多个图片 URL 并批量提取水印"),
     ("attack", "攻击模拟", AttackTab, "模拟裁剪、缩放、旋转、遮挡、噪声等攻击并验证提取"),
-    ("recovery", "几何恢复", RecoveryTab, "无原图裁剪自动恢复、旋转/透视恢复与原图+模板匹配"),
+    ("recovery", "几何恢复", RecoveryTab, "无原图裁剪自动恢复、缩放+旋转联合搜索、旋转/透视恢复与原图+模板匹配"),
     ("capacity", "容量与 JSON", CapacityTab, "按像素尺寸计算容量并规范化/裁剪上传元数据 JSON"),
     ("plugins", "插件中心", PluginsTab, "管理插件目录、自定义工具/页签/钩子与示例插件"),
     ("console", "脚本控制台", ConsoleTab, "内置核心模块命名空间的 Python 脚本执行环境"),

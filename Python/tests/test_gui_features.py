@@ -396,6 +396,75 @@ class GuiFeatureTests(unittest.TestCase):
         self.assertEqual(app.theme.name, "light")
         self.assertEqual(app.config.get("theme"), "light")
 
+    def test_08_recovery_scale_rotate_auto_and_attack_combo(self):
+        from PIL import Image
+        from qcore_watermark import attack
+        from qcore_watermark.gui.tab_recovery import MODE_KEYS, MODES
+        app = self.app
+        golden = (Path(__file__).resolve().parents[2] / "TestImages" / "Watermark" / "Golden"
+                  / "blind_256_600.png")
+        self.assertTrue(golden.exists())
+        attacked = attack.resize(attack.rotate(Image.open(golden).convert("RGBA"), 2.0), 450, 450)
+        attacked_path = self.tmp_path / "geo_attacked.png"
+        attacked.save(attacked_path)
+
+        app._select_tab("recovery")
+        self.root.update()
+        rec = app.tab_widgets["recovery"]
+        idx = MODE_KEYS.index("scale_rotate_auto")
+        self.assertIn("缩放+旋转联合搜索", MODES[idx])
+        rec.mode_choice.current(idx)
+        rec._show_mode()
+        self.root.update()
+        # 参数校验：超时秒数必须大于 0
+        rec.image_picker.set(str(attacked_path))
+        rec.geo_timeout.set("0")
+        rec._run()
+        self.root.update()
+        self.assertIn("超时秒数需大于 0", rec.error_var.get())
+        self.assertFalse(app.busy)
+        # 正常恢复：几何参数 + 还原图 + 提取结果
+        rec.geo_timeout.set("10")
+        rec.auto_extract.set(True)
+        rec._run()
+        self.pump(timeout=30.0, condition=lambda: not app.busy)
+        text = rec.result_panel.summary()
+        self.assertIn("无原图缩放+旋转联合搜索", text)
+        self.assertIn("几何参数：还原尺寸 600 × 600", text)
+        self.assertIn("Qcore-golden-blind-256", text)
+        self.assertEqual(rec.error_var.get(), "")
+        self.assertIsNotNone(rec._last_image)
+        self.assertEqual(rec._last_image.size, (600, 600))
+        geo = rec._last_data["details"]["geometry"]
+        self.assertLessEqual(abs(geo["width"] - 600), 1)
+        self.assertAlmostEqual(geo["rotation_degrees"], 2.0, delta=0.3)
+        self.assertEqual(geo["quarter_turns"], 0)
+        self.assertGreater(geo["score"], 0.3)
+
+        # 攻击模拟页：旋转+缩放组合攻击可正常生成并记录历史
+        app._select_tab("attack")
+        self.root.update()
+        atk = app.tab_widgets["attack"]
+        atk.attack_choice.set("rotate_resize（旋转+缩放）")
+        atk._on_attack_changed()
+        atk.preset_choice.set("轻度")
+        atk._apply_preset()
+        self.assertEqual(atk.param_vars["rotate_resize"]["angle"].get(), "2")
+        self.assertEqual(atk.param_vars["rotate_resize"]["width"].get(), "576")
+        self.assertEqual(atk.param_vars["rotate_resize"]["height"].get(), "768")
+        out_path = self.tmp_path / "attack_rotate_resize.png"
+        atk.image_picker.set(str(attacked_path))
+        atk.output_picker.set(str(out_path))
+        atk.auto_extract.set(False)
+        atk._run_attack()
+        self.pump(timeout=30.0, condition=lambda: not app.busy and out_path.exists())
+        self.assertTrue(out_path.exists())
+        with Image.open(out_path) as saved:
+            self.assertEqual(saved.size, (576, 768))
+        self.assertTrue(atk._history)
+        self.assertEqual(atk._history[-1]["key"], "rotate_resize")
+
+
 
 if __name__ == "__main__":
     unittest.main()
