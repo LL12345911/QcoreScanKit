@@ -23,7 +23,7 @@ typedef void (^QCWatermarkCompletion)(QCWatermarkResult * _Nullable result);
 /// 顶部标题，默认“水印码”；设为空字符串时隐藏。
 @property (nonatomic, copy) NSString *titleText;
 
-/// 顶部提示文案，默认“相册选图/拍照提取隐藏水印，输入文本生成默认载体图，或从相册选图嵌入水印”。
+/// 顶部提示文案，默认“相册选图/拍照提取隐藏水印（自动兼容两种算法，支持缩放/旋转恢复），输入文本生成 600×600 水印图，或从相册选图嵌入水印”。
 @property (nonatomic, copy) NSString *hintText;
 
 /// 生成水印图时输入框默认文本。
@@ -34,6 +34,13 @@ typedef void (^QCWatermarkCompletion)(QCWatermarkResult * _Nullable result);
 
 /// 是否显示顶部返回按钮，默认 YES。
 @property (nonatomic, assign) BOOL showsBackButton;
+
+/// 直接提取未命中时是否自动尝试“无原图缩放 + 旋转联合搜索”恢复固定帧盲水印，默认 YES。
+/// 仅适用于固定帧盲水印（载荷不超过 58 字节）；扩展帧（载荷超过 58 字节）经重采样后无法恢复。
+@property (nonatomic, assign) BOOL automaticallyRecoversScaleAndRotation;
+
+/// 缩放 + 旋转联合搜索的最长耗时秒数，默认 10；小于等于 0 时按默认值 10 处理。
+@property (nonatomic, assign) NSTimeInterval geometryRecoveryTimeout;
 
 /// 关闭页面：模态进入时 dismiss，导航栈进入时 pop。
 - (void)closeScanner;

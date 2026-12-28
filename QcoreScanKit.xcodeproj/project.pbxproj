@@ -26,6 +26,8 @@
 		B1D0A000000000000000002A /* QCBlindWatermarkRecovery.m in Sources */ = {isa = PBXBuildFile; fileRef = B1D0A0000000000000000007 /* QCBlindWatermarkRecovery.m */; settings = {ATTRIBUTES = (); }; };
 		B1D0A000000000000000002B /* QCBlindWatermarkAttack.h in Sources */ = {isa = PBXBuildFile; fileRef = B1D0A0000000000000000004 /* QCBlindWatermarkAttack.h */; settings = {ATTRIBUTES = (Public,); }; };
 		B1D0A000000000000000002C /* QCBlindWatermarkRecovery.h in Sources */ = {isa = PBXBuildFile; fileRef = B1D0A0000000000000000006 /* QCBlindWatermarkRecovery.h */; settings = {ATTRIBUTES = (Public,); }; };
+		B1D0A0000000000000000034 /* QCBlindWatermarkRecovery.m in Sources */ = {isa = PBXBuildFile; fileRef = B1D0A0000000000000000007 /* QCBlindWatermarkRecovery.m */; settings = {ATTRIBUTES = (); }; };
+		B1D0A0000000000000000035 /* QCBlindWatermarkRecovery.h in Headers */ = {isa = PBXBuildFile; fileRef = B1D0A0000000000000000006 /* QCBlindWatermarkRecovery.h */; settings = {ATTRIBUTES = (Public,); }; };
 		B1D0A0000000000000000033 /* QCBlindWatermarkFullTests.m in Sources */ = {isa = PBXBuildFile; fileRef = B1D0A0000000000000000008 /* QCBlindWatermarkFullTests.m */; settings = {ATTRIBUTES = (); }; };
 		63709BA068DE77EADA33507F /* QCGeom.m in Sources */ = {isa = PBXBuildFile; fileRef = 7D34B2662286EE92D34F9158 /* QCGeom.m */; settings = {ATTRIBUTES = (); }; };
 		2A66F0D62E03E44B9B19B708 /* QCGeomCurve.m in Sources */ = {isa = PBXBuildFile; fileRef = 2E07618F60D97E3024E79230 /* QCGeomCurve.m */; settings = {ATTRIBUTES = (); }; };
@@ -800,6 +802,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				B1D0A0000000000000000016,
+				B1D0A0000000000000000035,
 				B1D0A0000000000000000031,
 				B1D0A0000000000000000032,
 				74355DEA645CFB69060B85F4,
@@ -1198,6 +1201,7 @@
 				B1D0A0000000000000000015,
 				B1D0A0000000000000000029,
 				B1D0A0000000000000000030,
+				B1D0A0000000000000000034,
 				57F1C7E08AE08558D795B4F7,
 				D45292DC71EA630D072C0C64,
 				4A0F4AB0D7C2CC1687E838E1,

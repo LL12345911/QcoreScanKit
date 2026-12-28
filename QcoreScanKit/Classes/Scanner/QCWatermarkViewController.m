@@ -7,6 +7,7 @@
 //
 
 #import "QCWatermarkViewController.h"
+#import "QCBlindWatermarkRecovery.h"
 #import <PhotosUI/PhotosUI.h>
 #import <AVFoundation/AVFoundation.h>
 
@@ -75,10 +76,12 @@
 /// 初始化默认文案与状态。
 - (void)qc_commonInit {
     _titleText = @"水印码";
-    _hintText = @"相册选图/拍照提取隐藏水印（自动兼容两种算法），输入文本生成 600×600 水印图，或从相册选图嵌入水印";
+    _hintText = @"相册选图/拍照提取隐藏水印（自动兼容两种算法，支持缩放/旋转恢复），输入文本生成 600×600 水印图，或从相册选图嵌入水印";
     _defaultPayload = @"QcoreScanKit-2026";
     _defaultAlgorithm = QCWatermarkAlgorithmBlindDWT;
     _showsBackButton = YES;
+    _automaticallyRecoversScaleAndRotation = YES;
+    _geometryRecoveryTimeout = 10.0;
 }
 
 /// 页面加载完成后搭建控件。
@@ -708,12 +711,39 @@ static NSString *QCWatermarkAlgorithmDisplayName(QCWatermarkAlgorithm algorithm)
     [self qc_setExtracting:YES];
     self.resultTextView.text = @"正在提取隐藏水印...";
     CGImageRef cgImage = [self qc_createCGImageWithOrientation:image];
+    BOOL allowsGeometryRecovery = self.automaticallyRecoversScaleAndRotation;
+    NSTimeInterval timeout = self.geometryRecoveryTimeout > 0.0 ? self.geometryRecoveryTimeout : 10.0;
     __weak typeof(self) weakSelf = self;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         NSError *decodeError = nil;
         QCWatermarkResult *extracted = nil;
+        QCBlindWatermarkGeometry geometry = {0, 0, 0.0, 0, 0.0};
+        NSError *geometryError = nil;
+        BOOL restoredByGeometry = NO;
         if (cgImage) {
             extracted = QCWatermarkExtract(cgImage, &decodeError);
+            if (!extracted && allowsGeometryRecovery) {
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    __strong typeof(weakSelf) strongSelf = weakSelf;
+                    if (strongSelf && strongSelf.extracting) {
+                        strongSelf.resultTextView.text = [NSString stringWithFormat:
+                            @"直接提取未命中，正在尝试缩放/旋转联合搜索（最长 %.0f 秒）...", timeout];
+                    }
+                });
+                if (QCBlindWatermarkEstimateGeometry(cgImage, timeout, YES, &geometry, &geometryError)) {
+                    CGImageRef restored = QCBlindWatermarkApplyGeometry(cgImage, geometry, NULL);
+                    if (restored) {
+                        NSError *restoredDecodeError = nil;
+                        extracted = QCWatermarkExtract(restored, &restoredDecodeError);
+                        CGImageRelease(restored);
+                        if (extracted) {
+                            restoredByGeometry = YES;
+                        } else if (restoredDecodeError) {
+                            decodeError = restoredDecodeError;
+                        }
+                    }
+                }
+            }
             CGImageRelease(cgImage);
         }
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -723,8 +753,15 @@ static NSString *QCWatermarkAlgorithmDisplayName(QCWatermarkAlgorithm algorithm)
             }
             [strongSelf qc_setExtracting:NO];
             if (!extracted) {
-                strongSelf.resultTextView.text = [NSString stringWithFormat:@"提取失败：%@",
-                                                  decodeError.localizedDescription ?: @"未检测到有效水印。"];
+                NSString *directMessage = decodeError.localizedDescription ?: @"未检测到有效水印。";
+                if (geometryError) {
+                    strongSelf.resultTextView.text = [NSString stringWithFormat:
+                                                      @"提取失败：直接提取：%@\n缩放/旋转联合搜索：%@",
+                                                      directMessage,
+                                                      geometryError.localizedDescription ?: @"未检测到有效水印。"];
+                } else {
+                    strongSelf.resultTextView.text = [NSString stringWithFormat:@"提取失败：%@", directMessage];
+                }
                 if (strongSelf.completion) {
                     strongSelf.completion(nil);
                 }
@@ -733,13 +770,25 @@ static NSString *QCWatermarkAlgorithmDisplayName(QCWatermarkAlgorithm algorithm)
             NSString *hitAlgorithm = (extracted.algorithm == QCWatermarkAlgorithmBlindDWT && extracted.extended)
                 ? @"抗攻击盲水印·扩展自由水印"
                 : QCWatermarkAlgorithmDisplayName(extracted.algorithm);
+            NSString *geometryNote = @"";
+            if (restoredByGeometry) {
+                geometryNote = [NSString stringWithFormat:
+                                @"\n几何恢复：还原尺寸 %d×%d，逆时针旋转 %.2f°，90° 整转 %d 次，横带得分 %.2f",
+                                geometry.width,
+                                geometry.height,
+                                geometry.rotationDegrees,
+                                geometry.quarterTurns,
+                                geometry.score];
+            }
             strongSelf.resultTextView.text = [NSString stringWithFormat:
-                                              @"提取成功\n水印文本：%@\n算法：%@\n帧比特：%lu bit\n置信度：%.2f\n参与分块：%lu",
+                                              @"提取成功%@\n水印文本：%@\n算法：%@\n帧比特：%lu bit\n置信度：%.2f\n参与分块：%lu%@",
+                                              restoredByGeometry ? @"（缩放/旋转联合搜索恢复）" : @"",
                                               extracted.text,
                                               hitAlgorithm,
                                               (unsigned long)extracted.frameBits,
                                               extracted.confidence,
-                                              (unsigned long)extracted.blockCount];
+                                              (unsigned long)extracted.blockCount,
+                                              geometryNote];
             if (strongSelf.completion) {
                 strongSelf.completion(extracted);
             }
