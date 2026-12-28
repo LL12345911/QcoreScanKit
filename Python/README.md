@@ -1,6 +1,7 @@
-# QcoreScanKit 图片水印 Python 版（qcore_watermark）
+# QcoreScanKit Python 版（qcore_watermark）
 
-与 iOS `QcoreScanKit` 的 `QCWatermark` / `QCBlindWatermark` / `QCBlindWatermarkAttack` / `QCBlindWatermarkRecovery` 对应的跨平台 Python 实现。  
+与 iOS `QcoreScanKit` 对应的跨平台 Python 实现，覆盖图片水印与全码类条码编解码：
+`QCWatermark` / `QCBlindWatermark` / `QCBlindWatermarkAttack` / `QCBlindWatermarkRecovery`，以及 QR、一维码（EAN-13/UPC-A/Code 128/Code 39/ITF/Codabar）、Data Matrix、PDF417、Aztec、MaxiCode 的生成与识别。  
 所有帧格式、GF(256) Reed-Solomon、盲水印（Haar DWT + 4×4 DCT + SVD 量化）、DCT 中频水印、载荷裁剪规则、容量公式均与 iOS 端保持一致，支持：
 
 - iOS 生成 → Python 提取
@@ -244,6 +245,54 @@ data = blind.encode_image_data(img, "public.png", 1.0)
 blind.write_image_to_file(img, "out.jpg", 0.88)
 ```
 
+### 6. 条码识别（QR / 一维码 / 二维矩阵 / MaxiCode）
+
+Python 解码器为纯 Python + NumPy 实现（不依赖 OpenCV、ZBar、ZXing 等第三方识别 SDK），算法与 iOS 端对齐，覆盖：
+
+- **QR Code**：定位/对齐图案搜索、透视单应采样、反色、镜像、多码、反光分组擦除、RS 纠错、缺定位图案重建、远距离小码裁剪、强曲面 Coons/TPS 兜底与褶皱低阈值暗掩码恢复；
+- **一维码**：EAN-13 / UPC-A（含 ISBN / ISSN / Add-on 2/5）、Code 128、Code 39、ITF-14 / ITF、Codabar，支持多角度旋转、倾斜、透视、曲面、模糊、阴影、遮挡、反色与多码；
+- **TwoD**：Data Matrix（ECC 200）、PDF417、Aztec，支持旋转、透视、褶皱/桶形畸变与多码；
+- **MaxiCode**：模式 2 / 3 / 4 / 5，支持 180° 旋转。
+
+```python
+from qcore_watermark.decoder import decode, DecodeOptions, decode_qr, decode_1d, decode_2d
+
+# 默认 Balanced、单码；复杂图片可切换到 Deep 档并用 multi=True 收集全部结果
+results = decode("TestImages/QR/16_curved_surface.png",
+                 DecodeOptions(effort="deep", multi=True))
+for item in results:
+    print(item.symbology, item.text, item.version, item.ec_level, item.points)
+
+# 只看某一类码制（symbologies 支持 qr / 1d / 2d / datamatrix / aztec / pdf417 / maxicode）
+print([r.text for r in decode("TestImages/OneD/07_multi_ean13_code128.png",
+                              DecodeOptions(multi=True), symbologies="1d")])
+print([r.text for r in decode_2d("TestImages/TwoD/20_multi_pdf417_aztec.png",
+                                 DecodeOptions(multi=True))])
+
+# 也支持 PIL.Image 或 numpy 灰度数组作为输入
+from PIL import Image
+with Image.open("TestImages/QR/01_clean_v1_numeric.png") as img:
+    print(decode_qr(img.convert("RGB"))[0].text)
+```
+
+`DecodeOptions` 字段：
+
+| 字段 | 默认值 | 说明 |
+| --- | --- | --- |
+| `effort` | `"balanced"` | `fast` 快速 / `balanced` 默认 / `deep` 强恢复（曲面、褶皱、强反光、远距离小码等） |
+| `multi` | `False` | `False` 只返回最可靠的一条；`True` 收集图片内全部条码并去重 |
+| `max_results` | `0` | 多码模式最多返回数量，`0` 不限制 |
+| `enabled_types` | `None` | 同 `symbologies` 的码制过滤列表 |
+| `allow_inverted` | `True` | 允许反色码 |
+| `try_mirrored` | `True` | 允许镜像码 |
+| `time_budget_ms` | `0` | 预留时间预算字段（默认不限制） |
+
+`BarcodeResult` 主要字段：`text`、`symbology`、`raw_bytes`、`points`（左上/右上/右下/左下近似四角）、`orientation`、`is_mirrored`、`version`、`ec_level`、`mask`、`addon_text`、`corrections`、`extra`。
+
+> 性能与误检保护：一维码扫描对整图随机噪声做横纵一致率预筛（避免在纯噪声上执行多角度匹配），Aztec 兜底前要求中心靶同时具备横纵明暗交替（拒绝一维竖条码/普通图片触发透视与褶皱搜索），Data Matrix 边框阈值不少于 0.82（避免 QR 负样本误识别）。
+
+全量样张回归（`TestImages`，Deep 档、多码模式）结果：QR 53/53、OneD 32/32、TwoD 24/24、MaxiCode 5/5 全部通过，包含曲面、褶皱、强反光、低对比噪声、远距离小码、多码与负样本；Python 单元测试 `tests/test_decoder.py` 覆盖公共 API、CLI 与“扫码识别”页主要流程及代表样张。
+
 ## 命令行（CLI）用法
 
 ```bash
@@ -276,7 +325,15 @@ python3 -m qcore_watermark recover rotation-auto rotated.png \
     --output-size 600x600 --output restored.png
 python3 -m qcore_watermark recover crop-auto cropped.png --json
 python3 -m qcore_watermark recover estimate-crop original.png --template cropped.png
+
+# 6) 条码识别（默认多码、Balanced 档；--effort deep 开启强恢复）
+python3 -m qcore_watermark decode TestImages/QR/01_clean_v1_numeric.png
+python3 -m qcore_watermark decode TestImages/QR/16_curved_surface.png --effort deep --json
+python3 -m qcore_watermark decode TestImages/OneD/07_multi_ean13_code128.png --types 1d
+python3 -m qcore_watermark decode TestImages/TwoD/20_multi_pdf417_aztec.png --types 2d --json
 ```
+
+`decode` 子命令参数：`--effort fast|balanced|deep`、`--types qr,1d,2d,datamatrix,aztec,pdf417,maxicode`、`--single`（只返回一条，默认多码）、`--max-results N`、`--json`。识别到结果返回 0，无结果返回 1（`--json` 时仍输出 `{"success": false, "results": []}`）。
 
 ## 图形界面（跨平台 GUI）
 
@@ -295,6 +352,7 @@ python3 -m qcore_watermark recover estimate-crop original.png --template cropped
 | --- | --- |
 | 生成水印 | 默认载体 / 已有图片载体；自动 / 标准 DCT / 抗攻击盲水印；强度滑块与输入框联动；实时 UTF-8 载荷字节数、容量与算法说明；参数即时校验（非法时内联提示并禁用主按钮）；从文本文件载入、示例 JSON、清空；输出覆盖确认与默认输出目录；结果卡片（耗时/算法/尺寸/载体）与复制摘要、打开文件/目录、Python/CLI 代码导出 |
 | 码生成 | 二维码样式编辑器：8 套预设（经典/圆点/海洋蓝/日落橙/森林绿/紫罗兰/条码/午夜），码点与码眼形状、纯色/线性渐变与角度、自定义码眼配色、背景色、Logo 选择/形状/占比/留白/底色、静区边距、导出边长、容错等级/版本/掩码/自动提升容错；同时支持 EAN-13、UPC-A、Code 128、Code 39、ITF、Codabar、Data Matrix、PDF417（列数/纠错级别）、Aztec（Compact/纠错比例）、MaxiCode（模式 2/3/4/5、邮编/国家码/服务类别、六边形尺寸/静区）、水印码载体生成；实时预览（可点击查看大图）、结果摘要复制、保存 PNG、一键复制 Python 调用代码、参数内联校验，窄宽窗口与各码类型切换无布局溢出 |
+| 扫码识别 | 选择或拖入图片识别 QR、一维码、Data Matrix、PDF417、Aztec 与 MaxiCode；识别强度 Fast/Balanced/Deep、码制范围（全部/QR/一维码/二维矩阵/MaxiCode）、多码开关并持久化；图片预览可点击看大图；结果区按“码制 + 版本/纠错/掩码 + 内容”展示并附耗时与码制统计；复制识别文本、复制/保存 JSON、清空；空结果、失败、任务运行中状态均有明确提示，窄宽窗口自动上下堆叠无横向溢出 |
 | 提取水印 | 自动（DCT → 盲水印/扩展）、仅固定帧盲水印、仅标准 DCT（含四方向旋转回退）；图片路径校验与预览；可展开盲水印高级参数（d1/d2/passwordImage/passwordWatermark/fastMode/lumaOnly/adaptiveStrength）；内联错误与跳转恢复/攻击页；复制文本、复制结果 JSON、保存 JSON、清空 |
 | 盲水印 / 自由水印 | 固定帧盲水印生成/提取（默认空白载体或已有图片）；自由水印支持原始字符串、0/1 比特流、整张灰度水印图片的嵌入与提取，自动回填提取 bitCount/宽高 |
 | 接口批量提取 | 支持两种数据来源：① 接口分页：自动遍历接口所有分页并批量提取图片水印（请求地址支持 `{page}`、`{page_size}`、`{offset}` 占位符，自动/占位符/查询参数/不分页四种模式，支持 GET/POST、自定义请求头、POST JSON 请求体、超时重试；分页可在空页、重复页、总页数字段、总记录数字段、`hasMore` 字段、最大页数或最大图片数时停止；地址中的空格/中文/控制字符会自动编码（例如日期时间 `2026-12-31 23:59:59` 编码为 `2026-12-31%2023%3A59%3A59`）；数据列表字段路径与图片 URL 字段支持点号/下标/方括号键，字段值可包含多个 URL（按分隔符拆分，支持 `\n`/`\t`/空格，数组自动展开），相对地址自动补全并全局去重；支持“解析第一页预览”校验字段配置，后台并发下载并自动提取 DCT/盲水印/扩展水印，结果列表支持只看失败/已取消、只看成功、选中查看对应图片预览（本地缩略图缓存）、完整水印文本与算法/置信度/尺寸/错误详情、一键复制水印文本/图片 URL/完整结果、双击复制、复制全部水印文本、导出 JSON/CSV；导出后界面持续显示导出文件路径，提供“打开文件”和“打开所在目录”按钮并自动在文件管理器中定位导出文件；② URL 文本：直接粘贴图片 URL（每行一个或任意包含链接的文本，支持【】括注与中文标点，完整保留 URL 内的括号如 V1.0(1)、(UU18)，自动识别 http/https 链接并去重），可一键从剪贴板粘贴、实时显示识别数量，复用并发/超时/请求头/最大图片数设置下载并提取，结果预览、复制与 JSON/CSV 导出与接口模式一致；配置自动持久化 |
@@ -403,11 +461,12 @@ python3 -m unittest tests.test_gui_smoke -v   # PySide6 离屏运行（QT_QPA_PL
 python3 -m unittest tests.test_gui_features -v
 python3 -m unittest tests.test_batch_scan -v
 python3 -m unittest tests.test_api_batch -v
+python3 -m unittest tests.test_decoder -v
 # 或一次运行全部
 python3 -m unittest discover -s tests -v
 ```
 
-当前共 92 项自测（含核心、GUI 冒烟、GUI 功能细节、码生成算法与 GUI、批量目录扫描与 15 项接口批量提取测试）覆盖：DCT legacy/512-bit/JPEG/旋转/缩放、盲水印固定帧与攻击、自由水印文本与图片、核心重复帧、扩展帧、紧凑 JSON 裁剪、容量、裁剪恢复、旋转自动恢复、截屏留白恢复、无原图纯裁剪（64 相位、旋转感知、2.0× 搜索范围）、白/黑边自动恢复、超时错误码、固定帧直接提取、确定性载体像素哈希基线、错误参数校验；接口批量测试覆盖字段路径（点号/下标/方括号/根节点）、URL 分隔符拆分、字符串数组展开、相对 URL 补全、含空格/中文 URL 编码、URL 文本解析（括注/中文标点/括号保留/去重）、URL 文本直接批量提取（并发、预览、最大图片数、空文本）、模板占位符分页、查询参数分页、POST 请求体分页、`hasMore`/总页数/总记录数停止、空页/重复页停止、跨页与页内去重、第一页预览、HTTP/JSON/参数错误、取消、下载失败与未检测水印记录以及接口页签 GUI 集成（接口分页与 URL 文本两种来源）（请求→分页→下载→提取→选中详情→预览缓存/复制水印/导出路径与打开按钮→配置持久化→清空）；GUI 冒烟覆盖 12 个内置页签构建与主题切换、生成→提取闭环、固定帧/自由水印、容量与 JSON 裁剪、脚本控制台、插件工具/页签注册及重载移除、批量目录递归添加/去重与子目录输出布局（默认嵌入原图并保留尺寸）、批量生成方式切换/结果图片预览/可复制详情/导出路径与打开按钮/生成后重新批量提取；拖拽文件与目录（含空格路径、`file://`、批量递归去重、自动切换批量页、生成/提取/攻击/恢复/盲水印页载入与悬停状态恢复）；全部页面布局稳定性（图片预览加载/清除、结果明细刷新、路径错误提示、攻击类型/恢复模式/盲水印输入模式切换、滚动条槽位宽度固定、内部控件自动滚动到可视区域且不重复抖动）；GUI 功能细节覆盖配置持久化/最近目录/损坏回退、生成页实时校验与容量联动及强度滑块、设置页环境自检与恢复默认、控制台历史持久化/恢复/重置变量、攻击预设与历史筛选/导出/清空、批量结果筛选与失败重试、主题持久化与插件汇总、卡片标题对齐/提取页高级参数展开布局/插件与恢复页布局稳定性、界面图片资源与导航选中态/蓝色渐变背景及左侧框形标示、单复选指示器与滑块样式/分组徽标/当前图片 chip、大图查看器尺寸修改与持久化/缩略图显隐持久化/快捷切换、全页面最小窗口宽度响应式布局（提取/容量窄宽上下堆叠、接口 URL 文本勾选独立行、恢复页操作按钮两行排列、攻击/恢复全模式无横向溢出）、预览图随窗口缩放不反撑最小宽度与结果区详情防重叠、预览 LRU 缓存失效与大图缩略图胶片条；码生成测试覆盖 QR 分块表 40×4 校验与 v1 黄金码字/RS 校验、HELLO WORLD 标准向量、多版本/多纠错级别/多码点形状渲染、8 套预设与自定义渐变/码眼/Logo 样式、无效参数校验、EAN-13/UPC-A/Code 128/Code 39/ITF/Codabar/Data Matrix/PDF417/Aztec/MaxiCode/水印码生成与尺寸、码生成页全码类型切换、预设与自定义样式、Logo/容错/版本/掩码组合、空内容错误态、保存 PNG、复制 Python 代码，以及最小窗口 1120×720 下全码类型/预设无横向溢出；批量目录扫描测试覆盖递归/非递归扫描、目录名根前缀、目录与图片混合多选去重、隐藏目录与符号链接跳过。
+当前共 103 项自测（含核心、GUI 冒烟、GUI 功能细节、码生成算法与 GUI、批量目录扫描、15 项接口批量提取测试，以及 9 项条码解码 API/CLI/扫码识别页测试）覆盖：DCT legacy/512-bit/JPEG/旋转/缩放、盲水印固定帧与攻击、自由水印文本与图片、核心重复帧、扩展帧、紧凑 JSON 裁剪、容量、裁剪恢复、旋转自动恢复、截屏留白恢复、无原图纯裁剪（64 相位、旋转感知、2.0× 搜索范围）、白/黑边自动恢复、超时错误码、固定帧直接提取、确定性载体像素哈希基线、错误参数校验；接口批量测试覆盖字段路径（点号/下标/方括号/根节点）、URL 分隔符拆分、字符串数组展开、相对 URL 补全、含空格/中文 URL 编码、URL 文本解析（括注/中文标点/括号保留/去重）、URL 文本直接批量提取（并发、预览、最大图片数、空文本）、模板占位符分页、查询参数分页、POST 请求体分页、`hasMore`/总页数/总记录数停止、空页/重复页停止、跨页与页内去重、第一页预览、HTTP/JSON/参数错误、取消、下载失败与未检测水印记录以及接口页签 GUI 集成（接口分页与 URL 文本两种来源）（请求→分页→下载→提取→选中详情→预览缓存/复制水印/导出路径与打开按钮→配置持久化→清空）；GUI 冒烟覆盖 13 个内置页签构建与主题切换、生成→提取闭环、固定帧/自由水印、容量与 JSON 裁剪、脚本控制台、插件工具/页签注册及重载移除、批量目录递归添加/去重与子目录输出布局（默认嵌入原图并保留尺寸）、批量生成方式切换/结果图片预览/可复制详情/导出路径与打开按钮/生成后重新批量提取；拖拽文件与目录（含空格路径、`file://`、批量递归去重、自动切换批量页、生成/提取/攻击/恢复/盲水印页载入与悬停状态恢复）；全部页面布局稳定性（图片预览加载/清除、结果明细刷新、路径错误提示、攻击类型/恢复模式/盲水印输入模式切换、滚动条槽位宽度固定、内部控件自动滚动到可视区域且不重复抖动）；GUI 功能细节覆盖配置持久化/最近目录/损坏回退、生成页实时校验与容量联动及强度滑块、设置页环境自检与恢复默认、控制台历史持久化/恢复/重置变量、攻击预设与历史筛选/导出/清空、批量结果筛选与失败重试、主题持久化与插件汇总、卡片标题对齐/提取页高级参数展开布局/插件与恢复页布局稳定性、界面图片资源与导航选中态/蓝色渐变背景及左侧框形标示、单复选指示器与滑块样式/分组徽标/当前图片 chip、大图查看器尺寸修改与持久化/缩略图显隐持久化/快捷切换、全页面最小窗口宽度响应式布局（提取/容量窄宽上下堆叠、接口 URL 文本勾选独立行、恢复页操作按钮两行排列、攻击/恢复全模式无横向溢出）、预览图随窗口缩放不反撑最小宽度与结果区详情防重叠、预览 LRU 缓存失效与大图缩略图胶片条；码生成测试覆盖 QR 分块表 40×4 校验与 v1 黄金码字/RS 校验、HELLO WORLD 标准向量、多版本/多纠错级别/多码点形状渲染、8 套预设与自定义渐变/码眼/Logo 样式、无效参数校验、EAN-13/UPC-A/Code 128/Code 39/ITF/Codabar/Data Matrix/PDF417/Aztec/MaxiCode/水印码生成与尺寸、码生成页全码类型切换、预设与自定义样式、Logo/容错/版本/掩码组合、空内容错误态、保存 PNG、复制 Python 代码，以及最小窗口 1120×720 下全码类型/预设无横向溢出；批量目录扫描测试覆盖递归/非递归扫描、目录名根前缀、目录与图片混合多选去重、隐藏目录与符号链接跳过。
 ## 目录结构
 
 ```text
@@ -429,6 +488,17 @@ Python/
 │   ├── qrcode_gen.py          # QR 编码器（分段/RS/掩码）与花式样式渲染器
 │   ├── barcode_gen.py         # 一维码/Data Matrix/PDF417/Aztec/MaxiCode/水印码统一生成入口
 │   ├── maxicode_tables.py     # MaxiCode 33×30 网格与定向暗模块表
+│   ├── decoder/               # 条码解码：公共 API、QR/一维码/Data Matrix/PDF417/Aztec/MaxiCode
+│   │   ├── __init__.py        # decode/decode_all/decode_qr/decode_1d/decode_2d 等统一入口
+│   │   ├── common.py          # DecodeOptions/BarcodeResult/load_gray/双线性采样
+│   │   ├── qr_detector.py     # QR 定位、对齐、透视/曲面/褶皱采样与恢复
+│   │   ├── qr_decoder.py      # QR 位流、格式/版本、RS 分组擦除解码
+│   │   ├── rs.py / rs_generic.py # GF(256) Reed-Solomon（QR 与通用）
+│   │   ├── oned.py            # 一维码解码与多角度扫描（含随机噪声预筛）
+│   │   ├── datamatrix.py      # Data Matrix ECC 200 检测与解码
+│   │   ├── pdf417.py          # PDF417 检测与解码
+│   │   ├── aztec.py           # Aztec 检测、中心靶预筛与透视/褶皱兜底
+│   │   └── maxicode.py        # MaxiCode 六边形网格采样与解码
 │   ├── vendor/                # 随包内置的纯 Python PDF417/Aztec 参考实现（MIT，含 LICENSE）
 │   ├── cli.py                 # 命令行实现
 │   └── gui/                   # PySide6 图形界面
@@ -460,6 +530,7 @@ Python/
 │   ├── test_gui_smoke.py      # PySide6 GUI 冒烟测试（8 项，离屏运行）
 │   ├── test_gui_features.py   # PySide6 GUI 功能细节测试（15 项，离屏运行）
 │   ├── test_codegen.py        # 码生成算法与 GUI 测试（11 项，离屏运行）
+│   ├── test_decoder.py        # 条码解码公共 API、CLI 与扫码识别页测试（9 项，离屏运行）
 │   ├── test_batch_scan.py     # 批量目录/图片选择与递归扫描测试（5 项）
 │   └── test_api_batch.py      # 接口批量提取测试（15 项，含 URL 文本批量提取、GUI 集成、预览复制导出与布局稳定性）
 ├── tools/
