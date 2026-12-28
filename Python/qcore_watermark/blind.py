@@ -459,7 +459,8 @@ def _decode_candidate(sums: np.ndarray, counts: np.ndarray, frame_bits: int,
 
 def _accumulate_frame_votes(rgba: np.ndarray, opts: BlindWatermarkOptions,
                             frame_bits: int, also_luma: bool = False,
-                            weighted: bool = False):
+                            weighted: bool = False, index_row_offset: int = 0,
+                            raw_values: bool = False):
     """累计一帧的比特投票。
 
     :param rgba: RGBA8 像素。
@@ -467,10 +468,17 @@ def _accumulate_frame_votes(rgba: np.ndarray, opts: BlindWatermarkOptions,
     :param frame_bits: 帧比特数（256 或 512）。
     :param also_luma: 为 True 时同时返回仅亮度通道的投票，避免调用方为 Y-only 模式重复扫描。
     :param weighted: 为 True 时同时累计加权投票 ``(w_sums, w_counts)``，权重见 ``_block_vote_weight``。
+    :param index_row_offset: ``rgba`` 为整幅图按 8 像素行对齐裁出的横带时，横带首行对应的块行号，
+        用于保持块全局索引不变；0 表示 ``rgba`` 从整幅图第 0 行开始。
+    :param raw_values: 为 True 时不做累计，直接返回每个有效块的取值与全局块索引，供调用方
+        按多种帧长自行累计（几何搜索打分使用）。
     :return: ``(sums, counts, block_count)``；``also_luma`` 时追加 ``(luma_sums, luma_counts)``；
-        ``weighted`` 时再追加 ``(w_sums, w_counts)``。
+        ``weighted`` 时再追加 ``(w_sums, w_counts)``；``raw_values`` 时返回
+        ``(values[N, channel_count], block_indices[N], block_count)``。
     """
     height, width = rgba.shape[:2]
+    raw_value_parts = [] if raw_values else None
+    raw_index_parts = [] if raw_values else None
     padded_width = width + (width & 1)
     padded_height = height + (height & 1)
     block_cols = (padded_width // 2) // BLIND_BLOCK_SIZE
@@ -501,7 +509,8 @@ def _accumulate_frame_votes(rgba: np.ndarray, opts: BlindWatermarkOptions,
             c2 = valid[:, :, 1::2, 0::2].astype(np.float64)
             c3 = valid[:, :, 1::2, 1::2].astype(np.float64)
             ca = (0.5 * (c0 + c1 + c2 + c3)).astype(np.float32).astype(np.float64)
-            block_indices = np.arange(bi * block_cols, (bi + 1) * block_cols, dtype=np.int64)
+            block_indices = np.arange((bi + index_row_offset) * block_cols,
+                                      (bi + 1 + index_row_offset) * block_cols, dtype=np.int64)
             if opts.adaptive_strength:
                 scales = _adaptive_strength_scale(valid[:, 0].astype(np.float64), opts)
             else:
@@ -518,6 +527,10 @@ def _accumulate_frame_votes(rgba: np.ndarray, opts: BlindWatermarkOptions,
             else:
                 merged = ca[:, :1]
                 values = _extract_block_values(merged.reshape(block_cols, 4, 4), block_indices, opts, scales)[None, :]
+            if raw_values:
+                raw_value_parts.append(np.ascontiguousarray(values.T))
+                raw_index_parts.append(block_indices)
+                continue
             idx = ((block_indices * multiplier + offset) % frame_bits).astype(np.int64)
             if weighted:
                 weights = _block_vote_weight(merged, values.T.reshape(-1)).reshape(block_cols, channel_count).T
@@ -531,6 +544,11 @@ def _accumulate_frame_votes(rgba: np.ndarray, opts: BlindWatermarkOptions,
                 # Y 通道即 cA 的第 0 通道，与 luma_only 模式的累计值完全相同。
                 np.add.at(luma_sums, idx, values[0])
                 np.add.at(luma_counts, idx, 1)
+    if raw_values:
+        if raw_value_parts:
+            return (np.concatenate(raw_value_parts, axis=0), np.concatenate(raw_index_parts, axis=0),
+                    block_rows * block_cols)
+        return np.zeros((0, channel_count), dtype=np.float64), np.zeros(0, dtype=np.int64), block_rows * block_cols
     result: tuple = (sums, counts, block_rows * block_cols)
     if also_luma:
         result += (luma_sums, luma_counts)

@@ -157,7 +157,31 @@ print(recovery.extract_crop_auto(cropped).text)
 print(recovery.extract_crop_auto_rotation_aware(attack.rotate(cropped, 90)).text)
 ```
 
-恢复接口：`estimate_crop_parameters`、`recover_crop`、`extract_crop_template`、`recover_perspective`、`recover_rotation`、`recover_rotation_auto`、`recover_perspective_auto`、`extract_crop_auto`、`extract_crop_auto_with_timeout`、`extract_crop_auto_rotation_aware`、`extract_crop_auto_rotation_aware_with_timeout`。
+恢复接口：`estimate_crop_parameters`、`recover_crop`、`extract_crop_template`、`recover_perspective`、`recover_rotation`、`recover_rotation_auto`、`recover_perspective_auto`、`extract_crop_auto`、`extract_crop_auto_with_timeout`、`extract_crop_auto_rotation_aware`、`extract_crop_auto_rotation_aware_with_timeout`、`estimate_rotation_from_border`、`estimate_geometry_auto`、`apply_geometry`、`extract_geo_auto_with_timeout`。
+
+#### 缩放 + 旋转联合搜索（无原图）
+
+图片被压缩软件缩放（如 0.75×、1.5×）、或带纯色填充角的小角度旋转（如 2°）、或两者叠加时，可直接估计几何参数并还原：
+
+```python
+from qcore_watermark import recovery
+
+res = recovery.extract_geo_auto_with_timeout("resized.png", timeout_seconds=10)
+print(res.text)
+
+# 只需几何参数 / 想看还原后的图：
+est = recovery.estimate_geometry_auto("resized.png", 10)
+print(est.width, est.height, est.rotation_degrees, est.quarter_turns)
+restored = recovery.apply_geometry("resized.png", est)
+```
+
+原理：先用紧邻中心的横带对（还原宽度, 90° 次数）做快速打分（宽度容差 −1..+2 像素，步长 3；常见宽度与常见比例优先），再对高分候选做全图验证；旋转角优先从纯色填充角的四条边界拟合（至少三条一致才采纳）。高分候选按**宽度升序**验证，因为放大整数倍的候选也会得高分，最小宽度才是真实原图。
+
+适用范围（实测）：
+- 256/512 固定帧（载荷 ≤ 58 字节）：纯缩放、填充角旋转、旋转 + 缩放、放大攻击、90° 整转 + 缩放均可恢复，典型 0.5–5 秒。
+- 扩展帧（载荷 > 58 字节）：每比特仅 1 票，**任何重采样（缩放、小角度旋转）后都无法恢复**，即使精确还原尺寸也解不出；只有无损的 90° 整转可由 `extract()` 直接处理。需要抗缩放时请缩短载荷到 58 字节以内。
+- 无填充角的小角度旋转（边角被裁掉、无纯色背景）不在支持范围内。
+- 无水印图片会在超时附近返回错误码 7，默认超时 10 秒。
 
 `extract_crop_auto*` 与 iOS 流程一致：
 

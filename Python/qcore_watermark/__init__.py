@@ -79,6 +79,12 @@ from .recovery import (
     recover_perspective_auto,
     recover_rotation,
     recover_rotation_auto,
+    estimate_rotation_from_border,
+    estimate_geometry_auto,
+    apply_geometry,
+    extract_geo_auto_with_timeout,
+    GeometryEstimate,
+    GEO_DEFAULT_TIMEOUT_SECONDS,
 )
 from .watermark import (
     CORE_ROBUST_MAX_PAYLOAD_BYTES,

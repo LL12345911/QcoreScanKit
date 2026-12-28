@@ -624,6 +624,11 @@ def recover_rotation(image, angle_degrees: float, output_size: Tuple[int, int]) 
 
 
 def _try_core_once(rgba: np.ndarray) -> Tuple[Optional[WatermarkResult], float]:
+    # 短载荷（≤58 字节）嵌入的是 256/512 固定帧而非核心帧，先按固定帧解码，
+    # 否则自动旋转恢复对短载荷图片永远失败。
+    fixed = watermark._extract_fixed_blind(rgba)
+    if fixed is not None:
+        return watermark._blind_result_to_watermark(fixed), fixed.confidence
     height, width = rgba.shape[:2]
     capacity_bits = watermark._extended_capacity_bits(width, height)
     if capacity_bits < watermark.CORE_ENCODED_BITS:
@@ -1243,3 +1248,300 @@ def extract_crop_auto_rotation_aware_with_timeout(image, timeout_seconds: float)
     """带超时且容忍 0/90/180/270 无损整图旋转的无原图自动裁剪恢复。"""
     rgba = _rgba_from(image)
     return _extract_crop_auto_impl(rgba, timeout_seconds, True)
+
+
+# ---------------------------------------------------------------------------
+# 无原图缩放 + 旋转联合搜索
+# ---------------------------------------------------------------------------
+
+GEO_DEFAULT_TIMEOUT_SECONDS = 10.0
+#: 常见原图宽度（相机原片、常见压宽度），搜索时优先验证这些候选。
+GEO_COMMON_WIDTHS = (4032, 4000, 3840, 3264, 3024, 3000, 2560, 2448, 2160, 2048, 1920, 1600,
+                     1440, 1280, 1242, 1200, 1125, 1080, 1024, 960, 768, 750, 720, 640, 480)
+#: 常见缩放比（攻击缩放与还原缩放两个方向都覆盖）。
+_GEO_RATIOS = (4 / 3, 3 / 2, 2, 5 / 4, 5 / 2, 3, 4, 3 / 4, 2 / 3, 1 / 2, 2 / 5, 1 / 3, 1 / 4)
+_GEO_SWEEP_STEP = 3          # 原宽度容差为 -1..+2 像素，步长 3 保证至少一个候选落在容差内
+_GEO_MIN_SCORE = 0.30        # 横带 t 统计量低于此值视为噪声
+_GEO_EARLY_EXIT_SCORE = 0.55  # 达到该分值即提前进入全图精细验证
+_GEO_MAX_PIXELS = 64000000
+
+
+@dataclass
+class GeometryEstimate:
+    """几何攻击参数估计结果。"""
+    width: int                 #: 还原后的原图宽度（像素）
+    height: int                #: 还原后的原图高度（像素）
+    rotation_degrees: float    #: 逆时针旋转角度（度，PIL rotate 约定），0 表示未旋转
+    quarter_turns: int         #: 顺时针 90° 的整数倍旋转次数（0..3）
+    score: float               #: 横带打分（t 统计量），越大越可信
+
+
+def _geo_raise_timeout() -> None:
+    raise _error(ERR_NOT_DETECTED, "无原图缩放旋转恢复失败：超过指定超时时间。")
+
+
+def estimate_rotation_from_border(rgba: np.ndarray) -> Optional[float]:
+    """从旋转留下的纯色填充角估算旋转角度。
+
+    仅在四角均为同一纯色（黑/白）填充、且中心有内容时生效；角度范围 0.15°..20°。
+    无填充角（截掉边角、透视拍摄等）时返回 None，此时联合搜索按未旋转处理。
+
+    :param rgba: RGBA8 像素。
+    :return: 逆时针旋转角度（度，与 PIL ``rotate`` 一致）；无法判定返回 None。
+    """
+    h, w = rgba.shape[:2]
+    if h < 96 or w < 96:
+        return None
+    rgb = rgba[:, :, :3].astype(np.float64)
+    gray = 0.299 * rgb[:, :, 0] + 0.587 * rgb[:, :, 1] + 0.114 * rgb[:, :, 2]
+    # 背景色取四个极角 3×3 的中位数：小角度旋转时填充三角只有几像素，不能用大块角落判定
+    corner_values = []
+    for patch in (gray[:3, :3], gray[:3, -3:], gray[-3:, :3], gray[-3:, -3:]):
+        corner_values.append(float(np.median(patch)))
+    bg = float(np.median(corner_values))
+    if not (bg >= 235.0 or bg <= 20.0) or max(corner_values) - min(corner_values) > 6.0:
+        return None
+    mask = np.abs(gray - bg) > 18.0
+
+    def fit(line_coords: np.ndarray, line_positions: np.ndarray, limit: int) -> Optional[float]:
+        ok = (line_positions > 0) & (line_positions < limit - 1)
+        x, y = line_coords[ok], line_positions[ok]
+        if x.size < 16:
+            return None
+        slope = 0.0
+        for _ in range(2):  # 两轮最小二乘，剔除残差 > 2 像素的离群点
+            slope, intercept = np.polyfit(x, y, 1)
+            keep = np.abs(y - (slope * x + intercept)) <= 2.0
+            if keep.sum() < 16 or keep.all():
+                break
+            x, y = x[keep], y[keep]
+        return float(slope)
+
+    cols = np.arange(w // 4, 3 * w // 4, dtype=np.float64)
+    rows = np.arange(h // 4, 3 * h // 4, dtype=np.float64)
+    # 上/下边界 y 随 x 的斜率为 -tan(θ)；左/右边界 x 随 y 的斜率为 +tan(θ)
+    top = np.array([int(np.argmax(mask[:, x])) if mask[:, x].any() else -1 for x in cols.astype(int)])
+    bottom = np.array([int(h - 1 - np.argmax(mask[::-1, x])) if mask[:, x].any() else -1 for x in cols.astype(int)])
+    left = np.array([int(np.argmax(mask[y, :])) if mask[y, :].any() else -1 for y in rows.astype(int)])
+    right = np.array([int(w - 1 - np.argmax(mask[y, ::-1])) if mask[y, :].any() else -1 for y in rows.astype(int)])
+    angles = []
+    for coords, positions, limit, sign in ((cols, top, h, -1.0), (cols, bottom, h, -1.0),
+                                           (rows, left, w, 1.0), (rows, right, w, 1.0)):
+        slope = fit(coords, positions.astype(np.float64), limit)
+        if slope is not None:
+            angles.append(sign * math.degrees(math.atan(slope)))
+    # 至少三条边界可用且相互一致，排除把图像内容边缘误当填充边界的情况
+    if len(angles) < 3 or max(angles) - min(angles) > 0.3:
+        return None
+    angle = float(sum(angles) / len(angles))
+    if not 0.15 <= abs(angle) <= 20.0:
+        return None
+    return angle
+
+
+def _geo_band_bounds(height: int) -> Tuple[int, int]:
+    """打分横带取 3H/8..H/2（紧邻中心上方），对残余旋转误差最不敏感。"""
+    r0 = (3 * height // 8) // 8
+    return r0, max(r0 + 1, height // 16)
+
+
+def _geo_t_score(sums: np.ndarray, counts: np.ndarray) -> float:
+    votes = counts > 0
+    if not np.any(votes):
+        return 0.0
+    return float(np.mean(np.abs(sums[votes] - 0.5 * counts[votes]) / np.sqrt(counts[votes])))
+
+
+def _geo_score(rgba: np.ndarray) -> Tuple[float, str]:
+    """对还原候选图的 256/512 固定帧打分，返回 (t 统计量, 'fixed')。
+
+    注意：把候选图放大整数倍也会得到高分（评分网格仍切到水印图案的一部分），
+    因此高分候选中**最小的宽度**才是真实原图宽度，调用方须按宽度升序验证。
+    """
+    h, w = rgba.shape[:2]
+    r0, r1 = _geo_band_bounds(h)
+    band = rgba[r0 * 8:r1 * 8]
+    if band.shape[0] < 8:
+        return 0.0, "fixed"
+    best, frame = 0.0, "fixed"
+    legacy = blind.default_options()
+    values, indices, _ = blind._accumulate_frame_votes(band, legacy, blind.BLIND_LEGACY_FRAME_BITS,
+                                                       index_row_offset=r0, raw_values=True)
+    if values.shape[0] >= blind.BLIND_LEGACY_FRAME_BITS:
+        flat_values = values.reshape(-1)
+        flat_indices = np.repeat(indices, values.shape[1])
+        for bits in (blind.BLIND_LEGACY_FRAME_BITS, blind.BLIND_FRAME_BITS):
+            if values.shape[0] < bits:
+                continue
+            mult, off = blind.prepare_bit_mapping(legacy.password_watermark, bits)
+            idx = (flat_indices * mult + off) % bits
+            sums = np.zeros(bits)
+            counts = np.zeros(bits)
+            np.add.at(sums, idx, flat_values)
+            np.add.at(counts, idx, 1)
+            score = _geo_t_score(sums, counts)
+            if score > best:
+                best, frame = score, "fixed"
+    # 扩展帧（载荷 > 58 字节）每比特仅 1 票，重采样后无法恢复，也不参与打分。
+    return best, frame
+
+
+def _geo_resample(rgba: np.ndarray, width: int, height: int) -> np.ndarray:
+    """左上角锚定的双线性缩放，与常见缩放攻击的像素映射一致，可精确逆变换。"""
+    if rgba.shape[1] == width and rgba.shape[0] == height:
+        return rgba
+    return np.asarray(create_image(rgba).resize((width, height), Image.BILINEAR))
+
+
+def _geo_candidate(rgba: np.ndarray, rotation: float, turns: int, width: int, height: int) -> np.ndarray:
+    """按 (90° 次数, 旋转角, 还原尺寸) 生成候选图：先整像素旋转，再撤销小角度旋转，最后缩放。
+
+    搜索与最终还原都走这一条路径，保证解码时像素映射与打分时完全一致。
+    """
+    base = watermark.rotate_quarter_rgba(rgba, turns) if turns else rgba
+    if rotation:
+        base = np.asarray(create_image(base).rotate(-rotation, resample=Image.BILINEAR))
+    return _geo_resample(base, width, height)
+
+
+def _geo_decode(rgba: np.ndarray, frame: str) -> Optional[WatermarkResult]:
+    """对候选图做全图解码：固定帧走 256/512 帧，扩展帧走强档仅亮度帧。"""
+    if frame == "fixed":
+        fixed = watermark._extract_fixed_blind(rgba)
+        if fixed is not None:
+            return watermark._blind_result_to_watermark(fixed)
+    h, w = rgba.shape[:2]
+    capacity_bits = watermark._extended_capacity_bits(w, h)
+    if capacity_bits < watermark.EXTENDED_HEADER_BYTES * 8 + 8:
+        return None
+    strong = watermark._make_extended_blind_options(watermark.EXTENDED_BLIND_STRENGTH)
+    try:
+        raw = blind._extract_raw_result(rgba, capacity_bits, strong)
+    except QCWatermarkError:
+        return None
+    parsed = watermark._parse_extended_candidates(raw, capacity_bits)
+    if parsed is None:
+        return None
+    text, required_bits = parsed
+    return WatermarkResult(text=text, confidence=raw.confidence, block_count=raw.block_count,
+                           algorithm=watermark.ALGO_BLIND, frame_bits=required_bits, extended=True)
+
+
+def _geo_width_candidates(width: int) -> Tuple[int, int, List[int], List[int]]:
+    """生成还原宽度候选：(下限, 上限, 常见宽度/比例候选, 其余按步长扫描的候选)。"""
+    lo, hi = max(64, width // 2), min(16384, width * 2)
+    nice: List[int] = []
+
+    def add(value: float) -> None:
+        v = int(round(value))
+        if lo <= v <= hi and v not in nice:
+            nice.append(v)
+
+    add(width)
+    for ratio in _GEO_RATIOS:
+        add(width * ratio)
+        add(width / ratio)
+    for common in GEO_COMMON_WIDTHS:
+        add(common)
+    nice_set = set(nice)
+    sweep = [v for v in range(lo, hi + 1, _GEO_SWEEP_STEP) if v not in nice_set]
+    return lo, hi, nice, sweep
+
+
+def _geo_source_size(rgba: np.ndarray, turns: int) -> Tuple[int, int]:
+    h, w = rgba.shape[:2]
+    return (h, w) if turns % 2 else (w, h)
+
+
+def estimate_geometry_auto(image, timeout_seconds: float = GEO_DEFAULT_TIMEOUT_SECONDS,
+                           allow_upscale: bool = True) -> GeometryEstimate:
+    """无原图估计缩放/旋转攻击参数（不做最终解码）。
+
+    搜索分两级：先用中心横带对 (还原宽度, 90° 次数) 做快速打分，再对前几名做全图验证；
+    旋转角优先从纯色填充角估计，没有填充角时按未旋转处理（无边框的小角度旋转不在支持范围内）。
+
+    :param image: 输入图片（路径/PIL/ndarray）。
+    :param timeout_seconds: 超时秒数；超时未命中抛出错误码 7。
+    :param allow_upscale: 是否允许把图放大还原（压缩缩小后的图片需要）。
+    :return: 几何参数估计；未命中抛出错误码 7。
+    """
+    deadline = time.monotonic() + float(timeout_seconds)
+    rgba = _rgba_from(image)
+    _check_image(rgba)
+    rotation = estimate_rotation_from_border(rgba) or 0.0
+    # 候选分两段（常见宽度/比例优先，其余按步长扫描），分段在外、90° 次数在内：
+    # 四个方向的常见候选约 1 秒内即可覆盖，避免某个方向的全量扫描拖慢其他方向。
+    plans = []
+    for turns in range(4):
+        src_w, src_h = _geo_source_size(rgba, turns)
+        lo, hi, nice, sweep = _geo_width_candidates(src_w)
+        if not allow_upscale:
+            hi = min(hi, src_w)
+        plans.append((turns, src_w, src_h, lo, hi, nice, sweep))
+    for segment_index in (0, 1):
+        for turns, src_w, src_h, lo, hi, nice, sweep in plans:
+            ranked: List[Tuple[float, int]] = []
+            for width in (nice if segment_index == 0 else sweep):
+                if width < lo or width > hi:
+                    continue
+                if time.monotonic() > deadline - 0.5:
+                    break
+                height = int(round(src_h * width / src_w))
+                if height < 64 or width * height > _GEO_MAX_PIXELS:
+                    continue
+                score, _frame = _geo_score(_geo_candidate(rgba, rotation, turns, width, height))
+                if score >= _GEO_MIN_SCORE:
+                    ranked.append((score, width))
+            if ranked:
+                best_score = max(ranked)[0]
+                strong = [(score, width) for score, width in ranked if score >= max(_GEO_EARLY_EXIT_SCORE, 0.6 * best_score)]
+                if strong:
+                    # 高分候选按宽度升序验证：放大整数倍的候选也会高分，最小宽度才是真实原图。
+                    strong.sort(key=lambda item: item[1])
+                    hit = _geo_verify(rgba, rotation, turns, strong, src_w, src_h, deadline)
+                    if hit is not None:
+                        return hit
+            if time.monotonic() > deadline:
+                _geo_raise_timeout()
+    _geo_raise_timeout()
+    raise AssertionError("unreachable")
+
+
+def _geo_verify(rgba: np.ndarray, rotation: float, turns: int, strong: List[Tuple[float, int]],
+                src_w: int, src_h: int, deadline: float) -> Optional[GeometryEstimate]:
+    """对高分候选做全图验证（宽度 ±1 像素；有旋转估计时再试 ±0.1°）。"""
+    for score, width in strong[:3]:
+        for delta in (0, -1, 1):
+            for dtheta in ((0.0, -0.1, 0.1) if rotation else (0.0,)):
+                if time.monotonic() > deadline:
+                    _geo_raise_timeout()
+                w2 = width + delta
+                h2 = int(round(src_h * w2 / src_w))
+                if _geo_decode(_geo_candidate(rgba, rotation + dtheta, turns, w2, h2), "fixed") is not None:
+                    return GeometryEstimate(width=w2, height=h2, rotation_degrees=rotation + dtheta,
+                                            quarter_turns=turns, score=score)
+    return None
+
+
+def apply_geometry(image, estimate: GeometryEstimate):
+    """按估计出的几何参数还原图片（与搜索时的候选构造完全一致）。"""
+    rgba = _rgba_from(image)
+    return create_image(_geo_candidate(rgba, estimate.rotation_degrees, estimate.quarter_turns,
+                                       estimate.width, estimate.height))
+
+
+def extract_geo_auto_with_timeout(image, timeout_seconds: float = GEO_DEFAULT_TIMEOUT_SECONDS,
+                                  allow_upscale: bool = True) -> WatermarkResult:
+    """无原图从缩放/旋转攻击后的图片提取水印（先估计几何参数，再按参数还原并解码）。
+
+    :param image: 输入图片（路径/PIL/ndarray）。
+    :param timeout_seconds: 超时秒数。
+    :param allow_upscale: 是否允许把图放大还原。
+    :return: 水印结果；未命中或超时抛出错误码 7。
+    """
+    estimate = estimate_geometry_auto(image, timeout_seconds, allow_upscale)
+    candidate = np.asarray(apply_geometry(image, estimate))
+    result = _geo_decode(candidate, "fixed") or _geo_decode(candidate, "extended")
+    if result is None:
+        raise _error(ERR_NOT_DETECTED, "无原图缩放旋转恢复失败：还原后未检测到有效水印。")
+    return result
