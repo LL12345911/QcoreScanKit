@@ -458,14 +458,17 @@ def _decode_candidate(sums: np.ndarray, counts: np.ndarray, frame_bits: int,
 
 
 def _accumulate_frame_votes(rgba: np.ndarray, opts: BlindWatermarkOptions,
-                            frame_bits: int, also_luma: bool = False):
+                            frame_bits: int, also_luma: bool = False,
+                            weighted: bool = False):
     """累计一帧的比特投票。
 
     :param rgba: RGBA8 像素。
     :param opts: 提取选项。
     :param frame_bits: 帧比特数（256 或 512）。
     :param also_luma: 为 True 时同时返回仅亮度通道的投票，避免调用方为 Y-only 模式重复扫描。
-    :return: ``(sums, counts, block_count)``；``also_luma`` 时为 ``(sums, counts, block_count, luma_sums, luma_counts)``。
+    :param weighted: 为 True 时同时累计加权投票 ``(w_sums, w_counts)``，权重见 ``_block_vote_weight``。
+    :return: ``(sums, counts, block_count)``；``also_luma`` 时追加 ``(luma_sums, luma_counts)``；
+        ``weighted`` 时再追加 ``(w_sums, w_counts)``。
     """
     height, width = rgba.shape[:2]
     padded_width = width + (width & 1)
@@ -476,6 +479,8 @@ def _accumulate_frame_votes(rgba: np.ndarray, opts: BlindWatermarkOptions,
     counts = np.zeros(frame_bits, dtype=np.uint32)
     luma_sums = np.zeros(frame_bits, dtype=np.float64) if also_luma else None
     luma_counts = np.zeros(frame_bits, dtype=np.uint32) if also_luma else None
+    w_sums = np.zeros(frame_bits, dtype=np.float64) if weighted else None
+    w_counts = np.zeros(frame_bits, dtype=np.float64) if weighted else None
     multiplier, offset = prepare_bit_mapping(opts.password_image, frame_bits)
     channel_count = 1 if opts.luma_only else BLIND_CHANNEL_COUNT
     column_tiles = math.ceil(width / 8)
@@ -511,18 +516,27 @@ def _accumulate_frame_votes(rgba: np.ndarray, opts: BlindWatermarkOptions,
                 values = _extract_block_values(merged, merged_indices, opts, merged_scales)
                 values = values.reshape(block_cols, channel_count).T
             else:
-                values = _extract_block_values(ca[:, 0], block_indices, opts, scales)[None, :]
+                merged = ca[:, :1]
+                values = _extract_block_values(merged.reshape(block_cols, 4, 4), block_indices, opts, scales)[None, :]
             idx = ((block_indices * multiplier + offset) % frame_bits).astype(np.int64)
+            if weighted:
+                weights = _block_vote_weight(merged, values.T.reshape(-1)).reshape(block_cols, channel_count).T
             for c in range(channel_count):
                 np.add.at(sums, idx, values[c])
                 np.add.at(counts, idx, 1)
+                if weighted:
+                    np.add.at(w_sums, idx, values[c] * weights[c])
+                    np.add.at(w_counts, idx, weights[c])
             if also_luma:
                 # Y 通道即 cA 的第 0 通道，与 luma_only 模式的累计值完全相同。
                 np.add.at(luma_sums, idx, values[0])
                 np.add.at(luma_counts, idx, 1)
+    result: tuple = (sums, counts, block_rows * block_cols)
     if also_luma:
-        return sums, counts, block_rows * block_cols, luma_sums, luma_counts
-    return sums, counts, block_rows * block_cols
+        result += (luma_sums, luma_counts)
+    if weighted:
+        result += (w_sums, w_counts)
+    return result
 
 
 def _decode_pixel_frame(rgba: np.ndarray, opts: BlindWatermarkOptions,
@@ -535,19 +549,30 @@ def _decode_pixel_frame(rgba: np.ndarray, opts: BlindWatermarkOptions,
     want_luma = also_luma and not opts.luma_only
 
     def _scan(bits: int):
-        acc = _accumulate_frame_votes(rgba, opts, bits, also_luma=want_luma)
+        # 同一次扫描同时产出：等权、加权（纹理/裁剪/置信度）、仅亮度三套投票。
+        acc = _accumulate_frame_votes(rgba, opts, bits, also_luma=want_luma, weighted=True)
+        # 返回顺序固定为 (sums, counts, n, [luma_sums, luma_counts], w_sums, w_counts)。
+        sums, counts, n = acc[0], acc[1], acc[2]
         if want_luma:
-            return acc
-        return (*acc, None, None)
+            luma_sums, luma_counts, w_sums, w_counts = acc[3], acc[4], acc[5], acc[6]
+        else:
+            luma_sums = luma_counts = None
+            w_sums, w_counts = acc[3], acc[4]
+        return sums, counts, n, luma_sums, luma_counts, w_sums, w_counts
 
-    sums256, counts256, blocks, luma_sums256, luma_counts256 = _scan(BLIND_LEGACY_FRAME_BITS)
+    sums256, counts256, blocks, luma_sums256, luma_counts256, w_sums256, w_counts256 = _scan(BLIND_LEGACY_FRAME_BITS)
     total_blocks = blocks * (1 if opts.luma_only else BLIND_CHANNEL_COUNT)
     result = _decode_candidate(sums256, counts256, BLIND_LEGACY_FRAME_BITS, opts, total_blocks)
+    if result is None:
+        # 加权投票作为等权失败的补充候选：JPEG 等有损压缩下置信度更高，不替换等权结果。
+        result = _decode_candidate(w_sums256, w_counts256, BLIND_LEGACY_FRAME_BITS, opts, blocks)
     if result is None and want_luma:
         result = _decode_candidate(luma_sums256, luma_counts256, BLIND_LEGACY_FRAME_BITS, opts, blocks)
     if result is None and blocks >= BLIND_FRAME_BITS:
-        sums512, counts512, _, luma_sums512, luma_counts512 = _scan(BLIND_FRAME_BITS)
+        sums512, counts512, _, luma_sums512, luma_counts512, w_sums512, w_counts512 = _scan(BLIND_FRAME_BITS)
         result = _decode_candidate(sums512, counts512, BLIND_FRAME_BITS, opts, total_blocks)
+        if result is None:
+            result = _decode_candidate(w_sums512, w_counts512, BLIND_FRAME_BITS, opts, blocks)
         if result is None and want_luma:
             result = _decode_candidate(luma_sums512, luma_counts512, BLIND_FRAME_BITS, opts, blocks)
     return result

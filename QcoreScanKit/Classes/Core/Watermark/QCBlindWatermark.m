@@ -1380,6 +1380,8 @@ static double QCBlindExtractBlockValue(const double block[4][4],
     return value;
 }
 
+static double QCBlindBlockVoteWeight(const double block[4][4], double value);
+
 /// 单个分片任务：从起始条带开始连续扫描 rowCount 条条带，把投票累加到自己的局部数组。
 /// 分片内部按 bi/bj/channel 顺序累加；主线程按分片序号顺序归并。分片划分只取决于图像尺寸，
 /// 与线程调度无关，因此结果确定可复现；与单线程实现的差别仅为浮点加法结合顺序，
@@ -1398,6 +1400,11 @@ typedef struct {
     uint32_t *counts256;
     double *sums512;
     uint32_t *counts512;
+    // 加权投票（权重见 QCBlindBlockVoteWeight），作为等权判决失败后的补充候选。
+    double *wSums256;
+    double *wCounts256;
+    double *wSums512;
+    double *wCounts512;
     BOOL ok;
     // 分片结构体由调用方手动管理生命周期，ObjC 对象指针显式标记为 strong，
     // 并在 QCBlindVoteShardDispose 中统一释放。
@@ -1414,10 +1421,18 @@ static void QCBlindVoteShardDispose(QCBlindVoteShard *shard) {
     free(shard->counts256);
     free(shard->sums512);
     free(shard->counts512);
+    free(shard->wSums256);
+    free(shard->wCounts256);
+    free(shard->wSums512);
+    free(shard->wCounts512);
     shard->sums256 = NULL;
     shard->counts256 = NULL;
     shard->sums512 = NULL;
     shard->counts512 = NULL;
+    shard->wSums256 = NULL;
+    shard->wCounts256 = NULL;
+    shard->wSums512 = NULL;
+    shard->wCounts512 = NULL;
     shard->error = nil;
 }
 
@@ -1448,13 +1463,18 @@ static void QCBlindAccumulateVotesShard(QCBlindVoteShard *shard) {
                 double block[4][4];
                 QCBlindCAFromBandTile(bandPixels, shard->width, shard->height, x0, y0, channel, block);
                 double value = QCBlindExtractBlockValue(block, blockIndex, shard->opts, strengthScale);
+                double weight = QCBlindBlockVoteWeight(block, value);
                 int idx256 = QCBlindBitIndexForBlock(blockIndex, shard->mult256, shard->offset256, QCBlindLegacyFrameBits);
                 shard->sums256[idx256] += value;
                 shard->counts256[idx256] += 1;
+                shard->wSums256[idx256] += value * weight;
+                shard->wCounts256[idx256] += weight;
                 if (shard->has512) {
                     int idx512 = QCBlindBitIndexForBlock(blockIndex, shard->mult512, shard->offset512, QCBlindFrameBits);
                     shard->sums512[idx512] += value;
                     shard->counts512[idx512] += 1;
+                    shard->wSums512[idx512] += value * weight;
+                    shard->wCounts512[idx512] += weight;
                 }
             }
         }
@@ -1483,13 +1503,23 @@ static BOOL QCBlindAccumulateVotes(CGImageRef image,
                                    uint32_t *outCounts256,
                                    double *outSums512,
                                    uint32_t *outCounts512,
+                                   double *outWSums256,
+                                   double *outWCounts256,
+                                   double *outWSums512,
+                                   double *outWCounts512,
                                    int *outBlockCount,
                                    NSError **error) {
     memset(outSums256, 0, sizeof(double) * QCBlindLegacyFrameBits);
     memset(outCounts256, 0, sizeof(uint32_t) * QCBlindLegacyFrameBits);
+    memset(outWSums256, 0, sizeof(double) * QCBlindLegacyFrameBits);
+    memset(outWCounts256, 0, sizeof(double) * QCBlindLegacyFrameBits);
     if (outSums512 && outCounts512) {
         memset(outSums512, 0, sizeof(double) * QCBlindFrameBits);
         memset(outCounts512, 0, sizeof(uint32_t) * QCBlindFrameBits);
+    }
+    if (outWSums512 && outWCounts512) {
+        memset(outWSums512, 0, sizeof(double) * QCBlindFrameBits);
+        memset(outWCounts512, 0, sizeof(double) * QCBlindFrameBits);
     }
     size_t width = CGImageGetWidth(image);
     size_t height = CGImageGetHeight(image);
@@ -1537,6 +1567,8 @@ static BOOL QCBlindAccumulateVotes(CGImageRef image,
         shard.has512 = has512;
         shard.sums256 = outSums256; shard.counts256 = outCounts256;
         shard.sums512 = outSums512; shard.counts512 = outCounts512;
+        shard.wSums256 = outWSums256; shard.wCounts256 = outWCounts256;
+        shard.wSums512 = outWSums512; shard.wCounts512 = outWCounts512;
         QCBlindAccumulateVotesShard(&shard);
         if (!shard.ok) {
             if (error) {
@@ -1585,7 +1617,12 @@ static BOOL QCBlindAccumulateVotes(CGImageRef image,
         shard->counts256 = (uint32_t *)calloc(QCBlindLegacyFrameBits, sizeof(uint32_t));
         shard->sums512 = has512 ? (double *)calloc(QCBlindFrameBits, sizeof(double)) : NULL;
         shard->counts512 = has512 ? (uint32_t *)calloc(QCBlindFrameBits, sizeof(uint32_t)) : NULL;
-        if (!shard->sums256 || !shard->counts256 || (has512 && (!shard->sums512 || !shard->counts512))) {
+        shard->wSums256 = (double *)calloc(QCBlindLegacyFrameBits, sizeof(double));
+        shard->wCounts256 = (double *)calloc(QCBlindLegacyFrameBits, sizeof(double));
+        shard->wSums512 = has512 ? (double *)calloc(QCBlindFrameBits, sizeof(double)) : NULL;
+        shard->wCounts512 = has512 ? (double *)calloc(QCBlindFrameBits, sizeof(double)) : NULL;
+        if (!shard->sums256 || !shard->counts256 || !shard->wSums256 || !shard->wCounts256 ||
+            (has512 && (!shard->sums512 || !shard->counts512 || !shard->wSums512 || !shard->wCounts512))) {
             for (NSUInteger j = 0; j <= i; j++) {
                 QCBlindVoteShardDispose(&shards[j]);
             }
@@ -1624,11 +1661,15 @@ static BOOL QCBlindAccumulateVotes(CGImageRef image,
             for (int b = 0; b < QCBlindLegacyFrameBits; b++) {
                 outSums256[b] += shards[i].sums256[b];
                 outCounts256[b] += shards[i].counts256[b];
+                outWSums256[b] += shards[i].wSums256[b];
+                outWCounts256[b] += shards[i].wCounts256[b];
             }
             if (has512) {
                 for (int b = 0; b < QCBlindFrameBits; b++) {
                     outSums512[b] += shards[i].sums512[b];
                     outCounts512[b] += shards[i].counts512[b];
+                    outWSums512[b] += shards[i].wSums512[b];
+                    outWCounts512[b] += shards[i].wCounts512[b];
                 }
             }
         }
@@ -1764,24 +1805,18 @@ static QCBlindWatermarkResult *QCBlindDecodeWithThreshold(const double *averages
                                                       confidence:confidence];
 }
 
-/// 依次用 k-means 与 0.5 固定阈值尝试解码候选帧。
-/// @param sums 投票总和数组。
-/// @param counts 投票计数数组。
-/// @param frameBits 候选帧比特数。
-/// @param opts 水印提取选项（使用 passwordWatermark）。
-/// @param blockCount 三通道分块总数。
-/// @param outConfidence 成功时写入置信度，可为 NULL。
-/// @return 成功返回结果对象；失败返回 nil。
-static QCBlindWatermarkResult *QCBlindDecodeCandidate(const double *sums,
-                                                      const uint32_t *counts,
-                                                      int frameBits,
-                                                      const QCBlindWatermarkOptions *opts,
-                                                      NSUInteger blockCount,
-                                                      double *outConfidence) {
-    double raw[QCBlindFrameBits];
-    for (int i = 0; i < frameBits; i++) {
-        raw[i] = counts[i] > 0 ? sums[i] / (double)counts[i] : 0.5;
-    }
+/// 对已归一化的逐比特投票值做密码逆置换并多阈值判决（帧头、版本、CRC16 严格校验）。
+/// @param raw 长度 frameBits 的归一化投票值（0..1），无投票位应为 0.5。
+/// @param frameBits 帧比特数（256 或 512）。
+/// @param opts 已校验的选项，用于生成 watermark 密码置换。
+/// @param blockCount 参与投票的分块总数，仅用于置信度归一化。
+/// @param outConfidence 接收置信度，可为 NULL。
+/// @return 返回校验通过的结果对象；全部阈值均不通过时返回 nil。
+static QCBlindWatermarkResult *QCBlindDecodeRawVotes(const double *raw,
+                                                     int frameBits,
+                                                     const QCBlindWatermarkOptions *opts,
+                                                     NSUInteger blockCount,
+                                                     double *outConfidence) {
     // 嵌入时 wmBits[i] = originalBits[perm[i]]，提取时按同一置换还原 originalBits[perm[i]] = raw[i]。
     int perm[QCBlindFrameBits];
     QCBlindBuildWatermarkPermutation(opts->passwordWatermark, frameBits, perm);
@@ -1807,6 +1842,48 @@ static QCBlindWatermarkResult *QCBlindDecodeCandidate(const double *sums,
         }
     }
     return nil;
+}
+
+/// 等权投票候选判决：sums/counts 为整数计数的投票总和与次数。
+/// @param sums 长度 frameBits 的投票值总和。
+/// @param counts 长度 frameBits 的投票次数。
+/// @param frameBits 帧比特数。
+/// @param opts 已校验的选项。
+/// @param blockCount 参与投票的分块总数。
+/// @param outConfidence 接收置信度，可为 NULL。
+/// @return 返回校验通过的结果对象；失败返回 nil。
+static QCBlindWatermarkResult *QCBlindDecodeCandidate(const double *sums,
+                                                      const uint32_t *counts,
+                                                      int frameBits,
+                                                      const QCBlindWatermarkOptions *opts,
+                                                      NSUInteger blockCount,
+                                                      double *outConfidence) {
+    double raw[QCBlindFrameBits];
+    for (int i = 0; i < frameBits; i++) {
+        raw[i] = counts[i] > 0 ? sums[i] / (double)counts[i] : 0.5;
+    }
+    return QCBlindDecodeRawVotes(raw, frameBits, opts, blockCount, outConfidence);
+}
+
+/// 加权投票候选判决：wSums/wCounts 为按块权重累计的投票值加权和与权重和。
+/// @param wSums 长度 frameBits 的加权投票值总和（Σ value·weight）。
+/// @param wCounts 长度 frameBits 的权重总和（Σ weight）。
+/// @param frameBits 帧比特数。
+/// @param opts 已校验的选项。
+/// @param blockCount 参与投票的分块总数。
+/// @param outConfidence 接收置信度，可为 NULL。
+/// @return 返回校验通过的结果对象；失败返回 nil。
+static QCBlindWatermarkResult *QCBlindDecodeWeightedCandidate(const double *wSums,
+                                                              const double *wCounts,
+                                                              int frameBits,
+                                                              const QCBlindWatermarkOptions *opts,
+                                                              NSUInteger blockCount,
+                                                              double *outConfidence) {
+    double raw[QCBlindFrameBits];
+    for (int i = 0; i < frameBits; i++) {
+        raw[i] = wCounts[i] > 0.0 ? wSums[i] / wCounts[i] : 0.5;
+    }
+    return QCBlindDecodeRawVotes(raw, frameBits, opts, blockCount, outConfidence);
 }
 
 #pragma mark - 结果对象
@@ -2156,10 +2233,16 @@ QCBlindWatermarkResult *QCBlindWatermarkExtract(CGImageRef image,
     uint32_t counts256[QCBlindLegacyFrameBits];
     double sums512[QCBlindFrameBits];
     uint32_t counts512[QCBlindFrameBits];
+    double wSums256[QCBlindLegacyFrameBits];
+    double wCounts256[QCBlindLegacyFrameBits];
+    double wSums512[QCBlindFrameBits];
+    double wCounts512[QCBlindFrameBits];
     int blockCount = 0;
     BOOL ok = QCBlindAccumulateVotes(image, &resolved,
                                      sums256, counts256,
                                      sums512, counts512,
+                                     wSums256, wCounts256,
+                                     wSums512, wCounts512,
                                      &blockCount, error);
     if (!ok) {
         if (error && !*error) {
@@ -2174,11 +2257,24 @@ QCBlindWatermarkResult *QCBlindWatermarkExtract(CGImageRef image,
                                                             QCBlindLegacyFrameBits,
                                                             &resolved, totalBlocks,
                                                             &confidence);
+    if (!result) {
+        // 加权投票作为等权失败的补充候选：JPEG 等有损压缩下置信度更高，不替换等权结果。
+        result = QCBlindDecodeWeightedCandidate(wSums256, wCounts256,
+                                                QCBlindLegacyFrameBits,
+                                                &resolved, (NSUInteger)blockCount,
+                                                &confidence);
+    }
     if (!result && blockCount >= QCBlindFrameBits) {
         result = QCBlindDecodeCandidate(sums512, counts512,
                                         QCBlindFrameBits,
                                         &resolved, totalBlocks,
                                         &confidence);
+        if (!result) {
+            result = QCBlindDecodeWeightedCandidate(wSums512, wCounts512,
+                                                    QCBlindFrameBits,
+                                                    &resolved, (NSUInteger)blockCount,
+                                                    &confidence);
+        }
     }
     if (!result) {
         if (error) {
