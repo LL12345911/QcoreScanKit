@@ -1497,9 +1497,75 @@ static void QCBlindAccumulateVotesShard(QCBlindVoteShard *shard) {
 /// @param outBlockCount 接收单通道 4×4 分块数。
 /// @param error 失败时写入错误对象，可为 NULL。
 /// @return 成功返回 YES；尺寸非法、内存分配失败或读取像素失败返回 NO。
+static BOOL QCBlindAccumulateVotesRange(CGImageRef image,
+                                        const QCBlindWatermarkOptions *opts,
+                                        size_t firstBlockRow,
+                                        size_t lastBlockRow,
+                                        double *outSums256,
+                                        uint32_t *outCounts256,
+                                        double *outSums512,
+                                        uint32_t *outCounts512,
+                                        double *outWSums256,
+                                        double *outWCounts256,
+                                        double *outWSums512,
+                                        double *outWCounts512,
+                                        int *outBlockCount,
+                                        NSError **error);
+
 static BOOL QCBlindAccumulateVotes(CGImageRef image,
                                    const QCBlindWatermarkOptions *opts,
                                    double *outSums256,
+                                   uint32_t *outCounts256,
+                                   double *outSums512,
+                                   uint32_t *outCounts512,
+                                   double *outWSums256,
+                                   double *outWCounts256,
+                                   double *outWSums512,
+                                   double *outWCounts512,
+                                   int *outBlockCount,
+                                   NSError **error) {
+    size_t blockRows = (CGImageGetHeight(image) + (CGImageGetHeight(image) & 1)) / 2 / QCBlindBlockSize;
+    return QCBlindAccumulateVotesRange(image, opts, 0, blockRows,
+                                       outSums256, outCounts256, outSums512, outCounts512,
+                                       outWSums256, outWCounts256, outWSums512, outWCounts512,
+                                       outBlockCount, error);
+}
+
+/// 对整幅图按 8 像素行对齐的横带 [firstBlockRow, lastBlockRow) 累计固定帧投票；块索引仍按整幅图计算，
+/// 只读取横带覆盖的条带，供几何搜索打分使用。
+/// @param image 输入图像，不能为 NULL。
+/// @param opts 已校验的提取选项。
+/// @param firstBlockRow 起始块行（含），按整幅图计。
+/// @param lastBlockRow 结束块行（不含），超出图像块行数时自动截断。
+/// @param outSums256 接收长度 256 的投票总和数组。
+/// @param outCounts256 接收长度 256 的投票计数数组。
+/// @param outSums512 接收长度 512 的投票总和数组（可传 NULL）。
+/// @param outCounts512 接收长度 512 的投票计数数组（可传 NULL）。
+/// @param error 失败时写入错误对象，可为 NULL。
+/// @return 成功返回 YES；尺寸非法、内存分配失败或读取像素失败返回 NO。
+BOOL QCBlindAccumulateVotesInBlockRows(CGImageRef image,
+                                       const QCBlindWatermarkOptions *opts,
+                                       size_t firstBlockRow,
+                                       size_t lastBlockRow,
+                                       double *outSums256,
+                                       uint32_t *outCounts256,
+                                       double *outSums512,
+                                       uint32_t *outCounts512,
+                                       NSError **error) {
+    double wSums256[QCBlindLegacyFrameBits];
+    double wCounts256[QCBlindLegacyFrameBits];
+    double wSums512[QCBlindFrameBits];
+    double wCounts512[QCBlindFrameBits];
+    return QCBlindAccumulateVotesRange(image, opts, firstBlockRow, lastBlockRow,
+                                       outSums256, outCounts256, outSums512, outCounts512,
+                                       wSums256, wCounts256, wSums512, wCounts512, NULL, error);
+}
+
+static BOOL QCBlindAccumulateVotesRange(CGImageRef image,
+                                        const QCBlindWatermarkOptions *opts,
+                                        size_t firstBlockRow,
+                                        size_t lastBlockRow,
+                                        double *outSums256,
                                    uint32_t *outCounts256,
                                    double *outSums512,
                                    uint32_t *outCounts512,
@@ -1538,6 +1604,10 @@ static BOOL QCBlindAccumulateVotes(CGImageRef image,
     size_t blockCols = (paddedWidth / 2) / QCBlindBlockSize;
     size_t blockRows = (paddedHeight / 2) / QCBlindBlockSize;
     int blockCount = (int)(blockRows * blockCols);
+    // 只扫描 [firstBlockRow, lastBlockRow) 范围内的条带；块索引仍按整幅图计算（几何搜索横带打分）。
+    size_t rowBegin = MIN(firstBlockRow, blockRows);
+    size_t rowEnd = MIN(MAX(lastBlockRow, rowBegin), blockRows);
+    size_t workRows = rowEnd - rowBegin;
 
     // 分片策略：至少 128 条条带（高度 ≥ 1024）且至少 8192 个分块才并行；每个分片不少于 16 条条带。
     // 实测 768×1024 以下图片 CGContext 创建与归并开销超过计算本身，保持单线程更快；
@@ -1551,7 +1621,7 @@ static BOOL QCBlindAccumulateVotes(CGImageRef image,
     dispatch_once(&onceToken, ^{
         forceSingleThread = [[NSProcessInfo processInfo].environment[@"QC_BLIND_SINGLE_THREAD"] isEqualToString:@"1"];
     });
-    if (forceSingleThread || blockRows < kMinRowsForParallel ||
+    if (forceSingleThread || workRows < kMinRowsForParallel ||
         blockTotal < (long long)kMinBlocksForParallel) {
         // 结构体含 strong ObjC 指针，逐字段显式初始化，避免 memset 触发 -Wnontrivial-memaccess。
         QCBlindVoteShard shard = {0};
@@ -1560,8 +1630,8 @@ static BOOL QCBlindAccumulateVotes(CGImageRef image,
         shard.width = width;
         shard.height = height;
         shard.blockCols = blockCols;
-        shard.startRow = 0;
-        shard.rowCount = blockRows;
+        shard.startRow = rowBegin;
+        shard.rowCount = workRows;
         shard.mult256 = mult256; shard.offset256 = offset256;
         shard.mult512 = mult512; shard.offset512 = offset512;
         shard.has512 = has512;
@@ -1584,10 +1654,10 @@ static BOOL QCBlindAccumulateVotes(CGImageRef image,
 
     NSUInteger workerCount = MIN((NSUInteger)[NSProcessInfo processInfo].activeProcessorCount, (NSUInteger)8);
     NSUInteger shardCount = workerCount;
-    if ((NSUInteger)blockRows / shardCount < kMinRowsPerShard) {
-        shardCount = MAX((NSUInteger)1, (NSUInteger)blockRows / kMinRowsPerShard);
+    if ((NSUInteger)workRows / shardCount < kMinRowsPerShard) {
+        shardCount = MAX((NSUInteger)1, (NSUInteger)workRows / kMinRowsPerShard);
     }
-    size_t rowsPerShard = (blockRows + shardCount - 1) / shardCount;
+    size_t rowsPerShard = (workRows + shardCount - 1) / shardCount;
     // 分片结构体含 strong ObjC 指针，逐个用 calloc 置零后显式初始化 error = nil，
     // 避免 memset 触发 -Wnontrivial-memaccess。
     QCBlindVoteShard *shards = (QCBlindVoteShard *)calloc(shardCount, sizeof(QCBlindVoteShard));
@@ -1608,8 +1678,8 @@ static BOOL QCBlindAccumulateVotes(CGImageRef image,
         shard->width = width;
         shard->height = height;
         shard->blockCols = blockCols;
-        shard->startRow = i * rowsPerShard;
-        shard->rowCount = (shard->startRow + rowsPerShard <= blockRows) ? rowsPerShard : (blockRows - shard->startRow);
+        shard->startRow = rowBegin + i * rowsPerShard;
+        shard->rowCount = (shard->startRow + rowsPerShard <= rowEnd) ? rowsPerShard : (rowEnd - shard->startRow);
         shard->mult256 = mult256; shard->offset256 = offset256;
         shard->mult512 = mult512; shard->offset512 = offset512;
         shard->has512 = has512;

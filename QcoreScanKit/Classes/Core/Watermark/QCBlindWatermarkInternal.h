@@ -98,3 +98,25 @@ FOUNDATION_EXPORT void QCBlindWatermarkGridContextFree(QCBlindWatermarkGridConte
 NS_ASSUME_NONNULL_END
 
 #endif /* QCBlindWatermarkInternal_h */
+
+/// 对整幅图按 8 像素行对齐的横带 [firstBlockRow, lastBlockRow) 累计 256/512 固定帧投票；
+/// 块索引仍按整幅图计算，只读取横带覆盖的条带，供几何搜索打分使用。
+/// @param image 输入图像，不能为 NULL。
+/// @param opts 已校验的提取选项。
+/// @param firstBlockRow 起始块行（含），按整幅图计。
+/// @param lastBlockRow 结束块行（不含），超出图像块行数时自动截断。
+/// @param outSums256 接收长度 256 的投票总和数组。
+/// @param outCounts256 接收长度 256 的投票计数数组。
+/// @param outSums512 接收长度 512 的投票总和数组（可传 NULL）。
+/// @param outCounts512 接收长度 512 的投票计数数组（可传 NULL）。
+/// @param error 失败时写入错误对象，可为 NULL。
+/// @return 成功返回 YES；尺寸非法、内存分配失败或读取像素失败返回 NO。
+FOUNDATION_EXPORT BOOL QCBlindAccumulateVotesInBlockRows(CGImageRef image,
+                                                         const QCBlindWatermarkOptions *opts,
+                                                         size_t firstBlockRow,
+                                                         size_t lastBlockRow,
+                                                         double *outSums256,
+                                                         uint32_t *outCounts256,
+                                                         double *outSums512,
+                                                         uint32_t *outCounts512,
+                                                         NSError **error);
