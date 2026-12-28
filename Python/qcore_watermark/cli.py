@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import time
 from typing import Optional
 
 from . import attack, blind, recovery, watermark
@@ -133,7 +134,34 @@ def build_parser() -> argparse.ArgumentParser:
     rec.add_argument("--timeout", type=float, default=0.0)
     rec.add_argument("--rotation-aware", action="store_true")
     rec.add_argument("--json", action="store_true")
+
+    # 条码解码
+    dec = sub.add_parser("decode", help="识别图片中的二维码、一维码、二维矩阵码与 MaxiCode")
+    dec.add_argument("image")
+    dec.add_argument("--effort", choices=["fast", "balanced", "deep"], default="balanced",
+                     help="识别强度，默认 balanced；复杂图片可使用 deep")
+    dec.add_argument("--types", default="",
+                     help="码制范围，逗号分隔：qr,1d,2d,datamatrix,aztec,pdf417,maxicode（默认全部）")
+    dec.add_argument("--single", action="store_true", help="仅返回一条最可靠结果（默认多码）")
+    dec.add_argument("--max-results", type=int, default=0, help="最多返回结果数，0 不限制")
+    dec.add_argument("--json", action="store_true")
     return parser
+
+
+def _barcode_to_dict(item) -> dict:
+    return {
+        "text": item.text,
+        "symbology": item.symbology,
+        "raw_bytes_hex": bytes(item.raw_bytes or b"").hex(),
+        "points": [[float(x), float(y)] for x, y in (item.points or ())],
+        "orientation": float(item.orientation),
+        "is_mirrored": bool(item.is_mirrored),
+        "version": int(item.version),
+        "ec_level": item.ec_level,
+        "mask": int(item.mask),
+        "addon_text": item.addon_text,
+        "corrections": int(item.corrections),
+    }
 
 
 def _opts_from_args(args) -> BlindWatermarkOptions:
@@ -166,6 +194,36 @@ def main(argv: Optional[list[str]] = None) -> int:
                 data = f.read()
             result = watermark.extract(data, error_on_failure=True)
             return _print_result(result, args.json)
+        if args.command == "decode":
+            from .decoder import DecodeOptions, decode
+            types = [t.strip() for t in str(args.types).split(",") if t.strip()] or None
+            opts = DecodeOptions(effort=args.effort, multi=not args.single,
+                                 max_results=max(0, int(args.max_results)))
+            started = time.perf_counter()
+            results = decode(args.image, opts, symbologies=types)
+            elapsed_ms = (time.perf_counter() - started) * 1000.0
+            if args.json:
+                print(json.dumps({
+                    "success": bool(results),
+                    "elapsed_ms": round(elapsed_ms, 2),
+                    "effort": args.effort,
+                    "results": [_barcode_to_dict(item) for item in results],
+                }, ensure_ascii=False, indent=2))
+            elif results:
+                for idx, item in enumerate(results, 1):
+                    meta = []
+                    if getattr(item, "version", 0):
+                        meta.append(f"v{item.version}")
+                    if getattr(item, "ec_level", ""):
+                        meta.append(str(item.ec_level))
+                    if getattr(item, "corrections", 0):
+                        meta.append(f"corrections={item.corrections}")
+                    suffix = f" ({', '.join(meta)})" if meta else ""
+                    print(f"[{idx}] {item.symbology}{suffix}: {item.text}")
+                print(f"共 {len(results)} 条，耗时 {elapsed_ms:.1f} ms")
+            else:
+                print(f"未识别到条码（耗时 {elapsed_ms:.1f} ms）")
+            return 0 if results else 1
         if args.command == "capacity":
             w, h = _parse_int_pair(args.size)
             print(f"尺寸 {w}x{h}: 标准DCT最大58字节(27..58用512-bit帧)，盲水印核心重复帧最大120字节，"
