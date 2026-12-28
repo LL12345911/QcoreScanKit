@@ -44,7 +44,9 @@ class CapacityTab(BaseTab):
         super().__init__(parent, app)
         self._last_capacity_bytes: Optional[int] = None
         self._query_job: Optional[QTimer] = None
+        self._narrow_layout: Optional[bool] = None
         self._build_ui()
+        self._apply_responsive_layout(self.width())
         self._sync_capacity_entry()
         self._query_capacity()
 
@@ -56,16 +58,15 @@ class CapacityTab(BaseTab):
         sub.setWordWrap(True)
         body.addWidget(sub)
 
-        grid = QGridLayout()
-        grid.setHorizontalSpacing(12)
-        grid.setVerticalSpacing(10)
-        body.addLayout(grid)
+        self.cards_grid = QGridLayout()
+        self.cards_grid.setHorizontalSpacing(12)
+        self.cards_grid.setVerticalSpacing(10)
+        body.addLayout(self.cards_grid)
         left_card = Card("图片容量查询")
         right_card = Card("上传元数据 JSON 与裁剪")
-        grid.addWidget(left_card, 0, 0)
-        grid.addWidget(right_card, 0, 1)
-        grid.setColumnStretch(0, 1)
-        grid.setColumnStretch(1, 1)
+        self.left_card = left_card
+        self.right_card = right_card
+        self._apply_responsive_layout(self.width())
 
         # 左：容量查询
         row = QHBoxLayout()
@@ -174,6 +175,33 @@ class CapacityTab(BaseTab):
         result_card.body.addWidget(self.result_text)
         body.addWidget(result_card)
         body.addStretch(1)
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        if hasattr(self, "cards_grid"):
+            self._apply_responsive_layout(event.size().width())
+
+    def _apply_responsive_layout(self, width: int) -> None:
+        """窄窗口时上下堆叠两张卡片，避免右侧元数据卡片被裁切。"""
+        if not hasattr(self, "cards_grid"):
+            return
+        narrow = width < 1000
+        if self._narrow_layout == narrow:
+            return
+        self._narrow_layout = narrow
+        grid = self.cards_grid
+        grid.removeWidget(self.left_card)
+        grid.removeWidget(self.right_card)
+        if narrow:
+            grid.addWidget(self.left_card, 0, 0)
+            grid.addWidget(self.right_card, 1, 0)
+            grid.setColumnStretch(0, 1)
+            grid.setColumnStretch(1, 0)
+        else:
+            grid.addWidget(self.left_card, 0, 0)
+            grid.addWidget(self.right_card, 0, 1)
+            grid.setColumnStretch(0, 1)
+            grid.setColumnStretch(1, 1)
 
     # ------------------------------------------------------------------ 容量
     def _schedule_query(self, *_args) -> None:

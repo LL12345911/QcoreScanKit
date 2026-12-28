@@ -93,7 +93,7 @@ class BlindTab(BaseTab):
 
         right = Card("结果预览与任务信息")
         self.preview = ImagePreview(right, min_height=230)
-        self.preview.setMinimumWidth(300)
+        self.preview.setMinimumWidth(280)
         right.body.addWidget(self.preview)
         self.info_panel = ResultPanel(right, height=190, copy_text="复制任务信息",
                                       placeholder="任务信息将显示在这里")

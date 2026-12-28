@@ -554,6 +554,98 @@ class GuiFeatureTests(unittest.TestCase):
         self.assertFalse(single.thumbs_button.isVisible())
         single.close()
 
+    def test_080_responsive_layout_no_horizontal_overflow_all_tabs(self):
+        from PySide6.QtWidgets import QScrollArea
+        app = self.app
+        # 先在宽窗口给预览控件加载大图，再缩窄到最小窗口：验证 pixmap 不会反撑最小宽度
+        big_preview = self.tmp_path / "responsive_preview.png"
+        Image.new("RGB", (1400, 900), (100, 150, 200)).save(big_preview)
+        app.show()
+        app.resize(1360, 900)
+        app._select_tab("recovery")
+        rec = app.tab_instances["recovery"]
+        rec.preview.set_image(str(big_preview))
+        self.qt_app.processEvents()
+        app.resize(1120, 720)
+        self.qt_app.processEvents()
+
+        def assert_no_h_overflow(tab, label):
+            self.qt_app.processEvents()
+            for area in tab.findChildren(QScrollArea):
+                if not area.isVisible() or area.widget() is None:
+                    continue
+                self.assertLessEqual(area.widget().width(), area.viewport().width() + 1,
+                                     f"{label} 出现横向溢出，右侧内容被裁切")
+
+        keys = ["generate", "extract", "blind", "batch", "api", "attack",
+                "recovery", "capacity", "plugins", "console", "about"]
+        for key in keys:
+            app._select_tab(key)
+            self.qt_app.processEvents()
+            tab = app.tab_instances[key]
+            assert_no_h_overflow(tab, key)
+            if key == "extract":
+                tab.show_adv.setChecked(True)
+                assert_no_h_overflow(tab, "extract 高级参数展开")
+                self.assertGreater(tab.right_card.geometry().top(), tab.left_card.geometry().top())
+                tab.show_adv.setChecked(False)
+            elif key == "blind":
+                tab.show_adv.setChecked(True)
+                assert_no_h_overflow(tab, "blind 高级参数展开")
+                tab.show_adv.setChecked(False)
+                tab.notebook.setCurrentIndex(1)
+                for radio in (tab.free_raw_radio, tab.free_bits_radio, tab.free_image_radio):
+                    radio.setChecked(True)
+                    assert_no_h_overflow(tab, "blind 自由水印 " + radio.text())
+                tab.notebook.setCurrentIndex(0)
+                tab.free_raw_radio.setChecked(True)
+            elif key == "batch":
+                tab.operation.setCurrentIndex(1)
+                assert_no_h_overflow(tab, "batch 生成模式")
+                tab.operation.setCurrentIndex(0)
+            elif key == "api":
+                tab.source_url_radio.setChecked(True)
+                tab._toggle_source()
+                assert_no_h_overflow(tab, "api URL 文本模式")
+                tab.adv_cb.setChecked(True)
+                assert_no_h_overflow(tab, "api URL 文本模式高级设置")
+                tab.adv_cb.setChecked(False)
+                tab.source_api_radio.setChecked(True)
+                tab._toggle_source()
+            elif key == "attack":
+                current = tab.attack_choice.currentIndex()
+                for idx in range(tab.attack_choice.count()):
+                    tab.attack_choice.setCurrentIndex(idx)
+                    assert_no_h_overflow(tab, "attack " + tab.attack_choice.currentText())
+                tab.attack_choice.setCurrentIndex(current)
+            elif key == "recovery":
+                self.assertLessEqual(tab.preview.label.pixmap().width(),
+                                     tab.preview.label.width() + 1)
+                self.assertGreaterEqual(tab.preview.width(), 250)
+                current = tab.mode_choice.currentIndex()
+                for idx in range(tab.mode_choice.count()):
+                    tab.mode_choice.setCurrentIndex(idx)
+                    assert_no_h_overflow(tab, "recovery " + tab.mode_choice.currentText())
+                tab.mode_choice.setCurrentIndex(current)
+            elif key == "capacity":
+                self.assertGreater(tab.right_card.geometry().top(), tab.left_card.geometry().top())
+                tab._fit_metadata()
+                assert_no_h_overflow(tab, "capacity 处理结果")
+
+        app.resize(1360, 900)
+        self.qt_app.processEvents()
+        for key in ("extract", "capacity"):
+            app._select_tab(key)
+            self.qt_app.processEvents()
+            tab = app.tab_instances[key]
+            assert_no_h_overflow(tab, key + " 宽屏")
+            self.assertLess(tab.left_card.geometry().left(), tab.right_card.geometry().left())
+            self.assertLessEqual(abs(tab.left_card.geometry().top() - tab.right_card.geometry().top()), 12)
+        rec.preview.clear()
+        app.resize(1360, 860)
+        app._select_tab("generate")
+        self.qt_app.processEvents()
+
     def test_08_recovery_scale_rotate_auto_and_attack_combo(self):
         from qcore_watermark import attack
         from qcore_watermark.gui.tab_recovery import MODE_KEYS, MODES

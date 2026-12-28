@@ -1312,7 +1312,9 @@ class ImagePreview(QFrame):
         self.label.setObjectName("hint")
         self.label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.label.setMinimumHeight(min_height - 16)
-        self.label.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        # 预览图由 _render 按控件实际尺寸缩放：不能让 QLabel 中的 pixmap 反向撑大最小宽度，
+        # 否则大图加载后窗口缩窄时预览会把整页顶出横向滚动条。
+        self.label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
         self.label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         layout.addWidget(self.label, 1)
         self.empty_label = QLabel("")

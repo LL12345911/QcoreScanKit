@@ -49,8 +49,10 @@ class ExtractTab(BaseTab):
     # ------------------------------------------------------------------ 界面
     def _build_ui(self) -> None:
         body = make_scroll_body(self)
-        top = QHBoxLayout()
-        top.setSpacing(12)
+        self.top_grid = QGridLayout()
+        self.top_grid.setHorizontalSpacing(12)
+        self.top_grid.setVerticalSpacing(10)
+        self._top_narrow: Optional[bool] = None
 
         left_card = Card("待检测图片与提取模式")
         self.image_picker = PathPicker(left_card, "图片路径", mode="open",
@@ -126,9 +128,10 @@ class ExtractTab(BaseTab):
         tip.setWordWrap(True)
         right_card.body.addWidget(tip)
 
-        top.addWidget(left_card, 3, Qt.AlignmentFlag.AlignTop)
-        top.addWidget(right_card, 2)
-        body.addLayout(top)
+        self.left_card = left_card
+        self.right_card = right_card
+        body.addLayout(self.top_grid)
+        self._apply_responsive_top(self.width())
 
         # 结果区
         self.result_panel = ResultPanel(self, height=170, show_copy=False,
@@ -151,6 +154,31 @@ class ExtractTab(BaseTab):
         action_row.addWidget(self.attack_btn)
         body.addLayout(action_row)
         self.jump_row = action_row
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        if hasattr(self, "top_grid"):
+            self._apply_responsive_top(event.size().width())
+
+    def _apply_responsive_top(self, width: int) -> None:
+        """窄窗口时把预览卡移到左侧卡片下方，避免右侧内容被裁切。"""
+        narrow = width < 1000
+        if self._top_narrow == narrow:
+            return
+        self._top_narrow = narrow
+        grid = self.top_grid
+        grid.removeWidget(self.left_card)
+        grid.removeWidget(self.right_card)
+        if narrow:
+            grid.addWidget(self.left_card, 0, 0)
+            grid.addWidget(self.right_card, 1, 0)
+            grid.setColumnStretch(0, 1)
+            grid.setColumnStretch(1, 0)
+        else:
+            grid.addWidget(self.left_card, 0, 0, Qt.AlignmentFlag.AlignTop)
+            grid.addWidget(self.right_card, 0, 1)
+            grid.setColumnStretch(0, 3)
+            grid.setColumnStretch(1, 2)
 
     def _apply_default_hint(self) -> None:
         self.result_panel.set_hint("选择图片后点击“提取水印”（快捷键 Cmd/Ctrl + Enter），结果将显示在这里。")

@@ -135,11 +135,11 @@ class ApiBatchTab(BaseTab):
         self.url_max_images_spin.setValue(0)
         self.url_max_images_spin.setFixedWidth(90)
         url_opts.addWidget(self.url_max_images_spin)
-        self.url_dw_cb = QCheckBox("下载图片时携带请求头（鉴权图片需要，在高级设置填写）")
-        self.url_dw_cb.toggled.connect(self._sync_dw_from_url)
-        url_opts.addWidget(self.url_dw_cb)
         url_opts.addStretch(1)
         self.url_text_box.body.addLayout(url_opts)
+        self.url_dw_cb = QCheckBox("下载图片时携带请求头（鉴权图片需要，在高级设置填写）")
+        self.url_dw_cb.toggled.connect(self._sync_dw_from_url)
+        self.url_text_box.body.addWidget(self.url_dw_cb)
         body.addWidget(self.url_text_box)
 
         # 接口配置
