@@ -429,7 +429,10 @@ static NSString *QCTestTypeName(QC2DBarcodeType type) {
         QCDMZXDataMatrixDetection detection;
         memset(&detection, 0, sizeof(detection));
         XCTAssertFalse(QCDMZXDetectDataMatrix(image, &detection));
-        XCTAssertTrue(QCDMZXCreateRectifiedDataMatrixImage(image, NULL) == NULL);
+        // Create 语义返回值必须释放（即便断言预期为 NULL，静态上仍是 +1 所有权）。
+        CGImageRef rectified = QCDMZXCreateRectifiedDataMatrixImage(image, NULL);
+        XCTAssertTrue(rectified == NULL);
+        CGImageRelease(rectified);
         CGImageRelease(image);
     }
     free(blank);

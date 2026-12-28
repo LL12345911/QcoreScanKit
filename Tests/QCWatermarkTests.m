@@ -813,6 +813,8 @@ static NSString *QCGoldenSHA256Hex(NSData *data) {
     CGImageRef rejected = QCWatermarkEmbedImage(source, tooLong, &options, &error);
     XCTAssertTrue(rejected == NULL, @"超过 65535 字节的载荷应被拒绝");
     XCTAssertNotNil(error);
+    // Embed 为 Create 契约（+1 所有权），预期失败的返回值同样走统一释放。
+    CGImageRelease(rejected);
 
     NSString *payload = [@"" stringByPaddingToLength:65535 withString:@"A" startingAtIndex:0];
     error = nil;
@@ -1115,7 +1117,10 @@ static NSString *QCGoldenSHA256Hex(NSData *data) {
         CGImageRef embedded = QCWatermarkEmbedImage(source, payload, &options, &error);
         XCTAssertTrue(embedded != NULL, @"%@ %@", name, error);
         if (embedded) {
+            // 防御性清零：ComputeMetrics 的填充契约无法被分析器跨函数证明，
+            // 显式置零后未填充字段退化为确定值而非垃圾值。
             QCWatermarkTestMetrics metrics;
+            memset(&metrics, 0, sizeof(metrics));
             XCTAssertTrue(QCWatermarkTestComputeMetrics(source, embedded, &metrics));
             XCTAssertGreaterThan(metrics.psnr, 41.0, @"%@", name);
             XCTAssertLessThan(metrics.smoothShiftAvg, 1.8, @"%@", name);
@@ -1507,10 +1512,18 @@ static NSString *QCGoldenSHA256Hex(NSData *data) {
     CGImageRelease(base);
 }
 
+/// 返回 NULL 的 CGImageRef。测试 .m 处于 nullability 未审计区，返回类型为
+/// _Null_unspecified，可显式验证 nonnull 契约参数的 NULL 防御路径而不触发
+/// NullPassedToNonnull 告警（禁止用 diagnostic 屏蔽实现）。
+static CGImageRef QCWatermarkTestNullImage(void) {
+    return NULL;
+}
+
 - (void)testExtractErrors {
     NSError *error = nil;
-    CGImageRef nilImage = NULL;
-    XCTAssertNil(QCWatermarkExtract(nilImage, &error));
+    // 公开契约 image 为 nonnull，此处刻意传入 NULL 验证实现端的防御处理
+    //（应返回 QCWatermarkErrorNilImage 而非崩溃）。
+    XCTAssertNil(QCWatermarkExtract(QCWatermarkTestNullImage(), &error));
     XCTAssertEqual(error.code, QCWatermarkErrorNilImage);
     error = nil;
     CGImageRef small = QCWatermarkTestCreateSolidImage(64, 64, 200);

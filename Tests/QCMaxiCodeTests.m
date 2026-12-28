@@ -369,28 +369,39 @@ static void QCMaxiTestApplyUnevenLighting(uint8_t *pixels, int width, int height
 
 - (void)testEncodeErrors {
     NSError *error = nil;
-    XCTAssertTrue(QCMaxiCodeCreateImage(@"", NULL, &error) == NULL);
+    // Create 语义返回值即使断言预期为 NULL，也必须走统一接收 + 释放，避免静态泄漏告警。
+    CGImageRef emptyImage = QCMaxiCodeCreateImage(@"", NULL, &error);
+    XCTAssertTrue(emptyImage == NULL);
+    CGImageRelease(emptyImage);
     XCTAssertEqual(error.code, QCMaxiCodeErrorEncodeInvalidText);
     error = nil;
-    XCTAssertTrue(QCMaxiCodeCreateImage(@"中文", NULL, &error) == NULL);
+    CGImageRef cjkImage = QCMaxiCodeCreateImage(@"中文", NULL, &error);
+    XCTAssertTrue(cjkImage == NULL);
+    CGImageRelease(cjkImage);
     XCTAssertEqual(error.code, QCMaxiCodeErrorEncodeInvalidText);
     error = nil;
     NSMutableString *longText = [NSMutableString string];
     while (longText.length < 240) {
         [longText appendString:@"A"];
     }
-    XCTAssertTrue(QCMaxiCodeCreateImage(longText, NULL, &error) == NULL);
+    CGImageRef tooLongImage = QCMaxiCodeCreateImage(longText, NULL, &error);
+    XCTAssertTrue(tooLongImage == NULL);
+    CGImageRelease(tooLongImage);
     XCTAssertEqual(error.code, QCMaxiCodeErrorEncodeTooLong);
     error = nil;
     QCMaxiCodeGenerateOptions options = QCMaxiCodeGenerateOptionsDefault();
     options.mode = QCMaxiCodeMode2;
     options.postalCode = "ABC";
-    XCTAssertTrue(QCMaxiCodeCreateImage(@"payload", &options, &error) == NULL);
+    CGImageRef badPostalImage = QCMaxiCodeCreateImage(@"payload", &options, &error);
+    XCTAssertTrue(badPostalImage == NULL);
+    CGImageRelease(badPostalImage);
     XCTAssertEqual(error.code, QCMaxiCodeErrorInvalidArgument);
     error = nil;
     options = QCMaxiCodeGenerateOptionsDefault();
     options.scale = 0;
-    XCTAssertTrue(QCMaxiCodeCreateImage(@"payload", &options, &error) == NULL);
+    CGImageRef zeroScaleImage = QCMaxiCodeCreateImage(@"payload", &options, &error);
+    XCTAssertTrue(zeroScaleImage == NULL);
+    CGImageRelease(zeroScaleImage);
     XCTAssertEqual(error.code, QCMaxiCodeErrorInvalidArgument);
     error = nil;
     XCTAssertTrue(QCMaxiCodeGeneratePNGData(@"payload", NULL, &error) != nil);
