@@ -91,14 +91,6 @@ FOUNDATION_EXPORT double QCBlindWatermarkGridContextEvaluateBlock(QCBlindWaterma
                                                                   int bj,
                                                                   int virtualBlockIndex);
 
-/// 释放逐块网格提取上下文。
-/// @param context 上下文句柄，可为 NULL。
-FOUNDATION_EXPORT void QCBlindWatermarkGridContextFree(QCBlindWatermarkGridContextRef _Nullable context);
-
-NS_ASSUME_NONNULL_END
-
-#endif /* QCBlindWatermarkInternal_h */
-
 /// 对整幅图按 8 像素行对齐的横带 [firstBlockRow, lastBlockRow) 累计 256/512 固定帧投票；
 /// 块索引仍按整幅图计算，只读取横带覆盖的条带，供几何搜索打分使用。
 /// @param image 输入图像，不能为 NULL。
@@ -117,6 +109,14 @@ FOUNDATION_EXPORT BOOL QCBlindAccumulateVotesInBlockRows(CGImageRef image,
                                                          size_t lastBlockRow,
                                                          double *outSums256,
                                                          uint32_t *outCounts256,
-                                                         double *outSums512,
-                                                         uint32_t *outCounts512,
-                                                         NSError **error);
+                                                         double * _Nullable outSums512,
+                                                         uint32_t * _Nullable outCounts512,
+                                                         NSError * _Nullable * _Nullable error);
+
+/// 释放逐块网格提取上下文。
+/// @param context 上下文句柄，可为 NULL。
+FOUNDATION_EXPORT void QCBlindWatermarkGridContextFree(QCBlindWatermarkGridContextRef _Nullable context);
+
+NS_ASSUME_NONNULL_END
+
+#endif /* QCBlindWatermarkInternal_h */

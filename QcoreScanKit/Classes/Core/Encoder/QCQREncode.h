@@ -17,6 +17,10 @@
 #import <stdlib.h>
 #import <string.h>
 
+// 整个实现文件纳入 nullability 审计区域：内部缓冲指针默认非空，
+// 明确可空的（opts/logoImage/error/失败返回值）在签名处单独标注 _Nullable。
+NS_ASSUME_NONNULL_BEGIN
+
 // ---------------------------------------------------------------------------
 // 以下为 header-only 实现（仅由对应入口 .m 文件包含一次，避免重复符号）
 // ---------------------------------------------------------------------------
@@ -33,7 +37,7 @@ typedef NS_ENUM(int, QCQREncodeMode) {
 
 /// 动态位缓冲：按 MSB-first 写入比特，最终按字节输出。
 typedef struct {
-    uint8_t *bytes;
+    uint8_t * _Nullable bytes;  // Init 分配、Free 后为 NULL，未初始化状态为 NULL。
     int bitLength;
     int byteCapacity;
 } QCQRBitBuffer;
@@ -185,7 +189,7 @@ static inline int QCQRCodePointAlnumIndex(int cp) {
 /// @return 成功返回 YES；内存不足返回 NO。
 static inline BOOL QCQRBuildOptimalSegments(const int *codePoints, const int *utf8Lengths,
                                             const int *byteOffsets, int codePointCount,
-                                            int version, QCQRSegment **outSegments,
+                                            int version, QCQRSegment * _Nullable * _Nonnull outSegments,
                                             int *outSegmentCount) {
     if (!codePoints || !utf8Lengths || !byteOffsets || !outSegments || !outSegmentCount ||
         codePointCount <= 0) {
@@ -409,8 +413,8 @@ static inline void QCQRComputeEC(const uint8_t *data, int length, int nEC, uint8
 /// @param totalDataCodewords 数据码字总数。
 /// @param outTotalCodewords 输出最终码字总数（可为 NULL）。
 /// @return 新分配的交织码字数组（调用方 free）；失败返回 NULL。
-static inline uint8_t *QCQRInterleaveCodewords(const uint8_t *payload, int version, int ecValue,
-                                        int totalDataCodewords, int *outTotalCodewords) {
+static inline uint8_t * _Nullable QCQRInterleaveCodewords(const uint8_t *payload, int version, int ecValue,
+                                        int totalDataCodewords, int * _Nullable outTotalCodewords) {
     const QCECBlockSpec spec = QCECBlocks[version][ecValue];
     int numBlocks = spec.group1.count + spec.group2.count;
     if (numBlocks <= 0 || spec.ecPerBlock <= 0) { return NULL; }
@@ -510,7 +514,7 @@ static inline void QCQRDrawFinder(bool *mat, int dim, int r0, int c0) {
 /// @param ecValue 内部纠错等级值。
 /// @param mask 掩码编号 0..7。
 /// @return 新分配的 dim*dim 矩阵（调用方 free）；失败返回 NULL。
-static inline bool *QCQRBuildMatrix(const uint8_t *interleaved, int totalCodewords,
+static inline bool * _Nullable QCQRBuildMatrix(const uint8_t *interleaved, int totalCodewords,
                              int version, int ecValue, int mask) {
     int dim = QCDimensionForVersion(version);
     if (dim <= 0) { return NULL; }
@@ -602,7 +606,7 @@ static inline bool *QCQRBuildMatrix(const uint8_t *interleaved, int totalCodewor
 /// 统计最近 7 段游程中满足 1:1:3:1:1 定位图案比例且两侧白边足够的次数。
 /// @param history 最近 7 段游程长度记录，history[0] 为最新一段。
 /// @return 返回匹配的规则 3 罚分次数（0..2）。
-static inline int QCQRFinderPenaltyCountPatterns(const int history[7]) {
+static inline int QCQRFinderPenaltyCountPatterns(const int history[_Nonnull 7]) {
     int n = history[1];
     BOOL core = n > 0 && history[2] == n && history[3] == n * 3 &&
                 history[4] == n && history[5] == n;
@@ -614,7 +618,7 @@ static inline int QCQRFinderPenaltyCountPatterns(const int history[7]) {
 /// @param currentRunLength 当前连续同色游程长度。
 /// @param history 最近 7 段游程长度记录数组。
 /// @param dim 二维码矩阵边长，用于行首/列首补静区白边。
-static inline void QCQRFinderPenaltyAddHistory(int currentRunLength, int history[7], int dim) {
+static inline void QCQRFinderPenaltyAddHistory(int currentRunLength, int history[_Nonnull 7], int dim) {
     if (history[0] == 0) {
         currentRunLength += dim; // 行首/列首补上静区白边。
     }
@@ -632,7 +636,7 @@ static inline void QCQRFinderPenaltyAddHistory(int currentRunLength, int history
 /// @return 返回当前行/列的规则 3 罚分次数。
 static inline int QCQRFinderPenaltyTerminateAndCount(BOOL currentRunColor,
                                                       int currentRunLength,
-                                                      int history[7], int dim) {
+                                                      int history[_Nonnull 7], int dim) {
     if (currentRunColor) {
         QCQRFinderPenaltyAddHistory(currentRunLength, history, dim);
         currentRunLength = 0;
@@ -729,8 +733,8 @@ static inline void QCQRReleasePixelData(void *info, const void *data, size_t siz
 /// @param pixelSize 目标边长（像素）。
 /// @param error 失败时写入错误对象。
 /// @return 新创建的 CGImageRef（需 CGImageRelease）；失败返回 NULL。
-static inline CGImageRef QCQRRasterizeMatrix(const bool *mat, int dim, int quietZone,
-                                                 int pixelSize, NSError **error) CF_RETURNS_RETAINED {
+static inline CGImageRef _Nullable QCQRRasterizeMatrix(const bool *mat, int dim, int quietZone,
+                                                 int pixelSize, NSError * _Nullable * _Nullable error) CF_RETURNS_RETAINED {
     int totalModules = dim + quietZone * 2;
     int scale = pixelSize / totalModules;
     if (scale < 1) { scale = 1; }
@@ -791,7 +795,7 @@ static inline CGImageRef QCQRRasterizeMatrix(const bool *mat, int dim, int quiet
 /// @param src Logo 的预乘 RGBA 像素（R、G、B 已乘以 alpha）。
 /// @param strengthPercent Logo 不透明度百分比（0..100）；100 表示完全使用 Logo 像素，40 对应参考实现的 0x66 透明度底纹。
 /// @param outRGB 输出 RGB 三通道（0..255）。
-static inline void QCQRBlendLogoOverWhite(const uint8_t *src, int strengthPercent, uint8_t outRGB[3]) {
+static inline void QCQRBlendLogoOverWhite(const uint8_t *src, int strengthPercent, uint8_t outRGB[_Nonnull 3]) {
     int strength = strengthPercent < 0 ? 0 : (strengthPercent > 100 ? 100 : strengthPercent);
     // 预乘 RGB 乘以强度后即为叠加部分的颜色贡献；未覆盖部分由白色补齐。
     int effectiveAlpha = (src[3] * strength + 50) / 100;
@@ -810,8 +814,8 @@ static inline void QCQRBlendLogoOverWhite(const uint8_t *src, int strengthPercen
 /// @param outPixels 输出：新分配的 RGBA 缓冲（调用方 free）；失败时不修改。
 /// @param error 失败时写入错误对象。
 /// @return 解码成功返回 YES；内存或位图上下文创建失败返回 NO。
-static inline BOOL QCQRDecodeScaledLogo(CGImageRef logoImage, int targetWidth, int targetHeight,
-                                        uint8_t **outPixels, NSError **error) {
+static inline BOOL QCQRDecodeScaledLogo(CGImageRef _Nullable logoImage, int targetWidth, int targetHeight,
+                                        uint8_t * _Nullable * _Nonnull outPixels, NSError * _Nullable * _Nullable error) {
     if (!logoImage || targetWidth <= 0 || targetHeight <= 0 || !outPixels) {
         if (error) { *error = QCQRCodecError(QCoreErrorInvalidArgument, @"qore: invalid logo image"); }
         return NO;
@@ -856,7 +860,7 @@ static inline BOOL QCQRDecodeScaledLogo(CGImageRef logoImage, int targetWidth, i
 /// @return 绘制成功返回 YES；位图上下文创建失败返回 NO。
 static inline BOOL QCQRDrawLogoOverBuffer(uint8_t *pixels, int width, int height,
                                           size_t bytesPerRow, CGImageRef logoImage,
-                                          CGFloat alpha, NSError **error) {
+                                          CGFloat alpha, NSError * _Nullable * _Nullable error) {
     CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
     CGContextRef context = CGBitmapContextCreate(pixels, (size_t)width, (size_t)height, 8,
                                                  bytesPerRow, colorSpace,
@@ -887,10 +891,10 @@ static inline BOOL QCQRDrawLogoOverBuffer(uint8_t *pixels, int width, int height
 /// @param logoImage 用于填充 / 底纹 / 中心贴图的 Logo 位图。
 /// @param error 失败时写入错误对象。
 /// @return 新创建的 CGImageRef（调用方需 CGImageRelease）；失败返回 NULL。
-static inline CGImageRef QCQRRasterizeStyledMatrix(const bool *mat, int dim, int quietZone,
+static inline CGImageRef _Nullable QCQRRasterizeStyledMatrix(const bool *mat, int dim, int quietZone,
                                                    int pixelSize, QCQRImageStyle style,
-                                                   CGImageRef logoImage,
-                                                   NSError **error) CF_RETURNS_RETAINED {
+                                                   CGImageRef _Nullable logoImage,
+                                                   NSError * _Nullable * _Nullable error) CF_RETURNS_RETAINED {
     int totalModules = dim + quietZone * 2;
     int scale = pixelSize / totalModules;
     if (scale < 1) { scale = 1; }
@@ -1077,7 +1081,7 @@ static inline double QCQRCodecMonotonicMs(void) {
 /// 生成内存数据复合解码的截止时间。
 /// @param opts 检测与解码选项；可为 NULL。
 /// @return 截止时间（毫秒）；未设置预算时返回 0。
-static inline double QCQRCodecDeadlineFromOptions(const QCQROptions *opts) {
+static inline double QCQRCodecDeadlineFromOptions(const QCQROptions * _Nullable opts) {
     if (opts == NULL || opts->timeBudgetMs <= 0.0) { return 0.0; }
     return QCQRCodecMonotonicMs() + opts->timeBudgetMs;
 }
@@ -1088,8 +1092,8 @@ static inline double QCQRCodecDeadlineFromOptions(const QCQROptions *opts) {
 /// @param scratch 临时选项存储。
 /// @param outOptions 输出本次尝试选项。
 /// @return YES 表示仍可尝试；NO 表示预算已耗尽。
-static inline BOOL QCQRCodecPrepareAttemptOptions(const QCQROptions *opts, double deadline,
-                                           QCQROptions *scratch, const QCQROptions **outOptions) {
+static inline BOOL QCQRCodecPrepareAttemptOptions(const QCQROptions * _Nullable opts, double deadline,
+                                           QCQROptions *scratch, const QCQROptions * _Nullable * _Nonnull outOptions) {
     if (opts == NULL) {
         *outOptions = NULL;
         return YES;
@@ -1113,7 +1117,7 @@ static inline BOOL QCQRCodecPrepareAttemptOptions(const QCQROptions *opts, doubl
 /// @param opts 检测与解码选项；可为 NULL 使用默认单码选项。
 /// @param error 失败时写入错误对象。
 /// @return 第一个成功解码的结果；失败返回 nil。
-QCQRResult *QCQRDecodeData(NSData *data, const QCQROptions *opts, NSError **error) {
+QCQRResult * _Nullable QCQRDecodeData(NSData *data, const QCQROptions * _Nullable opts, NSError * _Nullable * _Nullable error) {
     if (data == nil || data.length == 0) {
         if (error) { *error = QCQRCodecError(QCoreErrorImageRead, @"qore: invalid image data"); }
         return nil;
@@ -1173,7 +1177,7 @@ QCQRResult *QCQRDecodeData(NSData *data, const QCQROptions *opts, NSError **erro
 /// @param opts 检测与解码选项；可为 NULL 使用默认多码选项。
 /// @param error 图片读取失败时写入错误对象。
 /// @return 解码结果数组；无结果时为空数组，读取失败返回 nil。
-NSArray<QCQRResult *> *QCQRDecodeAllData(NSData *data, const QCQROptions *opts, NSError **error) {
+NSArray<QCQRResult *> * _Nullable QCQRDecodeAllData(NSData *data, const QCQROptions * _Nullable opts, NSError * _Nullable * _Nullable error) {
     if (data == nil || data.length == 0) {
         if (error) { *error = QCQRCodecError(QCoreErrorImageRead, @"qore: invalid image data"); }
         return nil;
@@ -1234,11 +1238,11 @@ NSArray<QCQRResult *> *QCQRDecodeAllData(NSData *data, const QCQROptions *opts, 
 /// @param logoImage 样式 2–6 使用的 Logo 位图；经典样式可为 NULL。
 /// @param error 失败时写入错误对象。
 /// @return 新创建的 CGImageRef（调用方需 CGImageRelease）；失败返回 NULL。
-static inline CGImageRef QCQRCreateStyledImageInternal(NSString *text,
-                                                        const QCQRGenerateOptions *opts,
+static inline CGImageRef _Nullable QCQRCreateStyledImageInternal(NSString *text,
+                                                        const QCQRGenerateOptions * _Nullable opts,
                                                         QCQRImageStyle style,
-                                                        CGImageRef logoImage,
-                                                        NSError **error) CF_RETURNS_RETAINED {
+                                                        CGImageRef _Nullable logoImage,
+                                                        NSError * _Nullable * _Nullable error) CF_RETURNS_RETAINED {
     if (style < QCQRImageStyleClassic || style > QCQRImageStyleCornerAccentWithCenterLogo) {
         if (error) {
             *error = QCQRCodecError(QCoreErrorInvalidArgument, @"qore: invalid QR image style");
@@ -1551,7 +1555,7 @@ static inline CGImageRef QCQRCreateStyledImageInternal(NSString *text,
 /// @param opts 生成选项；可为 NULL 使用默认选项。
 /// @param error 失败时写入错误对象。
 /// @return 新创建的 CGImageRef（调用方需 CGImageRelease）；失败返回 NULL。
-CGImageRef QCQRCreateImage(NSString *text, const QCQRGenerateOptions *opts, NSError **error) {
+CGImageRef _Nullable QCQRCreateImage(NSString *text, const QCQRGenerateOptions * _Nullable opts, NSError * _Nullable * _Nullable error) {
     return QCQRCreateStyledImageInternal(text, opts, QCQRImageStyleClassic, NULL, error);
 }
 
@@ -1575,7 +1579,7 @@ CGImageRef _Nullable QCQRCreateStyleImage(NSString * _Nonnull text,
 /// @param opts 生成选项；可为 NULL 使用默认选项。
 /// @param error 失败时写入错误对象。
 /// @return PNG 图片数据；失败返回 nil。
-NSData *QCQRGeneratePNGData(NSString *text, const QCQRGenerateOptions *opts, NSError **error) {
+NSData * _Nullable QCQRGeneratePNGData(NSString *text, const QCQRGenerateOptions * _Nullable opts, NSError * _Nullable * _Nullable error) {
     CGImageRef image = QCQRCreateImage(text, opts, error);
     if (image == NULL) { return nil; }
 
@@ -1604,7 +1608,7 @@ NSData *QCQRGeneratePNGData(NSString *text, const QCQRGenerateOptions *opts, NSE
 /// @param opts 生成选项；可为 NULL 使用默认选项。
 /// @param error 失败时写入错误对象。
 /// @return 保存成功返回 YES；失败返回 NO。
-BOOL QCQRWritePNGDataToFile(NSString *text, NSString *filePath, const QCQRGenerateOptions *opts, NSError **error) {
+BOOL QCQRWritePNGDataToFile(NSString *text, NSString *filePath, const QCQRGenerateOptions * _Nullable opts, NSError * _Nullable * _Nullable error) {
     if (filePath == nil || filePath.length == 0) {
         if (error) {
             *error = QCQRCodecError(QCoreErrorInvalidArgument, @"qore: file path must not be empty");
@@ -1629,3 +1633,5 @@ BOOL QCQRWritePNGDataToFile(NSString *text, NSString *filePath, const QCQRGenera
     }
     return YES;
 }
+
+NS_ASSUME_NONNULL_END
