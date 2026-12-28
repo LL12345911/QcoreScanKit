@@ -29,6 +29,11 @@ PAGINATION_MODES = [
 
 SEPARATOR_CHOICES = (",", ";", "|", "\\n", "空格")
 
+SOURCE_MODES = [
+    ("api", "接口分页"),
+    ("url_text", "URL 文本"),
+]
+
 
 class ApiBatchTab(BaseTab):
     """接口批量提取水印页签。"""
@@ -72,6 +77,9 @@ class ApiBatchTab(BaseTab):
         self.error_var = tk.StringVar(value="")
         self.stats_var = tk.StringVar(value="尚未开始")
         self.status_var = tk.StringVar(value="就绪")
+        self.source_key_var = tk.StringVar(value="api")
+        self.url_text_count_var = tk.StringVar(value="识别到 0 个 URL（去重后）")
+        self._current_source = "api"
         self._url_total = 0
         self._fetch_done = False
         self._results: list[dict] = []
@@ -81,8 +89,62 @@ class ApiBatchTab(BaseTab):
         self._preview_dir: Optional[str] = None
         self._last_export_path: Optional[str] = None
 
+        # ------------------------------------------------------------ 数据来源
+        self.source_box = ttk.Labelframe(outer, text="数据来源", padding=10)
+        self.source_box.pack(fill="x")
+        source_row = ttk.Frame(self.source_box)
+        source_row.pack(fill="x")
+        ttk.Label(source_row, text="来源方式", width=10).pack(side="left")
+        self.source_api_radio = ttk.Radiobutton(
+            source_row, text="接口分页（自动遍历分页与字段解析）",
+            variable=self.source_key_var, value="api", command=self._toggle_source,
+        )
+        self.source_api_radio.pack(side="left", padx=(4, 16))
+        self.source_url_radio = ttk.Radiobutton(
+            source_row, text="URL 文本（直接粘贴图片链接）",
+            variable=self.source_key_var, value="url_text", command=self._toggle_source,
+        )
+        self.source_url_radio.pack(side="left")
+
+        # ------------------------------------------------------------ URL 文本
+        self.url_text_box = ttk.Labelframe(outer, text="URL 文本", padding=10)
+        ttk.Label(
+            self.url_text_box,
+            text="直接粘贴图片 URL（每行一个），也可粘贴包含链接的任意文本；自动识别 http/https 链接并按出现顺序去重，"
+                 "完整保留 URL 内的括号（如 V1.0(1)、(UU18)）。",
+            style="Subtitle.TLabel", wraplength=820, justify="left",
+        ).pack(anchor="w")
+        self.url_text = make_text(self.url_text_box, self.theme, height=7)
+        self.url_text.configure(wrap="char")
+        self.url_text.pack(fill="x", pady=(4, 0))
+        self.url_text.bind("<KeyRelease>", lambda _event: self._update_url_count())
+        url_tools = ttk.Frame(self.url_text_box)
+        url_tools.pack(fill="x", pady=(6, 0))
+        ttk.Button(url_tools, text="从剪贴板粘贴", style="Small.TButton",
+                   command=self._paste_url_text).pack(side="left")
+        ttk.Button(url_tools, text="清空", style="Small.TButton",
+                   command=self._clear_url_text).pack(side="left", padx=(6, 0))
+        ttk.Label(url_tools, textvariable=self.url_text_count_var,
+                  style="Muted.TLabel").pack(side="left", padx=(10, 0))
+        url_opts = ttk.Frame(self.url_text_box)
+        url_opts.pack(fill="x", pady=(6, 0))
+        ttk.Label(url_opts, text="并发").pack(side="left")
+        ttk.Entry(url_opts, width=4, textvariable=self.workers_var).pack(side="left", padx=(4, 12))
+        ttk.Label(url_opts, text="超时(秒)").pack(side="left")
+        ttk.Entry(url_opts, width=5, textvariable=self.timeout_var).pack(side="left", padx=(4, 12))
+        ttk.Label(url_opts, text="最大图片数").pack(side="left")
+        ttk.Entry(url_opts, width=5, textvariable=self.max_images_var).pack(side="left", padx=(4, 12))
+        ttk.Checkbutton(url_opts, text="下载图片时携带请求头（鉴权图片需要）",
+                        variable=self.download_with_headers_var).pack(side="left")
+        ttk.Label(
+            self.url_text_box,
+            text="自定义请求头与“接口分页”模式共用，可在其高级设置中填写；最大图片数填 0 表示不限制。",
+            style="Muted.TLabel", wraplength=820, justify="left",
+        ).pack(anchor="w", pady=(4, 0))
+
         # ------------------------------------------------------------ 接口配置
-        api_box = ttk.Labelframe(outer, text="接口配置", padding=10)
+        self.api_box = ttk.Labelframe(outer, text="接口配置", padding=10)
+        api_box = self.api_box
         api_box.pack(fill="x")
 
         url_row = ttk.Frame(api_box)
@@ -135,7 +197,8 @@ class ApiBatchTab(BaseTab):
         self._build_advanced(self.adv_frame)
 
         # ------------------------------------------------------------ 响应字段
-        fields_box = ttk.Labelframe(outer, text="响应字段", padding=10)
+        self.fields_box = ttk.Labelframe(outer, text="响应字段", padding=10)
+        fields_box = self.fields_box
         fields_box.pack(fill="x", pady=(10, 0))
         fields_row = ttk.Frame(fields_box)
         fields_row.pack(fill="x")
@@ -284,6 +347,8 @@ class ApiBatchTab(BaseTab):
 
         self._load_config()
         self._toggle_advanced()
+        self._toggle_source()
+        self._update_url_count()
         self.primary_action = self._run
 
     def _build_advanced(self, parent) -> None:
@@ -327,6 +392,69 @@ class ApiBatchTab(BaseTab):
                   style="Muted.TLabel", wraplength=780, justify="left").pack(anchor="w", pady=(2, 0))
         ttk.Checkbutton(parent, text="下载图片时携带请求头（鉴权图片需要）",
                         variable=self.download_with_headers_var).pack(anchor="w", pady=(4, 0))
+
+    # ------------------------------------------------------------------ 数据来源
+    def _source_key(self) -> str:
+        """返回当前数据来源：``api`` 或 ``url_text``。"""
+        return "url_text" if self.source_key_var.get() == "url_text" else "api"
+
+    def _toggle_source(self) -> None:
+        """按数据来源显示接口配置或 URL 文本输入区，保持操作按钮顺序稳定。"""
+        if self._source_key() == "url_text":
+            self.api_box.pack_forget()
+            self.fields_box.pack_forget()
+            if not self.url_text_box.winfo_manager():
+                self.url_text_box.pack(fill="x", after=self.source_box)
+            try:
+                self.preview_btn.pack_forget()
+                self.run_btn.configure(text="开始提取")
+            except (tk.TclError, AttributeError):
+                pass
+        else:
+            if self.url_text_box.winfo_manager():
+                self.url_text_box.pack_forget()
+            if not self.api_box.winfo_manager():
+                self.api_box.pack(fill="x", after=self.source_box)
+            if not self.fields_box.winfo_manager():
+                self.fields_box.pack(fill="x", pady=(10, 0), after=self.api_box)
+            try:
+                if not self.preview_btn.winfo_manager():
+                    self.preview_btn.pack(side="left", padx=(8, 0), after=self.run_btn)
+                self.run_btn.configure(text="开始请求并提取")
+            except (tk.TclError, AttributeError):
+                pass
+        self._update_empty_state()
+        self._update_stats()
+
+    def _update_url_count(self) -> None:
+        """刷新 URL 文本中识别到的去重链接数量。"""
+        try:
+            count = len(api_batch.parse_url_text(self._read_text(self.url_text)))
+            self.url_text_count_var.set(f"识别到 {count} 个 URL（去重后）")
+        except (tk.TclError, AttributeError):
+            pass
+
+    def _paste_url_text(self) -> None:
+        """把剪贴板文本追加到 URL 文本框中。"""
+        try:
+            text = self.clipboard_get()
+        except tk.TclError:
+            self.toast("剪贴板中没有可粘贴的文本", kind="warning")
+            return
+        if not text.strip():
+            self.toast("剪贴板文本为空", kind="warning")
+            return
+        current = self._read_text(self.url_text)
+        if current and not current.endswith("\n"):
+            self.url_text.insert("end", "\n")
+        self.url_text.insert("end", text.strip() + "\n")
+        self._update_url_count()
+
+    def _clear_url_text(self) -> None:
+        """清空 URL 文本框与错误提示。"""
+        self.url_text.delete("1.0", "end")
+        self.error_var.set("")
+        self._update_url_count()
 
     # ------------------------------------------------------------------ 配置读写
     def _toggle_advanced(self) -> None:
@@ -373,6 +501,13 @@ class ApiBatchTab(BaseTab):
         self.data_path_var.set(str(section.get("data_path", "")))
         self.url_field_var.set(str(section.get("url_field", "")))
         self.separator_var.set(str(section.get("separator", ",")))
+        source_mode = str(section.get("source_mode", "api"))
+        if source_mode not in ("api", "url_text"):
+            source_mode = "api"
+        self.source_key_var.set(source_mode)
+        url_text = str(section.get("url_text", ""))
+        if url_text:
+            self.url_text.insert("1.0", url_text)
         self.download_with_headers_var.set(bool(section.get("download_with_headers", False)))
         headers = str(section.get("headers", ""))
         if headers:
@@ -408,6 +543,8 @@ class ApiBatchTab(BaseTab):
                 "data_path": self.data_path_var.get().strip(),
                 "url_field": self.url_field_var.get().strip(),
                 "separator": self.separator_var.get(),
+                "source_mode": self._source_key(),
+                "url_text": self._read_text(self.url_text),
                 "download_with_headers": bool(self.download_with_headers_var.get()),
                 "headers": self._read_text(self.headers_text),
                 "body_template": self._read_text(self.body_text),
@@ -467,6 +604,9 @@ class ApiBatchTab(BaseTab):
     # ------------------------------------------------------------------ 执行任务
     def focus_primary_path(self) -> bool:
         try:
+            if self._source_key() == "url_text":
+                self.url_text.focus_set()
+                return True
             self.url_entry.focus_set()
             self.url_entry.selection_range(0, "end")
             return True
@@ -478,6 +618,13 @@ class ApiBatchTab(BaseTab):
         for btn in (self.run_btn, self.preview_btn):
             try:
                 btn.configure(state=state)
+            except tk.TclError:
+                pass
+        for radio in (getattr(self, "source_api_radio", None), getattr(self, "source_url_radio", None)):
+            if radio is None:
+                continue
+            try:
+                radio.configure(state=state)
             except tk.TclError:
                 pass
         try:
@@ -535,11 +682,8 @@ class ApiBatchTab(BaseTab):
         except (tk.TclError, AttributeError):
             pass
 
-    def _run(self) -> None:
-        cfg = self._prepare_config()
-        if cfg is None:
-            return
-        self._save_config()
+    def _begin_run_ui(self, *, busy_text: str, result_text: str) -> str:
+        """重置上次结果并切换到运行中状态，返回本次预览缓存目录。"""
         self._reset_preview_dir()
         preview_dir = self._preview_dir
         self._results = []
@@ -554,14 +698,29 @@ class ApiBatchTab(BaseTab):
         self._reset_export_state()
         self._set_copy_buttons(None)
         self._clear_preview()
-        self.stats_var.set("正在请求接口分页…")
+        self.stats_var.set(busy_text)
         self.progress["value"] = 0
-        self.status_var.set("正在请求接口分页…")
+        self.status_var.set(busy_text)
         self.result_panel.set_status("busy", "提取中")
         self.result_panel.set_note("")
-        self.result_panel.set_result("正在请求接口并解析图片 URL…")
+        self.result_panel.set_result(result_text)
         self.result_panel.set_details([])
         self.result_panel.set_hint("任务在后台线程执行，可点击“取消”停止；完成后选中记录可查看对应图片。")
+        return preview_dir or ""
+
+    def _run(self) -> None:
+        if self._source_key() == "url_text":
+            self._run_url_text()
+            return
+        cfg = self._prepare_config()
+        if cfg is None:
+            return
+        self._save_config()
+        self._current_source = "api"
+        preview_dir = self._begin_run_ui(
+            busy_text="正在请求接口分页…",
+            result_text="正在请求接口并解析图片 URL…",
+        )
 
         cancel_event = self.app.cancel_event
 
@@ -584,6 +743,81 @@ class ApiBatchTab(BaseTab):
 
         self._set_running(True)
         ok = self.run_task("接口批量提取", worker, on_success=self._on_done,
+                           on_error=self._on_error, cancelable=True)
+        if not ok:
+            self._set_running(False)
+
+    def _run_url_text(self) -> None:
+        """直接从 URL 文本框解析链接并下载图片提取水印。"""
+        self.error_var.set("")
+        try:
+            workers = parse_int(self.workers_var.get(), "并发数")
+            timeout = parse_float(self.timeout_var.get(), "超时时间")
+            max_images = parse_int(self.max_images_var.get(), "最大图片数量")
+        except ApiBatchError as exc:
+            self.error_var.set(f"参数错误：{exc}")
+            self.toast(f"参数错误：{exc}", kind="error")
+            return
+        except Exception as exc:  # noqa: BLE001
+            self.error_var.set(f"参数错误：{exc}")
+            self.toast(f"参数错误：{exc}", kind="error")
+            return
+        if workers < 1 or workers > 16:
+            message = "参数错误：并发数需为 1 到 16 之间的整数"
+            self.error_var.set(message)
+            self.toast(message, kind="error")
+            return
+        if timeout <= 0:
+            message = "参数错误：超时时间需大于 0"
+            self.error_var.set(message)
+            self.toast(message, kind="error")
+            return
+        if max_images < 0:
+            message = "参数错误：最大图片数量不能为负数"
+            self.error_var.set(message)
+            self.toast(message, kind="error")
+            return
+        urls = api_batch.parse_url_text(self._read_text(self.url_text))
+        self._update_url_count()
+        if not urls:
+            message = "未识别到有效的图片 URL（需以 http:// 或 https:// 开头）"
+            self.error_var.set(message)
+            self.toast(message, kind="error")
+            return
+        self._save_config()
+        self._current_source = "url_text"
+        preview_dir = self._begin_run_ui(
+            busy_text="正在下载 URL 图片并提取…",
+            result_text=f"已识别 {len(urls)} 个图片 URL，正在下载并提取水印…",
+        )
+        cancel_event = self.app.cancel_event
+        download_with_headers = bool(self.download_with_headers_var.get())
+        headers_text = self._read_text(self.headers_text) if download_with_headers else ""
+
+        def worker():
+            def on_fetch(info):
+                self.app.post(lambda: self._on_fetch(info))
+
+            def on_record(record):
+                self.app.post(lambda rec=record: self._append_result(rec))
+
+            return api_batch.run_url_batch(
+                urls,
+                workers=workers,
+                timeout=timeout,
+                headers=headers_text,
+                download_with_headers=download_with_headers,
+                max_images=max_images,
+                log=self.app.post_log,
+                progress=self.app.post_progress,
+                cancel_event=cancel_event,
+                on_record=on_record,
+                on_fetch=on_fetch,
+                preview_dir=preview_dir,
+            )
+
+        self._set_running(True)
+        ok = self.run_task("URL 文本提取", worker, on_success=self._on_done,
                            on_error=self._on_error, cancelable=True)
         if not ok:
             self._set_running(False)
@@ -615,7 +849,12 @@ class ApiBatchTab(BaseTab):
     def _on_fetch(self, info: dict) -> None:
         self._fetch_done = True
         self._url_total = int(info.get("url_count", 0) or 0)
+        is_url_text = self._current_source == "url_text" or info.get("source") == "url_text"
         self._update_stats()
+        if is_url_text:
+            self.status_var.set(f"已解析 {self._url_total} 个 URL，开始下载并提取…")
+            self.result_panel.set_result(f"已解析 {self._url_total} 个图片 URL，正在下载并提取水印…")
+            return
         pages = info.get("pages_fetched", info.get("pages", 0))
         self.status_var.set(f"已获取 {self._url_total} 个 URL（共 {pages} 页），开始下载并提取…")
         self.result_panel.set_result(f"已获取 {self._url_total} 个图片 URL，正在下载并提取水印…")
@@ -668,20 +907,28 @@ class ApiBatchTab(BaseTab):
         if self.tree.get_children():
             self.empty_label.place_forget()
         elif not self._results:
-            self.empty_label.configure(text="尚未执行接口请求\n\n填写接口地址与字段路径后点击“开始请求并提取”")
+            if self._source_key() == "url_text":
+                self.empty_label.configure(text="尚未执行 URL 提取\n\n粘贴图片 URL 文本后点击“开始提取”")
+            else:
+                self.empty_label.configure(text="尚未执行接口请求\n\n填写接口地址与字段路径后点击“开始请求并提取”")
             self.empty_label.place(relx=0.5, rely=0.5, anchor="center")
         else:
             self.empty_label.configure(text="当前筛选条件下没有记录")
             self.empty_label.place(relx=0.5, rely=0.5, anchor="center")
 
     def _update_stats(self) -> None:
+        is_url_text = self._current_source == "url_text"
         if not self._fetch_done and not self._results:
-            self.stats_var.set("正在请求接口分页…" if self.app.busy else "尚未开始")
+            if self.app.busy:
+                self.stats_var.set("正在下载并提取…" if is_url_text else "正在请求接口分页…")
+            else:
+                self.stats_var.set("尚未开始")
             return
         success = sum(1 for r in self._results if r.get("status") == "成功")
         failed = sum(1 for r in self._results if r.get("status") == "失败")
         cancelled = sum(1 for r in self._results if r.get("status") == "已取消")
-        text = f"接口 URL {self._url_total} · 已处理 {len(self._results)} · 成功 {success} · 失败 {failed}"
+        prefix = "URL 文本" if is_url_text else "接口 URL"
+        text = f"{prefix} {self._url_total} · 已处理 {len(self._results)} · 成功 {success} · 失败 {failed}"
         if cancelled:
             text += f" · 已取消 {cancelled}"
         self.stats_var.set(text)
@@ -747,6 +994,8 @@ class ApiBatchTab(BaseTab):
 
         summary = self._last_summary
         fetch = self._last_fetch
+        is_url_text = self._current_source == "url_text" or fetch.get("source") == "url_text"
+        source_label = "URL 文本提取" if is_url_text else "接口批量提取"
         pages = int(fetch.get("pages_fetched", summary.get("pages", 0)) or 0)
         stop_reason = fetch.get("stop_reason", "")
         cancelled = bool(data.get("cancelled"))
@@ -767,28 +1016,44 @@ class ApiBatchTab(BaseTab):
             "http_end": "接口返回分页结束状态",
             "cancelled": "任务已取消",
         }
-        details = [
-            ("接口页数", str(pages)),
-            ("图片 URL 数量", str(self._url_total)),
-            ("处理结果", f"成功 {success} / 失败 {failed}" + (f" / 已取消 {cancelled_count}" if cancelled_count else "")),
-            ("停止原因", stop_labels.get(stop_reason, stop_reason or "—")),
-            ("总耗时", f"{elapsed_ms} ms"),
-        ]
-        warnings = fetch.get("warnings") or []
-        if warnings:
-            details.append(("分页提示", "；".join(str(w) for w in warnings)))
-        if fetch.get("truncated"):
-            details.append(("注意", "结果可能被页数/图片数量限制截断"))
+        if is_url_text:
+            details = [
+                ("数据来源", "URL 文本"),
+                ("图片 URL 数量", str(self._url_total)),
+                ("处理结果", f"成功 {success} / 失败 {failed}" + (f" / 已取消 {cancelled_count}" if cancelled_count else "")),
+                ("总耗时", f"{elapsed_ms} ms"),
+            ]
+        else:
+            details = [
+                ("接口页数", str(pages)),
+                ("图片 URL 数量", str(self._url_total)),
+                ("处理结果", f"成功 {success} / 失败 {failed}" + (f" / 已取消 {cancelled_count}" if cancelled_count else "")),
+                ("停止原因", stop_labels.get(stop_reason, stop_reason or "—")),
+                ("总耗时", f"{elapsed_ms} ms"),
+            ]
+            warnings = fetch.get("warnings") or []
+            if warnings:
+                details.append(("分页提示", "；".join(str(w) for w in warnings)))
+            if fetch.get("truncated"):
+                details.append(("注意", "结果可能被页数/图片数量限制截断"))
 
         if not self._url_total:
             self.status_var.set("未提取到图片 URL")
             self.result_panel.set_status("warning", "未提取到 URL")
-            self.result_panel.set_note(f"共请求 {pages} 页")
-            self.result_panel.set_result("接口响应中未提取到任何图片 URL")
-            self.result_panel.set_details(details)
-            self.result_panel.set_hint("请检查数据列表字段路径、图片 URL 字段与 URL 分隔符；可先用“解析第一页预览”验证字段配置。")
-            self.toast("未提取到任何图片 URL，请检查字段路径与分隔符", kind="warning", duration=3600)
-            self.log(f"接口批量提取结束：未提取到图片 URL（共请求 {pages} 页）")
+            if is_url_text:
+                self.result_panel.set_note("URL 文本")
+                self.result_panel.set_result("URL 文本中未识别到任何图片 URL")
+                self.result_panel.set_details(details)
+                self.result_panel.set_hint("请粘贴以 http:// 或 https:// 开头的图片链接，每个链接一行或直接用包含链接的文本粘贴。")
+                self.toast("未识别到任何图片 URL，请检查 URL 文本", kind="warning", duration=3600)
+                self.log("URL 文本提取结束：未识别到图片 URL")
+            else:
+                self.result_panel.set_note(f"共请求 {pages} 页")
+                self.result_panel.set_result("接口响应中未提取到任何图片 URL")
+                self.result_panel.set_details(details)
+                self.result_panel.set_hint("请检查数据列表字段路径、图片 URL 字段与 URL 分隔符；可先用“解析第一页预览”验证字段配置。")
+                self.toast("未提取到任何图片 URL，请检查字段路径与分隔符", kind="warning", duration=3600)
+                self.log(f"接口批量提取结束：未提取到图片 URL（共请求 {pages} 页）")
             return
 
         if cancelled:
@@ -798,8 +1063,8 @@ class ApiBatchTab(BaseTab):
             self.result_panel.set_result(f"任务已取消：已处理 {len(self._results)}/{self._url_total} 张图片")
             self.result_panel.set_details(details)
             self.result_panel.set_hint("已保留取消前完成的结果，可导出 JSON/CSV。")
-            self.toast(f"接口批量提取已取消：已处理 {len(self._results)}/{self._url_total}", kind="warning")
-            self.log(f"接口批量提取已取消：已处理 {len(self._results)}/{self._url_total}")
+            self.toast(f"{source_label}已取消：已处理 {len(self._results)}/{self._url_total}", kind="warning")
+            self.log(f"{source_label}已取消：已处理 {len(self._results)}/{self._url_total}")
             return
 
         self.status_var.set(f"完成：成功 {success} / 失败 {failed}")
@@ -807,8 +1072,12 @@ class ApiBatchTab(BaseTab):
         title = "全部提取成功" if failed == 0 else "提取完成，部分失败"
         self.result_panel.set_status(kind, title)
         self.result_panel.set_note(f"成功 {success} / 失败 {failed} · {elapsed_ms} ms")
+        if is_url_text:
+            first_line = f"共解析 {self._url_total} 个图片 URL（来自 URL 文本）"
+        else:
+            first_line = f"共获取 {self._url_total} 个图片 URL（请求 {pages} 页）"
         summary_lines = [
-            f"共获取 {self._url_total} 个图片 URL（请求 {pages} 页）",
+            first_line,
             f"提取成功 {success} 个，失败 {failed} 个" + (f"，已取消 {cancelled_count} 个" if cancelled_count else ""),
             f"总耗时 {elapsed_ms} ms",
         ]
@@ -826,8 +1095,8 @@ class ApiBatchTab(BaseTab):
         else:
             self.result_panel.set_result("\n".join(summary_lines))
             self.result_panel.set_details(details)
-        self.toast(f"接口批量提取完成：成功 {success} / 失败 {failed}", kind=kind, duration=3600)
-        self.log(f"接口批量提取完成：URL {self._url_total}，成功 {success}，失败 {failed}，耗时 {elapsed_ms} ms")
+        self.toast(f"{source_label}完成：成功 {success} / 失败 {failed}", kind=kind, duration=3600)
+        self.log(f"{source_label}完成：URL {self._url_total}，成功 {success}，失败 {failed}，耗时 {elapsed_ms} ms")
 
     def _on_error(self, exc: Exception, tb: str) -> None:
         self._set_running(False)
@@ -839,9 +1108,14 @@ class ApiBatchTab(BaseTab):
         self.result_panel.set_note("")
         self.result_panel.set_result(str(exc))
         self.result_panel.set_details([])
-        self.result_panel.set_hint("请检查接口地址、请求头、字段路径与网络连接；可先用“解析第一页预览”排查。")
-        self.log(f"接口批量提取失败：{exc}\n{tb}")
-        self.toast(f"接口批量提取失败：{exc}", kind="error")
+        if self._current_source == "url_text":
+            self.result_panel.set_hint("请检查 URL 是否可访问、网络连接是否正常；可调整并发与超时后重试，或确认请求头是否必需。")
+            self.log(f"URL 文本提取失败：{exc}\n{tb}")
+            self.toast(f"URL 文本提取失败：{exc}", kind="error")
+        else:
+            self.result_panel.set_hint("请检查接口地址、请求头、字段路径与网络连接；可先用“解析第一页预览”排查。")
+            self.log(f"接口批量提取失败：{exc}\n{tb}")
+            self.toast(f"接口批量提取失败：{exc}", kind="error")
 
     def _clear_results(self) -> None:
         if self.app.busy:
@@ -985,15 +1259,17 @@ class ApiBatchTab(BaseTab):
     # ------------------------------------------------------------------ 导出
     def _export(self, fmt: str) -> None:
         if not self._results:
-            self.toast("暂无接口提取结果可导出", kind="warning")
+            self.toast("暂无提取结果可导出", kind="warning")
             return
-        default = f"api_batch_results.{fmt}"
+        is_url_text = self._current_source == "url_text" or self._last_fetch.get("source") == "url_text"
+        default = f"{'url_text' if is_url_text else 'api_batch'}_results.{fmt}"
         filetypes = [("JSON", "*.json")] if fmt == "json" else [("CSV", "*.csv")]
         initial = None
         if self.config is not None:
             initial = self.config.recent_dir("api_export")
+        title_prefix = "URL 文本" if is_url_text else "接口"
         path = filedialog.asksaveasfilename(
-            parent=self, title=f"导出接口提取结果 {fmt.upper()}", initialdir=initial or None,
+            parent=self, title=f"导出{title_prefix}提取结果 {fmt.upper()}", initialdir=initial or None,
             initialfile=default, defaultextension="." + fmt, filetypes=filetypes,
         )
         if not path:
@@ -1044,7 +1320,8 @@ class ApiBatchTab(BaseTab):
             self.reveal_export_btn.configure(state="normal")
         except (tk.TclError, AttributeError):
             pass
-        self.log(f"接口提取结果已导出：{target}")
+        source_label = "URL 文本" if self._current_source == "url_text" else "接口"
+        self.log(f"{source_label}提取结果已导出：{target}")
         self.toast(f"已导出：{target.name}", kind="success", duration=3600)
         if reveal:
             reveal_path_external(target)

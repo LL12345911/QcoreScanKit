@@ -296,6 +296,60 @@ def sanitize_url(url: str) -> str:
     return urllib.parse.urlunsplit((parts.scheme, parts.netloc, path, query, fragment))
 
 
+
+_TRAILING_URL_PUNCTUATION = ".,;:!?，。；：！？、】」』》>\"'`"
+
+
+def parse_url_text(text: Any) -> List[str]:
+    """从任意文本中提取 http/https 图片 URL，按出现顺序去重。
+
+    支持每行一个 URL，也支持从整段文本或 ``【...】`` 括注中自动识别链接；
+    URL 内部的成对括号（例如 ``V1.0(1)``、``(UU18)``）会完整保留，
+    末尾不配对的右括号与中英文标点会被自动去除。
+
+    Args:
+        text: 任意文本、URL 列表或单个 URL 字符串。
+
+    Returns:
+        去重后的合法 http/https URL 列表。
+    """
+    if text is None:
+        return []
+    if isinstance(text, (list, tuple)):
+        source = "\n".join(str(item) for item in text if item is not None)
+    else:
+        source = str(text)
+    urls: List[str] = []
+    seen = set()
+    pattern = r"https?://[^\s<>\"'`，。；：！？、】」』》〈《【（）]+"
+    for match in re.findall(pattern, source, flags=re.IGNORECASE):
+        # 同一段文本里若有多个 URL 紧挨着（中间只有逗号或括号），按下一处 http(s):// 拆开。
+        for raw in re.split(r"(?=https?://)", match, flags=re.IGNORECASE):
+            candidate = raw.strip()
+            while candidate:
+                last = candidate[-1]
+                if last in _TRAILING_URL_PUNCTUATION:
+                    candidate = candidate[:-1]
+                    continue
+                if last in ")]}" and candidate.count(last) > candidate.count({")": "(", "]": "[", "}": "{"}[last]):
+                    candidate = candidate[:-1]
+                    continue
+                break
+            if not candidate:
+                continue
+            candidate = sanitize_url(candidate)
+            try:
+                parts = urllib.parse.urlsplit(candidate)
+            except ValueError:
+                continue
+            if parts.scheme.lower() not in ("http", "https") or not parts.netloc:
+                continue
+            if candidate in seen:
+                continue
+            seen.add(candidate)
+            urls.append(candidate)
+    return urls
+
 def extract_page_urls(payload: Any, data_path: str = "", url_field: str = "",
                       separator: str = ",", base_url: str = "") -> Tuple[List[str], int]:
     """从单页 JSON 响应中提取图片 URL。
@@ -971,53 +1025,50 @@ def _process_one(index: int, url: str, cfg: ApiBatchConfig, download_headers: Di
     return record
 
 
-def run_api_batch(config: ApiBatchConfig, log: LogCallback = None,
-                  progress: ProgressCallback = None,
-                  cancel_event: Optional[threading.Event] = None,
-                  on_record: RecordCallback = None,
-                  on_fetch: Optional[Callable[[Dict[str, Any]], None]] = None,
-                  preview_dir: Optional[str] = None) -> Dict[str, Any]:
-    """完整执行“请求接口 → 解析所有分页 URL → 下载图片 → 提取水印”。
+def _emit_safely(callback: Any, *args: Any) -> None:
+    """安全调用可选回调，回调异常不影响批量任务。"""
+    if callback is None:
+        return
+    try:
+        callback(*args)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _run_extraction_stage(cfg: ApiBatchConfig, urls: List[str], info: Dict[str, Any],
+                          fetch_cancelled: bool, *, log: LogCallback,
+                          progress: ProgressCallback,
+                          cancel_event: Optional[threading.Event],
+                          on_record: RecordCallback,
+                          on_fetch: Optional[Callable[[Dict[str, Any]], None]],
+                          preview_dir: Optional[str],
+                          started_total: float) -> Dict[str, Any]:
+    """下载 urls 中的图片并提取水印，返回与 run_api_batch 一致的结果字典。
 
     Args:
-        config: 接口批量提取配置。
+        cfg: 已校验的批量配置（使用超时、并发、请求头与下载携带请求头设置）。
+        urls: 待下载并提取水印的图片 URL 列表。
+        info: 来源信息字典（接口分页信息，或 URL 文本来源信息）。
+        fetch_cancelled: 获取 URL 阶段是否已取消。
         log: 日志回调。
         progress: 进度回调 ``(fraction, text)``。
         cancel_event: 取消事件。
-        on_record: 每完成一张图片的回调（在后台线程中依次调用）。
-        on_fetch: 所有分页请求完成、得到 URL 列表后的回调，参数为分页信息字典。
-        preview_dir: 可选的本地预览缓存目录；提供时会为每张已下载图片生成缩略图并写入
-            结果记录的 ``preview_path``，供界面选中记录时展示对应图片。
+        on_record: 每完成一张图片的回调。
+        on_fetch: URL 列表准备完毕后的回调，参数为 info 加上 ``url_count``。
+        preview_dir: 本地预览缓存目录；提供时生成缩略图并写入 ``preview_path``。
+        started_total: 整个任务开始时的 ``time.perf_counter()`` 时间戳。
 
     Returns:
-        结果字典：``urls``、``results``、``fetch``（分页信息）、``summary``、``cancelled``、``elapsed_ms``。
+        结果字典：``urls``、``results``、``fetch``、``summary``、``cancelled``、``elapsed_ms``。
     """
-    cfg = _validate_config(config)
-    started_total = time.perf_counter()
-
     def emit_log(message: str) -> None:
-        if log is not None:
-            try:
-                log(message)
-            except Exception:  # noqa: BLE001
-                pass
+        _emit_safely(log, message)
 
     def emit_progress(fraction: float, text: str) -> None:
-        if progress is not None:
-            try:
-                progress(float(fraction), text)
-            except Exception:  # noqa: BLE001
-                pass
+        _emit_safely(progress, float(fraction), text)
 
-    fetch = fetch_all_image_urls(cfg, log=log, progress=progress, cancel_event=cancel_event)
-    urls: List[str] = list(fetch.get("urls") or [])
-    info = dict(fetch.get("info") or {})
-    fetch_cancelled = bool(fetch.get("cancelled"))
     if on_fetch is not None:
-        try:
-            on_fetch(dict(info, url_count=len(urls)))
-        except Exception:  # noqa: BLE001
-            pass
+        _emit_safely(on_fetch, dict(info, url_count=len(urls)))
 
     base_result: Dict[str, Any] = {
         "urls": urls,
@@ -1042,10 +1093,7 @@ def run_api_batch(config: ApiBatchConfig, log: LogCallback = None,
     def handle_record(record: Dict[str, Any]) -> None:
         records.append(record)
         if on_record is not None:
-            try:
-                on_record(record)
-            except Exception:  # noqa: BLE001
-                pass
+            _emit_safely(on_record, record)
 
     workers = max(1, min(16, cfg.workers, total))
     next_index = 0  # 0-based
@@ -1103,7 +1151,8 @@ def run_api_batch(config: ApiBatchConfig, log: LogCallback = None,
         "extracted": len(records),
     }
     elapsed_ms = int((time.perf_counter() - started_total) * 1000)
-    emit_log(f"接口批量提取完成：{len(records)}/{total} 张，成功 {success}，失败 {failed}，"
+    label = "URL 文本批量提取完成" if info.get("source") == "url_text" else "接口批量提取完成"
+    emit_log(f"{label}：{len(records)}/{total} 张，成功 {success}，失败 {failed}，"
              f"耗时 {elapsed_ms} ms")
     return {
         "urls": urls,
@@ -1113,3 +1162,94 @@ def run_api_batch(config: ApiBatchConfig, log: LogCallback = None,
         "cancelled": cancelled,
         "elapsed_ms": elapsed_ms,
     }
+
+
+def run_url_batch(urls_or_text: Any, *, workers: int = 4, timeout: float = 15.0,
+                  headers: Any = "", download_with_headers: bool = False,
+                  max_images: int = 0,
+                  log: LogCallback = None, progress: ProgressCallback = None,
+                  cancel_event: Optional[threading.Event] = None,
+                  on_record: RecordCallback = None,
+                  on_fetch: Optional[Callable[[Dict[str, Any]], None]] = None,
+                  preview_dir: Optional[str] = None) -> Dict[str, Any]:
+    """直接从 URL 文本批量下载图片并提取水印（不请求接口分页）。
+
+    Args:
+        urls_or_text: 任意文本、URL 列表或单个 URL 字符串；文本中的 http/https 链接会被自动识别并去重。
+        workers: 下载并提取图片的并发线程数（1..16）。
+        timeout: 单张图片下载超时秒数。
+        headers: 图片下载请求头文本（``Key: Value`` 每行一个）或字典；仅当 ``download_with_headers`` 为真时生效。
+        download_with_headers: 下载图片时是否携带 ``headers``。
+        max_images: 最多处理多少张图片，0 表示不限制。
+        log: 日志回调。
+        progress: 进度回调 ``(fraction, text)``。
+        cancel_event: 取消事件。
+        on_record: 每完成一张图片的回调（在后台线程中依次调用）。
+        on_fetch: URL 解析完成后的回调，参数包含 ``source = "url_text"`` 与 ``url_count``。
+        preview_dir: 可选的本地预览缓存目录；提供时为每张图片生成缩略图并写入 ``preview_path``。
+
+    Returns:
+        结果字典：``urls``、``results``、``fetch``、``summary``、``cancelled``、``elapsed_ms``。
+    """
+    started_total = time.perf_counter()
+    urls = parse_url_text(urls_or_text)
+    cfg = _validate_config(ApiBatchConfig(
+        url_template="https://url-text.invalid/",
+        headers=headers,
+        timeout=timeout,
+        workers=workers,
+        max_images=max(0, int(max_images or 0)),
+        download_with_headers=bool(download_with_headers),
+    ))
+    if cfg.max_images > 0:
+        urls = urls[:cfg.max_images]
+    info: Dict[str, Any] = {
+        "source": "url_text",
+        "pages_fetched": 0,
+        "url_count": len(urls),
+        "stop_reason": "url_text",
+        "warnings": [],
+        "truncated": False,
+    }
+    return _run_extraction_stage(
+        cfg, urls, info, False,
+        log=log, progress=progress, cancel_event=cancel_event,
+        on_record=on_record, on_fetch=on_fetch,
+        preview_dir=preview_dir, started_total=started_total,
+    )
+
+
+def run_api_batch(config: ApiBatchConfig, log: LogCallback = None,
+                  progress: ProgressCallback = None,
+                  cancel_event: Optional[threading.Event] = None,
+                  on_record: RecordCallback = None,
+                  on_fetch: Optional[Callable[[Dict[str, Any]], None]] = None,
+                  preview_dir: Optional[str] = None) -> Dict[str, Any]:
+    """完整执行“请求接口 → 解析所有分页 URL → 下载图片 → 提取水印”。
+
+    Args:
+        config: 接口批量提取配置。
+        log: 日志回调。
+        progress: 进度回调 ``(fraction, text)``。
+        cancel_event: 取消事件。
+        on_record: 每完成一张图片的回调（在后台线程中依次调用）。
+        on_fetch: 所有分页请求完成、得到 URL 列表后的回调，参数为分页信息字典。
+        preview_dir: 可选的本地预览缓存目录；提供时会为每张已下载图片生成缩略图并写入
+            结果记录的 ``preview_path``，供界面选中记录时展示对应图片。
+
+    Returns:
+        结果字典：``urls``、``results``、``fetch``（分页信息）、``summary``、``cancelled``、``elapsed_ms``。
+    """
+    cfg = _validate_config(config)
+    started_total = time.perf_counter()
+    fetch = fetch_all_image_urls(cfg, log=log, progress=progress, cancel_event=cancel_event)
+    urls: List[str] = list(fetch.get("urls") or [])
+    info = dict(fetch.get("info") or {})
+    info.setdefault("source", "api")
+    fetch_cancelled = bool(fetch.get("cancelled"))
+    return _run_extraction_stage(
+        cfg, urls, info, fetch_cancelled,
+        log=log, progress=progress, cancel_event=cancel_event,
+        on_record=on_record, on_fetch=on_fetch,
+        preview_dir=preview_dir, started_total=started_total,
+    )

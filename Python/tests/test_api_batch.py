@@ -669,5 +669,167 @@ class ApiBatchTests(unittest.TestCase):
                     pass
 
 
+    def test_13_parse_url_text_handles_brackets_parentheses_and_dedupe(self):
+        sample = (
+            "【https://fullview.caroltech.cn/RoadDoctor/PatrolImgs/Images/202612281238558610000-"
+            "MacCatalyst27.3V1.0(1)-00533A601B-C17(UU18)-WM.jpg\n"
+            "https://example.com/a.jpg，https://example.com/b(1).jpg）\n"
+            "https://example.com/c.jpg,https://example.com/d.jpg\n"
+            "https://example.com/a.jpg\n"
+            "ftp://example.com/ignore.jpg"
+            "】"
+        )
+        urls = api_batch.parse_url_text(sample)
+        self.assertEqual(urls, [
+            "https://fullview.caroltech.cn/RoadDoctor/PatrolImgs/Images/202612281238558610000-"
+            "MacCatalyst27.3V1.0(1)-00533A601B-C17(UU18)-WM.jpg",
+            "https://example.com/a.jpg",
+            "https://example.com/b(1).jpg",
+            "https://example.com/c.jpg",
+            "https://example.com/d.jpg",
+        ])
+        self.assertEqual(api_batch.parse_url_text(""), [])
+        self.assertEqual(api_batch.parse_url_text("没有链接"), [])
+        self.assertEqual(api_batch.parse_url_text(None), [])
+        self.assertEqual(api_batch.parse_url_text(["https://a.example/1.jpg", "https://a.example/1.jpg"]),
+                         ["https://a.example/1.jpg"])
+
+    def test_14_run_url_batch_downloads_and_extracts(self):
+        with tempfile.TemporaryDirectory(prefix="qcore_url_batch_") as tmp:
+            preview_dir = Path(tmp) / "previews"
+            text = (
+                f"【{self.base('/img/good1.png')}\n"
+                f"{self.base('/img/good2.png')}\n"
+                f"{self.base('/img/good1.png')}】"
+            )
+            fetch_events = []
+            progress_events = []
+            res = api_batch.run_url_batch(
+                text, workers=2, timeout=10, preview_dir=str(preview_dir),
+                on_fetch=fetch_events.append,
+                progress=lambda frac, msg: progress_events.append((frac, msg)),
+            )
+            self.assertEqual(res["fetch"]["source"], "url_text")
+            self.assertEqual(res["fetch"]["pages_fetched"], 0)
+            self.assertFalse(res["cancelled"])
+            self.assertEqual(len(res["urls"]), 2)
+            self.assertEqual(res["summary"]["total"], 2)
+            self.assertEqual(res["summary"]["success"], 2)
+            self.assertEqual(res["summary"]["failed"], 0)
+            by_url = {r["url"]: r for r in res["results"]}
+            self.assertEqual(by_url[self.base("/img/good1.png")]["text"], "API-水印-1")
+            self.assertEqual(by_url[self.base("/img/good2.png")]["text"], "API-水印-2")
+            for rec in res["results"]:
+                path = Path(rec.get("preview_path") or "")
+                self.assertTrue(path.is_file(), f"预览文件不存在：{path}")
+            self.assertEqual(fetch_events[0]["source"], "url_text")
+            self.assertEqual(fetch_events[0]["url_count"], 2)
+            self.assertTrue(progress_events)
+
+            limited = api_batch.run_url_batch(text, workers=1, timeout=10, max_images=1)
+            self.assertEqual(len(limited["urls"]), 1)
+            self.assertEqual(limited["summary"]["total"], 1)
+
+            empty_events = []
+            empty = api_batch.run_url_batch("没有任何 URL", on_fetch=empty_events.append)
+            self.assertEqual(empty["urls"], [])
+            self.assertEqual(empty["results"], [])
+            self.assertEqual(empty["summary"]["total"], 0)
+            self.assertEqual(empty_events[0]["url_count"], 0)
+
+    def test_15_gui_url_text_mode_integration(self):
+        if not _tk_usable():
+            self.skipTest("当前环境无法创建 Tk 窗口")
+        from qcore_watermark.gui.app import WatermarkApp
+        with tempfile.TemporaryDirectory(prefix="qcore_url_gui_") as tmp:
+            root = tk.Tk()
+            root.withdraw()
+            try:
+                app = WatermarkApp(
+                    root, theme_name="light", plugin_dirs=[],
+                    default_plugin_dir=str(Path(tmp) / "plugins"),
+                    config_path=str(Path(tmp) / "gui_config.json"),
+                )
+                app._select_tab("api")
+                root.update()
+                tab = app.tab_widgets["api"]
+                # 默认仍为接口分页模式，不影响既有接口配置
+                self.assertEqual(tab._source_key(), "api")
+                self.assertTrue(tab.api_box.winfo_manager())
+                self.assertFalse(tab.url_text_box.winfo_manager())
+                # 切到 URL 文本模式
+                tab.source_key_var.set("url_text")
+                tab._toggle_source()
+                root.update()
+                self.assertFalse(tab.api_box.winfo_manager())
+                self.assertFalse(tab.fields_box.winfo_manager())
+                self.assertTrue(tab.url_text_box.winfo_manager())
+                self.assertFalse(tab.preview_btn.winfo_manager())
+                # 未识别到 URL 时给出内联错误，不启动任务
+                tab.url_text.insert("1.0", "没有链接")
+                tab._run()
+                self.assertIn("未识别到有效的图片 URL", tab.error_var.get())
+                self.assertFalse(app.busy)
+                # 输入带括号与重复的 URL 文本并提取
+                text = (
+                    f"【{self.base('/img/good1.png')}\n"
+                    f"{self.base('/img/good2.png')}\n"
+                    f"{self.base('/img/good1.png')}】"
+                )
+                tab.url_text.delete("1.0", "end")
+                tab.url_text.insert("1.0", text)
+                tab._update_url_count()
+                self.assertIn("识别到 2 个 URL", tab.url_text_count_var.get())
+                tab.workers_var.set("2")
+                tab.timeout_var.set("10")
+                tab._run()
+                deadline = time.time() + 30
+                while time.time() < deadline:
+                    root.update()
+                    if not app.busy and len(tab._results) >= 2:
+                        break
+                    time.sleep(0.02)
+                root.update()
+                self.assertEqual(tab.error_var.get(), "")
+                self.assertEqual(len(tab._results), 2)
+                self.assertEqual(tab._url_total, 2)
+                self.assertEqual(tab._last_fetch.get("source"), "url_text")
+                self.assertEqual({r["text"] for r in tab._results}, {"API-水印-1", "API-水印-2"})
+                self.assertIn("URL 文本", tab.stats_var.get())
+                children = tab.tree.get_children()
+                tab.tree.selection_set(children[0])
+                tab.tree.focus(children[0])
+                tab._on_select()
+                self.assertIn(tab.result_text.get("1.0", "end-1c").strip(), {"API-水印-1", "API-水印-2"})
+                saved = json.loads((Path(tmp) / "gui_config.json").read_text(encoding="utf-8"))
+                self.assertEqual(saved["api"]["source_mode"], "url_text")
+                self.assertIn("/img/good1.png", saved["api"]["url_text"])
+                # 参数校验
+                tab.url_text.delete("1.0", "end")
+                tab.url_text.insert("1.0", self.base("/img/good1.png"))
+                tab.workers_var.set("0")
+                tab._run()
+                self.assertIn("并发数", tab.error_var.get())
+                # 切回接口模式恢复原配置区
+                tab.source_key_var.set("api")
+                tab._toggle_source()
+                root.update()
+                self.assertTrue(tab.api_box.winfo_manager())
+                self.assertTrue(tab.fields_box.winfo_manager())
+                self.assertFalse(tab.url_text_box.winfo_manager())
+                self.assertTrue(tab.preview_btn.winfo_manager())
+            finally:
+                try:
+                    if "app" in locals():
+                        for widget in list(app.tab_widgets.values()):
+                            handler = getattr(widget, "on_close", None)
+                            if callable(handler):
+                                handler()
+                        app._closing = True
+                    root.destroy()
+                except Exception:  # noqa: BLE001
+                    pass
+
+
 if __name__ == "__main__":
     unittest.main()
