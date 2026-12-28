@@ -3,7 +3,8 @@
 //  QcoreScanKit
 //
 //  扫描页帧处理与几何工具：像素缓冲转灰度/彩色通道、多码结果选择、ROI 归一化与 IoU、
-//  最佳补丁清晰度评估、坐标映射、留白裁剪与帧率配置。纯函数集合，不持有界面或会话状态。
+//  最佳补丁清晰度评估、坐标映射、留白裁剪、相机选择与对焦曝光配置、帧率配置。
+//  纯函数集合，不持有界面或会话状态。
 //
 
 #import <UIKit/UIKit.h>
@@ -532,6 +533,49 @@ static inline QCQRResult *QCScannerResultMappedFromPatch(QCQRResult *result,
                                     ecLevel:result.ecLevel
                                 orientation:result.orientation
                                     decoded:result.decoded];
+}
+
+/// 选择用于扫码的后置广角相机。
+/// purpose: 统一各扫码页的相机获取入口；`defaultDeviceWithMediaType:` 自 iOS 17 起废弃，
+///          按设备类型 + 位置的查询自 iOS 10 起可用且语义明确（排除超广角与长焦，成像畸变更小）。
+/// @return 后置广角相机；无后置相机的设备（如部分 iPad、模拟器异常）返回 nil，
+///         调用方走既有「当前设备没有可用相机」失败路径，不改变行为。
+static inline AVCaptureDevice *QCScannerPickBackWideCamera(void) {
+    return [AVCaptureDevice defaultDeviceWithDeviceType:AVCaptureDeviceTypeBuiltInWideAngleCamera
+                                              mediaType:AVMediaTypeVideo
+                                                position:AVCaptureDevicePositionBack];
+}
+
+/// 为扫码会话配置中心连续自动对焦、近距对焦限制与连续自动曝光。
+/// rationale: 系统默认对焦搜索全行程（含无穷远），近距离扫码需要多轮拉风箱才合焦，
+///            期间画面持续失焦导致识别率与首解速度显著下降；限制近距范围可缩短合焦路径。
+///            连续曝光避免明暗切换（开手电筒、屏幕反光）后长时间停留在错误曝光档。
+/// constraint: 必须在设备已加入会话后调用；内部自行 lockForConfiguration，失败时保持设备默认配置。
+///             不支持的设备能力逐一探测，缺席时静默跳过，不影响会话建立。
+/// @param device 视频设备；nil 时直接返回。
+static inline void QCScannerConfigureContinuousFocus(AVCaptureDevice *device) {
+    if (!device) {
+        return;
+    }
+    NSError *error = nil;
+    if (![device lockForConfiguration:&error]) {
+        return;
+    }
+    CGPoint center = CGPointMake(0.5, 0.5);
+    if (device.isFocusPointOfInterestSupported &&
+        [device isFocusModeSupported:AVCaptureFocusModeContinuousAutoFocus]) {
+        device.focusPointOfInterest = center;
+        device.focusMode = AVCaptureFocusModeContinuousAutoFocus;
+    }
+    if (device.isAutoFocusRangeRestrictionSupported) {
+        device.autoFocusRangeRestriction = AVCaptureAutoFocusRangeRestrictionNear;
+    }
+    if (device.isExposurePointOfInterestSupported &&
+        [device isExposureModeSupported:AVCaptureExposureModeContinuousAutoExposure]) {
+        device.exposurePointOfInterest = center;
+        device.exposureMode = AVCaptureExposureModeContinuousAutoExposure;
+    }
+    [device unlockForConfiguration];
 }
 
 /// 将设备采集帧率限制到目标上限；仅在设备支持范围内生效。

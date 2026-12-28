@@ -12,6 +12,7 @@
 #import <CoreVideo/CoreVideo.h>
 #import "QCScannerOverlayView.h"
 #import "QCScannerResource.h"
+#import "QCScannerFrameUtils.h"
 
 /// MaxiCode 独立相机扫描页；连续扫描结果暂停期间忽略相机帧。
 @interface QCMaxiCodeScannerViewController () <AVCaptureVideoDataOutputSampleBufferDelegate,
@@ -307,7 +308,8 @@
     if (self.configured) {
         return;
     }
-    AVCaptureDevice *device = [AVCaptureDevice defaultDeviceWithMediaType:AVMediaTypeVideo];
+    // 替换 deprecated 的 defaultDeviceWithMediaType:，见 QCScannerPickBackWideCamera 注释。
+    AVCaptureDevice *device = QCScannerPickBackWideCamera();
     if (!device) {
         dispatch_async(dispatch_get_main_queue(), ^{
             self.hintLabel.text = @"当前设备没有可用相机。";
@@ -332,7 +334,9 @@
     if ([self.captureSession canAddInput:input]) {
         [self.captureSession addInput:input];
         self.videoDevice = device;
-        [self qc_configureCameraFocusLocked:device];
+        // 改用共享实现（QCScannerConfigureContinuousFocus）：相对原私有方法
+        // 额外增加近距对焦限制，且与其余四个扫码页保持同一份配置，避免实现漂移。
+        QCScannerConfigureContinuousFocus(device);
     }
     AVCaptureVideoDataOutput *output = [[AVCaptureVideoDataOutput alloc] init];
     output.alwaysDiscardsLateVideoFrames = YES;
@@ -366,28 +370,6 @@
         device.activeVideoMaxFrameDuration = duration;
         [device unlockForConfiguration];
     }
-}
-
-/// 配置中心对焦与连续曝光，提升近距离屏幕与弱光环境的识别稳定性。
-/// @param device 视频设备。
-- (void)qc_configureCameraFocusLocked:(AVCaptureDevice *)device {
-    if (!device) {
-        return;
-    }
-    NSError *lockError = nil;
-    if (![device lockForConfiguration:&lockError]) {
-        return;
-    }
-    CGPoint center = CGPointMake(0.5, 0.5);
-    if (device.isFocusPointOfInterestSupported && [device isFocusModeSupported:AVCaptureFocusModeContinuousAutoFocus]) {
-        device.focusPointOfInterest = center;
-        device.focusMode = AVCaptureFocusModeContinuousAutoFocus;
-    }
-    if (device.isExposurePointOfInterestSupported && [device isExposureModeSupported:AVCaptureExposureModeContinuousAutoExposure]) {
-        device.exposurePointOfInterest = center;
-        device.exposureMode = AVCaptureExposureModeContinuousAutoExposure;
-    }
-    [device unlockForConfiguration];
 }
 
 /// 同步预览连接与视频数据连接的旋转方向，确保 Y 平面方向与预览画面一致。

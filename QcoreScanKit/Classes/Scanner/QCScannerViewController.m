@@ -654,7 +654,8 @@ static UIButton *QCScannerMakeCircleButton(NSString *accessibilityLabel, CGFloat
         if ([session canSetSessionPreset:requestedPreset]) {
             session.sessionPreset = requestedPreset;
         }
-        AVCaptureDevice *device = [AVCaptureDevice defaultDeviceWithMediaType:AVMediaTypeVideo];
+        // 替换 deprecated 的 defaultDeviceWithMediaType:，见 QCScannerPickBackWideCamera 注释。
+        AVCaptureDevice *device = QCScannerPickBackWideCamera();
         NSError *error = nil;
         AVCaptureDeviceInput *input = nil;
         AVCaptureVideoDataOutput *output = nil;
@@ -681,6 +682,9 @@ static UIButton *QCScannerMakeCircleButton(NSString *accessibilityLabel, CGFloat
             if ([session canAddInput:input]) {
                 [session addInput:input];
                 QCScannerApplyPreferredFrameRate(device, preferredFPS);
+                // 补齐连续对焦 / 近距对焦限制 / 连续曝光：近距离码合焦更快，
+                // 明暗切换后曝光恢复更及时；与 MaxiCode 扫描页共用同一实现。
+                QCScannerConfigureContinuousFocus(device);
                 if ([session canAddOutput:output]) {
                     [session addOutput:output];
                     success = YES;

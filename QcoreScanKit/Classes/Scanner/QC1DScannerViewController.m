@@ -12,6 +12,7 @@
 #import <CoreVideo/CoreVideo.h>
 #import "QCScannerOverlayView.h"
 #import "QCScannerResource.h"
+#import "QCScannerFrameUtils.h"
 
 /// 单帧连续扫描结果暂停期间忽略相机帧。
 @interface QC1DScannerViewController () <AVCaptureVideoDataOutputSampleBufferDelegate,
@@ -272,7 +273,8 @@
     if (self.configured) {
         return;
     }
-    AVCaptureDevice *device = [AVCaptureDevice defaultDeviceWithMediaType:AVMediaTypeVideo];
+    // 替换 deprecated 的 defaultDeviceWithMediaType:，见 QCScannerPickBackWideCamera 注释。
+    AVCaptureDevice *device = QCScannerPickBackWideCamera();
     if (!device) {
         dispatch_async(dispatch_get_main_queue(), ^{
             self.hintLabel.text = @"当前设备没有可用相机。";
@@ -297,6 +299,9 @@
     if ([self.captureSession canAddInput:input]) {
         [self.captureSession addInput:input];
         self.videoDevice = device;
+        // 补齐连续对焦 / 近距对焦限制 / 连续曝光：近距离条码合焦更快，
+        // 明暗切换后曝光恢复更及时；与其余扫码页共用同一实现。
+        QCScannerConfigureContinuousFocus(device);
     }
     AVCaptureVideoDataOutput *output = [[AVCaptureVideoDataOutput alloc] init];
     output.alwaysDiscardsLateVideoFrames = YES;

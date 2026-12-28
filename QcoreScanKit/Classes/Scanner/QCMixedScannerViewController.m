@@ -13,6 +13,7 @@
 #import <CoreVideo/CoreVideo.h>
 #import "QCScannerOverlayView.h"
 #import "QCScannerResource.h"
+#import "QCScannerFrameUtils.h"
 #import "QCQR.h"
 #import "QC1D.h"
 #import "QC2D.h"
@@ -314,7 +315,8 @@ static const NSUInteger QCMixedSecondaryCycleCount = 5;
     if (self.configured) {
         return;
     }
-    AVCaptureDevice *device = [AVCaptureDevice defaultDeviceWithMediaType:AVMediaTypeVideo];
+    // 替换 deprecated 的 defaultDeviceWithMediaType:，见 QCScannerPickBackWideCamera 注释。
+    AVCaptureDevice *device = QCScannerPickBackWideCamera();
     if (!device) {
         dispatch_async(dispatch_get_main_queue(), ^{
             self.hintLabel.text = @"当前设备没有可用相机。";
@@ -339,6 +341,9 @@ static const NSUInteger QCMixedSecondaryCycleCount = 5;
     if ([self.captureSession canAddInput:input]) {
         [self.captureSession addInput:input];
         self.videoDevice = device;
+        // 补齐连续对焦 / 近距对焦限制 / 连续曝光：近距离各码类合焦更快，
+        // 明暗切换后曝光恢复更及时；与其余扫码页共用同一实现。
+        QCScannerConfigureContinuousFocus(device);
     }
     AVCaptureVideoDataOutput *output = [[AVCaptureVideoDataOutput alloc] init];
     output.alwaysDiscardsLateVideoFrames = YES;
