@@ -26,8 +26,8 @@ class GuiSmokeTests(unittest.TestCase):
         return pump(self.qt_app, self.app, timeout, condition)
 
     def test_01_builtin_tabs_and_theme(self):
-        expected = {"generate", "extract", "blind", "attack", "recovery", "batch", "api", "capacity",
-                    "plugins", "console", "about"}
+        expected = {"generate", "codegen", "decode", "extract", "blind", "attack", "recovery",
+                    "batch", "api", "capacity", "plugins", "console", "about"}
         self.assertTrue(expected.issubset(set(self.app.tab_instances.keys())))
         for key in expected:
             self.app._select_tab(key)

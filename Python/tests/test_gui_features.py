@@ -577,7 +577,7 @@ class GuiFeatureTests(unittest.TestCase):
                 self.assertLessEqual(area.widget().width(), area.viewport().width() + 1,
                                      f"{label} 出现横向溢出，右侧内容被裁切")
 
-        keys = ["generate", "codegen", "extract", "blind", "batch", "api", "attack",
+        keys = ["generate", "codegen", "decode", "extract", "blind", "batch", "api", "attack",
                 "recovery", "capacity", "plugins", "console", "about"]
         for key in keys:
             app._select_tab(key)
@@ -644,7 +644,7 @@ class GuiFeatureTests(unittest.TestCase):
 
         app.resize(1360, 900)
         self.qt_app.processEvents()
-        for key in ("extract", "capacity"):
+        for key in ("decode", "extract", "capacity"):
             app._select_tab(key)
             self.qt_app.processEvents()
             tab = app.tab_instances[key]
