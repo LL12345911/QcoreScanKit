@@ -14,12 +14,12 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Optional
 
 from PIL import Image
-from PySide6.QtCore import Qt, QSize, Signal
+from PySide6.QtCore import Qt, QSize, QTimer, Signal
 from PySide6.QtGui import QGuiApplication, QIcon, QImage, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QComboBox, QDialog, QFileDialog, QFrame,
     QHBoxLayout, QLabel, QLineEdit, QListView, QListWidget, QListWidgetItem,
-    QPlainTextEdit, QPushButton, QSizePolicy, QVBoxLayout, QWidget,
+    QPlainTextEdit, QPushButton, QSizePolicy, QSpinBox, QVBoxLayout, QWidget,
 )
 
 from .._image import load_image, save_image
@@ -301,8 +301,9 @@ LIGHT_PALETTE = {
     "sidebar": "#0E1624", "sidebar_top": "#13203A", "sidebar_border": "#24324A",
     "sidebar_text": "#F4F7FC", "sidebar_muted": "#8E9FBA",
     "sidebar_active": "#233658", "sidebar_hover": "#1A283E",
-    "sidebar_selected_from": "#4F8AF4", "sidebar_selected_to": "#2F6FED",
-    "sidebar_selected_hover_from": "#6098F8", "sidebar_selected_hover_to": "#3C7BF4",
+    "sidebar_selected_from": "#2E4874", "sidebar_selected_to": "#233A5E",
+    "sidebar_selected_hover_from": "#385582", "sidebar_selected_hover_to": "#2B446B",
+    "sidebar_selected_border": "#F5F9FF",
     "tree_alt": "#F8FAFD", "selection": "#D9E7FF", "selection_text": "#0F3D91",
     "row_hover": "#F3F7FE",
 }
@@ -317,8 +318,9 @@ DARK_PALETTE = {
     "sidebar": "#080D15", "sidebar_top": "#0F192B", "sidebar_border": "#1F2B40",
     "sidebar_text": "#F4F7FC", "sidebar_muted": "#8493A9",
     "sidebar_active": "#1E3152", "sidebar_hover": "#141F31",
-    "sidebar_selected_from": "#4A80EA", "sidebar_selected_to": "#2E5FC4",
-    "sidebar_selected_hover_from": "#5A8DF2", "sidebar_selected_hover_to": "#386BD8",
+    "sidebar_selected_from": "#273F66", "sidebar_selected_to": "#1F3253",
+    "sidebar_selected_hover_from": "#304A75", "sidebar_selected_hover_to": "#263C61",
+    "sidebar_selected_border": "#F5F9FF",
     "tree_alt": "#131A24", "selection": "#2A426B", "selection_text": "#FFFFFF",
     "row_hover": "#1A2435",
 }
@@ -400,7 +402,7 @@ class ThemeManager:
         QPushButton#sidebarButton:pressed {{ background: {pal['sidebar_active']}; }}
         QPushButton#sidebarButton:checked {{ background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
                                              stop:0 {pal['sidebar_selected_from']}, stop:1 {pal['sidebar_selected_to']});
-                                             color: #FFFFFF; border-left: 3px solid transparent; font-weight: 700; }}
+                                             color: #FFFFFF; border-left: 3px solid {pal['sidebar_selected_border']}; font-weight: 700; }}
         QPushButton#sidebarButton:checked:hover {{ background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
                                              stop:0 {pal['sidebar_selected_hover_from']}, stop:1 {pal['sidebar_selected_hover_to']}); color: #FFFFFF; }}
         QPushButton#sidebarButton:checked:pressed {{ background: {pal['sidebar_selected_to']}; color: #FFFFFF; }}
@@ -782,19 +784,33 @@ class CurrentImageChip(QFrame):
     def mousePressEvent(self, event) -> None:  # noqa: N802
         if event.button() == Qt.MouseButton.LeftButton and self.viewer_data()[0]:
             images, index, titles = self.viewer_data()
-            ImageViewerDialog(images, index, titles=titles, parent=self.window()).exec()
+            ImageViewerDialog(images, index, titles=titles, parent=self.window(),
+                              config=getattr(self.window(), "config", None)).exec()
             event.accept()
             return
         super().mousePressEvent(event)
 
 
+VIEWER_MIN_WIDTH = 760
+VIEWER_MIN_HEIGHT = 560
+VIEWER_SIZE_PRESETS = (
+    ("自适应（按屏幕）", 0, 0),
+    ("900 × 640", 900, 640),
+    ("1100 × 760", 1100, 760),
+    ("1360 × 900", 1360, 900),
+    ("1600 × 1000", 1600, 1000),
+    ("自定义", None, None),
+)
+
+
 class ImageViewerDialog(QDialog):
-    """大图查看对话框：支持键盘 ←/→（或 A/D）快速切换，并带底部缩略图胶片条。"""
+    """大图查看对话框：支持键盘切换、窗口尺寸自定义并持久化、底部缩略图显隐。"""
 
     def __init__(self, images: Iterable[Any], index: int = 0,
                  titles: Optional[Iterable[str]] = None,
                  on_index_changed: Optional[Callable[[int], None]] = None,
-                 parent: Optional[QWidget] = None) -> None:
+                 parent: Optional[QWidget] = None,
+                 config: Optional[Any] = None) -> None:
         super().__init__(parent)
         self._images = list(images)
         self._titles = list(titles or [])
@@ -803,10 +819,39 @@ class ImageViewerDialog(QDialog):
         self._pixmap: Optional[QPixmap] = None
         self._thumb_items: list[QListWidgetItem] = []
         self.current_index = 0
+        # ---- 读取持久化偏好
+        if config is None:
+            try:
+                from .config import get_active_config
+                config = get_active_config()
+            except Exception:  # noqa: BLE001
+                config = None
+        self._config = config
+        prefs: dict[str, Any] = {}
+        if config is not None:
+            try:
+                prefs = config.section("viewer") or {}
+            except Exception:  # noqa: BLE001
+                prefs = {}
+        try:
+            saved_w = int(prefs.get("width", 0) or 0)
+            saved_h = int(prefs.get("height", 0) or 0)
+        except Exception:  # noqa: BLE001
+            saved_w, saved_h = 0, 0
+        self._saved_size = (saved_w, saved_h)
+        self._adaptive_mode = saved_w <= 0 or saved_h <= 0
+        self._show_thumbs = bool(prefs.get("show_thumbs", True))
+        self._syncing_size = False
+        self._applying_size = False
+        self._ready_for_user_resize = False
+        self._thumbs_guard = False
+
         self.setWindowTitle("图片查看")
         self.setModal(True)
         self.setSizeGripEnabled(True)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setMinimumSize(VIEWER_MIN_WIDTH, VIEWER_MIN_HEIGHT)
+        assets = ASSETS_DIR.resolve().as_posix()
         self.setStyleSheet(
             "QDialog { background: #0A0F18; }"
             "QLabel { color: #E8EEF8; }"
@@ -818,7 +863,19 @@ class ImageViewerDialog(QDialog):
             " border-radius: 9px; padding: 7px 15px; font-weight: 600; }"
             "QPushButton:hover { background: #283A55; border-color: #5B8DEF; }"
             "QPushButton:pressed { background: #162235; }"
+            "QPushButton:checked { background: #22385A; border-color: #5B8DEF; }"
             "QPushButton:disabled { color: #5C6C84; background: #121B29; border-color: #1F2C40; }"
+            "QComboBox, QSpinBox { color: #EAF1FF; background: #121B29; border: 1px solid #2A3D57;"
+            " border-radius: 8px; padding: 5px 8px; min-height: 18px; }"
+            "QComboBox:hover, QSpinBox:hover { border-color: #5B8DEF; }"
+            "QComboBox:focus, QSpinBox:focus { border-color: #5B8DEF; }"
+            "QComboBox QAbstractItemView { background: #141F30; color: #EAF1FF; border: 1px solid #2A3D57;"
+            " selection-background-color: #24406A; selection-color: #FFFFFF; outline: 0; }"
+            "QComboBox::drop-down { border: none; width: 20px; }"
+            f'QComboBox::down-arrow {{ image: url("{assets}/chevron.png"); width: 10px; height: 10px; }}'
+            "QSpinBox::up-button, QSpinBox::down-button { width: 16px; border: none; background: transparent; }"
+            f'QSpinBox::up-arrow {{ image: url("{assets}/chevron_up.png"); width: 8px; height: 8px; }}'
+            f'QSpinBox::down-arrow {{ image: url("{assets}/chevron.png"); width: 8px; height: 8px; }}'
             "QListWidget#viewerThumbs { background: #0E1623; border: 1px solid #223149; border-radius: 10px;"
             " padding: 4px; outline: 0; }"
             "QListWidget#viewerThumbs::item { border: 2px solid transparent; border-radius: 8px; padding: 2px;"
@@ -830,17 +887,54 @@ class ImageViewerDialog(QDialog):
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
         top = QHBoxLayout()
-        top.setContentsMargins(18, 12, 18, 8)
+        top.setContentsMargins(18, 12, 18, 4)
         top.setSpacing(10)
         self.title_label = QLabel("")
         self.title_label.setObjectName("viewerTitle")
-        self.title_label.setMinimumWidth(0)
+        self.title_label.setMinimumWidth(120)
         self.title_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.counter_label = QLabel("")
         self.counter_label.setObjectName("viewerCounter")
         top.addWidget(self.title_label, 1)
         top.addWidget(self.counter_label)
         root.addLayout(top)
+        # 第二行：键盘提示 + 窗口尺寸控制
+        toolbar = QHBoxLayout()
+        toolbar.setContentsMargins(18, 2, 18, 6)
+        toolbar.setSpacing(8)
+        self.hint_label = QLabel("")
+        self.hint_label.setObjectName("viewerHint")
+        self.hint_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        toolbar.addWidget(self.hint_label, 1)
+        size_label = QLabel("尺寸")
+        size_label.setObjectName("viewerHint")
+        toolbar.addWidget(size_label)
+        self.size_combo = QComboBox()
+        self.size_combo.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.size_combo.setFixedWidth(138)
+        self.size_combo.setToolTip("大图查看器窗口尺寸，修改后自动记忆")
+        for text, w, h in VIEWER_SIZE_PRESETS:
+            data = QSize(w or 0, h or 0) if w is not None else None
+            self.size_combo.addItem(text, data)
+        toolbar.addWidget(self.size_combo)
+        self.width_spin = QSpinBox()
+        self.width_spin.setRange(VIEWER_MIN_WIDTH, 6000)
+        self.width_spin.setKeyboardTracking(False)
+        self.width_spin.setPrefix("宽 ")
+        self.width_spin.setFixedWidth(92)
+        self.width_spin.setToolTip("大图查看器宽度（像素）")
+        toolbar.addWidget(self.width_spin)
+        times_label = QLabel("×")
+        times_label.setObjectName("viewerHint")
+        toolbar.addWidget(times_label)
+        self.height_spin = QSpinBox()
+        self.height_spin.setRange(VIEWER_MIN_HEIGHT, 5000)
+        self.height_spin.setKeyboardTracking(False)
+        self.height_spin.setPrefix("高 ")
+        self.height_spin.setFixedWidth(92)
+        self.height_spin.setToolTip("大图查看器高度（像素）")
+        toolbar.addWidget(self.height_spin)
+        root.addLayout(toolbar)
         self.image_label = QLabel("")
         self.image_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.image_label.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
@@ -874,8 +968,11 @@ class ImageViewerDialog(QDialog):
         bottom = QHBoxLayout()
         bottom.setContentsMargins(18, 8, 18, 14)
         bottom.setSpacing(8)
-        self.hint_label = QLabel("")
-        self.hint_label.setObjectName("viewerHint")
+        self.thumbs_button = QPushButton("隐藏缩略图")
+        self.thumbs_button.setCheckable(True)
+        self.thumbs_button.setChecked(self._show_thumbs)
+        self.thumbs_button.setToolTip("显示/隐藏底部缩略图（快捷键 T）")
+        self.thumbs_button.toggled.connect(self._on_thumbs_toggled)
         self.prev_button = QPushButton("← 上一张")
         self.next_button = QPushButton("下一张 →")
         self.close_button = QPushButton("关闭 (Esc)")
@@ -884,29 +981,169 @@ class ImageViewerDialog(QDialog):
         self.prev_button.clicked.connect(lambda: self.step(-1))
         self.next_button.clicked.connect(lambda: self.step(1))
         self.close_button.clicked.connect(self.accept)
-        bottom.addWidget(self.hint_label, 1)
+        bottom.addWidget(self.thumbs_button)
+        bottom.addStretch(1)
         bottom.addWidget(self.prev_button)
         bottom.addWidget(self.next_button)
         bottom.addWidget(self.close_button)
         root.addLayout(bottom)
         self._build_thumbnails()
-        self._initial_resize()
+        self._apply_initial_size()
+        self.size_combo.currentIndexChanged.connect(self._on_preset_changed)
+        self.width_spin.valueChanged.connect(self._on_size_spin_changed)
+        self.height_spin.valueChanged.connect(self._on_size_spin_changed)
         self.set_index(index, notify=False)
         self.setFocus()
+
+    # ------------------------------------------------------------------ 尺寸与持久化
+    def _screen_geo(self):
+        screen = QGuiApplication.primaryScreen()
+        return screen.availableGeometry() if screen is not None else None
+
+    def _adaptive_size(self) -> QSize:
+        geo = self._screen_geo()
+        if geo is None:
+            return QSize(1100, 760)
+        width = min(max(VIEWER_MIN_WIDTH, int(geo.width() * 0.9)), max(VIEWER_MIN_WIDTH, geo.width() - 40))
+        height = min(max(VIEWER_MIN_HEIGHT, int(geo.height() * 0.85)), max(VIEWER_MIN_HEIGHT, geo.height() - 60))
+        return QSize(width, height)
+
+    def _clamp_size(self, width: int, height: int) -> QSize:
+        geo = self._screen_geo()
+        max_w = geo.width() if geo is not None else 6000
+        max_h = geo.height() if geo is not None else 5000
+        w = max(VIEWER_MIN_WIDTH, min(int(width), max(VIEWER_MIN_WIDTH, max_w)))
+        h = max(VIEWER_MIN_HEIGHT, min(int(height), max(VIEWER_MIN_HEIGHT, max_h)))
+        return QSize(w, h)
+
+    def _select_combo_for_size(self, width: int, height: int) -> None:
+        if self._adaptive_mode:
+            index = 0
+        else:
+            index = self.size_combo.count() - 1  # 自定义
+            for i in range(self.size_combo.count() - 1):
+                data = self.size_combo.itemData(i)
+                if isinstance(data, QSize) and data.width() == width and data.height() == height:
+                    index = i
+                    break
+        self.size_combo.blockSignals(True)
+        self.size_combo.setCurrentIndex(index)
+        self.size_combo.blockSignals(False)
+
+    def _apply_initial_size(self) -> None:
+        saved_w, saved_h = self._saved_size
+        self._syncing_size = True
+        if not self._adaptive_mode and saved_w > 0 and saved_h > 0:
+            self.resize(self._clamp_size(saved_w, saved_h))
+        else:
+            self._adaptive_mode = True
+            self.resize(self._adaptive_size())
+        self.width_spin.setValue(self.width())
+        self.height_spin.setValue(self.height())
+        self._select_combo_for_size(self.width(), self.height())
+        self._syncing_size = False
+
+    def _apply_window_size(self, size: QSize) -> None:
+        self._applying_size = True
+        self.resize(size)
+        self._applying_size = False
+        self._syncing_size = True
+        self.width_spin.setValue(self.width())
+        self.height_spin.setValue(self.height())
+        self._syncing_size = False
+        self._render()
+
+    def _on_preset_changed(self, index: int) -> None:
+        if self._syncing_size:
+            return
+        data = self.size_combo.itemData(index)
+        if data is None:
+            return
+        if isinstance(data, QSize) and data.width() > 0 and data.height() > 0:
+            self._adaptive_mode = False
+            size = self._clamp_size(data.width(), data.height())
+        else:
+            self._adaptive_mode = True
+            size = self._adaptive_size()
+        self._apply_window_size(size)
+        self._select_combo_for_size(self.width(), self.height())
+
+    def _on_size_spin_changed(self, _value: int) -> None:
+        if self._syncing_size or self._applying_size:
+            return
+        self._adaptive_mode = False
+        size = self._clamp_size(self.width_spin.value(), self.height_spin.value())
+        self._apply_window_size(size)
+        self._select_combo_for_size(self.width(), self.height())
+
+    def _viewer_prefs(self) -> dict[str, Any]:
+        width = 0 if self._adaptive_mode else int(self.width())
+        height = 0 if self._adaptive_mode else int(self.height())
+        return {"width": width, "height": height, "show_thumbs": bool(self._show_thumbs)}
+
+    def _save_viewer_prefs(self) -> None:
+        if self._config is None:
+            return
+        try:
+            self._config.update_section("viewer", **self._viewer_prefs())
+            self._config.save()
+        except Exception:  # noqa: BLE001
+            pass
+
+    def done(self, result: int) -> None:  # noqa: D401
+        self._save_viewer_prefs()
+        super().done(result)
+
+    def closeEvent(self, event) -> None:  # noqa: N802
+        self._save_viewer_prefs()
+        super().closeEvent(event)
+
+    def _enable_user_resize(self) -> None:
+        self._ready_for_user_resize = True
+        self._sync_size_controls_from_window()
+
+    def _sync_size_controls_from_window(self) -> None:
+        if not hasattr(self, "width_spin"):
+            return
+        self._syncing_size = True
+        self.width_spin.setValue(self.width())
+        self.height_spin.setValue(self.height())
+        self._select_combo_for_size(self.width(), self.height())
+        self._syncing_size = False
+
+    # ------------------------------------------------------------------ 缩略图显隐
+    def _set_thumbs_visible(self, visible: bool, persist: bool = True) -> None:
+        self._show_thumbs = bool(visible)
+        self._thumbs_guard = True
+        self.thumbs_button.setChecked(self._show_thumbs)
+        self._thumbs_guard = False
+        self._apply_thumbs_visibility()
+        if persist:
+            self._save_viewer_prefs()
+
+    def _on_thumbs_toggled(self, checked: bool) -> None:
+        if self._thumbs_guard:
+            return
+        self._set_thumbs_visible(bool(checked), persist=True)
+
+    def _apply_thumbs_visibility(self) -> None:
+        multi = len(self._images) > 1
+        self.thumbs_button.setVisible(multi)
+        self.thumbs_button.setText("隐藏缩略图" if self._show_thumbs else "显示缩略图")
+        self._thumb_holder.setVisible(multi and self._show_thumbs)
+        for widget in (self.thumb_list,):
+            widget.setVisible(multi and self._show_thumbs)
+        try:
+            self.layout().activate()
+        except Exception:  # noqa: BLE001
+            pass
+        QTimer.singleShot(0, self._render)
 
     def showEvent(self, event) -> None:  # noqa: N802
         super().showEvent(event)
         self.setFocus()
-
-    def _initial_resize(self) -> None:
-        screen = QGuiApplication.primaryScreen()
-        if screen is None:
-            self.resize(1100, 760)
-            return
-        geo = screen.availableGeometry()
-        width = min(max(720, int(geo.width() * 0.9)), max(640, geo.width() - 40))
-        height = min(max(540, int(geo.height() * 0.85)), max(480, geo.height() - 60))
-        self.resize(width, height)
+        if not self._ready_for_user_resize:
+            QTimer.singleShot(0, self._enable_user_resize)
 
     def _build_thumbnails(self) -> None:
         for i, image in enumerate(self._images):
@@ -951,6 +1188,7 @@ class ImageViewerDialog(QDialog):
             self.prev_button.setEnabled(False)
             self.next_button.setEnabled(False)
             self._thumb_holder.setVisible(False)
+            self.thumbs_button.setVisible(False)
             return
         new_index = index % count
         self.current_index = new_index
@@ -975,8 +1213,12 @@ class ImageViewerDialog(QDialog):
         multi = count > 1
         self.prev_button.setVisible(multi)
         self.next_button.setVisible(multi)
-        self._thumb_holder.setVisible(multi)
-        self.hint_label.setText("← / → 或 A / D 快速切换 · Home / End 首尾 · Esc 关闭" if multi else "Esc 关闭")
+        self._thumbs_guard = True
+        self.thumbs_button.setChecked(self._show_thumbs)
+        self._thumbs_guard = False
+        self._apply_thumbs_visibility()
+        self.hint_label.setText("← / → 或 A / D 切换 · Home / End 首尾 · T 缩略图 · Esc 关闭" if multi else "Esc 关闭")
+        self.hint_label.setToolTip(self.hint_label.text())
         if multi:
             self._ensure_thumbnails(index)
             self.thumb_list.blockSignals(True)
@@ -1014,6 +1256,15 @@ class ImageViewerDialog(QDialog):
 
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
+        if hasattr(self, "width_spin") and not self._syncing_size:
+            if self._ready_for_user_resize and not self._applying_size:
+                self._adaptive_mode = False
+                self._sync_size_controls_from_window()
+            elif not self._adaptive_mode:
+                self._syncing_size = True
+                self.width_spin.setValue(self.width())
+                self.height_spin.setValue(self.height())
+                self._syncing_size = False
         self._render()
 
     def keyPressEvent(self, event) -> None:  # noqa: N802
@@ -1032,6 +1283,10 @@ class ImageViewerDialog(QDialog):
             return
         if key == Qt.Key.Key_End:
             self.set_index(len(self._images) - 1, notify=True)
+            event.accept()
+            return
+        if key == Qt.Key.Key_T and len(self._images) > 1:
+            self._set_thumbs_visible(not self._show_thumbs, persist=True)
             event.accept()
             return
         if key == Qt.Key.Key_Escape:
@@ -1157,7 +1412,8 @@ class ImagePreview(QFrame):
         images, index, titles, on_change = self.viewer_data()
         if not images:
             return
-        dialog = ImageViewerDialog(images, index, titles=titles, on_index_changed=on_change, parent=self.window())
+        dialog = ImageViewerDialog(images, index, titles=titles, on_index_changed=on_change,
+                                   parent=self.window(), config=getattr(self.window(), "config", None))
         dialog.exec()
 
     def mousePressEvent(self, event) -> None:  # noqa: N802

@@ -369,7 +369,7 @@ class GuiFeatureTests(unittest.TestCase):
             self.assertTrue(asset_path(name).is_file(), name)
         sheet = self.qt_app.styleSheet()
         for token in ("checkbox_on.png", "radio_on.png", "QPushButton#sidebarButton:checked",
-                      "#4F8AF4", "QSlider::handle:horizontal"):
+                      "#2E4874", "#F5F9FF", "border-left: 3px solid", "QSlider::handle:horizontal"):
             self.assertIn(token, sheet)
         self.assertEqual(app.nav_buttons["generate"].styleSheet(), "")
         app.show()
@@ -479,6 +479,80 @@ class GuiFeatureTests(unittest.TestCase):
             self.qt_app.processEvents()
             heights.append(rec.holder.height())
         self.assertEqual(len(set(heights)), 1)
+
+    def test_079_image_viewer_size_and_thumbs_persistence(self):
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        from qcore_watermark.gui.common import ImageViewerDialog
+        from qcore_watermark.gui.config import GuiConfig
+        paths = []
+        for idx, color in enumerate(("red", "green", "blue"), start=1):
+            path = self.tmp_path / f"viewer_pref_{idx}.png"
+            Image.new("RGB", (80 + idx * 10, 60), color).save(path)
+            paths.append(path)
+        cfg_path = self.tmp_path / "viewer_cfg.json"
+        cfg = GuiConfig(cfg_path)
+        dlg = ImageViewerDialog(paths, 0, titles=["一", "二", "三"], config=cfg)
+        dlg.show()
+        self.qt_app.processEvents()
+        self.assertEqual(dlg.size_combo.count(), 6)
+        self.assertTrue(dlg._adaptive_mode)
+        self.assertGreaterEqual(dlg.width(), 760)
+        self.assertEqual(dlg.width_spin.value(), dlg.width())
+        self.assertEqual(dlg.height_spin.value(), dlg.height())
+        self.assertTrue(dlg._thumb_holder.isVisible())
+        self.assertTrue(dlg.thumbs_button.isVisible())
+        self.assertEqual(dlg.thumbs_button.text(), "隐藏缩略图")
+        geo = dlg._screen_geo()
+        max_w = geo.width() if geo is not None else 1400
+        max_h = geo.height() if geo is not None else 900
+        target_w = min(800, max_w)
+        target_h = min(660, max_h)
+        dlg.width_spin.setValue(target_w)
+        dlg.height_spin.setValue(target_h)
+        self.qt_app.processEvents()
+        self.assertEqual(dlg.width(), target_w)
+        self.assertEqual(dlg.height(), target_h)
+        self.assertFalse(dlg._adaptive_mode)
+        self.assertEqual(dlg.size_combo.currentText(), "自定义")
+        dlg.size_combo.setCurrentIndex(0)
+        self.qt_app.processEvents()
+        self.assertTrue(dlg._adaptive_mode)
+        self.assertEqual(dlg.size_combo.currentText(), "自适应（按屏幕）")
+        dlg.width_spin.setValue(target_w)
+        dlg.height_spin.setValue(target_h)
+        self.qt_app.processEvents()
+        dlg.thumbs_button.click()
+        self.qt_app.processEvents()
+        self.assertFalse(dlg._thumb_holder.isVisible())
+        self.assertEqual(dlg.thumbs_button.text(), "显示缩略图")
+        self.assertFalse(cfg.section("viewer")["show_thumbs"])
+        dlg.close()
+        self.qt_app.processEvents()
+        saved = GuiConfig(cfg_path).section("viewer")
+        self.assertEqual(saved["width"], target_w)
+        self.assertEqual(saved["height"], target_h)
+        self.assertFalse(saved["show_thumbs"])
+
+        dlg2 = ImageViewerDialog(paths, 0, titles=["一", "二", "三"], config=GuiConfig(cfg_path))
+        dlg2.show()
+        self.qt_app.processEvents()
+        self.assertEqual(dlg2.width(), target_w)
+        self.assertEqual(dlg2.height(), target_h)
+        self.assertFalse(dlg2._adaptive_mode)
+        self.assertFalse(dlg2._thumb_holder.isVisible())
+        self.assertEqual(dlg2.thumbs_button.text(), "显示缩略图")
+        QTest.keyClick(dlg2, Qt.Key.Key_T)
+        self.qt_app.processEvents()
+        self.assertTrue(dlg2._thumb_holder.isVisible())
+        self.assertEqual(dlg2.thumbs_button.text(), "隐藏缩略图")
+        dlg2.close()
+        single = ImageViewerDialog([paths[0]], 0, config=cfg)
+        single.show()
+        self.qt_app.processEvents()
+        self.assertFalse(single._thumb_holder.isVisible())
+        self.assertFalse(single.thumbs_button.isVisible())
+        single.close()
 
     def test_08_recovery_scale_rotate_auto_and_attack_combo(self):
         from qcore_watermark import attack

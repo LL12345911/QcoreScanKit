@@ -62,6 +62,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "blind": {},
     "attack": {"jpeg_quality": "0.9", "auto_extract": True},
     "console": {"history": []},
+    "viewer": {"width": 0, "height": 0, "show_thumbs": True},
 }
 
 
