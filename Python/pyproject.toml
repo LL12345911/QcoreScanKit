@@ -4,17 +4,19 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "qcore-watermark"
-version = "1.0.0"
+version = "1.2.0"
 description = "QcoreScanKit image watermark Python implementation (bit-level compatible with iOS QCWatermark/QCBlindWatermark)"
 readme = "README.md"
 requires-python = ">=3.9"
 dependencies = [
     "numpy>=1.22",
     "Pillow>=9.0",
+    "tkinterdnd2>=0.4.0",
 ]
 
 [project.scripts]
 qcore-watermark = "qcore_watermark.cli:main"
+qcore-watermark-gui = "qcore_watermark.gui:main"
 
 [tool.setuptools.packages.find]
 where = ["."]

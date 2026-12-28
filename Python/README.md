@@ -13,7 +13,8 @@
 ## 环境要求
 
 - Python 3.8+
-- 依赖：`numpy>=1.22`、`Pillow>=9.0`
+- 依赖：`numpy>=1.22`、`Pillow>=9.0`、`tkinterdnd2>=0.4.0`（图形界面文件/目录拖拽；未安装时自动降级为仅按钮选择）
+- 图形界面额外依赖标准库 `tkinter` + `ttk`（macOS 官方 Python / Windows 已自带；Debian/Ubuntu 可执行 `sudo apt install python3-tk`）
 
 ```bash
 # 在仓库的 Python 目录执行
@@ -23,7 +24,7 @@ pip install -e .
 python3 -m qcore_watermark --help
 ```
 
-安装后会提供命令行入口 `qcore-watermark`。
+安装后会提供命令行入口 `qcore-watermark` 与图形界面入口 `qcore-watermark-gui`（也可用 `python3 -m qcore_watermark.gui` 直接启动）。
 
 ## 快速开始
 
@@ -200,6 +201,102 @@ python3 -m qcore_watermark recover crop-auto cropped.png --json
 python3 -m qcore_watermark recover estimate-crop original.png --template cropped.png
 ```
 
+## 图形界面（跨平台 GUI）
+
+提供基于 Tkinter/ttk 的桌面图形界面，所有耗时操作在后台线程执行，带状态栏进度、取消按钮、明暗主题、统一字体/间距、非阻塞 toast 提示与运行日志。配置自动持久化（主题、窗口尺寸、最近目录、各页默认参数）。支持从 Finder / 资源管理器 / 文件管理器直接拖入图片与目录（多重拖入、含空格路径、`file://` URI）；滚动条槽位固定、图片预览框与结果明细区固定高度、页面参数区固定高度、路径校验提示常驻占位，切换结果/图片/模式时布局保持稳定不抖动。
+
+```bash
+# 在仓库 Python 目录执行（已 pip install -e . 时可使用入口命令）
+python3 -m qcore_watermark.gui
+# 或安装后
+qcore-watermark-gui
+
+# 可选参数
+qcore-watermark-gui --theme dark --tab generate --plugin-dir /path/to/my_plugins
+qcore-watermark-gui --version
+```
+
+功能页一览：
+
+| 页签 | 功能 |
+| --- | --- |
+| 生成水印 | 默认载体 / 已有图片载体；自动 / 标准 DCT / 抗攻击盲水印；强度滑块与输入框联动；实时 UTF-8 载荷字节数、容量与算法说明；参数即时校验（非法时内联提示并禁用主按钮）；从文本文件载入、示例 JSON、清空；输出覆盖确认与默认输出目录；结果卡片（耗时/算法/尺寸/载体）与复制摘要、打开文件/目录、Python/CLI 代码导出 |
+| 提取水印 | 自动（DCT → 盲水印/扩展）、仅固定帧盲水印、仅标准 DCT（含四方向旋转回退）；图片路径校验与预览；可展开盲水印高级参数（d1/d2/passwordImage/passwordWatermark/fastMode/lumaOnly/adaptiveStrength）；内联错误与跳转恢复/攻击页；复制文本、复制结果 JSON、保存 JSON、清空 |
+| 盲水印 / 自由水印 | 固定帧盲水印生成/提取（默认空白载体或已有图片）；自由水印支持原始字符串、0/1 比特流、整张灰度水印图片的嵌入与提取，自动回填提取 bitCount/宽高 |
+| 接口批量提取 | 自动遍历接口所有分页并批量提取图片水印：请求地址支持 `{page}`、`{page_size}`、`{offset}` 占位符，自动/占位符/查询参数/不分页四种模式，支持 GET/POST、自定义请求头、POST JSON 请求体、超时重试；分页可在空页、重复页、总页数字段、总记录数字段、`hasMore` 字段、最大页数或最大图片数时停止；地址中的空格/中文/控制字符会自动编码（例如日期时间 `2026-12-31 23:59:59` 编码为 `2026-12-31%2023%3A59%3A59`）；数据列表字段路径与图片 URL 字段支持点号/下标/方括号键，字段值可包含多个 URL（按分隔符拆分，支持 `\n`/`\t`/空格，数组自动展开），相对地址自动补全并全局去重；支持“解析第一页预览”校验字段配置，后台并发下载并自动提取 DCT/盲水印/扩展水印，结果列表支持只看失败/已取消、选中查看对应图片预览（本地缩略图缓存）、完整水印文本与算法/置信度/尺寸/错误详情、一键复制水印文本/图片 URL/完整结果、双击复制、复制全部水印文本、导出 JSON/CSV；导出后界面持续显示导出文件路径，提供“打开文件”和“打开所在目录”按钮并自动在文件管理器中定位导出文件；配置自动持久化 |
+| 攻击模拟 | 覆盖 crop、crop_pixels、resize、bright、shelter、salt_pepper、rotate、cut_height、cut_width、cut_screenshot、pad_to_size、tile_to_size；轻度/中度/重度参数预设；可开启攻击后自动提取验证；内联错误；复制结果 JSON、打开输出文件；攻击历史表格（只看失败/异常、导出历史 JSON、清空历史、双击打开输出/复制文本） |
+| 几何恢复 | 无原图裁剪自动恢复（普通 / rotation-aware / 超时秒数）、旋转自动恢复、透视自动恢复、原图+模板裁剪匹配（minScale/maxScale/searchCount）、手动旋转/透视恢复；模式说明与内联错误/建议；恢复图保存提示、复制/导出恢复 JSON |
+| 批量处理 | “选择目录 / 图片…”统一对话框可同时多选目录与图片，目录自动递归遍历所有子目录（跳过隐藏目录/符号链接，支持“递归遍历子目录”开关、进入/上级/地址栏跳转、全选图片、一键添加当前目录全部图片）；也支持快速“添加图片…”和“添加目录（递归）…”，并可直接把多个文件/目录拖入窗口（目录递归、自动去重）；列表列头排序、选中计数、空状态提示；批量生成支持“生成方式”选择：默认在所选图片上嵌入水印（保留每张原图内容与尺寸），也可切换“按载体尺寸新建空白载体图”；载荷模板 `{name}`/`{index}`/`{ext}` 实时校验，算法与强度可选；批量提取显示水印文本、载荷、算法、置信度与尺寸；按 `所选目录名/子目录结构` 保留相对路径，避免同名覆盖；输出目录与覆盖开关；进度与取消；结果统计（成功/失败/跳过）、只看失败/跳过、重试失败项；结果区左侧列表、右侧固定详情（对应图片预览 + 只读可复制详情），一键复制水印/载荷、打开结果文件，双击打开文件或复制摘要；导出 JSON/CSV 后持续显示导出文件路径并提供“打开文件/打开所在目录”按钮，自动在文件管理器中定位导出文件；打开输出目录；导出字段含 `payload`、`algorithm_name`、`frame_bits`、`block_count`、`width`、`height`、`relative`、`elapsed_ms` |
+| 全局拖拽与布局 | 拖入图片文件：生成页自动设为已有图片载体并预览，提取/攻击/恢复页自动填入输入并预览，盲水印页按当前固定帧/自由水印页签设为载体并预览；在任意页面拖入目录会自动切到“批量处理”并递归导入全部图片；拖拽悬停时鼠标切换为加号并提示松开导入；固定滚动条槽位、固定预览框/结果明细区/模式参数区高度、固定顶部当前图片宽度，避免切换结果、输入路径或模式时视图抖动 |
+| 容量与 JSON | 按像素尺寸查询扩展最大/推荐容量/分块数/自由水印比特数；尺寸变更防抖自动计算；常用尺寸与从图片读取尺寸；载荷占用检查与剩余容量提示、“去生成水印”一键带入尺寸/载荷/算法并跳转；构造上传元数据（traceId、uploadTime 按本地时区）；格式化、仅紧凑化、按容量自动裁剪并复制/保存 |
+| 插件中心 | 插件汇总状态（已加载/失败/工具/页签数量）；查看已加载插件/工具表格；打开插件目录、添加任意位置插件文件、安装示例插件、重新加载；加载失败不阻塞并在汇总/结果区提示，双击插件行查看路径与错误详情；执行插件工具并展示文本/图片结果，复制/清空结果 |
+| 脚本控制台 | 内置 `watermark`、`blind`、`attack`、`recovery`、`Image`、`Path`、`json`、`np` 等命名空间；变量跨次运行保留与变量数量显示；运行历史下拉（最多 10 条并持久化，可恢复代码）；捕获输出与运行耗时；复制代码/输出、清空代码/输出、重置变量；内置容量/生成提取/盲水印/攻击/JSON 裁剪示例；`Cmd/Ctrl+Enter` 运行 |
+| 设置与关于 | 主题切换、默认输出目录、清除最近目录、恢复默认设置、打开配置目录；环境自检（Tk/Pillow/NumPy/水印核心回环/盲水印回环/目录可写）；运行环境与 Tk/NumPy/Pillow 版本；功能概览、插件开发示例源码、快捷打开插件/项目目录 |
+
+### 界面体验与配置
+
+- **配置文件**：默认 `~/.qcore_watermark/gui_config.json`，可用环境变量 `QCORE_WATERMARK_GUI_CONFIG` 指定其他路径；配置损坏时自动回退默认值；窗口关闭、主题切换、参数修改与任务完成时自动保存。
+- **配置内容**：`theme`、`last_tab`、窗口 `geometry`、`default_output_dir`、`recent_dirs`（图片/目录/导出等最近路径），以及生成/提取/批量/接口批量/盲水印/攻击/控制台的默认参数。
+- **快捷键**：`Cmd/Ctrl+Enter` 执行当前页主操作；`Cmd/Ctrl+L` 聚焦当前页主路径输入框。
+- **反馈方式**：右上角非阻塞 toast 提示（成功/警告/错误），参数错误优先内联显示并同步禁用主按钮；底部状态栏显示后台任务进度与取消入口，不弹出阻塞式对话框打断批量任务。
+- **设置页**：主题、默认输出目录、清除最近目录、恢复默认设置、打开配置目录、环境自检。
+- **CLI 参数**：`--theme light|dark`（省略时读取配置）、`--tab`、`--plugin-dir`、`--version`。
+
+### 插件扩展（开放性）
+
+插件只需是一个 `.py` 文件并定义 `register(api)`：
+
+```python
+def register(api):
+    def inspect_current(plugin_api):
+        path = plugin_api.current_image_path
+        return {"text": f"当前图片：{path}" if path else "尚未选择图片"}
+
+    api.register_tool("查看当前图片", inspect_current, description="显示主界面当前图片", group="示例")
+
+    def build_tab(parent, plugin_api):
+        import tkinter as tk
+        from tkinter import ttk
+        frame = ttk.Frame(parent, padding=12)
+        ttk.Label(frame, text="我的插件页签").pack(anchor="w")
+        return frame
+
+    api.register_tab("我的插件", build_tab)
+    api.register_hook("image_loaded", lambda path, _api=api: _api.log(f"打开图片：{path}"))
+```
+
+可用注册接口：
+
+- `api.register_tool(name, callback, description="", group="插件")`：注册工具到插件中心；`callback(api)` 在后台线程执行，只做计算/文件处理，不要直接操作 Tk 控件；返回值可为字符串、字典（可含 `text`/`message`/`image`/`path`）或 `PIL.Image`。
+- `api.register_tab(title, factory, description="")`：注册自定义页签；`factory(parent, api)` 在主线程构建并返回任意 `ttk.Frame` 页面，重新加载后自动出现在左侧“插件页签”区域。
+- `api.register_hook(event, callback)`：监听 `image_loaded`、`result`、`task_started`、`task_finished`、`app_ready` 事件；回调在主线程执行。
+- `api.watermark` / `api.blind` / `api.attack` / `api.recovery` 暴露核心模块；`api.current_image_path`、`api.root`、`api.log(text)`、`api.refresh()` 便于读取状态与刷新界面。
+
+插件加载目录：
+
+1. 默认 `~/.qcore_watermark/plugins/*.py`；
+2. 环境变量 `QCORE_WATERMARK_PLUGIN_DIR`，多个目录用系统路径分隔符连接；
+3. 启动参数 `--plugin-dir DIR`（可重复）；
+4. 界面“插件中心 → 添加插件文件…”加载任意 `.py`。
+
+完整示例插件源码见 `examples/plugins/example_plugin.py`，也可在插件中心点击“安装示例插件”写入默认目录后直接修改重载。示例源码中演示了工具、页签与钩子的注册方式（实际运行版本见该文件）。
+
+## 打包为独立桌面应用（macOS / Windows / Linux）
+
+可将图形界面打包为自带 Python 解释器、Tcl/Tk、NumPy、Pillow 的独立应用，目标机器**无需安装 Python 或任何环境**，解压即用。
+
+```bash
+cd Python
+bash package_macos.sh      # macOS → dist/macos/QcoreWatermark.app + zip
+bash package_linux.sh      # Linux → dist/linux/QcoreWatermark/ + tar.gz
+package_windows.bat        # Windows → dist\windows\QcoreWatermark\QcoreWatermark.exe + zip
+```
+
+- 构建机只需有 Python 3.9–3.14（带 tkinter）和网络；脚本自动创建 `.package-venv/` 安装 PyInstaller 与运行依赖，不影响系统环境；
+- 支持 `--python`、`--no-archive`、`--recreate-venv`、`--skip-venv-update`，详见 [`packaging/README.md`](packaging/README.md)；
+- PyInstaller 不支持交叉编译，三平台需分别在对应系统执行（可用 CI 三平台 runner 分别构建）；
+- 构建产物 `dist/`、`build/`、`.package-venv/` 已加入 `.gitignore`。
+
 ## 与 iOS 端一致性说明
 
 1. **帧格式一致**  
@@ -228,10 +325,15 @@ python3 -m qcore_watermark recover estimate-crop original.png --template cropped
 ```bash
 cd Python
 python3 -m unittest tests.test_watermark -v
+python3 -m unittest tests.test_gui_smoke -v   # 需要可创建 Tk 窗口，否则自动跳过
+python3 -m unittest tests.test_gui_features -v
+python3 -m unittest tests.test_batch_scan -v
+python3 -m unittest tests.test_api_batch -v
+# 或一次运行全部
+python3 -m unittest discover -s tests -v
 ```
 
-当前 21 项自测覆盖：DCT legacy/512-bit/JPEG/旋转/缩放、盲水印固定帧与攻击、自由水印文本与图片、核心重复帧、扩展帧、紧凑 JSON 裁剪、容量、裁剪恢复、旋转自动恢复、截屏留白恢复、无原图纯裁剪（64 相位、旋转感知、2.0× 搜索范围）、白/黑边自动恢复、超时错误码、固定帧直接提取、确定性载体像素哈希基线、错误参数校验。
-
+当前 21 项核心自测 + 9 项 GUI 冒烟测试 + 8 项 GUI 功能细节测试 + 5 项批量目录扫描测试 + 12 项接口批量提取测试（共 55 项）覆盖：DCT legacy/512-bit/JPEG/旋转/缩放、盲水印固定帧与攻击、自由水印文本与图片、核心重复帧、扩展帧、紧凑 JSON 裁剪、容量、裁剪恢复、旋转自动恢复、截屏留白恢复、无原图纯裁剪（64 相位、旋转感知、2.0× 搜索范围）、白/黑边自动恢复、超时错误码、固定帧直接提取、确定性载体像素哈希基线、错误参数校验；接口批量测试覆盖字段路径（点号/下标/方括号/根节点）、URL 分隔符拆分、字符串数组展开、相对 URL 补全、含空格/中文 URL 编码、模板占位符分页、查询参数分页、POST 请求体分页、`hasMore`/总页数/总记录数停止、空页/重复页停止、跨页与页内去重、第一页预览、HTTP/JSON/参数错误、取消、下载失败与未检测水印记录以及接口页签 GUI 集成（请求→分页→下载→提取→选中详情→预览缓存/复制水印/导出路径与打开按钮→配置持久化→清空）；GUI 冒烟覆盖 10 个内置页签构建与主题切换、生成→提取闭环、固定帧/自由水印、容量与 JSON 裁剪、脚本控制台、插件工具/页签注册及重载移除、批量目录递归添加/去重与子目录输出布局（默认嵌入原图并保留尺寸）、批量生成方式切换/结果图片预览/可复制详情/导出路径与打开按钮/生成后重新批量提取；拖拽文件与目录（含空格路径、`file://`、批量递归去重、自动切换批量页、生成/提取/攻击/恢复/盲水印页载入与悬停状态恢复）；全部页面布局稳定性（图片预览加载/清除、结果明细刷新、路径错误提示、攻击类型/恢复模式/盲水印输入模式切换、滚动条槽位宽度固定）；GUI 功能细节覆盖配置持久化/最近目录/损坏回退、生成页实时校验与容量联动及强度滑块、设置页环境自检与恢复默认、控制台历史持久化/恢复/重置变量、攻击预设与历史筛选/导出/清空、批量结果筛选与失败重试、主题持久化与插件汇总；批量目录扫描测试覆盖递归/非递归扫描、目录名根前缀、目录与图片混合多选去重、隐藏目录与符号链接跳过。
 ## 目录结构
 
 ```text
@@ -246,15 +348,52 @@ Python/
 │   ├── reed_solomon.py        # GF(256) RS 编解码
 │   ├── blind.py               # 抗攻击盲水印（固定/核心/扩展/自由水印）
 │   ├── watermark.py           # 高层水印 API（DCT + 自动回退）
+│   ├── api_batch.py           # 接口批量提取：分页请求、字段路径解析、多 URL 拆分、并发下载与提取
 │   ├── attack.py              # 攻击模拟
 │   ├── recovery.py            # 裁剪/透视/旋转自动恢复
-│   └── cli.py                 # 命令行实现
+│   ├── cli.py                 # 命令行实现
+│   └── gui/                   # Tkinter 图形界面
+│       ├── __init__.py        # gui.main 入口导出
+│       ├── __main__.py        # python -m qcore_watermark.gui
+│       ├── app.py             # 主窗口、分组侧边栏、后台任务、状态栏、toast、快捷键与插件页签管理
+│       ├── config.py          # GUI 配置持久化（主题/窗口/最近目录/各页默认参数）
+│       ├── common.py          # 主题配色/字体/样式、可滚动容器、图片预览、路径选择与基础页签
+│       ├── plugins.py         # 插件管理器、PluginAPI、工具/页签/钩子注册与示例插件源码
+│       ├── tab_generate.py    # 生成水印
+│       ├── tab_extract.py     # 提取水印
+│       ├── tab_blind.py       # 盲水印 / 自由水印
+│       ├── tab_attack.py      # 攻击模拟
+│       ├── tab_api.py         # 接口批量提取：分页接口配置、字段解析、预览与结果表
+│       ├── tab_recovery.py    # 几何恢复
+│       ├── tab_batch.py       # 批量处理
+│       ├── chooser.py         # 目录/图片统一选择对话框与递归扫描工具
+│       ├── tab_capacity.py    # 容量与 JSON 裁剪
+│       ├── tab_plugins.py     # 插件中心
+│       ├── tab_console.py     # 脚本控制台
+│       └── tab_about.py       # 设置与关于（主题/默认输出目录/环境自检）
+├── examples/
+│   └── plugins/
+│       └── example_plugin.py  # 可安装的示例插件（工具、页签、钩子）
 ├── tests/
-│   └── test_watermark.py      # 自测
+│   ├── test_watermark.py      # 核心自测（21 项）
+│   ├── test_gui_smoke.py      # GUI 冒烟测试（9 项，无 Tk 环境自动跳过）
+│   ├── test_gui_features.py   # GUI 功能细节测试（8 项，无 Tk 环境自动跳过）
+│   ├── test_batch_scan.py     # 批量目录/图片选择与递归扫描测试（5 项）
+│   └── test_api_batch.py      # 接口批量提取测试（12 项，含 GUI 集成、预览复制导出与布局稳定性）
 ├── tools/
 │   └── ios_watermark_harness.m # macOS 跨端验证 Objective-C 驱动
 ├── scripts/
 │   └── verify_ios_parity.py   # iOS ↔ Python 跨端一致性验证脚本
+├── packaging/
+│   ├── package.py             # 跨平台打包主脚本（自动构建虚拟环境、打包、校验、压缩）
+│   ├── QcoreWatermark.spec    # PyInstaller 打包配置
+│   ├── launch_gui.py          # 冻结应用入口
+│   ├── make_icon.py           # 生成 PNG / ICO / ICNS 应用图标
+│   ├── requirements-build.txt # 构建期依赖（pyinstaller>=6.10、tkinterdnd2>=0.4.0）
+│   └── README.md              # 打包说明
+├── package_macos.sh           # macOS 一键打包
+├── package_windows.bat        # Windows 一键打包
+├── package_linux.sh           # Linux 一键打包
 ├── pyproject.toml
 └── README.md
 ```

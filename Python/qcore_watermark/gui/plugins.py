@@ -1,0 +1,301 @@
+"""图形界面的开放插件系统：插件目录、钩子、自定义工具与自定义页签。"""
+
+from __future__ import annotations
+
+import importlib.util
+import os
+import sys
+import traceback
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Callable, Optional
+
+from .. import attack, blind, recovery, watermark
+from ..errors import BlindWatermarkOptions, WatermarkOptions
+
+HOOK_EVENTS = ("image_loaded", "result", "task_started", "task_finished", "app_ready")
+
+
+@dataclass
+class PluginRecord:
+    name: str
+    path: Path
+    module: Any = None
+    description: str = ""
+    error: Optional[str] = None
+
+
+@dataclass
+class ToolInfo:
+    name: str
+    callback: Callable[["PluginAPI"], Any]
+    description: str = ""
+    group: str = "插件"
+    plugin_name: str = ""
+
+
+@dataclass
+class TabInfo:
+    title: str
+    factory: Callable[[Any, "PluginAPI"], Any]
+    description: str = ""
+    plugin_name: str = ""
+
+
+@dataclass
+class PluginAPI:
+    """传递给插件的公开 API。
+
+    插件入口：在插件文件中定义 `register(api)`，可调用：
+    - `api.register_tool(name, callback, description="", group="插件")`
+    - `api.register_tab(title, factory, description="")`
+    - `api.register_hook(event, callback)`，事件见 `HOOK_EVENTS`
+    - `api.current_image_path` / `api.log(text)` / `api.refresh()` / `api.root`
+    - `api.watermark` / `api.blind` / `api.attack` / `api.recovery`
+    注意：工具 callback 在后台线程执行，只做计算与文件处理，不要直接操作 Tk 控件；
+    需要更新界面时返回文本/字典/图片，或通过 api.log / api.refresh 投递到主线程。
+    页签 factory 在主线程构建，可使用任意 ttk/tk 控件。
+    """
+
+    manager: "PluginManager"
+    plugin_name: str = ""
+
+    def __init__(self, manager: "PluginManager", plugin_name: str):
+        self.manager = manager
+        self.plugin_name = plugin_name
+        self.watermark_module = watermark
+        self.blind_module = blind
+        self.attack_module = attack
+        self.recovery_module = recovery
+        self.watermark = watermark
+        self.blind = blind
+        self.attack = attack
+        self.recovery = recovery
+
+    @property
+    def root(self):
+        return self.manager.app.root
+
+    @property
+    def current_image_path(self) -> Optional[str]:
+        return self.manager.app.current_image_path
+
+    def log(self, message: str) -> None:
+        text = f"[插件:{self.plugin_name}] {message}"
+        app = self.manager.app
+        if hasattr(app, "post_log"):
+            app.post_log(text)
+        else:
+            app.log(text)
+
+    def refresh(self) -> None:
+        app = self.manager.app
+        if hasattr(app, "post"):
+            app.post(app.refresh_plugins_ui)
+        else:
+            app.refresh_plugins_ui()
+
+    def register_tool(self, name: str, callback: Callable[["PluginAPI"], Any],
+                      description: str = "", group: str = "插件") -> None:
+        if not callable(callback):
+            raise TypeError("register_tool 的 callback 必须可调用")
+        self.manager.tools.append(ToolInfo(
+            name=str(name), callback=callback, description=description,
+            group=str(group), plugin_name=self.plugin_name,
+        ))
+
+    def register_tab(self, title: str, factory: Callable[[Any, "PluginAPI"], Any],
+                     description: str = "") -> None:
+        if not callable(factory):
+            raise TypeError("register_tab 的 factory 必须可调用")
+        self.manager.tabs.append(TabInfo(
+            title=str(title), factory=factory, description=description,
+            plugin_name=self.plugin_name,
+        ))
+
+    def register_hook(self, event: str, callback: Callable[..., Any]) -> None:
+        if event not in HOOK_EVENTS:
+            raise ValueError(f"未知钩子事件：{event}；可用事件：{', '.join(HOOK_EVENTS)}")
+        if not callable(callback):
+            raise TypeError("register_hook 的 callback 必须可调用")
+        self.manager.hooks.setdefault(event, []).append((self.plugin_name, callback))
+
+
+class PluginManager:
+    """扫描并加载插件，维护注册的工具、页签与钩子。"""
+
+    def __init__(self, app, extra_dirs: Optional[list[str]] = None,
+                 default_dir: Optional[str] = None):
+        self.app = app
+        self.extra_dirs: list[Path] = []
+        self.records: list[PluginRecord] = []
+        self.manual_files: list[Path] = []
+        self.tools: list[ToolInfo] = []
+        self.tabs: list[TabInfo] = []
+        self.hooks: dict[str, list[tuple[str, Callable[..., Any]]]] = {e: [] for e in HOOK_EVENTS}
+        self._counter = 0
+        default_path = (Path(default_dir).expanduser() if default_dir
+                        else Path.home() / ".qcore_watermark" / "plugins")
+        self.default_dir = default_path
+        dirs: list[Path] = [default_path]
+        env = os.environ.get("QCORE_WATERMARK_PLUGIN_DIR", "")
+        for item in env.split(os.pathsep):
+            if item.strip():
+                dirs.append(Path(item).expanduser())
+        for item in extra_dirs or []:
+            dirs.append(Path(item).expanduser())
+        seen: set[str] = set()
+        for d in dirs:
+            key = str(d.resolve()) if d.exists() else str(d)
+            if key not in seen:
+                seen.add(key)
+                self.extra_dirs.append(d)
+
+    @property
+    def directories(self) -> list[Path]:
+        return list(self.extra_dirs)
+
+    def load_all(self) -> list[PluginRecord]:
+        self.tools.clear()
+        self.tabs.clear()
+        for event in self.hooks:
+            self.hooks[event].clear()
+        self.records.clear()
+        seen_paths: set[str] = set()
+        for directory in self.directories:
+            try:
+                directory.mkdir(parents=True, exist_ok=True)
+            except OSError:
+                pass
+            if not directory.exists():
+                continue
+            for path in sorted(directory.glob("*.py")):
+                if path.name.startswith("_"):
+                    continue
+                key = str(path.resolve())
+                if key in seen_paths:
+                    continue
+                seen_paths.add(key)
+                self.load_file(path, reloading=True)
+        for path in list(self.manual_files):
+            if not path.exists():
+                continue
+            key = str(path.resolve())
+            if key in seen_paths:
+                continue
+            seen_paths.add(key)
+            self.load_file(path, reloading=True)
+        self.app.log(f"插件加载完成：{len(self.records)} 个文件，"
+                     f"{sum(1 for r in self.records if r.error is None)} 个成功，"
+                     f"{len(self.tools)} 个工具，{len(self.tabs)} 个页签")
+        return list(self.records)
+
+    def load_file(self, path: Path, reloading: bool = False) -> PluginRecord:
+        path = Path(path).expanduser().resolve()
+        record = PluginRecord(name=path.stem, path=path)
+        self._counter += 1
+        module_name = f"qcore_wm_plugin_{path.stem}_{self._counter}"
+        try:
+            spec = importlib.util.spec_from_file_location(module_name, str(path))
+            if spec is None or spec.loader is None:
+                raise ImportError(f"无法创建插件模块：{path}")
+            module = importlib.util.module_from_spec(spec)
+            sys.modules[module_name] = module
+            spec.loader.exec_module(module)
+            record.module = module
+            record.description = str(getattr(module, "__doc__", "") or "").strip().splitlines()[0:1]
+            record.description = record.description[0] if record.description else ""
+            api = PluginAPI(self, path.stem)
+            if hasattr(module, "register"):
+                module.register(api)
+            elif hasattr(module, "PLUGIN") and callable(getattr(module, "PLUGIN")):
+                module.PLUGIN(api)
+            else:
+                record.error = "插件缺少 register(api) 入口"
+        except Exception as exc:  # noqa: BLE001
+            record.error = f"{type(exc).__name__}: {exc}"
+            self.app.log(f"插件加载失败 {path.name}：{record.error}\n{traceback.format_exc()}")
+        self.records.append(record)
+        if not reloading:
+            self.app.refresh_plugins_ui()
+        return record
+
+    def emit(self, event: str, *args, **kwargs) -> None:
+        for plugin_name, callback in list(self.hooks.get(event, [])):
+            try:
+                callback(*args, **kwargs)
+            except Exception as exc:  # noqa: BLE001
+                self.app.log(f"[插件:{plugin_name}] 钩子 {event} 执行失败：{exc}")
+
+    def run_tool(self, tool: ToolInfo) -> Any:
+        api = PluginAPI(self, tool.plugin_name)
+        return tool.callback(api)
+
+    def add_manual_file(self, path: Path) -> None:
+        resolved = Path(path).expanduser().resolve()
+        if resolved not in self.manual_files:
+            self.manual_files.append(resolved)
+
+    def install_example(self) -> Path:
+        self.default_dir.mkdir(parents=True, exist_ok=True)
+        target = self.default_dir / "example_plugin.py"
+        target.write_text(EXAMPLE_PLUGIN_SOURCE, encoding="utf-8")
+        return target
+
+
+EXAMPLE_PLUGIN_SOURCE = '''"""QcoreScanKit 水印 GUI 示例插件。
+
+演示如何注册自定义工具、页签与事件钩子。可直接修改后点击“重新加载插件”。
+"""
+
+import tkinter as tk
+from tkinter import ttk
+
+PLUGIN_VERSION = "1.0"
+
+
+def register(api):
+    def inspect_current(plugin_api):
+        path = plugin_api.current_image_path
+        if not path:
+            return {"text": "当前没有打开的图片，请先在任意页面选择一张图片。"}
+        from PIL import Image
+        img = Image.open(path)
+        return {
+            "text": f"当前图片：{path}\\n尺寸：{img.width} × {img.height}\\n模式：{img.mode}",
+            "image": img,
+        }
+
+    api.register_tool(
+        "查看当前图片信息",
+        inspect_current,
+        description="读取主界面最近一次选择的图片并显示尺寸与模式",
+        group="示例",
+    )
+
+    # 注意：钩子回调在主线程运行，可直接使用 api.log / api.refresh
+    api.register_hook("image_loaded", lambda path, _api=api: _api.log(f"打开图片：{path}"))
+
+    def build_tab(parent, plugin_api):
+        frame = ttk.Frame(parent, padding=16)
+        ttk.Label(frame, text="示例插件页签", style="Title.TLabel").pack(anchor="w")
+        ttk.Label(
+            frame,
+            text="这是由插件动态注册的页签，可自由放置任意 ttk / tk 控件并调用 watermark、blind、attack、recovery。",
+            style="Subtitle.TLabel",
+            wraplength=720,
+        ).pack(anchor="w", pady=(6, 12))
+        info = tk.StringVar(value="点击下方按钮调用核心 API")
+        ttk.Label(frame, textvariable=info, style="Section.TLabel").pack(anchor="w", pady=(4, 8))
+
+        def show_capacity():
+            max_ext = plugin_api.watermark.extended_max_payload_bytes(1200, 1200)
+            rec = plugin_api.watermark.recommended_payload_capacity(1200, 1200)
+            info.set(f"1200x1200：扩展最大 {max_ext} 字节，推荐容量 {rec} 字节")
+            plugin_api.log(info.get())
+
+        ttk.Button(frame, text="计算 1200x1200 容量", command=show_capacity).pack(anchor="w")
+        return frame
+
+    api.register_tab("示例插件", build_tab, description="插件自定义页签示例")
+'''

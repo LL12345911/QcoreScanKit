@@ -8,7 +8,9 @@
     print(result.text)
 """
 
-from . import attack, blind, recovery, watermark
+__version__ = "1.2.0"
+
+from . import api_batch, attack, blind, recovery, watermark
 from .errors import (
     ATTACK_ERROR_DOMAIN,
     BLIND_ERROR_DOMAIN,
@@ -97,7 +99,7 @@ from .watermark import (
 )
 
 __all__ = [
-    "attack", "blind", "recovery", "watermark",
+    "api_batch", "attack", "blind", "recovery", "watermark",
     "QCWatermarkError", "WatermarkOptions", "WatermarkResult",
     "BlindWatermarkOptions", "BlindWatermarkResult", "BlindWatermarkRawResult",
     "CropSearchOptions", "CropMatch", "Quad",
@@ -122,4 +124,5 @@ __all__ = [
     "DEFAULT_CARRIER_SIZE", "BLIND_MAX_PAYLOAD_BYTES", "BLIND_LEGACY_MAX_PAYLOAD_BYTES",
     "BLIND_DEFAULT_CARRIER_SIZE",
     "WATERMARK_ERROR_DOMAIN", "BLIND_ERROR_DOMAIN", "ATTACK_ERROR_DOMAIN", "RECOVERY_ERROR_DOMAIN",
+    "__version__",
 ]
