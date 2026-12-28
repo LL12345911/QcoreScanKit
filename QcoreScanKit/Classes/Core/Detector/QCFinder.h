@@ -373,7 +373,8 @@ BOOL QCFindConcentricPatternCorners(QCBitMatrix *bm, QCPoint center, double modu
     }
 
     const int numRays = 48;
-    double step = fmax(0.25, moduleSize * 0.2);
+    // 射线步长收紧到约 0.06 个模块，减少菱形/小码眼外轮廓采样的锯齿误差，避免外推角点整体外扩。
+    double step = fmax(0.2, moduleSize * 0.06);
     double maxDist = moduleSize * 6.2;
 
     QCPoint outerPts[48];
@@ -498,12 +499,39 @@ BOOL QCFindConcentricPatternCorners(QCBitMatrix *bm, QCPoint center, double modu
     }
 
     QCQuad ordered = QCQuadOrderCornersClockwise(rawCorners);
+    double sideSum = 0.0;
     for (int i = 0; i < 4; i++) {
         double sideLen = QCDist(ordered.p[i], ordered.p[(i + 1) % 4]);
         if (sideLen < 4.0 * moduleSize || sideLen > 10.5 * moduleSize) {
             memcpy(outCorners, zero, sizeof(zero));
             return NO;
         }
+        sideSum += sideLen;
+    }
+    // 菱形等轴对齐码眼拟合出的四角实际是菱形顶点，边长约 4.95 个模块；
+    // 相邻两个菱形顶点相对中心的向量相加即可还原 7×7 外框的真实方形角点。
+    if (sideSum * 0.25 < 5.8 * moduleSize) {
+        if (sideSum * 0.25 < 4.4 * moduleSize) {
+            memcpy(outCorners, zero, sizeof(zero));
+            return NO;
+        }
+        QCPoint verts[4];
+        for (int i = 0; i < 4; i++) {
+            QCPoint v = QCPointSub(ordered.p[i], center);
+            double len = hypot(v.x, v.y);
+            // 二值轮廓拟合出的菱形顶点会因像素相位略有外扩，统一归一化到 3.5 个模块半径再合成方框角点。
+            double k = len > 1e-6 ? (3.5 * moduleSize / len) : 1.0;
+            verts[i] = QCPointAdd(center, QCPointMake(v.x * k, v.y * k));
+        }
+        QCPoint expanded[4];
+        for (int i = 0; i < 4; i++) {
+            QCPoint va = QCPointSub(verts[i], center);
+            QCPoint vb = QCPointSub(verts[(i + 1) % 4], center);
+            expanded[i] = QCPointAdd(center, QCPointAdd(va, vb));
+        }
+        QCQuad remapped = QCQuadOrderCornersClockwise(expanded);
+        for (int i = 0; i < 4; i++) { outCorners[i] = remapped.p[i]; }
+        return YES;
     }
 
     for (int i = 0; i < 4; i++) { outCorners[i] = ordered.p[i]; }
@@ -671,7 +699,10 @@ static inline QCConcentricPattern QCLocateConcentricCore(QCBitMatrix *bm, double
     if (ok1 && (d1.totalLen < 0.35 * hvAvg || d1.totalLen > 1.95 * hvAvg)) { ok1 = NO; }
     if (ok2 && (d2.totalLen < 0.35 * hvAvg || d2.totalLen > 1.95 * hvAvg)) { ok2 = NO; }
 
-    if (!ok1 && !ok2) { return zero; }
+    // 菱形等非对角对称码眼在 45° 方向上的内外环游程与方形码眼不同，对角校验会天然偏离
+    // 1:1:3:1:1；当水平与垂直双向均以高质量通过时，允许跳过对角校验，避免花式码眼无法识别。
+    BOOL strongOrthogonal = (h.score >= 0.70 && v.score >= 0.70);
+    if (!ok1 && !ok2 && !strongOrthogonal) { return zero; }
     // 只有一条对角线通过时，除非 tryHarder，要求 HV 质量足够高。
     if ((!ok1 || !ok2) && !tryHarder) {
         if (h.score < 0.45 || v.score < 0.45) { return zero; }

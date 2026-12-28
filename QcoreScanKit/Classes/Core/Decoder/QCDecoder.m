@@ -224,6 +224,53 @@ static void QCExtractCodewordAt(const bool *matrix, const uint8_t *conf, int dim
     *outConf = minC;
 }
 
+/// 构造中心遮挡区域的码字擦除下标列表。
+/// @param bitCoords 码字各位模块坐标表。
+/// @param totalData 数据码字数量。
+/// @param numBlocks 纠错分块数量。
+/// @param g1Count 第一组块数量。
+/// @param g1Data 第一组每块数据码字数量。
+/// @param g2Count 第二组块数量。
+/// @param block 当前块下标。
+/// @param dLen 当前块数据码字数量。
+/// @param ecPerBlock 每块纠错码字数量。
+/// @param dim 模块矩阵边长。
+/// @param radius 中心遮挡半径（占半边模块边长的比例）。
+/// @param outIdx 输出擦除下标缓冲区（长度至少 dLen + ecPerBlock）。
+/// @return 返回擦除数量；超过 ecPerBlock 或无效时返回 -1。
+static int QCBuildCenterEraseIndices(const uint8_t (*bitCoords)[8][2], int totalData, int numBlocks,
+                                     int g1Count, int g1Data, int g2Count, int block, int dLen,
+                                     int ecPerBlock, int dim, double radius, int *outIdx) {
+    int bLen = dLen + ecPerBlock;
+    double center = (double)(dim - 1) * 0.5;
+    double halfExtent = center * radius;
+    int count = 0;
+    for (int i = 0; i < bLen; i++) {
+        int rawIdx = 0;
+        if (i < g1Data) {
+            rawIdx = i * numBlocks + block;
+        } else if (i < dLen) {
+            rawIdx = g1Data * numBlocks + (i - g1Data) * g2Count + (block - g1Count);
+        } else {
+            rawIdx = totalData + (i - dLen) * numBlocks + block;
+        }
+        BOOL inside = NO;
+        for (int bit = 0; bit < 8; bit++) {
+            double r = (double)bitCoords[rawIdx][bit][0];
+            double c = (double)bitCoords[rawIdx][bit][1];
+            if (fabs(r - center) <= halfExtent && fabs(c - center) <= halfExtent) {
+                inside = YES;
+                break;
+            }
+        }
+        if (inside) {
+            if (count >= ecPerBlock) { return -1; }
+            outIdx[count++] = i;
+        }
+    }
+    return count;
+}
+
 /// QCDecodeRSBlocksFast：二维码解码相关计算。
 /// @param matrix 二维码模块矩阵数据。
 /// @param conf 模块置信度数组。
@@ -238,7 +285,8 @@ static void QCExtractCodewordAt(const bool *matrix, const uint8_t *conf, int dim
 /// @return 返回处理结果对象或指针；失败或不存在时返回 nil / NULL。
 static uint8_t *QCDecodeRSBlocksFast(const bool *matrix, const uint8_t *conf, int dim,
                                      const QCVersionLayout *layout, int version, int ecLevel, int mask,
-                                     BOOL mirrored, int *outBitErrors, NSError **outError) {
+                                     BOOL mirrored, double centerEraseRadius, int *outBitErrors,
+                                     NSError **outError) {
     const QCECBlockSpec *spec = &QCECBlocks[version][ecLevel];
     int numBlocks = spec->group1.count + spec->group2.count;
     int ecPerBlock = spec->ecPerBlock;
@@ -270,7 +318,22 @@ static uint8_t *QCDecodeRSBlocksFast(const bool *matrix, const uint8_t *conf, in
 
     const uint8_t *conf0 = (conf != NULL) ? blkConf : NULL;
     int nErr = 0;
-    if (QCDecodeRSSoftBuf(blkBuf, b0Len, conf0, ecPerBlock, corrBuf, &nErr) < 0) {
+    int rsStatus = -1;
+    int eraseIdx0[256];
+    int eraseCount0 = 0;
+    BOOL centerErased0 = NO;
+    if (centerEraseRadius > 0.0) {
+        eraseCount0 = QCBuildCenterEraseIndices(bitCoords, totalData, numBlocks, g1Count, g1Data, g2Count,
+                                                0, g1Data, ecPerBlock, dim, centerEraseRadius, eraseIdx0);
+        if (eraseCount0 > 0 && QCDecodeRS(blkBuf, b0Len, ecPerBlock, eraseIdx0, eraseCount0, corrBuf, &nErr)) {
+            rsStatus = 0;
+            centerErased0 = YES;
+        }
+    }
+    if (rsStatus < 0) {
+        rsStatus = QCDecodeRSSoftBuf(blkBuf, b0Len, conf0, ecPerBlock, corrBuf, &nErr);
+    }
+    if (rsStatus < 0) {
         if (outError) { *outError = QCDecoderMakeError(@"decoder: RS decode failed"); }
         return NULL;
     }
@@ -283,6 +346,13 @@ static uint8_t *QCDecodeRSBlocksFast(const bool *matrix, const uint8_t *conf, in
     memcpy(dataBytes, corrBuf, (size_t)g1Data);
     int totalBitErrors = 0;
     for (int i = 0; i < b0Len; i++) {
+        if (centerErased0) {
+            BOOL erased = NO;
+            for (int e = 0; e < eraseCount0; e++) {
+                if (eraseIdx0[e] == i) { erased = YES; break; }
+            }
+            if (erased) { continue; }
+        }
         if (blkBuf[i] != corrBuf[i]) {
             totalBitErrors += QCBitCount8((uint8_t)(blkBuf[i] ^ corrBuf[i]));
         }
@@ -312,7 +382,22 @@ static uint8_t *QCDecodeRSBlocksFast(const bool *matrix, const uint8_t *conf, in
 
         const uint8_t *confSlice = (conf != NULL) ? blkConf : NULL;
         nErr = 0;
-        if (QCDecodeRSSoftBuf(blkBuf, bLen, confSlice, ecPerBlock, corrBuf, &nErr) < 0) {
+        rsStatus = -1;
+        int eraseIdx[256];
+        int eraseCount = 0;
+        BOOL centerErased = NO;
+        if (centerEraseRadius > 0.0) {
+            eraseCount = QCBuildCenterEraseIndices(bitCoords, totalData, numBlocks, g1Count, g1Data, g2Count,
+                                                   b, dLen, ecPerBlock, dim, centerEraseRadius, eraseIdx);
+            if (eraseCount > 0 && QCDecodeRS(blkBuf, bLen, ecPerBlock, eraseIdx, eraseCount, corrBuf, &nErr)) {
+                rsStatus = 0;
+                centerErased = YES;
+            }
+        }
+        if (rsStatus < 0) {
+            rsStatus = QCDecodeRSSoftBuf(blkBuf, bLen, confSlice, ecPerBlock, corrBuf, &nErr);
+        }
+        if (rsStatus < 0) {
             free(dataBytes);
             if (outError) { *outError = QCDecoderMakeError(@"decoder: RS decode failed"); }
             return NULL;
@@ -321,6 +406,13 @@ static uint8_t *QCDecodeRSBlocksFast(const bool *matrix, const uint8_t *conf, in
         memcpy(dataBytes + dataOutOff, corrBuf, (size_t)dLen);
         dataOutOff += dLen;
         for (int i = 0; i < bLen; i++) {
+            if (centerErased) {
+                BOOL erased = NO;
+                for (int e = 0; e < eraseCount; e++) {
+                    if (eraseIdx[e] == i) { erased = YES; break; }
+                }
+                if (erased) { continue; }
+            }
             if (blkBuf[i] != corrBuf[i]) {
                 totalBitErrors += QCBitCount8((uint8_t)(blkBuf[i] ^ corrBuf[i]));
             }
@@ -378,35 +470,54 @@ static QCDecodeResult *QCDecodeOrientation(const bool *matrix, const uint8_t *co
 
     for (int idx = 0; idx < numCands; idx++) {
         QCFormatInfo cand = candBuf[idx];
-        NSError *rsErr = nil;
-        int bitErrors = 0;
-        uint8_t *dataBytes = QCDecodeRSBlocksFast(matrix, conf, dim, layout, version,
-                                                  cand.ecLevel, cand.mask, mirrored, &bitErrors, &rsErr);
-        if (dataBytes == NULL) {
-            if (idx == 0) { firstErr = rsErr; }
-            continue;
-        }
-
-        NSString *text = nil;
-        NSData *rawBytes = nil;
-        NSError *bsErr = nil;
         int totalData = QCECBlocks[version][cand.ecLevel].group1.count * QCECBlocks[version][cand.ecLevel].group1.dataCodewords +
                         QCECBlocks[version][cand.ecLevel].group2.count * QCECBlocks[version][cand.ecLevel].group2.dataCodewords;
-        BOOL ok = QCDecodeBitstream(dataBytes, totalData, version, &text, &rawBytes, &bsErr);
-        free(dataBytes);
-        if (!ok) {
-            if (idx == 0 || firstErr == nil) { firstErr = bsErr; }
-            continue;
-        }
+        // 正常软擦除失败时，对格式信息可信的候选追加“中心 Logo 遮挡”擦除重试；
+        // 仅擦除中心方形区域内的码字，避免大 Logo 场景局部码字置信度偏高导致纠错失败。
+        const double centerRadii[5] = { 0.16, 0.20, 0.24, 0.28, 0.32 };
+        int attemptCount = (cand.hammingDist <= 1) ? 6 : 1;
+        int plausibleLimit = (dim <= 21) ? 24 : (dim < 24 ? 24 : (dim > 48 ? 48 : dim));
+        QCDecodeResult *pendingResult = nil;
+        for (int attempt = 0; attempt < attemptCount; attempt++) {
+            double eraseRadius = (attempt == 0) ? 0.0 : centerRadii[attempt - 1];
+            NSError *rsErr = nil;
+            int bitErrors = 0;
+            uint8_t *dataBytes = QCDecodeRSBlocksFast(matrix, conf, dim, layout, version,
+                                                      cand.ecLevel, cand.mask, mirrored, eraseRadius,
+                                                      &bitErrors, &rsErr);
+            if (dataBytes == NULL) {
+                if (idx == 0 && attempt == 0) { firstErr = rsErr; }
+                continue;
+            }
 
-        NSString *ecName = [NSString stringWithUTF8String:QCECLevelName(cand.ecLevel)];
-        return [[QCDecodeResult alloc] initWithText:text
-                                           rawBytes:rawBytes
-                                            version:version
-                                            ecLevel:ecName
-                                               mask:cand.mask
-                                           mirrored:mirrored
-                                          bitErrors:bitErrors];
+            NSString *text = nil;
+            NSData *rawBytes = nil;
+            NSError *bsErr = nil;
+            BOOL ok = QCDecodeBitstream(dataBytes, totalData, version, &text, &rawBytes, &bsErr);
+            free(dataBytes);
+            if (!ok) {
+                if ((idx == 0 && attempt == 0) || firstErr == nil) { firstErr = bsErr; }
+                continue;
+            }
+
+            NSString *ecName = [NSString stringWithUTF8String:QCECLevelName(cand.ecLevel)];
+            QCDecodeResult *decoded = [[QCDecodeResult alloc] initWithText:text
+                                                                  rawBytes:rawBytes
+                                                                   version:version
+                                                                  ecLevel:ecName
+                                                                      mask:cand.mask
+                                                                  mirrored:mirrored
+                                                                 bitErrors:bitErrors];
+            if (bitErrors <= plausibleLimit) {
+                return decoded;
+            }
+            if (pendingResult == nil) {
+                pendingResult = decoded;
+            }
+        }
+        if (pendingResult != nil) {
+            return pendingResult;
+        }
     }
 
     if (outError) {

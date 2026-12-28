@@ -537,6 +537,80 @@ static CGImageRef QCTestCreateTransparentLogoImage(void) CF_RETURNS_RETAINED {
     XCTAssertEqual(error.code, QCoreErrorInvalidArgument);
 }
 
+- (void)testConfiguredStylePresetsGenerateAndDecode {
+    NSArray<NSString *> *presets = @[@"classic", @"rounded", @"ocean", @"sunset",
+                                     @"forest", @"violet", @"bars", @"midnight"];
+    QCQRGenerateOptions opts = QCQRGenerateOptionsDefault();
+    opts.pixelSize = 480;
+    opts.errorCorrectionLevel = QCQRErrorCorrectionLevelM;
+    NSString *text = @"https://caroltech.cn/test?style=presets";
+    for (NSString *preset in presets) {
+        NSError *error = nil;
+        CGImageRef image = QCQRCreatePresetStyleImage(text, &opts, preset, NULL, &error);
+        XCTAssertTrue(image != NULL, @"preset=%@ error=%@", preset, error);
+        if (image == NULL) { continue; }
+        XCTAssertEqual(CGImageGetWidth(image), (size_t)480, @"preset=%@", preset);
+        XCTAssertEqual(CGImageGetHeight(image), (size_t)480, @"preset=%@", preset);
+        QCQRResult *result = QCQRDecode(image, NULL, NULL);
+        XCTAssertTrue(result.decoded, @"preset=%@ should decode", preset);
+        XCTAssertEqualObjects(result.text, text, @"preset=%@", preset);
+        CGImageRelease(image);
+    }
+}
+
+- (void)testConfiguredStyleCustomShapesGradientAndLogo {
+    QCQRCodeStyle style = QCQRCodeStyleDefault();
+    style.moduleShape = QCQRModuleShapeStar;
+    style.eyeFrameShape = QCQREyeShapeDiamond;
+    style.eyeBallShape = QCQREyeShapeCircle;
+    style.dotFill = QCQRColorFillGradient(QCQRColorMake(0.05, 0.25, 0.75, 1.0),
+                                          QCQRColorMake(0.05, 0.65, 0.55, 1.0), 35.0);
+    style.customEyeColors = YES;
+    style.eyeFrameFill = QCQRColorFillSolid(QCQRColorMake(0.08, 0.10, 0.25, 1.0));
+    style.eyeBallFill = QCQRColorFillSolid(QCQRColorMake(0.85, 0.20, 0.15, 1.0));
+    style.backgroundFill = QCQRColorFillSolid(QCQRColorMake(0.98, 0.97, 0.90, 1.0));
+    style.logoShape = QCQRLogoShapeCircle;
+    style.logoScale = 0.20;
+    style.logoPadding = 0.08;
+    style.logoBackgroundColor = QCQRColorMake(1.0, 1.0, 1.0, 1.0);
+
+    CGImageRef logo = QCTestCreateLogoImage();
+    XCTAssertTrue(logo != NULL);
+    if (logo == NULL) { return; }
+    QCQRGenerateOptions opts = QCQRGenerateOptionsDefault();
+    opts.pixelSize = 600;
+    opts.quietZone = 6;
+    opts.version = 4;
+    opts.errorCorrectionLevel = QCQRErrorCorrectionLevelH;
+    NSString *text = @"CUSTOM STYLE 12345 中文";
+    NSError *error = nil;
+    CGImageRef image = QCQRCreateConfiguredStyleImage(text, &opts, style, logo, &error);
+    XCTAssertTrue(image != NULL, @"error=%@", error);
+    if (image != NULL) {
+        XCTAssertEqual(CGImageGetWidth(image), (size_t)600);
+        QCQRResult *result = QCQRDecode(image, NULL, NULL);
+        XCTAssertTrue(result.decoded);
+        XCTAssertEqualObjects(result.text, text);
+        CGImageRelease(image);
+    }
+    // 静区/版本非法时返回参数错误。
+    QCQRGenerateOptions bad = QCQRGenerateOptionsDefault();
+    bad.quietZone = 65;
+    error = nil;
+    image = QCQRCreateConfiguredStyleImage(@"BAD", &bad, style, logo, &error);
+    XCTAssertTrue(image == NULL);
+    if (image != NULL) { CGImageRelease(image); }
+    XCTAssertEqual(error.code, QCoreErrorInvalidArgument);
+    bad = QCQRGenerateOptionsDefault();
+    bad.version = 41;
+    error = nil;
+    image = QCQRCreateConfiguredStyleImage(@"BAD", &bad, style, logo, &error);
+    XCTAssertTrue(image == NULL);
+    if (image != NULL) { CGImageRelease(image); }
+    XCTAssertEqual(error.code, QCoreErrorInvalidArgument);
+    CGImageRelease(logo);
+}
+
 - (void)testMixedModeEmojiAndLongMixedText {
     NSArray<NSString *> *texts = @[
         @"订单12345678901234567890/ABC-999999999999/😀😃😄",

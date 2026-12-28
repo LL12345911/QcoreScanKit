@@ -92,6 +92,122 @@ FOUNDATION_EXPORT NSArray<QCQRResult *> *_Nullable QCQRDecodeAllData(NSData *dat
                                                                     NSError *_Nullable *_Nullable error)
     NS_SWIFT_NAME(decodeAllData(_:options:error:));
 
+#pragma mark - 可配置二维码样式 API
+
+/// RGBA 颜色，各分量范围 0...1。
+typedef struct {
+    CGFloat red;
+    CGFloat green;
+    CGFloat blue;
+    CGFloat alpha;
+} QCQRColor;
+
+/// 返回指定 RGBA 分量的颜色。
+FOUNDATION_EXPORT QCQRColor QCQRColorMake(CGFloat red, CGFloat green, CGFloat blue, CGFloat alpha)
+    NS_SWIFT_NAME(init(red:green:blue:alpha:));
+
+/// 二维码数据码点形状。
+typedef NS_ENUM(NSInteger, QCQRModuleShape) {
+    /// 方形（默认）。
+    QCQRModuleShapeSquare = 0,
+    /// 圆角方形。
+    QCQRModuleShapeRounded = 1,
+    /// 圆形。
+    QCQRModuleShapeCircle = 2,
+    /// 菱形。
+    QCQRModuleShapeDiamond = 3,
+    /// 星形。
+    QCQRModuleShapeStar = 4,
+    /// 横向胶囊条（按行合并连续深色模块）。
+    QCQRModuleShapeBar = 5,
+};
+
+/// 二维码定位码眼（外框 / 内点）形状。
+typedef NS_ENUM(NSInteger, QCQREyeShape) {
+    /// 方形（默认）。
+    QCQREyeShapeSquare = 0,
+    /// 圆角方形。
+    QCQREyeShapeRounded = 1,
+    /// 圆形。
+    QCQREyeShapeCircle = 2,
+    /// 菱形。
+    QCQREyeShapeDiamond = 3,
+};
+
+/// 二维码颜色填充模式。
+typedef NS_ENUM(NSInteger, QCQRColorFillMode) {
+    /// 纯色。
+    QCQRColorFillModeSolid = 0,
+    /// 线性渐变。
+    QCQRColorFillModeLinearGradient = 1,
+};
+
+/// 二维码颜色填充配置。
+typedef struct {
+    /// 填充模式。
+    QCQRColorFillMode mode;
+    /// 起始颜色（纯色模式仅使用该颜色）。
+    QCQRColor startColor;
+    /// 结束颜色（仅渐变模式使用）。
+    QCQRColor endColor;
+    /// 渐变角度（度）：0 为左→右，90 为上→下。
+    CGFloat angle;
+} QCQRColorFill;
+
+/// 创建纯色填充。
+FOUNDATION_EXPORT QCQRColorFill QCQRColorFillSolid(QCQRColor color);
+
+/// 创建线性渐变填充。
+FOUNDATION_EXPORT QCQRColorFill QCQRColorFillGradient(QCQRColor startColor,
+                                                        QCQRColor endColor,
+                                                        CGFloat angle);
+
+/// 中心 Logo 形状。
+typedef NS_ENUM(NSInteger, QCQRLogoShape) {
+    /// 保持原图方形。
+    QCQRLogoShapeOriginal = 0,
+    /// 圆角方形。
+    QCQRLogoShapeRounded = 1,
+    /// 圆形。
+    QCQRLogoShapeCircle = 2,
+};
+
+/// 可配置二维码样式（对应 Python `QRCodeStyle` 与 Demo 样式编辑器）。
+typedef struct {
+    /// 数据码点形状。
+    QCQRModuleShape moduleShape;
+    /// 码眼外框形状。
+    QCQREyeShape eyeFrameShape;
+    /// 码眼内点形状。
+    QCQREyeShape eyeBallShape;
+    /// 码点填充（纯色或渐变）。
+    QCQRColorFill dotFill;
+    /// 是否启用独立的码眼外框 / 内点颜色（NO 时跟随码点填充）。
+    BOOL customEyeColors;
+    /// 码眼外框填充。
+    QCQRColorFill eyeFrameFill;
+    /// 码眼内点填充。
+    QCQRColorFill eyeBallFill;
+    /// 背景填充。
+    QCQRColorFill backgroundFill;
+    /// Logo 形状。
+    QCQRLogoShape logoShape;
+    /// Logo 占整张图片边长的比例（0.06...0.35，默认 0.22）。
+    CGFloat logoScale;
+    /// Logo 留白占 Logo 区域的比例（0...0.25，默认 0.06）。
+    CGFloat logoPadding;
+    /// Logo 底色。
+    QCQRColor logoBackgroundColor;
+} QCQRCodeStyle;
+
+/// 默认样式：方形黑色码点、白色背景、圆角 Logo 白底。
+FOUNDATION_EXPORT QCQRCodeStyle QCQRCodeStyleDefault(void);
+
+/// 返回内置预设样式副本；未知名称回退经典黑白。
+/// 支持 name：classic / rounded / ocean / sunset / forest / violet / bars / midnight。
+FOUNDATION_EXPORT QCQRCodeStyle QCQRCodeStylePreset(NSString * _Nullable name)
+    NS_SWIFT_NAME(preset(_:));
+
 #pragma mark - 码图生成 API
 
 /// 根据文本生成 QR Code 位图。
@@ -128,6 +244,37 @@ FOUNDATION_EXPORT CGImageRef _Nullable QCQRCreateStyleImage(NSString *text,
                                                              CGImageRef _Nullable logoImage,
                                                              NSError *_Nullable *_Nullable error) CF_RETURNS_RETAINED
     NS_SWIFT_NAME(makeStyleImage(_:options:style:logoImage:error:));
+
+/// 根据文本生成可配置花式样式的 QR Code 位图。
+/// 支持码点/码眼形状、纯色或线性渐变、独立码眼配色、背景、静区、Logo 形状/占比/留白/底色；
+/// 纠错等级、版本、掩码与自动提升规则同 QCQRCreateImage（不会强制改为 H 级，由调用方按需设置）。
+/// @param text 待编码文本，不能为 nil 或空字符串。
+/// @param opts 生成选项；可为 NULL 使用默认选项。
+/// @param style 样式配置，可传 QCQRCodeStyleDefault() 或 QCQRCodeStylePreset(...)。
+/// @param logoImage 可选中心 Logo 位图；传 NULL 时不绘制 Logo。
+/// @param error 失败时写入错误对象：参数非法为 QCoreErrorInvalidArgument，超出容量为 QCoreErrorEncodeTooLong，
+///              位图分配/写出失败为 QCoreErrorImageWrite。
+/// @return 新创建的 CGImageRef（所有权已转移给调用方，需 CGImageRelease）；失败返回 NULL。
+FOUNDATION_EXPORT CGImageRef _Nullable QCQRCreateConfiguredStyleImage(NSString *text,
+                                                                      const QCQRGenerateOptions *_Nullable opts,
+                                                                      QCQRCodeStyle style,
+                                                                      CGImageRef _Nullable logoImage,
+                                                                      NSError *_Nullable *_Nullable error) CF_RETURNS_RETAINED
+    NS_SWIFT_NAME(makeConfiguredStyleImage(_:options:style:logoImage:error:));
+
+/// 根据文本与内置预设名称生成花式样式 QR Code 位图。
+/// @param text 待编码文本。
+/// @param opts 生成选项；可为 NULL 使用默认选项。
+/// @param presetName 预设名称（classic/rounded/ocean/sunset/forest/violet/bars/midnight），未知名称回退经典样式。
+/// @param logoImage 可选中心 Logo 位图。
+/// @param error 失败时写入错误对象。
+/// @return 新创建的 CGImageRef（所有权已转移给调用方，需 CGImageRelease）；失败返回 NULL。
+FOUNDATION_EXPORT CGImageRef _Nullable QCQRCreatePresetStyleImage(NSString *text,
+                                                                  const QCQRGenerateOptions *_Nullable opts,
+                                                                  NSString *presetName,
+                                                                  CGImageRef _Nullable logoImage,
+                                                                  NSError *_Nullable *_Nullable error) CF_RETURNS_RETAINED
+    NS_SWIFT_NAME(makePresetStyleImage(_:options:preset:logoImage:error:));
 
 /// 根据文本生成 QR Code 的 PNG 图片数据，便于保存或网络传输。
 /// 编码模式、版本与纠错能力规则同 QCQRCreateImage。
