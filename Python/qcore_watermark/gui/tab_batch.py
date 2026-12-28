@@ -797,12 +797,36 @@ class BatchTab(BaseTab):
         self.copy_result_btn.setEnabled(False)
         self.open_result_btn.setEnabled(False)
 
-    def _update_result_preview(self, record: dict) -> None:
+    def _preview_target(self, record: dict) -> Optional[Path]:
         output = str(record.get("output") or "")
         source = str(record.get("file") or "")
-        target = Path(output) if output and Path(output).is_file() else (
+        return Path(output) if output and Path(output).is_file() else (
             Path(source) if source and Path(source).is_file() else None
         )
+
+    def _visible_result_records(self) -> list[tuple[QTreeWidgetItem, dict]]:
+        records: list[tuple[QTreeWidgetItem, dict]] = []
+        for i in range(self.result_tree.topLevelItemCount()):
+            item = self.result_tree.topLevelItem(i)
+            if item is None:
+                continue
+            rec = self._result_items.get(id(item))
+            if not isinstance(rec, dict):
+                rec = item.data(0, Qt.ItemDataRole.UserRole)
+            if isinstance(rec, dict):
+                records.append((item, rec))
+        return records
+
+    def _select_result_record(self, record: dict) -> None:
+        for item, rec in self._visible_result_records():
+            if rec is record:
+                self.result_tree.setCurrentItem(item)
+                self.result_tree.scrollToItem(item)
+                self._on_result_select()
+                return
+
+    def _update_result_preview(self, record: dict) -> None:
+        target = self._preview_target(record)
         if target is None:
             self.result_preview.clear("对应图片不存在")
             return
@@ -810,6 +834,23 @@ class BatchTab(BaseTab):
             self.result_preview.set_image(target)
         except Exception as exc:  # noqa: BLE001
             self.result_preview.clear(f"预览失败：{exc}")
+            return
+        gallery: list[tuple[Path, dict, QTreeWidgetItem]] = []
+        for item, rec in self._visible_result_records():
+            path = self._preview_target(rec)
+            if path is not None:
+                gallery.append((path, rec, item))
+        images = [path for path, _rec, _item in gallery]
+        titles = [
+            f"{rec.get('name') or Path(str(rec.get('file', ''))).name} · {rec.get('status', '成功')}"
+            for _path, rec, _item in gallery
+        ]
+        current_item = self.result_tree.currentItem()
+        current = next((i for i, (_path, _rec, item) in enumerate(gallery) if item is current_item), 0)
+        self.result_preview.set_gallery(
+            images, current, titles,
+            lambda idx: self._select_result_record(gallery[idx][1]) if 0 <= idx < len(gallery) else None,
+        )
 
     def _on_result_select(self, *_args) -> None:
         record = self._selected_result_record()

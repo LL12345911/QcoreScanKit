@@ -204,6 +204,12 @@ class GuiFeatureTests(unittest.TestCase):
         self.assertEqual(bat.result_tree.topLevelItemCount(), 2)
         self.assertIn("成功 1 / 失败 1", bat.result_count_label.text())
         self.assertTrue(bat.export_json_btn.isEnabled())
+        viewer = bat.result_preview.viewer_data()
+        self.assertEqual(len(viewer[0]), 2)
+        self.assertEqual(viewer[1], 0)
+        viewer[3](1)
+        self.assertEqual(bat._selected_result_record()["status"], "成功")
+        self.assertEqual(bat.result_preview.viewer_data()[1], 1)
         bat.only_failed.setChecked(True)
         bat._refresh_result_view()
         self.assertEqual(bat.result_tree.topLevelItemCount(), 1)
@@ -297,6 +303,51 @@ class GuiFeatureTests(unittest.TestCase):
         about._toggle_theme()
         self.assertEqual(app.theme.name, "light")
         self.assertEqual(app.config.get("theme"), "light")
+
+    def test_075_preview_click_large_view_and_keyboard_switch(self):
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        from qcore_watermark.gui.common import ImagePreview, ImageViewerDialog
+        paths = []
+        for idx, color in enumerate(("red", "green", "blue"), start=1):
+            path = self.tmp_path / f"viewer_{idx}.png"
+            Image.new("RGB", (80 + idx * 10, 60), color).save(path)
+            paths.append(path)
+        changes = []
+        dlg = ImageViewerDialog(paths, 0, titles=["第一张", "第二张", "第三张"],
+                                on_index_changed=changes.append)
+        dlg.show()
+        self.qt_app.processEvents()
+        self.assertEqual(dlg.counter_label.text(), "1 / 3")
+        self.assertEqual(dlg.title_label.text(), "第一张")
+        QTest.keyClick(dlg, Qt.Key.Key_Right)
+        self.qt_app.processEvents()
+        self.assertEqual(dlg.current_index, 1)
+        self.assertEqual(dlg.counter_label.text(), "2 / 3")
+        self.assertEqual(dlg.title_label.text(), "第二张")
+        self.assertEqual(changes[-1], 1)
+        QTest.keyClick(dlg, Qt.Key.Key_D)
+        self.assertEqual(dlg.current_index, 2)
+        QTest.keyClick(dlg, Qt.Key.Key_Right)
+        self.assertEqual(dlg.current_index, 0)
+        QTest.keyClick(dlg, Qt.Key.Key_Left)
+        self.assertEqual(dlg.current_index, 2)
+        QTest.keyClick(dlg, Qt.Key.Key_Home)
+        self.assertEqual(dlg.current_index, 0)
+        QTest.keyClick(dlg, Qt.Key.Key_End)
+        self.assertEqual(dlg.current_index, 2)
+        dlg.close()
+
+        preview = ImagePreview(None, min_height=100)
+        preview.resize(220, 160)
+        preview.set_image(paths[0])
+        self.assertEqual(len(preview.viewer_data()[0]), 1)
+        with mock.patch("qcore_watermark.gui.common.ImageViewerDialog.exec", return_value=0) as exec_mock:
+            QTest.mouseClick(preview, Qt.MouseButton.LeftButton, pos=preview.rect().center())
+            self.qt_app.processEvents()
+            exec_mock.assert_called_once()
+        preview.clear()
+        self.assertEqual(preview.viewer_data()[0], [])
 
     def test_08_recovery_scale_rotate_auto_and_attack_combo(self):
         from qcore_watermark import attack

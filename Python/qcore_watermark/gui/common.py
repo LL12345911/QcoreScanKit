@@ -16,7 +16,7 @@ from PIL import Image
 from PySide6.QtCore import Qt, QSize, Signal
 from PySide6.QtGui import QGuiApplication, QImage, QPixmap
 from PySide6.QtWidgets import (
-    QApplication, QComboBox, QFileDialog, QFrame, QHBoxLayout, QLabel,
+    QApplication, QComboBox, QDialog, QFileDialog, QFrame, QHBoxLayout, QLabel,
     QLineEdit, QPlainTextEdit, QPushButton, QSizePolicy, QVBoxLayout, QWidget,
 )
 
@@ -515,38 +515,287 @@ class PathPicker(QWidget):
             self.set(chosen)
 
 
+class ImageViewerDialog(QDialog):
+    """大图查看对话框：支持键盘 ←/→（或 A/D）快速切换多张图片。"""
+
+    def __init__(self, images: Iterable[Any], index: int = 0,
+                 titles: Optional[Iterable[str]] = None,
+                 on_index_changed: Optional[Callable[[int], None]] = None,
+                 parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self._images = list(images)
+        self._titles = list(titles or [])
+        self._on_index_changed = on_index_changed
+        self._cache: dict[int, tuple[QPixmap, Image.Image]] = {}
+        self._pixmap: Optional[QPixmap] = None
+        self.current_index = 0
+        self.setWindowTitle("图片查看")
+        self.setModal(True)
+        self.setSizeGripEnabled(True)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setStyleSheet(
+            "QDialog { background: #0B0F17; }"
+            "QLabel { color: #E8EEF8; }"
+            "QPushButton { color: #EAF1FF; background: #1E293B; border: 1px solid #334155;"
+            " border-radius: 8px; padding: 6px 14px; }"
+            "QPushButton:hover { background: #2B3B52; }"
+            "QPushButton:disabled { color: #64748B; }"
+        )
+        root = QVBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
+        top = QHBoxLayout()
+        top.setContentsMargins(14, 10, 14, 8)
+        top.setSpacing(10)
+        self.title_label = QLabel("")
+        self.title_label.setStyleSheet("font-size: 15px; font-weight: 600;")
+        self.title_label.setMinimumWidth(0)
+        self.title_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.counter_label = QLabel("")
+        self.counter_label.setStyleSheet("color: #94A3B8;")
+        top.addWidget(self.title_label, 1)
+        top.addWidget(self.counter_label)
+        root.addLayout(top)
+        self.image_label = QLabel("")
+        self.image_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.image_label.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        self.image_label.setMinimumSize(480, 320)
+        self.image_label.setStyleSheet("QLabel { color: #CBD5E1; font-size: 14px; }")
+        root.addWidget(self.image_label, 1)
+        bottom = QHBoxLayout()
+        bottom.setContentsMargins(14, 8, 14, 12)
+        bottom.setSpacing(8)
+        self.hint_label = QLabel("")
+        self.hint_label.setStyleSheet("color: #94A3B8;")
+        self.prev_button = QPushButton("← 上一张")
+        self.next_button = QPushButton("下一张 →")
+        self.close_button = QPushButton("关闭 (Esc)")
+        for button in (self.prev_button, self.next_button, self.close_button):
+            button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.prev_button.clicked.connect(lambda: self.step(-1))
+        self.next_button.clicked.connect(lambda: self.step(1))
+        self.close_button.clicked.connect(self.accept)
+        bottom.addWidget(self.hint_label, 1)
+        bottom.addWidget(self.prev_button)
+        bottom.addWidget(self.next_button)
+        bottom.addWidget(self.close_button)
+        root.addLayout(bottom)
+        self._initial_resize()
+        self.set_index(index, notify=False)
+        self.setFocus()
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        self.setFocus()
+
+    def _initial_resize(self) -> None:
+        screen = QGuiApplication.primaryScreen()
+        if screen is None:
+            self.resize(1100, 760)
+            return
+        geo = screen.availableGeometry()
+        width = min(max(720, int(geo.width() * 0.9)), max(640, geo.width() - 40))
+        height = min(max(520, int(geo.height() * 0.85)), max(480, geo.height() - 60))
+        self.resize(width, height)
+
+    def set_index(self, index: int, notify: bool = True) -> None:
+        count = len(self._images)
+        if count == 0:
+            self.current_index = 0
+            self._pixmap = None
+            self.title_label.setText("图片查看")
+            self.counter_label.setText("")
+            self.image_label.setText("没有可查看的图片")
+            self.prev_button.setEnabled(False)
+            self.next_button.setEnabled(False)
+            return
+        new_index = index % count
+        self.current_index = new_index
+        self._update_ui()
+        if notify and self._on_index_changed is not None:
+            try:
+                self._on_index_changed(new_index)
+            except Exception:  # noqa: BLE001
+                pass
+
+    def step(self, delta: int) -> None:
+        if len(self._images) > 1:
+            self.set_index(self.current_index + delta, notify=True)
+
+    def _update_ui(self) -> None:
+        count = len(self._images)
+        index = self.current_index
+        title = self._titles[index] if index < len(self._titles) and self._titles[index] else f"图片 {index + 1}"
+        self.title_label.setText(str(title))
+        self.title_label.setToolTip(str(title))
+        self.counter_label.setText(f"{index + 1} / {count}")
+        multi = count > 1
+        self.prev_button.setVisible(multi)
+        self.next_button.setVisible(multi)
+        self.hint_label.setText("← / → 或 A / D 快速切换 · Home / End 首尾 · Esc 关闭" if multi else "Esc 关闭")
+        cached = self._cache.get(index)
+        if cached is None:
+            try:
+                pixmap, img = load_preview(self._images[index], max_size=(2560, 2560))
+            except Exception as exc:  # noqa: BLE001
+                self._pixmap = None
+                self.image_label.setPixmap(QPixmap())
+                self.image_label.setText(f"无法加载图片：{exc}")
+                return
+            cached = (pixmap, img)
+            self._cache[index] = cached
+            while len(self._cache) > 8:
+                self._cache.pop(next(iter(self._cache)))
+        self._pixmap = cached[0]
+        self._render()
+
+    def _render(self) -> None:
+        if self._pixmap is None or self._pixmap.isNull():
+            return
+        target = self.image_label.size()
+        if target.width() <= 8 or target.height() <= 8:
+            target = QSize(900, 600)
+        scaled = self._pixmap.scaled(target, Qt.AspectRatioMode.KeepAspectRatio,
+                                     Qt.TransformationMode.SmoothTransformation)
+        self.image_label.setText("")
+        self.image_label.setPixmap(scaled)
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        self._render()
+
+    def keyPressEvent(self, event) -> None:  # noqa: N802
+        key = event.key()
+        if key in (Qt.Key.Key_Left, Qt.Key.Key_Up, Qt.Key.Key_PageUp, Qt.Key.Key_A):
+            self.step(-1)
+            event.accept()
+            return
+        if key in (Qt.Key.Key_Right, Qt.Key.Key_Down, Qt.Key.Key_PageDown, Qt.Key.Key_D):
+            self.step(1)
+            event.accept()
+            return
+        if key == Qt.Key.Key_Home:
+            self.set_index(0, notify=True)
+            event.accept()
+            return
+        if key == Qt.Key.Key_End:
+            self.set_index(len(self._images) - 1, notify=True)
+            event.accept()
+            return
+        if key == Qt.Key.Key_Escape:
+            self.accept()
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+
 class ImagePreview(QFrame):
-    """自适应缩略预览组件。"""
+    """自适应缩略预览组件，支持点击查看大图与键盘左右切换。"""
 
     def __init__(self, parent: Optional[QWidget] = None, min_height: int = 190) -> None:
         super().__init__(parent)
         self.setObjectName("card")
         self.setMinimumHeight(min_height)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(8, 8, 8, 8)
         self.label = QLabel("暂无预览")
         self.label.setObjectName("hint")
         self.label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.label.setMinimumHeight(min_height - 16)
+        self.label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         layout.addWidget(self.label)
+        self.tip_label = QLabel("")
+        self.tip_label.setObjectName("hint")
+        self.tip_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        self.tip_label.setFixedHeight(16)
+        self.tip_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        layout.addWidget(self.tip_label)
         self.image: Optional[Image.Image] = None
         self._source_pil: Optional[Image.Image] = None
         self._source_pixmap: Optional[QPixmap] = None
+        self._gallery_images: list[Any] = []
+        self._gallery_titles: list[str] = []
+        self._gallery_index = 0
+        self._gallery_on_change: Optional[Callable[[int], None]] = None
+        self._update_interactivity()
 
     def set_image(self, image: Any) -> None:
         pixmap, img = load_preview(image)
         self.image = img
         self._source_pil = img
         self._source_pixmap = pixmap
+        self._gallery_images = []
+        self._gallery_titles = []
+        self._gallery_index = 0
+        self._gallery_on_change = None
+        self._update_interactivity()
         self._render()
+
+    def set_gallery(self, images: Iterable[Any], current_index: int = 0,
+                    titles: Optional[Iterable[str]] = None,
+                    on_index_changed: Optional[Callable[[int], None]] = None) -> None:
+        """设置多图切换列表；点击预览后可在查看器中用键盘左右切换。"""
+        self._gallery_images = list(images)
+        self._gallery_titles = list(titles or [])
+        self._gallery_index = max(0, min(int(current_index), max(0, len(self._gallery_images) - 1)))
+        self._gallery_on_change = on_index_changed
+        self._update_interactivity()
+
+    def viewer_data(self) -> tuple[list[Any], int, list[str], Optional[Callable[[int], None]]]:
+        if self._gallery_images:
+            return list(self._gallery_images), self._gallery_index, list(self._gallery_titles), self._gallery_on_change
+        if self._source_pil is not None:
+            return [self._source_pil], 0, [], None
+        return [], 0, [], None
+
+    def _update_interactivity(self) -> None:
+        images, _index, _titles, _callback = self.viewer_data()
+        if images:
+            self.setCursor(Qt.CursorShape.PointingHandCursor)
+            tip = "点击查看大图"
+            if len(images) > 1:
+                tip += "，支持 ← / → 快速切换"
+            self.setToolTip(tip)
+            self.tip_label.setText("点击查看大图 · ← / → 快速切换" if len(images) > 1 else "点击查看大图")
+        else:
+            self.unsetCursor()
+            self.setToolTip("")
+            self.tip_label.setText("")
 
     def clear(self, message: str = "暂无预览") -> None:
         self.image = None
         self._source_pil = None
         self._source_pixmap = None
+        self._gallery_images = []
+        self._gallery_titles = []
+        self._gallery_index = 0
+        self._gallery_on_change = None
+        self._update_interactivity()
         self.label.setPixmap(QPixmap())
         self.label.setText(message)
+
+    def _open_viewer(self) -> None:
+        images, index, titles, on_change = self.viewer_data()
+        if not images:
+            return
+        dialog = ImageViewerDialog(images, index, titles=titles, on_index_changed=on_change, parent=self.window())
+        dialog.exec()
+
+    def mousePressEvent(self, event) -> None:  # noqa: N802
+        if event.button() == Qt.MouseButton.LeftButton and self.viewer_data()[0]:
+            self._open_viewer()
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def keyPressEvent(self, event) -> None:  # noqa: N802
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space) and self.viewer_data()[0]:
+            self._open_viewer()
+            event.accept()
+            return
+        super().keyPressEvent(event)
 
     def _render(self) -> None:
         if self._source_pil is None:

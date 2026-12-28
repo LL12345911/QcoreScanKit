@@ -1172,6 +1172,27 @@ class ApiBatchTab(BaseTab):
         rec = item.data(0, Qt.ItemDataRole.UserRole)
         return rec if isinstance(rec, dict) else None
 
+    def _visible_records(self) -> list[tuple[QTreeWidgetItem, dict]]:
+        records: list[tuple[QTreeWidgetItem, dict]] = []
+        for i in range(self.tree.topLevelItemCount()):
+            item = self.tree.topLevelItem(i)
+            if item is None:
+                continue
+            rec = self._item_records.get(id(item))
+            if not isinstance(rec, dict):
+                rec = item.data(0, Qt.ItemDataRole.UserRole)
+            if isinstance(rec, dict):
+                records.append((item, rec))
+        return records
+
+    def _select_record(self, record: dict) -> None:
+        for item, rec in self._visible_records():
+            if rec is record:
+                self.tree.setCurrentItem(item)
+                self.tree.scrollToItem(item)
+                self._on_select()
+                return
+
     def _update_record_preview(self, record: dict) -> None:
         path_text = str(record.get("preview_path") or "")
         path = Path(path_text) if path_text else None
@@ -1183,6 +1204,24 @@ class ApiBatchTab(BaseTab):
             if record.get("status") == "成功":
                 parts.append("水印已识别")
             self.preview_info_label.setText(" · ".join(parts))
+            gallery: list[tuple[Path, dict, QTreeWidgetItem]] = []
+            for item, rec in self._visible_records():
+                p_text = str(rec.get("preview_path") or "")
+                p = Path(p_text) if p_text else None
+                if p is not None and p.is_file():
+                    gallery.append((p, rec, item))
+            images = [p for p, _rec, _item in gallery]
+            titles = []
+            for _p, rec, _item in gallery:
+                url = str(rec.get("url") or "")
+                tail = url.split("?")[0].rsplit("/", 1)[-1] or url
+                titles.append(f"#{rec.get('index', '')} {rec.get('status', '')} · {tail}")
+            current_item = self.tree.currentItem()
+            current = next((i for i, (_p, _rec, item) in enumerate(gallery) if item is current_item), 0)
+            self.result_preview.set_gallery(
+                images, current, titles,
+                lambda idx: self._select_record(gallery[idx][1]) if 0 <= idx < len(gallery) else None,
+            )
         else:
             if record.get("status") == "失败" and not record.get("width"):
                 message = "图片未下载成功，暂无预览"
