@@ -2085,11 +2085,6 @@ static uint8_t *QCWatermarkResampleRGBA(const uint8_t *src,
     return dest;
 }
 
-/// 创建顺时针旋转 90° 倍数后的图片副本，用于盲水印方向回退。
-/// 通过整像素搬运旋转，不使用浮点 CTM 绘制，避免重采样破坏 8×8 分块相位；旋转后水印仍可无损提取。
-/// @param image 输入图像，不能为 NULL。
-/// @param turns 顺时针旋转次数（1..3）。
-/// @return 返回新 CGImageRef（调用方负责 CGImageRelease）；失败返回 NULL。
 /// 释放旋转结果 CGDataProvider 持有的像素缓冲区。
 /// @param info 未使用。
 /// @param data 像素缓冲区指针。
@@ -2100,6 +2095,11 @@ static void QCWatermarkReleasePixelBuffer(void *info, const void *data, size_t s
     free((void *)data);
 }
 
+/// 创建顺时针旋转 90° 倍数后的图片副本，用于盲水印方向回退。
+/// 通过整像素搬运旋转，不使用浮点 CTM 绘制，避免重采样破坏 8×8 分块相位；旋转后水印仍可无损提取。
+/// @param image 输入图像，不能为 NULL。
+/// @param turns 顺时针旋转次数（1..3）。
+/// @return 返回新 CGImageRef（调用方负责 CGImageRelease）；失败返回 NULL。
 static CGImageRef QCWatermarkCreateRotatedImage(CGImageRef image, int turns) {
     size_t width = CGImageGetWidth(image);
     size_t height = CGImageGetHeight(image);
