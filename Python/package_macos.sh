@@ -1,8 +1,20 @@
 #!/usr/bin/env bash
-# 在 macOS 上打包 QcoreScanKit 水印工具为独立 .app（自带 Python 环境）。
+# 仅在 macOS 上打包 QcoreScanKit 水印工具为独立 .app（自带 Python 环境）。
 # 用法：bash package_macos.sh [--no-archive] [--python /path/to/python3.12]
 set -euo pipefail
 cd "$(dirname "$0")"
+
+HOST_SYSTEM="$(uname -s)"
+if [[ "$HOST_SYSTEM" != "Darwin" ]]; then
+  echo "错误：package_macos.sh 只能在 macOS 上运行（当前系统：$HOST_SYSTEM）。" >&2
+  echo "PyInstaller 不支持交叉编译，macOS 产物无法在其它系统上生成。" >&2
+  exit 2
+fi
+
+if [[ "${1:-}" == "--help" || "${1:-}" == "-h" ]]; then
+  python3 packaging/package.py --help
+  exit 0
+fi
 
 PY=""
 if [[ -n "${PACKAGE_PYTHON:-}" ]]; then
@@ -23,4 +35,4 @@ if [[ -z "$PY" ]]; then
   exit 1
 fi
 
-exec "$PY" packaging/package.py "$@"
+exec "$PY" packaging/package.py "$@" --target macos

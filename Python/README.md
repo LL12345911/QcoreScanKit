@@ -328,10 +328,14 @@ bash package_linux.sh      # Linux → dist/linux/QcoreWatermark/ + tar.gz
 package_windows.bat        # Windows → dist\windows\QcoreWatermark\QcoreWatermark.exe + zip
 ```
 
-- 构建机只需有 Python 3.9–3.14（带 tkinter）和网络；脚本自动创建 `.package-venv/` 安装 PyInstaller 与运行依赖，不影响系统环境；
-- 支持 `--python`、`--no-archive`、`--recreate-venv`、`--skip-venv-update`，详见 [`packaging/README.md`](packaging/README.md)；
-- PyInstaller 不支持交叉编译，三平台需分别在对应系统执行（可用 CI 三平台 runner 分别构建）；
-- 构建产物 `dist/`、`build/`、`.package-venv/` 已加入 `.gitignore`。
+- 构建机只需有 Python 3.9–3.14（带 tkinter）和网络；脚本自动创建按平台隔离的 `.package-venv-<target>/` 安装 PyInstaller 与运行依赖，不影响系统环境；
+- 支持 `--target`、`--python`、`--no-archive`、`--recreate-venv`、`--skip-venv-update`，详见 [`packaging/README.md`](packaging/README.md)；
+- PyInstaller 不支持交叉编译，三个脚本会强制校验目标平台，不会在 macOS 上误把 `package_linux.sh` 打成 macOS 包：
+  - `package_macos.sh` 仅 macOS；
+  - `package_linux.sh` 在 Linux 原生构建，macOS 安装 Docker Desktop 后会自动用 Linux 容器构建；
+  - `package_windows.bat` 仅 Windows（macOS 无法执行 `.bat`，请用 Windows 机器或 GitHub Actions）；
+  - 推送仓库后可在 GitHub Actions 手动运行 `Package Desktop Apps` 工作流，一次生成三平台压缩包；
+- 构建产物 `dist/`、`build/`、`.package-venv*/` 已加入 `.gitignore`。
 
 ## 与 iOS 端一致性说明
 

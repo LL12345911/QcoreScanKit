@@ -8,7 +8,8 @@
     python3 packaging/package.py --recreate-venv  # 重建独立构建虚拟环境
 
 说明：
-- 打包在哪个系统上运行，就生成哪个系统的产物（PyInstaller 不支持交叉编译）；
+- PyInstaller 不支持交叉编译：macOS / Windows / Linux 产物必须在对应系统上构建；
+- 入口脚本会显式传入 --target 校验主机，避免在 macOS 上误产出 macOS 包；
 - 构建机只需要有 Python 3.9+（带 tkinter）和网络来安装 PyInstaller，最终产物自带
   Python 解释器、Tcl/Tk、numpy、Pillow 以及项目源码，目标机器无需安装任何环境。
 """
@@ -25,7 +26,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 PACKAGING_DIR = Path(__file__).resolve().parent
-VENV_DIR = ROOT / ".package-venv"
 BUILD_DIR = ROOT / "build" / "pyinstaller"
 DIST_ROOT = ROOT / "dist"
 
@@ -36,6 +36,11 @@ def current_target() -> str:
     if sys.platform == "win32":
         return "windows"
     return "linux"
+
+
+HOST_TARGET = current_target()
+# 按主机平台隔离构建虚拟环境，避免 Docker/Linux 容器与宿主机共用同一个 venv 导致解释器失效。
+VENV_DIR = ROOT / f".package-venv-{HOST_TARGET}"
 
 
 def detect_arch() -> str:
@@ -260,16 +265,64 @@ def workspace_has(name: str) -> bool:
     return shutil.which(name) is not None
 
 
+def _platform_help(target: str) -> str:
+    if target == "windows":
+        return (
+            "Windows 产物请在 Windows 上执行 package_windows.bat，"
+            "或使用 GitHub Actions 的 package-desktop 工作流在 windows-latest 上构建。"
+        )
+    if target == "linux":
+        return (
+            "Linux 产物请在 Linux 上执行 package_linux.sh；"
+            "macOS 若已安装 Docker，可直接运行 bash package_linux.sh 自动在 Linux 容器内构建，"
+            "也可使用 GitHub Actions 的 package-desktop 工作流。"
+        )
+    return (
+        "macOS 产物请在 macOS 上执行 package_macos.sh，"
+        "或使用 GitHub Actions 的 package-desktop 工作流在 macos-latest 上构建。"
+    )
+
+
+def resolve_target_requested(requested: str) -> str:
+    alias = {
+        "auto": HOST_TARGET,
+        "macos": "macos",
+        "darwin": "macos",
+        "osx": "macos",
+        "windows": "windows",
+        "win": "windows",
+        "win32": "windows",
+        "linux": "linux",
+    }
+    key = (requested or "auto").strip().lower()
+    if key not in alias:
+        raise SystemExit(f"不支持的目标平台：{requested}（可选：auto / macos / windows / linux）")
+    return alias[key]
+
+
+def validate_target(requested: str) -> str:
+    target = resolve_target_requested(requested)
+    if target != HOST_TARGET:
+        raise SystemExit(
+            f"错误：当前主机是 {HOST_TARGET}，不能直接构建 {target} 产物。\n"
+            "PyInstaller 不支持交叉编译，打包脚本不会把其他平台的产物伪装成本平台应用。\n"
+            + _platform_help(target)
+        )
+    return target
+
+
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="打包 QcoreScanKit 水印图形界面为独立应用")
+    parser = argparse.ArgumentParser(description="打包 QcoreScanKit 水印图形界面为独立应用（仅支持当前主机平台）")
+    parser.add_argument("--target", default="auto",
+                        help="目标平台：auto / macos / windows / linux（必须与当前主机一致，PyInstaller 不支持交叉编译）")
     parser.add_argument("--python", default=None, help="用于构建虚拟环境的 Python 解释器路径")
     parser.add_argument("--no-archive", action="store_true", help="只生成应用目录，不生成压缩包")
     parser.add_argument("--recreate-venv", action="store_true", help="重新创建构建虚拟环境")
     parser.add_argument("--skip-venv-update", action="store_true", help="复用构建环境，不重新安装依赖")
     args = parser.parse_args(argv)
 
-    target = current_target()
-    log(f"目标平台：{target}（{platform.machine()}）")
+    target = validate_target(args.target)
+    log(f"目标平台：{target}（主机 {HOST_TARGET}，{platform.machine()}）")
 
     if args.skip_venv_update and venv_python_path().exists():
         build_py = venv_python_path()
