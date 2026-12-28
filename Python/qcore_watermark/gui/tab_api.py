@@ -339,8 +339,11 @@ class ApiBatchTab(BaseTab):
         rbar.addWidget(self.stats_label)
         rbar.addStretch(1)
         self.only_failed = QCheckBox("只看失败/已取消")
-        self.only_failed.toggled.connect(self._refresh_results_view)
+        self.only_failed.toggled.connect(self._on_only_failed_toggled)
         rbar.addWidget(self.only_failed)
+        self.only_success = QCheckBox("只看成功")
+        self.only_success.toggled.connect(self._on_only_success_toggled)
+        rbar.addWidget(self.only_success)
         self.result_card.body.addLayout(rbar)
 
         tools = QHBoxLayout()
@@ -873,8 +876,27 @@ class ApiBatchTab(BaseTab):
         for warning in info.get("warnings", []) or []:
             self.log(f"分页提示：{warning}")
 
+    def _on_only_failed_toggled(self, checked: bool) -> None:
+        if checked and self.only_success.isChecked():
+            self.only_success.blockSignals(True)
+            self.only_success.setChecked(False)
+            self.only_success.blockSignals(False)
+        self._refresh_results_view()
+
+    def _on_only_success_toggled(self, checked: bool) -> None:
+        if checked and self.only_failed.isChecked():
+            self.only_failed.blockSignals(True)
+            self.only_failed.setChecked(False)
+            self.only_failed.blockSignals(False)
+        self._refresh_results_view()
+
     def _record_passes_filter(self, record: dict) -> bool:
-        return not (bool(self.only_failed.isChecked()) and record.get("status") == "成功")
+        status = record.get("status", "成功")
+        if self.only_failed.isChecked():
+            return status != "成功"
+        if self.only_success.isChecked():
+            return status == "成功"
+        return True
 
     def _record_values(self, record: dict) -> list[str]:
         status = str(record.get("status", ""))
@@ -929,7 +951,7 @@ class ApiBatchTab(BaseTab):
             else:
                 self.empty_label.setText("尚未执行接口请求\n\n填写接口地址与字段路径后点击“开始请求并提取”")
         else:
-            self.empty_label.setText("当前筛选条件下没有记录\n\n可取消勾选“只看失败/已取消”查看全部结果")
+            self.empty_label.setText("当前筛选条件下没有记录\n\n可取消勾选筛选条件查看全部结果")
 
     def _update_stats(self) -> None:
         is_url_text = self._current_source == "url_text"
@@ -1087,7 +1109,7 @@ class ApiBatchTab(BaseTab):
                 self._on_select()
                 self.result_panel.set_hint("在左侧列表选择记录查看完整水印文本、算法、置信度与错误详情；可复制或导出。")
             else:
-                self.result_panel.set_hint("当前筛选条件下没有记录，可取消勾选“只看失败/已取消”查看全部结果。")
+                self.result_panel.set_hint("当前筛选条件下没有记录，可取消勾选筛选条件查看全部结果。")
         else:
             self.result_panel.set_result("\n".join(summary_lines))
             self.result_panel.set_details(details)

@@ -193,8 +193,11 @@ class AttackTab(BaseTab):
         hist_card = Card("攻击历史记录")
         h_tools = QHBoxLayout()
         self.only_failed_history = QCheckBox("只看失败/异常")
-        self.only_failed_history.toggled.connect(self._refresh_history_view)
+        self.only_failed_history.toggled.connect(self._on_only_failed_history_toggled)
         h_tools.addWidget(self.only_failed_history)
+        self.only_success_history = QCheckBox("只看成功")
+        self.only_success_history.toggled.connect(self._on_only_success_history_toggled)
+        h_tools.addWidget(self.only_success_history)
         self.export_history_btn = make_button("导出历史 JSON…", "secondary", self._export_history)
         self.clear_history_btn = make_button("清空历史", "secondary", self._clear_history)
         h_tools.addWidget(self.export_history_btn)
@@ -513,12 +516,34 @@ class AttackTab(BaseTab):
         return "验证成功"
 
     # ------------------------------------------------------------------ 历史
+    def _on_only_failed_history_toggled(self, checked: bool) -> None:
+        if checked and self.only_success_history.isChecked():
+            self.only_success_history.blockSignals(True)
+            self.only_success_history.setChecked(False)
+            self.only_success_history.blockSignals(False)
+        self._refresh_history_view()
+
+    def _on_only_success_history_toggled(self, checked: bool) -> None:
+        if checked and self.only_failed_history.isChecked():
+            self.only_failed_history.blockSignals(True)
+            self.only_failed_history.setChecked(False)
+            self.only_failed_history.blockSignals(False)
+        self._refresh_history_view()
+
+    def _history_passes_filter(self, record: dict) -> bool:
+        status = record.get("status")
+        if self.only_failed_history.isChecked():
+            return status in ("未检出", "验证异常")
+        if self.only_success_history.isChecked():
+            return status == "验证成功"
+        return True
+
     def _append_history(self, info: dict, status: str) -> None:
         record = dict(info)
         record["time"] = datetime.now().strftime("%H:%M:%S")
         record["status"] = status
         self._history.append(record)
-        if not self.only_failed_history.isChecked() or status in ("未检出", "验证异常"):
+        if self._history_passes_filter(record):
             self._insert_history_row(record)
         self._update_history_count()
 
@@ -540,7 +565,7 @@ class AttackTab(BaseTab):
     def _refresh_history_view(self, *_args) -> None:
         self.history_tree.clear()
         for record in self._history:
-            if self.only_failed_history.isChecked() and record.get("status") not in ("未检出", "验证异常"):
+            if not self._history_passes_filter(record):
                 continue
             self._insert_history_row(record)
         self._update_history_count()
@@ -550,8 +575,9 @@ class AttackTab(BaseTab):
         if not total:
             self.history_count_label.setText("暂无攻击记录")
             return
+        success = sum(1 for r in self._history if r.get("status") == "验证成功")
         failed = sum(1 for r in self._history if r.get("status") in ("未检出", "验证异常"))
-        self.history_count_label.setText(f"共 {total} 次攻击 · 失败/异常 {failed}")
+        self.history_count_label.setText(f"共 {total} 次攻击 · 成功 {success} · 失败/异常 {failed}")
 
     def _on_history_double_click(self, item: QTreeWidgetItem, _column: int) -> None:
         rec = item.data(0, Qt.ItemDataRole.UserRole) if item is not None else None

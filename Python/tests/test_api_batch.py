@@ -550,6 +550,20 @@ class ApiBatchTests(unittest.TestCase):
             self.assertEqual(tab._last_summary.get("success"), 3)
             self.assertEqual({r["text"] for r in tab._results}, {"API-水印-1", "API-水印-2", "API-水印-3"})
             self.assertEqual(tab.tree.topLevelItemCount(), 3)
+            tab._results.append({
+                "index": 4, "status": "失败", "error": "模拟失败",
+                "url": self.base("/img/broken.png"), "elapsed_ms": 2,
+            })
+            tab._refresh_results_view()
+            self.assertEqual(tab.tree.topLevelItemCount(), 4)
+            tab.only_success.setChecked(True)
+            self.assertEqual(tab.tree.topLevelItemCount(), 3)
+            tab.only_failed.setChecked(True)
+            self.assertFalse(tab.only_success.isChecked())
+            self.assertEqual(tab.tree.topLevelItemCount(), 1)
+            self.assertEqual(tab.tree.topLevelItem(0).text(1), "失败")
+            tab.only_failed.setChecked(False)
+            self.assertEqual(tab.tree.topLevelItemCount(), 4)
             first = tab.tree.topLevelItem(0)
             tab.tree.setCurrentItem(first)
             tab._on_select()

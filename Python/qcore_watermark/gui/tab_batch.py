@@ -203,8 +203,11 @@ class BatchTab(BaseTab):
         res_tools = QHBoxLayout()
         res_tools.setSpacing(8)
         self.only_failed = QCheckBox("只看失败/跳过")
-        self.only_failed.toggled.connect(self._refresh_result_view)
+        self.only_failed.toggled.connect(self._on_only_failed_toggled)
         res_tools.addWidget(self.only_failed)
+        self.only_success = QCheckBox("只看成功")
+        self.only_success.toggled.connect(self._on_only_success_toggled)
+        res_tools.addWidget(self.only_success)
         self.retry_btn = make_button("重试失败项", "secondary", self._retry_failed)
         res_tools.addWidget(self.retry_btn)
         res_tools.addStretch(1)
@@ -694,8 +697,27 @@ class BatchTab(BaseTab):
         self.log("已请求取消批量任务")
 
     # ------------------------------------------------------------------ 结果
+    def _on_only_failed_toggled(self, checked: bool) -> None:
+        if checked and self.only_success.isChecked():
+            self.only_success.blockSignals(True)
+            self.only_success.setChecked(False)
+            self.only_success.blockSignals(False)
+        self._refresh_result_view()
+
+    def _on_only_success_toggled(self, checked: bool) -> None:
+        if checked and self.only_failed.isChecked():
+            self.only_failed.blockSignals(True)
+            self.only_failed.setChecked(False)
+            self.only_failed.blockSignals(False)
+        self._refresh_result_view()
+
     def _passes_result_filter(self, record: dict) -> bool:
-        return not (bool(self.only_failed.isChecked()) and record.get("status") == "成功")
+        status = record.get("status", "成功")
+        if self.only_failed.isChecked():
+            return status != "成功"
+        if self.only_success.isChecked():
+            return status == "成功"
+        return True
 
     def _insert_result_row(self, record: dict) -> QTreeWidgetItem:
         item = QTreeWidgetItem([
