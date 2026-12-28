@@ -17,6 +17,13 @@
 #import "QCDemoSettingsViewController.h"
 #import <PhotosUI/PhotosUI.h>
 #import <QcoreScanKit/QcoreScanKit.h>
+#if __has_include(<QcoreScanKit/QCNativeVision.h>)
+#import <QcoreScanKit/QCNativeVision.h>
+#import "QCNativeVisionDemoViewController.h"
+#define QC_DEMO_HAS_NATIVE_VISION 1
+#else
+#define QC_DEMO_HAS_NATIVE_VISION 0
+#endif
 
 /// 连续扫描示例最多保留的结果数量，避免长时间扫描导致结果列表无限增长。
 static const NSUInteger kQCDemoMaxContinuousResults = 200;
@@ -39,6 +46,7 @@ static NSString * const kQCDemoEntryTwoDImage = @"home.image.twod";
 static NSString * const kQCDemoEntryGenerate = @"home.tool.generate";
 static NSString * const kQCDemoEntrySampleTest = @"home.tool.sample";
 static NSString * const kQCDemoEntryWatermark = @"home.tool.watermark";
+static NSString * const kQCDemoEntryNativeVision = @"home.tool.nativevision";
 static NSString * const kQCDemoEntryPushScan = @"home.integration.push";
 static NSString * const kQCDemoEntryCustomScan = @"home.integration.custom";
 static NSString * const kQCDemoEntryManualMulti = @"home.integration.multi";
@@ -99,6 +107,8 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
 @property (nonatomic, strong) UIButton *watermarkPageButton;
 /// 内置样本测试页入口。
 @property (nonatomic, strong) UIButton *sampleTestButton;
+/// Apple 原生视觉演示页入口。
+@property (nonatomic, strong) QCDemoCardButton *nativeVisionButton;
 /// 当前相册选图完成后要执行的测试类型。
 @property (nonatomic, assign) QCDemoImagePickerMode imagePickerMode;
 @property (nonatomic, strong) UILabel *continuousLabel;
@@ -176,6 +186,7 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
     [self.contentScrollView addSubview:self.mixedScannerButton];
     [self.contentScrollView addSubview:self.watermarkPageButton];
     [self.contentScrollView addSubview:self.sampleTestButton];
+    [self.contentScrollView addSubview:self.nativeVisionButton];
     [self.contentScrollView addSubview:self.toolSectionLabel];
     [self.contentScrollView addSubview:self.integrationSectionLabel];
     [self.contentScrollView addSubview:self.generateCardButton];
@@ -431,6 +442,20 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
     return _watermarkPageButton;
 }
 
+- (QCDemoCardButton *)nativeVisionButton {
+    if (!_nativeVisionButton) {
+        _nativeVisionButton = [[QCDemoCardButton alloc] initWithTitle:@"原生视觉（Vision / ARKit）"
+                                                             subtitle:@"不依赖第三方：条码、人脸、图像标签、对象、姿势、人像分割、文字识别"
+                                                             iconName:@"eye"
+                                                          accentColor:[UIColor systemTealColor]];
+        [_nativeVisionButton addTarget:self action:@selector(openNativeVisionPage) forControlEvents:UIControlEventTouchUpInside];
+#if !QC_DEMO_HAS_NATIVE_VISION
+        _nativeVisionButton.hidden = YES;
+#endif
+    }
+    return _nativeVisionButton;
+}
+
 - (UIButton *)sampleTestButton {
     if (!_sampleTestButton) {
         _sampleTestButton = [[QCDemoCardButton alloc] initWithTitle:@"样本测试（内置 18 张样本）"
@@ -613,7 +638,7 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
                     buttons:@[self.smartImageTestButton, self.qrImageTestButton, self.oneDImageTestButton, self.twoDImageTestButton]
                        left:left width:contentWidth top:y];
     y = [self layoutSection:self.toolSectionLabel
-                    buttons:@[self.generateCardButton, self.sampleTestButton, self.watermarkPageButton]
+                    buttons:@[self.generateCardButton, self.sampleTestButton, self.watermarkPageButton, self.nativeVisionButton]
                        left:left width:contentWidth top:y];
     y = [self layoutSection:self.integrationSectionLabel
                     buttons:@[self.pushScanButton, self.customScanButton, self.manualMultiButton]
@@ -1729,6 +1754,20 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
     [self presentViewController:scanner animated:YES completion:nil];
 }
 
+/// 打开 Apple 原生视觉演示页。
+- (void)openNativeVisionPage {
+#if QC_DEMO_HAS_NATIVE_VISION
+    QCNativeVisionDemoViewController *page = [[QCNativeVisionDemoViewController alloc] init];
+    if (self.navigationController != nil) {
+        [self.navigationController pushViewController:page animated:YES];
+        return;
+    }
+    UINavigationController *navigationController = [[UINavigationController alloc] initWithRootViewController:page];
+    navigationController.modalPresentationStyle = UIModalPresentationFullScreen;
+    [self presentViewController:navigationController animated:YES completion:nil];
+#endif
+}
+
 /// 打开内置样本测试页：批量识别内置样本并展示通过率与耗时。
 #pragma mark - Settings
 
@@ -1746,7 +1785,7 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
 /// 入口标识与入口卡片按钮的映射表，用于按设置统一控制显隐。
 /// @return 标识到按钮的字典。
 - (NSDictionary<NSString *, QCDemoCardButton *> *)entryButtonsByIdentifier {
-    return @{
+    NSMutableDictionary<NSString *, QCDemoCardButton *> *map = [@{
         kQCDemoEntryScan: self.scanButton,
         kQCDemoEntryOneDScanner: self.oneDScannerButton,
         kQCDemoEntryTwoDScanner: self.twoDScannerButton,
@@ -1762,7 +1801,13 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
         kQCDemoEntryPushScan: self.pushScanButton,
         kQCDemoEntryCustomScan: self.customScanButton,
         kQCDemoEntryManualMulti: self.manualMultiButton,
-    };
+    } mutableCopy];
+#if QC_DEMO_HAS_NATIVE_VISION
+    map[kQCDemoEntryNativeVision] = self.nativeVisionButton;
+#else
+    self.nativeVisionButton.hidden = YES;
+#endif
+    return [map copy];
 }
 
 /// 提供给设置页的入口分组描述，分组与标题和首页保持一致。
@@ -1786,6 +1831,9 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
             [[QCDemoSettingItem alloc] initWithIdentifier:kQCDemoEntryGenerate title:@"自定义生成码图"],
             [[QCDemoSettingItem alloc] initWithIdentifier:kQCDemoEntrySampleTest title:@"样本测试"],
             [[QCDemoSettingItem alloc] initWithIdentifier:kQCDemoEntryWatermark title:@"水印码（生成 / 提取）"],
+#if QC_DEMO_HAS_NATIVE_VISION
+            [[QCDemoSettingItem alloc] initWithIdentifier:kQCDemoEntryNativeVision title:@"原生视觉（Vision / ARKit）"],
+#endif
         ]],
         [[QCDemoSettingSection alloc] initWithTitle:@"接入方式示例" items:@[
             [[QCDemoSettingItem alloc] initWithIdentifier:kQCDemoEntryPushScan title:@"Push 扫描页"],
