@@ -373,6 +373,14 @@ def main(argv: Optional[list[str]] = None) -> int:
                 return _print_result(result, args.json)
         parser.print_help()
         return 2
+    except ValueError as exc:
+        if args.command != "decode":
+            raise
+        if getattr(args, "json", False):
+            print(json.dumps({"success": False, "error": str(exc)}, ensure_ascii=False))
+        else:
+            print(f"错误: {exc}", file=sys.stderr)
+        return 2
     except QCWatermarkError as exc:
         if getattr(args, "json", False):
             print(json.dumps({"success": False, "error": str(exc), "code": exc.code}, ensure_ascii=False))

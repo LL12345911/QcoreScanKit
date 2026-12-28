@@ -46,6 +46,67 @@ class DecodeError(ValueError):
     """解码失败统一异常。"""
 
 
+SYMBOLOGY_ALIASES = {
+    "qr": "qr", "qrcode": "qr",
+    "oned": "1d", "1d": "1d", "barcode": "1d", "code128": "1d", "ean": "1d",
+    "datamatrix": "datamatrix", "dm": "datamatrix", "data-matrix": "datamatrix",
+    "data matrix": "datamatrix",
+    "aztec": "aztec",
+    "pdf417": "pdf417",
+    "maxicode": "maxicode",
+    "twod": "2d", "2d": "2d",
+}
+ALL_SYMBOLOGIES = ("qr", "1d", "datamatrix", "aztec", "pdf417", "maxicode")
+_TWO_D_SYMBOLOGIES = ("datamatrix", "aztec", "pdf417", "maxicode")
+
+
+def normalize_symbologies(symbologies) -> list[str]:
+    """规范化码制过滤参数；未知码制抛出 DecodeError，空参数表示全部码制。"""
+    if symbologies is None:
+        return list(ALL_SYMBOLOGIES)
+    if isinstance(symbologies, str):
+        raw_items = [symbologies] if symbologies.strip() else []
+    else:
+        raw_items = list(symbologies)
+    if not raw_items:
+        return list(ALL_SYMBOLOGIES)
+    out: list[str] = []
+    for raw in raw_items:
+        text = str(raw).strip()
+        if not text:
+            continue
+        key = SYMBOLOGY_ALIASES.get(text.lower())
+        if key is None:
+            raise DecodeError(f"unknown symbology: {raw}")
+        keys = _TWO_D_SYMBOLOGIES if key == "2d" else (key,)
+        for item in keys:
+            if item not in out:
+                out.append(item)
+    if not out:
+        return list(ALL_SYMBOLOGIES)
+    return out
+
+
+def type_filter_allows(enabled_types, kind: str) -> bool:
+    """判断 DecodeOptions.enabled_types 是否允许指定码制；空值表示不过滤。"""
+    if not enabled_types:
+        return True
+    raw_items = [enabled_types] if isinstance(enabled_types, str) else list(enabled_types)
+    if not raw_items:
+        return True
+    allowed: list[str] = []
+    for raw in raw_items:
+        text = str(raw).strip()
+        if not text:
+            continue
+        key = SYMBOLOGY_ALIASES.get(text.lower())
+        if key is None:
+            continue
+        keys = _TWO_D_SYMBOLOGIES if key == "2d" else (key,)
+        allowed.extend(keys)
+    return kind in allowed
+
+
 def load_gray(image: ImageLike, background: int = 255) -> np.ndarray:
     """载入为 uint8 灰度数组；RGBA 先按白底合成，JPEG 自动应用 EXIF 方向。"""
     if isinstance(image, np.ndarray):

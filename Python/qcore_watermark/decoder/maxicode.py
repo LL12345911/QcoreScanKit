@@ -21,7 +21,7 @@ from ..maxicode_tables import (
     MAXICODE_ORIENTATION_DARK,
     MAXICODE_WIDTH,
 )
-from .common import BarcodeResult, DecodeOptions, load_gray
+from .common import BarcodeResult, DecodeOptions, load_gray, type_filter_allows
 from .rs_generic import gf64_0x43
 
 _ROW_STEP_RATIO = 0.86602540378443864676
@@ -366,12 +366,15 @@ def _otsu(gray: np.ndarray) -> np.ndarray:
 
 
 def decode_maxicode(gray_or_image, options: Optional[DecodeOptions] = None) -> list[BarcodeResult]:
+    opts = options or DecodeOptions()
+    if not type_filter_allows(opts.enabled_types, "maxicode"):
+        return []
     gray = load_gray(gray_or_image)
     if gray.size == 0:
         return []
     masks = [_otsu(gray)]
-    # 尝试反色掩码
-    for inv in (False, True):
+    # 尝试反色掩码（allow_inverted=False 时仅扫描正向）
+    for inv in ((False, True) if opts.allow_inverted else (False,)):
         mask = masks[0] if not inv else ~masks[0]
         if mask.sum() < 100:
             continue

@@ -17,7 +17,7 @@ from typing import Optional
 import numpy as np
 from PIL import Image
 
-from .common import BarcodeResult, DecodeOptions, load_gray
+from .common import BarcodeResult, DecodeOptions, load_gray, type_filter_allows
 from .rs_generic import gf929
 
 # ---------------------------------------------------------------------------
@@ -475,6 +475,8 @@ def _rotate_gray(gray: np.ndarray, angle: float) -> np.ndarray:
 
 def decode_pdf417(gray_or_image, options: Optional[DecodeOptions] = None) -> list[BarcodeResult]:
     opts = options or DecodeOptions()
+    if not type_filter_allows(opts.enabled_types, "pdf417"):
+        return []
     gray = load_gray(gray_or_image)
     if gray.size == 0:
         return []
