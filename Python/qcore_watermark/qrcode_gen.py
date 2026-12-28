@@ -784,10 +784,14 @@ def _mask_to_array(mask_img: Image.Image, size: int) -> np.ndarray:
 def _draw_star_polygon(draw: ImageDraw.ImageDraw, cx: float, cy: float, radius: float, fill=255):
     pts = []
     steps = 24
+    exponent = 2.5
     for i in range(steps):
         t = 2.0 * math.pi * i / steps
-        x = cx + radius * (math.cos(t) ** 3)
-        y = cy + radius * (math.sin(t) ** 3)
+        c = math.cos(t)
+        s = math.sin(t)
+        # 与 iOS QCQRAddModuleSubpath 的 2.5 次幂凹边四角星保持一致，避免低分辨率下星形中心采样丢失。
+        x = cx + radius * math.copysign(abs(c) ** exponent, c)
+        y = cy + radius * math.copysign(abs(s) ** exponent, s)
         pts.append((x, y))
     draw.polygon(pts, fill=fill)
 
@@ -952,7 +956,7 @@ def render_qr_image(
     # Logo（中心叠加）
     if logo is not None and style.logo_scale > 0.0:
         if isinstance(logo, (str, Path)):
-            logo_img = Image.open(logo).convert("RGBA")
+            logo_img = Image.open(Path(logo).expanduser()).convert("RGBA")
         else:
             logo_img = logo.convert("RGBA")
         logo_box = max(8, int(round(side * max(0.06, min(0.35, style.logo_scale)))))

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import hashlib
+import os
+import tempfile
 import unittest
 
 from PIL import Image
@@ -122,6 +124,40 @@ class CodeGenAlgorithmTests(unittest.TestCase):
         rgb = img.convert("RGB")
         colors = rgb.getcolors(maxcolors=10_000_000) or []
         self.assertGreater(len(colors), 8)
+
+    def test_qr_star_geometry_and_tilde_logo_path(self):
+        class _FakeDraw:
+            def __init__(self):
+                self.points = None
+
+            def polygon(self, pts, fill=255):
+                self.points = pts
+
+        fake = _FakeDraw()
+        qrcode_gen._draw_star_polygon(fake, 0.0, 0.0, 100.0)
+        self.assertAlmostEqual(fake.points[0][0], 100.0, places=3)
+        expected = 100.0 * (0.5 ** 0.5) ** 2.5
+        self.assertAlmostEqual(fake.points[3][0], expected, places=3)
+        self.assertAlmostEqual(fake.points[3][1], expected, places=3)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            Image.new("RGBA", (64, 64), (20, 90, 200, 255)).save(os.path.join(tmp, "logo.png"))
+            old_home = os.environ.get("HOME")
+            os.environ["HOME"] = tmp
+            try:
+                img = qrcode_gen.render_qr_image(
+                    "TILDE-LOGO",
+                    qrcode_gen.QRGenerateOptions(ec_level="H", pixel_size=400),
+                    qrcode_gen.preset_style("rounded"),
+                    "~/logo.png",
+                )
+            finally:
+                if old_home is None:
+                    os.environ.pop("HOME", None)
+                else:
+                    os.environ["HOME"] = old_home
+        self.assertEqual(img.mode, "RGBA")
+        self.assertEqual(img.size, (400, 400))
 
     def test_qr_invalid_options_raise(self):
         with self.assertRaises(ValueError):
