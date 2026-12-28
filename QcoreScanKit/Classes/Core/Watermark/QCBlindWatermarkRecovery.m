@@ -259,7 +259,9 @@ static void QCBlindRecoveryResizeGrayArea(const float *src,
     }
     double scaleX = (double)srcWidth / (double)dstWidth;
     double scaleY = (double)srcHeight / (double)dstHeight;
-    float *tmp = (float *)malloc((size_t)srcHeight * (size_t)dstWidth * sizeof(float));
+    // calloc 而非 malloc：两个重采样循环对 tmp 全覆盖写入，但静态分析器无法
+    // 跨 malloc 尺寸与循环边界证明该不变量（报 garbage value）；清零后退化为确定值。
+    float *tmp = (float *)calloc((size_t)srcHeight, (size_t)dstWidth * sizeof(float));
     if (!tmp) {
         QCBlindRecoveryResizeGray(src, srcWidth, srcHeight, dst, dstWidth, dstHeight);
         return;
@@ -740,9 +742,8 @@ static void QCBlindRecoveryScaledTemplateSize(int templateWidth,
 /// @param templ 原始灰度模板。
 /// @param templateWidth 模板宽度。
 /// @param templateHeight 模板高度。
-/// @param scale 模板相对原图的缩放倍数。
-/// @param factorX 工作图像相对原图的横向比例。
-/// @param factorY 工作图像相对原图的纵向比例。
+/// @param rw 按缩放比例重采样后的模板宽度（工作图像坐标系）。
+/// @param rh 按缩放比例重采样后的模板高度（工作图像坐标系）。
 /// @param fullSearch YES 表示在整张工作图像中全范围搜索；NO 表示在 centerX/centerY 附近 margin 范围内搜索。
 /// @param centerX 局部搜索中心（左上角 x 坐标）。
 /// @param centerY 局部搜索中心（左上角 y 坐标）。
@@ -922,9 +923,8 @@ static BOOL QCBlindRecoveryBuildWork(const float *gray,
     double factor = (targetSide > 0 && maxSide > (double)targetSide) ? ((double)targetSide / maxSide) : 1.0;
     int workWidth = MAX(1, (int)llround((double)width * factor));
     int workHeight = MAX(1, (int)llround((double)height * factor));
-    if (workWidth == width && workHeight == height) {
-        factor = 1.0;
-    }
+    // 原实现此处曾把 factor 重置为 1.0，但 factor 之后再无读取点
+    //（factorX/factorY 直接由 workWidth/width 计算），属死存储，已删除。
     double factorX = (double)workWidth / (double)width;
     double factorY = (double)workHeight / (double)height;
     float *work = (float *)malloc((size_t)workWidth * (size_t)workHeight * sizeof(float));
@@ -965,9 +965,10 @@ QCBlindWatermarkCropSearchOptions QCBlindWatermarkCropSearchOptionsDefault(void)
 }
 
 /// 估算裁剪攻击的模板匹配参数（缩放与平移）。
-/// @param originalImage 原始未裁剪图像（模板）。
-/// @param croppedImage 待恢复的裁剪后图像。
-/// @param options 搜索范围与候选数量。
+/// @param originalImage 原始未裁剪图像。
+/// @param templateImage 匹配用模板（通常为 originalImage 的裁剪或降采样版本）。
+/// @param opts 搜索范围与候选数量；传 NULL 使用默认搜索选项。
+/// @param error 失败时写入错误对象，可为 NULL。
 /// @return 返回最佳匹配（含 scale/offset 与得分）；无法匹配时返回 nil。
 QCBlindWatermarkCropMatch *QCBlindWatermarkEstimateCropParameters(
     CGImageRef originalImage,
@@ -1107,11 +1108,12 @@ QCBlindWatermarkCropMatch *QCBlindWatermarkEstimateCropParameters(
     int mediumMargin = MAX(20, (int)ceil(8.0 * MAX(ratioX, ratioY)) + 8);
     double mediumStep = 0.0;
     double mediumLow = bestScale;
-    double mediumHigh = bestScale;
     int mediumCount = 1;
     if (!singleScale) {
         mediumLow = MAX(resolved.minScale, bestScale - 2.0 * coarseStep);
-        mediumHigh = MIN(effectiveMax, bestScale + 2.0 * coarseStep);
+        // mediumHigh 仅在本分支内使用（计算 mediumStep），声明局部化；
+        // 原先在分支外用 bestScale 初始化的值从未被读取，属死存储。
+        double mediumHigh = MIN(effectiveMax, bestScale + 2.0 * coarseStep);
         mediumCount = 9;
         mediumStep = (mediumHigh - mediumLow) / (double)(mediumCount - 1);
     }
@@ -1533,7 +1535,8 @@ static QCWatermarkResult *QCBlindRecoveryExtractCropCoreCandidates(const uint8_t
 
 /// 用原图作模板，对裁剪图做匹配、恢复并提取水印（一条龙）。
 /// @param templateImage 原始未裁剪图像（模板）。
-/// @param croppedImage 待恢复的裁剪后图像。
+/// @param cropRect 裁剪区域（模板图像坐标系）。
+/// @param originalSize 原始图像尺寸（与 cropRect 同坐标系）。
 /// @param error 接收失败原因（可为 NULL）。
 /// @return 返回提取结果；失败时返回 nil 并设置 error。
 QCWatermarkResult *QCBlindWatermarkExtractCropTemplate(CGImageRef templateImage,
@@ -2138,12 +2141,6 @@ static double QCBlindRecoveryQuadArea(const double pts[4][2]) {
     return fabs(sum) * 0.5;
 }
 
-/// 检测输入图片的内容边界四边形（白色/黑色留白或轻微透视）；无可见边框时返回 NO。
-/// @param src RGBA 像素。
-/// @param width 图片宽度。
-/// @param height 图片高度。
-/// @param outQuad 输出四角（左上、右上、左下、右下）。
-/// @return 检测到非全图内容边框返回 YES；否则返回 NO。
 /// 按指定背景色从 RGBA 图像中检测内容四边形。
 /// @param src 输入 RGBA 像素。
 /// @param width 图像宽度。
@@ -2507,13 +2504,15 @@ static BOOL QCBlindRecoveryQuadIsAxisAligned(QCBlindWatermarkQuad quad, CGRect *
 /// @param outHeight 输出高度。
 /// @param error 失败时写入错误对象。
 /// @return 返回新 CGImageRef；失败返回 NULL。
+/// 签名标注 CF_RETURNS_RETAINED：static 函数名不含 Create，但内部按 Create 契约
+/// 返回新 CGImageRef（+1 所有权），声明契约可让静态分析器正确跟踪调用方释放。
 static CGImageRef QCBlindRecoveryRenderPerspectiveFromRGBA(const uint8_t *src,
                                                            size_t srcWidth,
                                                            size_t srcHeight,
                                                            QCBlindWatermarkQuad corners,
                                                            size_t outWidth,
                                                            size_t outHeight,
-                                                           NSError **error) {
+                                                           NSError **error) CF_RETURNS_RETAINED {
     uint8_t *dst = (uint8_t *)calloc(outHeight, outWidth * 4);
     if (!dst) {
         if (error) {
@@ -2945,10 +2944,12 @@ static CGImageRef QCBlindRecoveryCreateCropImageFromRGBA(const uint8_t *src,
 /// @param outCorners 接收检测到的四角（可为 NULL）。
 /// @param error 接收失败原因（可为 NULL）。
 /// @return 返回矫正后的图像；失败时返回 NULL 并设置 error。
+// 定义处补充 CF_RETURNS_RETAINED 与头文件声明保持一致：
+// 静态分析器在同 TU 内分析调用点时以定义签名为准，缺标注时会把 +1 返回误判为借用引用。
 CGImageRef QCBlindWatermarkRecoverPerspectiveAuto(CGImageRef image,
                                                   CGSize outputSize,
                                                   QCBlindWatermarkQuad *outCorners,
-                                                  NSError **error) {
+                                                  NSError **error) CF_RETURNS_RETAINED {
     if (error) {
         *error = nil;
     }
@@ -4002,8 +4003,11 @@ static double QCBlindRecoveryEstimateRotationFromBorder(const uint8_t *rgba, siz
     if (!rgba || height < 96 || width < 96) {
         return NAN;
     }
-    double *gray = (double *)malloc(width * height * sizeof(double));
-    uint8_t *mask = (uint8_t *)malloc(width * height);
+    // calloc 而非 malloc：gray 由下方循环全覆盖写入（前置检查保证 width/height >= 96，
+    // corner 采样不会越界），但分析器无法跨前置检查与循环追踪该不变量（报 garbage），
+    // 清零后退化为确定值。
+    double *gray = (double *)calloc(width * height, sizeof(double));
+    uint8_t *mask = (uint8_t *)calloc(width * height, 1);
     if (!gray || !mask) {
         free(gray);
         free(mask);
@@ -4017,7 +4021,9 @@ static double QCBlindRecoveryEstimateRotationFromBorder(const uint8_t *rgba, siz
     const size_t cornerY[4] = {0, 0, height - 3, height - 3};
     double corners[4];
     for (int c = 0; c < 4; c++) {
-        double patch[9];
+        // patch 9 元素由下方双重循环全覆盖，防御性清零仅为消除分析器
+        // 无法证明循环覆盖时的未初始化误报。
+        double patch[9] = {0};
         for (int dy = 0; dy < 3; dy++) {
             for (int dx = 0; dx < 3; dx++) {
                 patch[dy * 3 + dx] = gray[(cornerY[c] + dy) * width + cornerX[c] + dx];
@@ -4128,9 +4134,11 @@ static double QCBlindRecoveryEstimateRotationFromBorder(const uint8_t *rgba, siz
 /// @param height 还原高度。
 /// @param error 失败时写入错误对象，可为 NULL。
 /// @return 返回候选图（调用方 CGImageRelease）；失败返回 NULL。
+/// 签名标注 CF_RETURNS_RETAINED：static 函数名不含 Create，但内部按 Create 契约
+/// 返回新 CGImageRef（+1 所有权），声明契约可让静态分析器正确跟踪调用方释放。
 static CGImageRef QCBlindRecoveryGeoCandidate(const uint8_t *src, size_t srcWidth, size_t srcHeight,
                                               double rotation, int turns, size_t width, size_t height,
-                                              NSError **error) {
+                                              NSError **error) CF_RETURNS_RETAINED {
     const uint8_t *base = src;
     size_t baseWidth = srcWidth, baseHeight = srcHeight;
     uint8_t *owned = NULL;

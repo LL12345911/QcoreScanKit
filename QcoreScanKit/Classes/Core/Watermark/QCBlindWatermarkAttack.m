@@ -337,6 +337,8 @@ static double QCBlindAttackNextUnit(uint64_t *state) {
 /// @param scale 缩放倍数（1 表示不缩放）。
 /// @param error 失败时写入错误对象。
 /// @return 返回新图像；失败返回 NULL。
+/// 签名标注 CF_RETURNS_RETAINED：函数名不含 Create，但语义为 Create 契约（+1 所有权），
+/// 显式声明可让静态分析器按正确契约跟踪，消除对 output 的泄漏误报。
 static CGImageRef QCBlindAttackCropAndScale(const uint8_t *src,
                                             size_t width,
                                             size_t height,
@@ -345,7 +347,7 @@ static CGImageRef QCBlindAttackCropAndScale(const uint8_t *src,
                                             size_t x2,
                                             size_t y2,
                                             double scale,
-                                            NSError **error) {
+                                            NSError **error) CF_RETURNS_RETAINED {
     size_t cropWidth = x2 - x1;
     size_t cropHeight = y2 - y1;
     uint8_t *crop = (uint8_t *)malloc(cropWidth * cropHeight * 4);

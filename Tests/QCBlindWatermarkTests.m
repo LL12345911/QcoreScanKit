@@ -119,7 +119,8 @@ static uint8_t *QCBlindTestCopyRGBAPixels(CGImageRef image, size_t *outWidth, si
 /// @param width 图像宽度。
 /// @param height 图像高度。
 /// @return 返回新 CGImageRef（调用方释放）；失败返回 NULL。
-static CGImageRef QCBlindTestImageFromRGBAPixels(const uint8_t *pixels, size_t width, size_t height) {
+/// 签名标注 CF_RETURNS_RETAINED：static helper 名字不含 Create，但语义为 Create 契约。
+static CGImageRef QCBlindTestImageFromRGBAPixels(const uint8_t *pixels, size_t width, size_t height) CF_RETURNS_RETAINED {
     NSData *data = [NSData dataWithBytes:pixels length:width * height * 4];
     CGDataProviderRef provider = CGDataProviderCreateWithCFData((__bridge CFDataRef)data);
     CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
@@ -143,7 +144,8 @@ static CGImageRef QCBlindTestImageFromRGBAPixels(const uint8_t *pixels, size_t w
 /// @param image 输入图像。
 /// @param factor 亮度倍率，例如 0.9 / 1.1。
 /// @return 返回新 CGImageRef（调用方释放）；失败返回 NULL。
-static CGImageRef QCBlindTestScaleBrightness(CGImageRef image, double factor) {
+/// 签名标注 CF_RETURNS_RETAINED：static helper 名字不含 Create，但语义为 Create 契约。
+static CGImageRef QCBlindTestScaleBrightness(CGImageRef image, double factor) CF_RETURNS_RETAINED {
     size_t width = 0;
     size_t height = 0;
     uint8_t *pixels = QCBlindTestCopyRGBAPixels(image, &width, &height);
@@ -166,7 +168,8 @@ static CGImageRef QCBlindTestScaleBrightness(CGImageRef image, double factor) {
 /// @param ratio 噪声像素比例（0..1）。
 /// @param seed 随机种子。
 /// @return 返回新 CGImageRef（调用方释放）；失败返回 NULL。
-static CGImageRef QCBlindTestAddSaltPepperNoise(CGImageRef image, double ratio, uint32_t seed) {
+/// 签名标注 CF_RETURNS_RETAINED：static helper 名字不含 Create，但语义为 Create 契约。
+static CGImageRef QCBlindTestAddSaltPepperNoise(CGImageRef image, double ratio, uint32_t seed) CF_RETURNS_RETAINED {
     size_t width = 0;
     size_t height = 0;
     uint8_t *pixels = QCBlindTestCopyRGBAPixels(image, &width, &height);
@@ -235,7 +238,8 @@ static CGImageRef QCBlindTestTransform(CGImageRef image, int quarterTurns, doubl
 /// @param widthRatio 遮挡宽度占图像宽度的比例。
 /// @param heightRatio 遮挡高度占图像高度的比例。
 /// @return 返回新 CGImageRef（调用方释放）；失败返回 NULL。
-static CGImageRef QCBlindTestOccludeCenter(CGImageRef image, double widthRatio, double heightRatio) {
+/// 签名标注 CF_RETURNS_RETAINED：static helper 名字不含 Create，但语义为 Create 契约。
+static CGImageRef QCBlindTestOccludeCenter(CGImageRef image, double widthRatio, double heightRatio) CF_RETURNS_RETAINED {
     size_t width = 0;
     size_t height = 0;
     uint8_t *pixels = QCBlindTestCopyRGBAPixels(image, &width, &height);

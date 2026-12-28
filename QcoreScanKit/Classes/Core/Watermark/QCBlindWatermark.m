@@ -1190,12 +1190,14 @@ static void QCBlindEmbedBlock64(const double original[4][4],
 /// @param opts 已校验的嵌入选项。
 /// @param error 失败时写入错误对象，可为 NULL。
 /// @return 返回嵌入后的新 CGImageRef（调用方负责 CGImageRelease）；失败返回 NULL。
+/// 签名标注 CF_RETURNS_RETAINED：函数名不含 Create，但语义为 Create 契约（+1 所有权），
+/// 显式声明可让静态分析器按正确契约跟踪，消除对 result 的泄漏误报。
 static CGImageRef QCBlindEmbedBitsBanded(CGImageRef image,
                                          const uint8_t *wmBits,
                                          int bitCount,
                                          BOOL affineMapping,
                                          const QCBlindWatermarkOptions *opts,
-                                         NSError **error) {
+                                         NSError **error) CF_RETURNS_RETAINED {
     size_t width = CGImageGetWidth(image);
     size_t height = CGImageGetHeight(image);
     if (!QCBlindImageSizeSupported(width, height)) {
@@ -1780,9 +1782,9 @@ static BOOL QCBlindKMeansBits(const double *values, int count, uint8_t *outBits)
     if (maxValue - minValue < 1e-9) {
         return NO;
     }
-    double center0 = minValue;
-    double center1 = maxValue;
-    double threshold = (center0 + center1) * 0.5;
+    // center0/center1 仅用于派生初始阈值；迭代中只更新 threshold（原实现的
+    // center 赋值从未被回读，属死存储，已并入阈值初值）。
+    double threshold = (minValue + maxValue) * 0.5;
     for (int iter = 0; iter < 300; iter++) {
         double sum0 = 0.0;
         double sum1 = 0.0;
@@ -1807,8 +1809,6 @@ static BOOL QCBlindKMeansBits(const double *values, int count, uint8_t *outBits)
             threshold = newThreshold;
             break;
         }
-        center0 = new0;
-        center1 = new1;
         threshold = newThreshold;
     }
     for (int i = 0; i < count; i++) {
@@ -1891,6 +1891,10 @@ static QCBlindWatermarkResult *QCBlindDecodeRawVotes(const double *raw,
     int perm[QCBlindFrameBits];
     QCBlindBuildWatermarkPermutation(opts->passwordWatermark, frameBits, perm);
     double averages[QCBlindFrameBits];
+    // 防御性清零：本数组经 perm 间接写入，Fisher-Yates 双射保证 [0,frameBits) 全覆盖，
+    // 但分析器无法跨函数证明该不变量（报 values[0] 未初始化）；万一置换实现退化，
+    // 未初始化栈内存会进入阈值判决与置信度计算（未定义行为），清零后退化为确定值。
+    memset(averages, 0, sizeof(averages));
     for (int i = 0; i < frameBits; i++) {
         averages[perm[i]] = raw[i];
     }
@@ -2478,11 +2482,13 @@ static uint8_t *QCBlindCopyGrayscalePixels(CGImageRef image,
 /// @param resolved 已校验的嵌入选项。
 /// @param error 失败时写入错误对象。
 /// @return 返回嵌入后的新 CGImageRef；失败返回 NULL。
+/// 签名标注 CF_RETURNS_RETAINED：函数名不含 Create，但语义为 Create 契约（+1 所有权）；
+/// 上游公开 API（QCBlindWatermarkEmbedBits 等）已在头文件声明同一契约，这里保持链路一致。
 static CGImageRef QCBlindEmbedRawBitsInternal(CGImageRef image,
                                               const uint8_t *originalBits,
                                               int bitCount,
                                               const QCBlindWatermarkOptions *resolved,
-                                              NSError **error) {
+                                              NSError **error) CF_RETURNS_RETAINED {
     size_t width = CGImageGetWidth(image);
     size_t height = CGImageGetHeight(image);
     long long capacity = QCBlindBlockCountForSize(width, height);

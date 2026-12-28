@@ -1384,10 +1384,12 @@ static CGImageRef QCWatermarkCreateExtendedCarrier(NSData *payloadData,
 /// @param blind 盲水印选项。
 /// @param error 失败时写入错误对象。
 /// @return 返回嵌入后的新 CGImageRef（调用方负责 CGImageRelease）；失败返回 NULL。
+/// 签名标注 CF_RETURNS_RETAINED：函数名不含 Create，但语义为 Create 契约（+1 所有权），
+/// 显式声明可让静态分析器按正确契约跟踪，消除对转调 QCBlindWatermarkEmbedBits 的泄漏误报。
 static CGImageRef QCWatermarkEmbedExtendedBlind(CGImageRef image,
                                                 NSData *payloadData,
                                                 const QCBlindWatermarkOptions *blind,
-                                                NSError **error) {
+                                                NSError **error) CF_RETURNS_RETAINED {
     size_t width = CGImageGetWidth(image);
     size_t height = CGImageGetHeight(image);
     NSUInteger capacityBits = QCWatermarkExtendedCapacityBits((int)width, (int)height);
