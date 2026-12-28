@@ -357,6 +357,7 @@ class ThemeManager:
         QFrame#currentImageChip:hover {{ border-color: {pal['accent']}; background: {pal['accent_soft']}; }}
         QFrame#sidebar {{ background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 {pal['sidebar_top']}, stop:1 {pal['sidebar']}); border: none; }}
         QScrollArea#navScroll, QScrollArea#navScroll > QWidget, QWidget#navContainer, QWidget#navGroup {{ background: transparent; border: none; }}
+        QStackedWidget#recoveryHolder, QStackedWidget#recoveryHolder > QWidget {{ background: transparent; border: none; }}
         QFrame#sidebarFooter {{ background: {pal['sidebar_hover']}; border: 1px solid {pal['sidebar_border']}; border-radius: 12px; }}
         QLabel {{ background: transparent; }}
         QLabel#title {{ font-size: 23px; font-weight: 700; color: {pal['text']}; }}
@@ -559,6 +560,7 @@ class Card(QFrame):
             accent.setFixedSize(4, 16)
             self.title_label = QLabel(title)
             self.title_label.setObjectName("section")
+            self.title_label.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
             header.addWidget(accent)
             header.addWidget(self.title_label, 1)
             self.outer.addLayout(header)

@@ -101,6 +101,7 @@ class RecoveryTab(BaseTab):
         self.mode_desc_label.setAlignment(self.mode_desc_label.alignment() | 0x40)  # AlignLeft|AlignTop
         cfg_card.body.addWidget(self.mode_desc_label)
         self.holder = QStackedWidget()
+        self.holder.setObjectName("recoveryHolder")
         self._build_mode_frames()
         cfg_card.body.addWidget(self.holder)
         left_col.addWidget(cfg_card)

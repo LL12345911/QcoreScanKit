@@ -10,7 +10,7 @@ from PIL import Image
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QAbstractItemView, QFileDialog, QGridLayout, QHBoxLayout, QLabel, QMessageBox,
-    QPlainTextEdit, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
+    QPlainTextEdit, QSizePolicy, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
 from .common import (
@@ -108,7 +108,8 @@ class PluginsTab(BaseTab):
         self.plugin_tree.setRootIsDecorated(False)
         self.plugin_tree.setAlternatingRowColors(True)
         self.plugin_tree.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
-        self.plugin_tree.setFixedHeight(160)
+        self.plugin_tree.setMinimumHeight(160)
+        self.plugin_tree.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         for col, width in ((0, 100), (1, 60), (2, 140), (3, 200)):
             self.plugin_tree.setColumnWidth(col, width)
         self.plugin_tree.header().setStretchLastSection(True)
@@ -373,5 +374,7 @@ class _SectionCard(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(12, 10, 12, 10)
         layout.setSpacing(6)
-        layout.addWidget(make_label(title, "section"))
+        title_label = make_label(title, "section")
+        title_label.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        layout.addWidget(title_label)
         self.body = layout

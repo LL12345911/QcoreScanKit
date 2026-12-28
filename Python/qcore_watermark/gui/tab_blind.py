@@ -71,6 +71,7 @@ class BlindTab(BaseTab):
         adv_layout.addWidget(make_label("passwordWatermark", "muted"), 1, 2)
         adv_layout.addWidget(self.pwd_wm_edit, 1, 3)
         flags = QHBoxLayout()
+        flags.setSpacing(18)
         self.fast_mode_cb = QCheckBox("fastMode")
         self.luma_only_cb = QCheckBox("lumaOnly")
         self.adaptive_cb = QCheckBox("adaptiveStrength")

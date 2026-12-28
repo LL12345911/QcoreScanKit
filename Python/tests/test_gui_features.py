@@ -441,6 +441,45 @@ class GuiFeatureTests(unittest.TestCase):
         self.assertIn("暂无预览", preview.empty_label.text())
         common.clear_preview_cache()
 
+    def test_078_card_titles_and_layout_alignment(self):
+        from PySide6.QtCore import QPoint
+        from PySide6.QtWidgets import QLabel, QSizePolicy
+        app = self.app
+        app.show()
+        app._select_tab("extract")
+        ext = app.tab_instances["extract"]
+        ext.show_adv.setChecked(False)
+        self.qt_app.processEvents()
+        left_card = ext.adv_frame.parentWidget()
+        self.assertIsNotNone(left_card.title_label)
+        self.assertEqual(left_card.title_label.sizePolicy().verticalPolicy(), QSizePolicy.Policy.Fixed)
+        self.assertLessEqual(left_card.title_label.mapTo(left_card, QPoint(0, 0)).y(), 24)
+        self.assertTrue(ext.adv_frame.isHidden())
+        self.assertIsNotNone(left_card.parentWidget().layout())
+        ext.show_adv.setChecked(True)
+        self.qt_app.processEvents()
+        self.assertFalse(ext.adv_frame.isHidden())
+        self.assertLessEqual(left_card.title_label.mapTo(left_card, QPoint(0, 0)).y(), 24)
+
+        app._select_tab("plugins")
+        plugins = app.tab_instances["plugins"]
+        self.qt_app.processEvents()
+        plugin_card = plugins.plugin_tree.parentWidget()
+        title = plugin_card.findChild(QLabel, "section")
+        self.assertIsNotNone(title)
+        self.assertLessEqual(title.mapTo(plugin_card, QPoint(0, 0)).y(), 24)
+        self.assertGreaterEqual(plugins.plugin_tree.height(), 160)
+
+        app._select_tab("recovery")
+        rec = app.tab_instances["recovery"]
+        self.assertEqual(rec.holder.objectName(), "recoveryHolder")
+        heights = []
+        for idx in (0, 4, 6):
+            rec.mode_choice.setCurrentIndex(idx)
+            self.qt_app.processEvents()
+            heights.append(rec.holder.height())
+        self.assertEqual(len(set(heights)), 1)
+
     def test_08_recovery_scale_rotate_auto_and_attack_combo(self):
         from qcore_watermark import attack
         from qcore_watermark.gui.tab_recovery import MODE_KEYS, MODES

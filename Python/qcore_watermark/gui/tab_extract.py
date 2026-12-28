@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from PIL import Image
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QFileDialog, QGridLayout, QGroupBox, QHBoxLayout, QLabel,
     QLineEdit, QSpinBox, QVBoxLayout, QWidget,
@@ -102,6 +103,7 @@ class ExtractTab(BaseTab):
         adv_layout.addWidget(make_label("passwordWatermark", "muted"), 1, 2)
         adv_layout.addWidget(self.pwd_wm_edit, 1, 3)
         flags_row = QHBoxLayout()
+        flags_row.setSpacing(18)
         self.fast_mode_cb = QCheckBox("fastMode 快速模式")
         self.luma_only_cb = QCheckBox("lumaOnly 仅亮度")
         self.adaptive_cb = QCheckBox("adaptiveStrength 自适应强度")
@@ -114,6 +116,7 @@ class ExtractTab(BaseTab):
         self.adv_desc = make_label("固定帧盲水印高级参数仅在“仅抗攻击盲水印”或自动回退时生效。", "hint")
         self.adv_desc.setWordWrap(True)
         left_card.body.addWidget(self.adv_desc)
+        left_card.body.addStretch(1)
 
         right_card = Card("图片预览")
         self.preview = ImagePreview(right_card, min_height=260)
@@ -123,7 +126,7 @@ class ExtractTab(BaseTab):
         tip.setWordWrap(True)
         right_card.body.addWidget(tip)
 
-        top.addWidget(left_card, 3)
+        top.addWidget(left_card, 3, Qt.AlignmentFlag.AlignTop)
         top.addWidget(right_card, 2)
         body.addLayout(top)
 
