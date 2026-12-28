@@ -243,4 +243,58 @@ FOUNDATION_EXPORT QCWatermarkResult *_Nullable QCBlindWatermarkExtractCropAutoRo
     NSError *_Nullable *_Nullable error)
     NS_SWIFT_NAME(extractCropAutoRotationAware(image:timeoutSeconds:error:));
 
+#pragma mark - 缩放 + 旋转联合搜索（无原图，固定帧水印）
+
+/// 几何攻击参数估计结果（无原图缩放/旋转联合搜索）。
+typedef struct {
+    int width;              ///< 还原后的原图宽度（像素）。
+    int height;             ///< 还原后的原图高度（像素）。
+    double rotationDegrees; ///< 逆时针旋转角度（度）；0 表示未检测到旋转或无需旋转。
+    int quarterTurns;       ///< 顺时针 90° 的整数倍旋转次数（0..3）。
+    double score;           ///< 横带打分（t 统计量），越大越可信。
+} QCBlindWatermarkGeometry;
+
+/// 无原图估计图片受到的缩放/旋转攻击参数（固定帧水印：载荷不超过 58 字节）。
+/// 先用紧邻中心的横带对（还原宽度, 90° 次数）做快速打分（宽度容差 -1..+2 像素、步长 3，常见宽度与常见比例优先），
+/// 再对高分候选按宽度升序做全图验证（放大整数倍的候选也会得高分，最小宽度才是真实原图）；
+/// 旋转角优先从纯色填充角的四条边界拟合（至少三条一致才采纳），没有填充角时按未旋转处理。
+/// 适用：压缩软件缩放（如 0.75×、1.5×）、带纯色填充角的小角度旋转、两者叠加、90° 整转 + 缩放。
+/// 不适用：扩展帧水印（载荷超过 58 字节，任何重采样后均无法恢复）、边角被裁掉的无填充角小角度旋转。
+/// @param image 经过缩放或旋转的图片，不能为 NULL。
+/// @param timeoutSeconds 最大耗时秒数；小于等于 0 表示不限制（可能耗时数分钟）。
+/// @param allowUpscale 是否允许把图放大还原（图片被压缩缩小时需要）。
+/// @param outGeometry 接收估计结果，不能为 NULL。
+/// @param error 参数非法、图像为空/过大、未检测到有效水印或超时写入错误对象；成功时可为 NULL。
+/// @return 命中返回 YES 并填充 outGeometry；未命中或超时返回 NO（错误信息写入 error，超时错误码为 QCBlindWatermarkRecoveryErrorTimeout）。
+FOUNDATION_EXPORT BOOL QCBlindWatermarkEstimateGeometry(
+    CGImageRef _Nullable image,
+    NSTimeInterval timeoutSeconds,
+    BOOL allowUpscale,
+    QCBlindWatermarkGeometry *outGeometry,
+    NSError *_Nullable *_Nullable error)
+    NS_SWIFT_NAME(estimateGeometry(image:timeoutSeconds:allowUpscale:outGeometry:error:));
+
+/// 按估计出的几何参数还原图片（与搜索时的候选构造完全一致，便于宿主查看或保存恢复结果）。
+/// @param image 原始输入图片，不能为 NULL。
+/// @param geometry 由 QCBlindWatermarkEstimateGeometry 得到的几何参数。
+/// @param error 参数非法、图像为空/过大或输出创建失败写入错误对象；成功时可为 NULL。
+/// @return 返回还原后的图片（调用方 CGImageRelease）；失败返回 NULL。
+FOUNDATION_EXPORT CGImageRef _Nullable QCBlindWatermarkApplyGeometry(
+    CGImageRef _Nullable image,
+    QCBlindWatermarkGeometry geometry,
+    NSError *_Nullable *_Nullable error)
+    NS_SWIFT_NAME(applyGeometry(image:geometry:error:));
+
+/// 无原图从缩放/旋转攻击后的图片直接提取固定帧水印（先估计几何参数，再按参数还原并解码）。
+/// 适用范围与限制同 QCBlindWatermarkEstimateGeometry。
+/// @param image 经过缩放或旋转的图片，不能为 NULL。
+/// @param timeoutSeconds 最大耗时秒数；小于等于 0 表示不限制。
+/// @param error 参数非法、图像为空/过大、未检测到有效水印或超时写入错误对象；成功时可为 NULL。
+/// @return 命中返回水印结果；未命中或超时返回 nil（错误信息写入 error）。
+FOUNDATION_EXPORT QCWatermarkResult *_Nullable QCBlindWatermarkExtractGeometryAuto(
+    CGImageRef _Nullable image,
+    NSTimeInterval timeoutSeconds,
+    NSError *_Nullable *_Nullable error)
+    NS_SWIFT_NAME(extractGeometryAuto(image:timeoutSeconds:error:));
+
 NS_ASSUME_NONNULL_END

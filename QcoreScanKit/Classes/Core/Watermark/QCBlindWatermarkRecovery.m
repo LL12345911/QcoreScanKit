@@ -3855,3 +3855,597 @@ QCWatermarkResult *QCBlindWatermarkExtractCropAuto(CGImageRef image, NSError **e
     };
 }
 @end
+#pragma mark - 缩放 + 旋转联合搜索（无原图）
+
+enum {
+    kQCBlindGeoLegacyFrameBits = 256,   ///< 固定兼容帧比特数。
+    kQCBlindGeoFrameBits = 512,         ///< 固定扩展帧比特数。
+    kQCBlindGeoSweepStep = 3,           ///< 原宽度容差 -1..+2 像素，步长 3 保证至少一个候选落在容差内。
+    kQCBlindGeoCommonWidthCount = 25,   ///< 常见原图宽度候选个数。
+    kQCBlindGeoRatioCount = 13,         ///< 常见缩放比候选个数。
+    kQCBlindGeoVerifyLimit = 6,         ///< 每个方向进入全图验证的候选宽度上限（升序取最小的几个）。
+};
+static const double kQCBlindGeoMinScore = 0.30;         ///< 横带 t 统计量低于此值视为噪声。
+static const double kQCBlindGeoEarlyExitScore = 0.55;   ///< 某方向最高分达到该值即进入全图验证。
+static const double kQCBlindGeoVerifyFloor = 0.40;     ///< 进入全图验证的最低横带得分（防止纯噪声候选占用验证时间）。
+static const double kQCBlindGeoMaxPixels = 64000000.0;  ///< 还原候选允许的最大像素数。
+static const int kQCBlindGeoCommonWidths[kQCBlindGeoCommonWidthCount] = {
+    4032, 4000, 3840, 3264, 3024, 3000, 2560, 2448, 2160, 2048, 1920, 1600, 1440,
+    1280, 1242, 1200, 1125, 1080, 1024, 960, 768, 750, 720, 640, 480};
+static const double kQCBlindGeoRatios[kQCBlindGeoRatioCount] = {
+    4.0 / 3.0, 3.0 / 2.0, 2.0, 5.0 / 4.0, 5.0 / 2.0, 3.0, 4.0,
+    3.0 / 4.0, 2.0 / 3.0, 1.0 / 2.0, 2.0 / 5.0, 1.0 / 3.0, 1.0 / 4.0};
+
+/// 对一帧的投票累计计算 t 统计量：mean(|sums - 0.5·counts| / sqrt(counts))。
+/// 只统计有投票的比特；噪声下该值约为 0.8×单块标准差、与块数无关，对齐后随票数增大。
+/// @param sums 投票总和数组。
+/// @param counts 投票计数数组。
+/// @param bits 比特数。
+/// @return t 统计量；没有任何投票时返回 0。
+static double QCBlindRecoveryGeoTScore(const double *sums, const uint32_t *counts, int bits) {
+    double total = 0.0;
+    int used = 0;
+    for (int i = 0; i < bits; i++) {
+        if (counts[i] == 0) {
+            continue;
+        }
+        total += fabs(sums[i] - 0.5 * (double)counts[i]) / sqrt((double)counts[i]);
+        used++;
+    }
+    return used ? total / (double)used : 0.0;
+}
+
+/// 对还原候选图的中心横带（块行 3H/8..H/2，对残余旋转误差最不敏感）累计 256/512 固定帧投票并打分。
+/// 注意：把候选图放大整数倍也会得到高分（评分网格仍切到水印图案的一部分），
+/// 因此高分候选中**最小的宽度**才是真实原图宽度，调用方须按宽度升序验证。
+/// @param candidate 还原候选图。
+/// @param outScore 接收 t 统计量。
+/// @param error 读取像素失败时写入错误对象，可为 NULL。
+/// @return 成功返回 YES；失败返回 NO。
+static BOOL QCBlindRecoveryGeoScore(CGImageRef candidate, double *outScore, NSError **error) {
+    size_t height = CGImageGetHeight(candidate);
+    size_t firstRow = (3 * height / 8) / 8;
+    size_t lastRow = MAX(firstRow + 1, height / 16);
+    QCBlindWatermarkOptions opts = QCBlindWatermarkOptionsDefault();
+    double sums256[kQCBlindGeoLegacyFrameBits];
+    uint32_t counts256[kQCBlindGeoLegacyFrameBits];
+    double sums512[kQCBlindGeoFrameBits];
+    uint32_t counts512[kQCBlindGeoFrameBits];
+    if (!QCBlindAccumulateVotesInBlockRows(candidate, &opts, firstRow, lastRow,
+                                           sums256, counts256, sums512, counts512, error)) {
+        return NO;
+    }
+    double score = QCBlindRecoveryGeoTScore(sums256, counts256, kQCBlindGeoLegacyFrameBits);
+    double score512 = QCBlindRecoveryGeoTScore(sums512, counts512, kQCBlindGeoFrameBits);
+    *outScore = MAX(score, score512);
+    return YES;
+}
+
+/// 对 9 个数排序取中位数。
+static double QCBlindRecoveryMedian9(double *values) {
+    for (int i = 1; i < 9; i++) {
+        double key = values[i];
+        int j = i - 1;
+        while (j >= 0 && values[j] > key) {
+            values[j + 1] = values[j];
+            j--;
+        }
+        values[j + 1] = key;
+    }
+    return values[4];
+}
+
+/// 两轮最小二乘拟合直线斜率，剔除残差大于 2 像素的离群点。
+/// @param xs 自变量。
+/// @param ys 因变量。
+/// @param count 点数。
+/// @param outSlope 接收斜率。
+/// @return 可用点数不少于 16 返回 YES；否则返回 NO。
+static BOOL QCBlindRecoveryFitSlope(const double *xs, const double *ys, size_t count, double *outSlope) {
+    if (count < 16) {
+        return NO;
+    }
+    double *rx = (double *)malloc(count * sizeof(double));
+    double *ry = (double *)malloc(count * sizeof(double));
+    if (!rx || !ry) {
+        free(rx);
+        free(ry);
+        return NO;
+    }
+    size_t n = count;
+    memcpy(rx, xs, n * sizeof(double));
+    memcpy(ry, ys, n * sizeof(double));
+    double slope = 0.0;
+    for (int pass = 0; pass < 2; pass++) {
+        double sx = 0, sy = 0, sxx = 0, sxy = 0;
+        for (size_t i = 0; i < n; i++) {
+            sx += rx[i];
+            sy += ry[i];
+            sxx += rx[i] * rx[i];
+            sxy += rx[i] * ry[i];
+        }
+        double denom = (double)n * sxx - sx * sx;
+        if (fabs(denom) < 1e-12) {
+            free(rx);
+            free(ry);
+            return NO;
+        }
+        slope = ((double)n * sxy - sx * sy) / denom;
+        double intercept = (sy - slope * sx) / (double)n;
+        size_t kept = 0;
+        for (size_t i = 0; i < n; i++) {
+            if (fabs(ry[i] - (slope * rx[i] + intercept)) <= 2.0) {
+                rx[kept] = rx[i];
+                ry[kept] = ry[i];
+                kept++;
+            }
+        }
+        if (kept < 16 || kept == n) {
+            break;
+        }
+        n = kept;
+    }
+    free(rx);
+    free(ry);
+    *outSlope = slope;
+    return YES;
+}
+
+/// 从旋转留下的纯色填充角估算旋转角度（逆时针，度，与 PIL rotate 一致）。
+/// 背景色取四个极角 3×3 的中位数（小角度旋转时填充三角只有几像素，不能用大块角落判定）；
+/// 对上/下/左/右四条内容边界分别拟合直线，至少三条可用且角度相互一致才采纳。
+/// @param rgba RGBA8 像素。
+/// @param width 宽度。
+/// @param height 高度。
+/// @return 逆时针旋转角度（度）；无填充角或边界不一致时返回 NAN。
+static double QCBlindRecoveryEstimateRotationFromBorder(const uint8_t *rgba, size_t width, size_t height) {
+    if (!rgba || height < 96 || width < 96) {
+        return NAN;
+    }
+    double *gray = (double *)malloc(width * height * sizeof(double));
+    uint8_t *mask = (uint8_t *)malloc(width * height);
+    if (!gray || !mask) {
+        free(gray);
+        free(mask);
+        return NAN;
+    }
+    for (size_t i = 0; i < width * height; i++) {
+        const uint8_t *p = rgba + i * 4;
+        gray[i] = 0.299 * p[0] + 0.587 * p[1] + 0.114 * p[2];
+    }
+    const size_t cornerX[4] = {0, width - 3, 0, width - 3};
+    const size_t cornerY[4] = {0, 0, height - 3, height - 3};
+    double corners[4];
+    for (int c = 0; c < 4; c++) {
+        double patch[9];
+        for (int dy = 0; dy < 3; dy++) {
+            for (int dx = 0; dx < 3; dx++) {
+                patch[dy * 3 + dx] = gray[(cornerY[c] + dy) * width + cornerX[c] + dx];
+            }
+        }
+        corners[c] = QCBlindRecoveryMedian9(patch);
+    }
+    double bg = (corners[0] + corners[1] + corners[2] + corners[3]) / 4.0;
+    double minCorner = corners[0], maxCorner = corners[0];
+    for (int c = 1; c < 4; c++) {
+        minCorner = MIN(minCorner, corners[c]);
+        maxCorner = MAX(maxCorner, corners[c]);
+    }
+    double result = NAN;
+    if ((bg >= 235.0 || bg <= 20.0) && maxCorner - minCorner <= 6.0) {
+        for (size_t i = 0; i < width * height; i++) {
+            mask[i] = (fabs(gray[i] - bg) > 18.0) ? 1 : 0;
+        }
+        size_t colCount = 3 * width / 4 - width / 4;
+        size_t rowCount = 3 * height / 4 - height / 4;
+        double *xs = (double *)malloc(colCount * sizeof(double));
+        double *ysTop = (double *)malloc(colCount * sizeof(double));
+        double *ysBottom = (double *)malloc(colCount * sizeof(double));
+        double *xr = (double *)malloc(rowCount * sizeof(double));
+        double *xsLeft = (double *)malloc(rowCount * sizeof(double));
+        double *xsRight = (double *)malloc(rowCount * sizeof(double));
+        double *fitX = (double *)malloc(MAX(colCount, rowCount) * sizeof(double));
+        double *fitY = (double *)malloc(MAX(colCount, rowCount) * sizeof(double));
+        if (xs && ysTop && ysBottom && xr && xsLeft && xsRight && fitX && fitY) {
+            for (size_t i = 0; i < colCount; i++) {
+                size_t x = width / 4 + i;
+                xs[i] = (double)x;
+                size_t top = 0, bottom = 0;
+                BOOL any = NO;
+                for (size_t y = 0; y < height; y++) {
+                    if (mask[y * width + x]) { top = y; any = YES; break; }
+                }
+                for (size_t y = height; y > 0; y--) {
+                    if (mask[(y - 1) * width + x]) { bottom = y - 1; break; }
+                }
+                // 触及画布边界的列没有边界信息，记为 -1 由拟合剔除。
+                ysTop[i] = any ? ((top > 0 && top < height - 1) ? (double)top : -1.0) : -1.0;
+                ysBottom[i] = any ? ((bottom > 0 && bottom < height - 1) ? (double)bottom : -1.0) : -1.0;
+            }
+            for (size_t i = 0; i < rowCount; i++) {
+                size_t y = height / 4 + i;
+                xr[i] = (double)y;
+                size_t left = 0, right = 0;
+                BOOL any = NO;
+                for (size_t x = 0; x < width; x++) {
+                    if (mask[y * width + x]) { left = x; any = YES; break; }
+                }
+                for (size_t x = width; x > 0; x--) {
+                    if (mask[y * width + x - 1]) { right = x - 1; break; }
+                }
+                xsLeft[i] = any ? ((left > 0 && left < width - 1) ? (double)left : -1.0) : -1.0;
+                xsRight[i] = any ? ((right > 0 && right < width - 1) ? (double)right : -1.0) : -1.0;
+            }
+            double angles[4];
+            int angleCount = 0;
+            // 上/下边界 y 随 x 的斜率为 -tan(θ)；左/右边界 x 随 y 的斜率为 +tan(θ)。
+            const double *linePositions[4] = {ysTop, ysBottom, xsLeft, xsRight};
+            const double *lineCoords[4] = {xs, xs, xr, xr};
+            const size_t lineCounts[4] = {colCount, colCount, rowCount, rowCount};
+            const double lineSigns[4] = {-1.0, -1.0, 1.0, 1.0};
+            for (int line = 0; line < 4; line++) {
+                size_t n = 0;
+                for (size_t i = 0; i < lineCounts[line]; i++) {
+                    if (linePositions[line][i] >= 0.0) {
+                        fitX[n] = lineCoords[line][i];
+                        fitY[n] = linePositions[line][i];
+                        n++;
+                    }
+                }
+                double slope = 0.0;
+                if (QCBlindRecoveryFitSlope(fitX, fitY, n, &slope)) {
+                    angles[angleCount++] = lineSigns[line] * atan(slope) * 180.0 / M_PI;
+                }
+            }
+            if (angleCount >= 3) {
+                double minAngle = angles[0], maxAngle = angles[0], sum = 0.0;
+                for (int i = 0; i < angleCount; i++) {
+                    minAngle = MIN(minAngle, angles[i]);
+                    maxAngle = MAX(maxAngle, angles[i]);
+                    sum += angles[i];
+                }
+                double angle = sum / angleCount;
+                if (maxAngle - minAngle <= 0.3 && fabs(angle) >= 0.15 && fabs(angle) <= 20.0) {
+                    result = angle;
+                }
+            }
+        }
+        free(xs); free(ysTop); free(ysBottom); free(xr); free(xsLeft); free(xsRight); free(fitX); free(fitY);
+    }
+    free(gray);
+    free(mask);
+    return result;
+}
+
+/// 按 (90° 次数, 旋转角, 还原尺寸) 生成候选图：先整像素旋转，再撤销小角度旋转，最后左上角锚定双线性缩放。
+/// 搜索与最终还原都走这一条路径，保证解码时像素映射与打分时完全一致。
+/// @param src 源 RGBA 像素。
+/// @param srcWidth 源宽度。
+/// @param srcHeight 源高度。
+/// @param rotation 需要撤销的逆时针旋转角度（度）。
+/// @param turns 顺时针 90° 次数（0..3）。
+/// @param width 还原宽度。
+/// @param height 还原高度。
+/// @param error 失败时写入错误对象，可为 NULL。
+/// @return 返回候选图（调用方 CGImageRelease）；失败返回 NULL。
+static CGImageRef QCBlindRecoveryGeoCandidate(const uint8_t *src, size_t srcWidth, size_t srcHeight,
+                                              double rotation, int turns, size_t width, size_t height,
+                                              NSError **error) {
+    const uint8_t *base = src;
+    size_t baseWidth = srcWidth, baseHeight = srcHeight;
+    uint8_t *owned = NULL;
+    if (turns) {
+        size_t turnedWidth = 0, turnedHeight = 0;
+        owned = QCBlindRecoveryRotate90Pixels(src, srcWidth, srcHeight, turns, &turnedWidth, &turnedHeight);
+        if (!owned) {
+            if (error) {
+                *error = QCBlindRecoveryMakeError(QCBlindWatermarkRecoveryErrorImageRead, @"缩放旋转恢复失败：整像素旋转分配内存失败。");
+            }
+            return NULL;
+        }
+        base = owned;
+        baseWidth = turnedWidth;
+        baseHeight = turnedHeight;
+    }
+    if (rotation != 0.0) {
+        uint8_t *unrotated = QCBlindRecoveryRenderRotationCanvas(base, baseWidth, baseHeight, rotation, baseWidth, baseHeight);
+        free(owned);
+        owned = unrotated;
+        if (!owned) {
+            if (error) {
+                *error = QCBlindRecoveryMakeError(QCBlindWatermarkRecoveryErrorImageRead, @"缩放旋转恢复失败：撤销旋转分配内存失败。");
+            }
+            return NULL;
+        }
+        base = owned;
+    }
+    uint8_t *resized = (uint8_t *)calloc(height, width * 4);
+    if (!resized) {
+        free(owned);
+        if (error) {
+            *error = QCBlindRecoveryMakeError(QCBlindWatermarkRecoveryErrorImageRead, @"缩放旋转恢复失败：缩放分配内存失败。");
+        }
+        return NULL;
+    }
+    QCBlindRecoveryResizeRGBA(base, baseWidth, baseHeight, resized, width, height);
+    free(owned);
+    // CreateImageFromCanvas 接管 resized 的所有权（内部复制后释放），此处不得再 free。
+    return QCBlindRecoveryCreateImageFromCanvas(resized, width, height, error);
+}
+
+/// 生成还原宽度候选：返回常见宽度/比例候选，并按步长补充其余候选。
+/// @param width 输入图宽度。
+/// @param allowUpscale 是否允许放大还原。
+/// @param outNice 接收常见宽度/比例候选数组（NSNumber，升序去重）。
+/// @param outSweep 接收其余按步长扫描的候选数组（NSNumber，升序）。
+static void QCBlindRecoveryGeoWidthCandidates(size_t width, BOOL allowUpscale,
+                                              NSMutableArray<NSNumber *> **outNice,
+                                              NSMutableArray<NSNumber *> **outSweep) {
+    size_t low = MAX((size_t)64, width / 2);
+    size_t high = MIN((size_t)16384, width * 2);
+    if (!allowUpscale) {
+        high = MIN(high, width);
+    }
+    NSMutableArray<NSNumber *> *nice = [NSMutableArray array];
+    NSMutableSet<NSNumber *> *seen = [NSMutableSet set];
+    void (^add)(double) = ^(double value) {
+        NSInteger v = (NSInteger)lround(value);
+        if (v >= (NSInteger)low && v <= (NSInteger)high && ![seen containsObject:@(v)]) {
+            [seen addObject:@(v)];
+            [nice addObject:@(v)];
+        }
+    };
+    add((double)width);
+    for (int i = 0; i < kQCBlindGeoRatioCount; i++) {
+        add((double)width * kQCBlindGeoRatios[i]);
+        add((double)width / kQCBlindGeoRatios[i]);
+    }
+    for (int i = 0; i < kQCBlindGeoCommonWidthCount; i++) {
+        add((double)kQCBlindGeoCommonWidths[i]);
+    }
+    [nice sortUsingSelector:@selector(compare:)];
+    NSMutableArray<NSNumber *> *sweep = [NSMutableArray array];
+    for (size_t v = low; v <= high; v += kQCBlindGeoSweepStep) {
+        if (![seen containsObject:@((NSInteger)v)]) {
+            [sweep addObject:@((NSInteger)v)];
+        }
+    }
+    *outNice = nice;
+    *outSweep = sweep;
+}
+
+/// 对高分候选做全图验证：宽度 ±1 像素；有旋转估计时再试 ±0.1°。
+/// @param rgba 源 RGBA 像素。
+/// @param srcWidth 源宽度。
+/// @param srcHeight 源高度。
+/// @param rotation 旋转角估计（度）。
+/// @param turns 90° 次数。
+/// @param widthsAscending 高分候选宽度（升序）。
+/// @param scoreByWidth 候选宽度到横带得分的映射，用于回填 geometry.score。
+/// @param deadline 截止时间；小于等于 0 表示不限制。
+/// @param timedOut 接收是否因超时中止。
+/// @param outGeometry 接收命中结果。
+/// @param error 失败时写入错误对象，可为 NULL。
+/// @return 命中返回 YES；未命中返回 NO。
+static BOOL QCBlindRecoveryGeoVerify(const uint8_t *rgba, size_t srcWidth, size_t srcHeight, double rotation, int turns,
+                                     NSArray<NSNumber *> *widthsAscending, NSDictionary<NSNumber *, NSNumber *> *scoreByWidth,
+                                     double deadline, BOOL *timedOut,
+                                     QCBlindWatermarkGeometry *outGeometry, NSError **error) {
+    size_t sourceWidth = (turns % 2) ? srcHeight : srcWidth;
+    size_t sourceHeight = (turns % 2) ? srcWidth : srcHeight;
+    // 不限制候选个数：整数倍缩放（如 0.5×）的候选同样得高分，必须逐一验证直到命中或超时。
+    for (NSUInteger i = 0; i < widthsAscending.count; i++) {
+        NSInteger width = widthsAscending[i].integerValue;
+        for (int delta = 0; delta < 3; delta++) {
+            NSInteger candidateWidth = width + (delta == 0 ? 0 : (delta == 1 ? -1 : 1));
+            for (int t = 0; t < 3; t++) {
+                double dTheta = (rotation != 0.0) ? ((t == 0) ? 0.0 : ((t == 1) ? -0.1 : 0.1)) : ((t == 0) ? 0.0 : NAN);
+                if (isnan(dTheta)) {
+                    break;
+                }
+                if (deadline > 0.0 && CFAbsoluteTimeGetCurrent() >= deadline) {
+                    *timedOut = YES;
+                    return NO;
+                }
+                size_t height = (size_t)lround((double)sourceHeight * (double)candidateWidth / (double)sourceWidth);
+                if (candidateWidth < 64 || height < 64) {
+                    continue;
+                }
+                CGImageRef candidate = QCBlindRecoveryGeoCandidate(rgba, srcWidth, srcHeight, rotation + dTheta, turns,
+                                                                   (size_t)candidateWidth, height, error);
+                if (!candidate) {
+                    return NO;
+                }
+                QCBlindWatermarkResult *result = QCBlindWatermarkExtract(candidate, NULL, NULL);
+                CFRelease(candidate);
+                if (result) {
+                    outGeometry->width = (int)candidateWidth;
+                    outGeometry->height = (int)height;
+                    outGeometry->rotationDegrees = rotation + dTheta;
+                    outGeometry->quarterTurns = turns;
+                    outGeometry->score = scoreByWidth[@(width)].doubleValue;
+                    return YES;
+                }
+            }
+        }
+    }
+    return NO;
+}
+
+/// 两级搜索主体：先评估四个方向上的常见候选，再按步长扫描；高分候选按宽度升序验证。
+static BOOL QCBlindRecoveryGeoSearch(const uint8_t *rgba, size_t width, size_t height, double rotation,
+                                     double deadline, BOOL allowUpscale, BOOL *timedOut,
+                                     QCBlindWatermarkGeometry *outGeometry, NSError **error) {
+    NSMutableArray<NSNumber *> *nice[4];
+    NSMutableArray<NSNumber *> *sweep[4];
+    size_t sourceWidth[4], sourceHeight[4];
+    for (int turns = 0; turns < 4; turns++) {
+        sourceWidth[turns] = (turns % 2) ? height : width;
+        sourceHeight[turns] = (turns % 2) ? width : height;
+        NSMutableArray<NSNumber *> *niceWidths = nil;
+        NSMutableArray<NSNumber *> *sweepWidths = nil;
+        QCBlindRecoveryGeoWidthCandidates(sourceWidth[turns], allowUpscale, &niceWidths, &sweepWidths);
+        nice[turns] = niceWidths;
+        sweep[turns] = sweepWidths;
+    }
+    for (int segment = 0; segment < 2; segment++) {
+        for (int turns = 0; turns < 4; turns++) {
+            NSArray<NSNumber *> *widths = (segment == 0) ? nice[turns] : sweep[turns];
+            double bestScore = 0.0;
+            NSMutableArray<NSNumber *> *rankedWidths = [NSMutableArray array];
+            NSMutableArray<NSNumber *> *rankedScores = [NSMutableArray array];
+            for (NSNumber *number in widths) {
+                if (deadline > 0.0 && CFAbsoluteTimeGetCurrent() >= deadline - 0.5) {
+                    break;
+                }
+                size_t candidateWidth = (size_t)number.integerValue;
+                size_t candidateHeight = (size_t)lround((double)sourceHeight[turns] * (double)candidateWidth / (double)sourceWidth[turns]);
+                if (candidateHeight < 64 || (double)candidateWidth * (double)candidateHeight > kQCBlindGeoMaxPixels) {
+                    continue;
+                }
+                CGImageRef candidate = QCBlindRecoveryGeoCandidate(rgba, width, height, rotation, turns,
+                                                                   candidateWidth, candidateHeight, error);
+                if (!candidate) {
+                    return NO;
+                }
+                double score = 0.0;
+                BOOL ok = QCBlindRecoveryGeoScore(candidate, &score, error);
+                CFRelease(candidate);
+                if (!ok) {
+                    return NO;
+                }
+                if (score >= kQCBlindGeoMinScore) {
+                    bestScore = MAX(bestScore, score);
+                    [rankedWidths addObject:number];
+                    [rankedScores addObject:@(score)];
+                }
+            }
+            if (bestScore >= kQCBlindGeoEarlyExitScore) {
+                // 放大候选因双线性平滑噪声而得分偏高，真值（最小宽度）得分可能只有 best 的 0.65 左右，
+                // 因此验证门槛取相对值 0.5·best，并按宽度升序最多验证 kQCBlindGeoVerifyLimit 个候选。
+                double threshold = MAX(0.5 * bestScore, kQCBlindGeoVerifyFloor);
+                NSMutableArray<NSNumber *> *strong = [NSMutableArray array];
+                NSMutableDictionary<NSNumber *, NSNumber *> *scoreByWidth = [NSMutableDictionary dictionary];
+                for (NSUInteger i = 0; i < rankedScores.count && strong.count < kQCBlindGeoVerifyLimit; i++) {
+                    if (rankedScores[i].doubleValue >= threshold) {
+                        [strong addObject:rankedWidths[i]];
+                        scoreByWidth[rankedWidths[i]] = rankedScores[i];
+                    }
+                }
+                [strong sortUsingSelector:@selector(compare:)];
+                if (QCBlindRecoveryGeoVerify(rgba, width, height, rotation, turns, strong, scoreByWidth, deadline, timedOut, outGeometry, error)) {
+                    return YES;
+                }
+                if (*timedOut) {
+                    return NO;
+                }
+            }
+            if (deadline > 0.0 && CFAbsoluteTimeGetCurrent() >= deadline) {
+                *timedOut = YES;
+                return NO;
+            }
+        }
+    }
+    return NO;
+}
+
+BOOL QCBlindWatermarkEstimateGeometry(CGImageRef image, NSTimeInterval timeoutSeconds, BOOL allowUpscale,
+                                      QCBlindWatermarkGeometry *outGeometry, NSError **error) {
+    if (error) {
+        *error = nil;
+    }
+    if (!outGeometry) {
+        if (error) {
+            *error = QCBlindRecoveryMakeError(QCBlindWatermarkRecoveryErrorInvalidArgument, @"缩放旋转恢复失败：outGeometry 不能为 NULL。");
+        }
+        return NO;
+    }
+    if (!image) {
+        if (error) {
+            *error = QCBlindRecoveryMakeError(QCBlindWatermarkRecoveryErrorNilImage, @"缩放旋转恢复失败：输入图像为空。");
+        }
+        return NO;
+    }
+    size_t width = CGImageGetWidth(image), height = CGImageGetHeight(image);
+    if (!QCBlindRecoveryValidateSize(width, height, error)) {
+        return NO;
+    }
+    NSError *readError = nil;
+    uint8_t *rgba = QCBlindRecoveryCopyRGBA(image, &width, &height, &readError);
+    if (!rgba) {
+        if (error) {
+            *error = readError;
+        }
+        return NO;
+    }
+    double rotation = QCBlindRecoveryEstimateRotationFromBorder(rgba, width, height);
+    if (isnan(rotation)) {
+        rotation = 0.0;
+    }
+    double deadline = timeoutSeconds > 0.0 ? CFAbsoluteTimeGetCurrent() + timeoutSeconds : 0.0;
+    QCBlindWatermarkGeometry geometry = {0};
+    BOOL timedOut = NO;
+    BOOL found = QCBlindRecoveryGeoSearch(rgba, width, height, rotation, deadline, allowUpscale, &timedOut, &geometry, error);
+    free(rgba);
+    if (found) {
+        *outGeometry = geometry;
+        return YES;
+    }
+    if (error && !*error) {
+        *error = timedOut
+            ? QCBlindRecoveryMakeError(QCBlindWatermarkRecoveryErrorTimeout, @"缩放旋转恢复失败：超过指定超时时间。")
+            : QCBlindRecoveryMakeError(QCBlindWatermarkRecoveryErrorNotMatched, @"缩放旋转恢复失败：未搜索到可还原的固定帧水印（扩展帧水印或无边框旋转不支持）。");
+    }
+    return NO;
+}
+
+CGImageRef QCBlindWatermarkApplyGeometry(CGImageRef image, QCBlindWatermarkGeometry geometry, NSError **error) {
+    if (error) {
+        *error = nil;
+    }
+    if (!image) {
+        if (error) {
+            *error = QCBlindRecoveryMakeError(QCBlindWatermarkRecoveryErrorNilImage, @"几何还原失败：输入图像为空。");
+        }
+        return NULL;
+    }
+    if (geometry.width < 64 || geometry.height < 64 || geometry.quarterTurns < 0 || geometry.quarterTurns > 3) {
+        if (error) {
+            *error = QCBlindRecoveryMakeError(QCBlindWatermarkRecoveryErrorInvalidArgument, @"几何还原失败：几何参数非法。");
+        }
+        return NULL;
+    }
+    size_t width = CGImageGetWidth(image), height = CGImageGetHeight(image);
+    NSError *readError = nil;
+    uint8_t *rgba = QCBlindRecoveryCopyRGBA(image, &width, &height, &readError);
+    if (!rgba) {
+        if (error) {
+            *error = readError;
+        }
+        return NULL;
+    }
+    CGImageRef restored = QCBlindRecoveryGeoCandidate(rgba, width, height, geometry.rotationDegrees, geometry.quarterTurns,
+                                                      (size_t)geometry.width, (size_t)geometry.height, error);
+    free(rgba);
+    return restored;
+}
+
+QCWatermarkResult *QCBlindWatermarkExtractGeometryAuto(CGImageRef image, NSTimeInterval timeoutSeconds, NSError **error) {
+    if (error) {
+        *error = nil;
+    }
+    QCBlindWatermarkGeometry geometry = {0};
+    if (!QCBlindWatermarkEstimateGeometry(image, timeoutSeconds, YES, &geometry, error)) {
+        return nil;
+    }
+    CGImageRef restored = QCBlindWatermarkApplyGeometry(image, geometry, error);
+    if (!restored) {
+        return nil;
+    }
+    QCWatermarkResult *result = QCBlindWatermarkExtract(restored, NULL, NULL);
+    CFRelease(restored);
+    if (!result && error && !*error) {
+        *error = QCBlindRecoveryMakeError(QCBlindWatermarkRecoveryErrorNotMatched, @"缩放旋转恢复失败：还原后未检测到有效水印。");
+    }
+    return result;
+}

@@ -13,6 +13,7 @@
 #import <string.h>
 #import "QCWatermark.h"
 #import "QCBlindWatermark.h"
+#import "QCBlindWatermarkRecovery.h"
 
 /// 创建指定颜色的纯色测试图。
 /// @param width 图像宽度。
@@ -657,6 +658,116 @@ static CGImageRef QCBlindTestOccludeCenter(CGImageRef image, double widthRatio, 
 
 /// 并行分片累加与单线程累加结果一致：在触发并行阈值的大图上提取文本与置信度均相同，
 /// 且重复提取结果稳定（分片划分只取决于尺寸，与线程调度无关）。
+/// 独立于库内部重采样器的缩放/旋转攻击：用 CoreGraphics 绘制完成，模拟外部编辑器处理。
+static CGImageRef QCBlindTestExternalResize(CGImageRef image, double scale) {
+    return QCBlindTestTransform(image, 0, scale);
+}
+
+/// 缩放 + 旋转联合搜索：固定帧载体被外部缩放到 0.75× 后，无需原图即可搜索并还原出水印。
+- (void)testGeometryAutoRecoversDownscale {
+    NSError *error = nil;
+    NSString *payload = @"geo-downscale-payload";
+    CGImageRef carrier = QCBlindWatermarkCreateCarrierImage(payload, 768, 1024, NULL, &error);
+    XCTAssertNotEqual(carrier, NULL, @"%@", error);
+    if (!carrier) {
+        return;
+    }
+    CGImageRef attacked = QCBlindTestExternalResize(carrier, 0.75);
+    CGImageRelease(carrier);
+    QCBlindWatermarkGeometry geometry = {0};
+    error = nil;
+    BOOL ok = QCBlindWatermarkEstimateGeometry(attacked, 10.0, YES, &geometry, &error);
+    XCTAssertTrue(ok, @"缩放攻击未搜索到几何参数：%@", error);
+    if (ok) {
+        XCTAssertEqual(geometry.width, 768, @"还原宽度应为原图宽度 ±1");
+        XCTAssertEqual(geometry.quarterTurns, 0, @"纯缩放攻击不应引入 90° 旋转");
+        QCWatermarkResult *result = QCBlindWatermarkExtractGeometryAuto(attacked, 10.0, &error);
+        XCTAssertEqualObjects(result.text, payload, @"缩放攻击后提取失败：%@", error);
+    }
+    CGImageRelease(attacked);
+}
+
+/// 缩放 + 旋转联合搜索：2° 小角度旋转（带纯色填充角）后，从填充边界估出角度并还原。
+- (void)testGeometryAutoRecoversSmallRotation {
+    NSError *error = nil;
+    NSString *payload = @"geo-rotation-payload";
+    CGImageRef carrier = QCBlindWatermarkCreateCarrierImage(payload, 600, 600, NULL, &error);
+    XCTAssertNotEqual(carrier, NULL, @"%@", error);
+    if (!carrier) {
+        return;
+    }
+    // 攻击：把画面顺时针旋转 2°（等价于需要逆时针 2° 回正），画布尺寸不变，四角为纯黑填充。
+    CGImageRef attacked = QCBlindWatermarkRecoverRotation(carrier, 2.0, CGSizeMake(600, 600), NULL);
+    CGImageRelease(carrier);
+    XCTAssertNotEqual(attacked, NULL, @"构造旋转攻击失败");
+    if (!attacked) {
+        return;
+    }
+    QCBlindWatermarkGeometry geometry = {0};
+    error = nil;
+    BOOL ok = QCBlindWatermarkEstimateGeometry(attacked, 10.0, YES, &geometry, &error);
+    XCTAssertTrue(ok, @"旋转攻击未搜索到几何参数：%@", error);
+    if (ok) {
+        XCTAssertEqualWithAccuracy(fabs(geometry.rotationDegrees), 2.0, 0.3, @"角度估计偏差应小于 0.3°");
+        XCTAssertEqual(geometry.width, 600, @"还原宽度应为原图宽度 ±1");
+        QCWatermarkResult *result = QCBlindWatermarkExtractGeometryAuto(attacked, 10.0, &error);
+        XCTAssertEqualObjects(result.text, payload, @"旋转攻击后提取失败：%@", error);
+    }
+    CGImageRelease(attacked);
+}
+
+/// 缩放 + 旋转联合搜索：90° 旋转叠加 0.8× 缩放，四方向搜索应命中 quarterTurns=1。
+- (void)testGeometryAutoRecoversQuarterTurnWithDownscale {
+    NSError *error = nil;
+    NSString *payload = @"geo-quarter-payload";
+    CGImageRef carrier = QCBlindWatermarkCreateCarrierImage(payload, 768, 1024, NULL, &error);
+    XCTAssertNotEqual(carrier, NULL, @"%@", error);
+    if (!carrier) {
+        return;
+    }
+    CGImageRef turned = QCBlindTestTransform(carrier, 1, 1.0);
+    CGImageRelease(carrier);
+    CGImageRef attacked = QCBlindTestExternalResize(turned, 0.8);
+    CGImageRelease(turned);
+    QCBlindWatermarkGeometry geometry = {0};
+    error = nil;
+    BOOL ok = QCBlindWatermarkEstimateGeometry(attacked, 10.0, YES, &geometry, &error);
+    XCTAssertTrue(ok, @"90°+缩放攻击未搜索到几何参数：%@", error);
+    if (ok) {
+        XCTAssertEqual(geometry.quarterTurns, 1, @"应识别出一次 90° 旋转");
+        XCTAssertEqual(geometry.width, 768, @"还原宽度应为原图宽度 ±1");
+        QCWatermarkResult *result = QCBlindWatermarkExtractGeometryAuto(attacked, 10.0, &error);
+        XCTAssertEqualObjects(result.text, payload, @"90°+缩放攻击后提取失败：%@", error);
+    }
+    CGImageRelease(attacked);
+}
+
+static void QCImageReleaseSafe(CGImageRef image);
+
+/// 无水印图在联合搜索中不得误报：超时内返回失败且错误码为未命中或超时。
+- (void)testGeometryAutoRejectsPlainImage {
+    NSError *error = nil;
+    CGImageRef plain = QCBlindTestCreateSolidImage(600, 600, 128);
+    // 纯色图无纹理无法模拟真实场景，叠加亮度噪声后再测试。
+    CGImageRef noisy = QCBlindTestAddSaltPepperNoise(plain, 0.05, 7);
+    CGImageRelease(plain);
+    QCBlindWatermarkGeometry geometry = {0};
+    BOOL ok = QCBlindWatermarkEstimateGeometry(noisy, 3.0, YES, &geometry, &error);
+    XCTAssertFalse(ok, @"无水印图不应搜索到几何参数");
+    if (!ok) {
+        XCTAssertTrue(error.code == QCBlindWatermarkRecoveryErrorNotMatched ||
+                      error.code == QCBlindWatermarkRecoveryErrorTimeout,
+                      @"错误码应为未命中(6)或超时(7)，实际 %ld", (long)error.code);
+    }
+    QCImageReleaseSafe(noisy);
+}
+
+static void QCImageReleaseSafe(CGImageRef image) {
+    if (image) {
+        CGImageRelease(image);
+    }
+}
+
 - (void)testParallelShardAccumulationMatchesSingleThread {
     NSString *payload = @"parallel-shard-parity-payload-2026";
     NSError *error = nil;
