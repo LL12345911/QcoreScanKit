@@ -12,9 +12,8 @@
 
 ## 环境要求
 
-- Python 3.8+
-- 依赖：`numpy>=1.22`、`Pillow>=9.0`、`tkinterdnd2>=0.4.0`（图形界面文件/目录拖拽；未安装时自动降级为仅按钮选择）
-- 图形界面额外依赖标准库 `tkinter` + `ttk`（macOS 官方 Python / Windows 已自带；Debian/Ubuntu 可执行 `sudo apt install python3-tk`）
+- Python 3.10+
+- 依赖：`numpy>=1.22`、`Pillow>=9.0`、`PySide6-Essentials>=6.5`（PySide6/Qt 6 核心组件，跨平台图形界面内置文件/目录拖拽支持）
 
 ```bash
 # 在仓库的 Python 目录执行
@@ -239,7 +238,7 @@ python3 -m qcore_watermark recover estimate-crop original.png --template cropped
 
 ## 图形界面（跨平台 GUI）
 
-提供基于 Tkinter/ttk 的桌面图形界面，所有耗时操作在后台线程执行，带状态栏进度、取消按钮、明暗主题、统一字体/间距、非阻塞 toast 提示与运行日志。配置自动持久化（主题、窗口尺寸、最近目录、各页默认参数）。支持从 Finder / 资源管理器 / 文件管理器直接拖入图片与目录（多重拖入、含空格路径、`file://` URI）；滚动条槽位固定、图片预览框与结果明细区固定高度、页面参数区固定高度、路径校验提示常驻占位，切换结果/图片/模式时布局保持稳定不抖动；提取/生成/攻击/恢复任务完成后自动滚动露出结果面板，后台消息队列单条异常不影响其他页签继续操作。
+提供基于 **PySide6（Qt 6）** 的桌面图形界面，所有耗时操作在 `QThread` 后台执行，带状态栏进度、取消按钮、明暗主题、统一字体/间距、非阻塞 toast 提示与运行日志。配置自动持久化（主题、窗口尺寸、最近目录、各页默认参数）。支持从 Finder / 资源管理器 / 文件管理器直接拖入图片与目录（多重拖入、含空格路径、`file://` URI）；滚动条槽位固定、图片预览框与结果明细区固定高度、页面参数区固定高度、路径校验提示常驻占位，切换结果/图片/模式时布局保持稳定不抖动；提取/生成/攻击/恢复任务完成后自动滚动露出结果面板，后台消息队列单条异常不影响其他页签继续操作。
 
 ```bash
 # 在仓库 Python 目录执行（已 pip install -e . 时可使用入口命令）
@@ -267,7 +266,7 @@ qcore-watermark-gui --version
 | 容量与 JSON | 按像素尺寸查询扩展最大/推荐容量/分块数/自由水印比特数；尺寸变更防抖自动计算；常用尺寸与从图片读取尺寸；载荷占用检查与剩余容量提示、“去生成水印”一键带入尺寸/载荷/算法并跳转；构造上传元数据（traceId、uploadTime 按本地时区）；格式化、仅紧凑化、按容量自动裁剪并复制/保存 |
 | 插件中心 | 插件汇总状态（已加载/失败/工具/页签数量）；查看已加载插件/工具表格；打开插件目录、添加任意位置插件文件、安装示例插件、重新加载；加载失败不阻塞并在汇总/结果区提示，双击插件行查看路径与错误详情；执行插件工具并展示文本/图片结果，复制/清空结果 |
 | 脚本控制台 | 内置 `watermark`、`blind`、`attack`、`recovery`、`Image`、`Path`、`json`、`np` 等命名空间；变量跨次运行保留与变量数量显示；运行历史下拉（最多 10 条并持久化，可恢复代码）；捕获输出与运行耗时；复制代码/输出、清空代码/输出、重置变量；内置容量/生成提取/盲水印/攻击/JSON 裁剪示例；`Cmd/Ctrl+Enter` 运行 |
-| 设置与关于 | 主题切换、默认输出目录、清除最近目录、恢复默认设置、打开配置目录；环境自检（Tk/Pillow/NumPy/水印核心回环/盲水印回环/目录可写）；运行环境与 Tk/NumPy/Pillow 版本；功能概览、插件开发示例源码、快捷打开插件/项目目录 |
+| 设置与关于 | 主题切换、默认输出目录、清除最近目录、恢复默认设置、打开配置目录；环境自检（PySide6/Pillow/NumPy/水印核心回环/盲水印回环/目录可写）；运行环境与 PySide6/NumPy/Pillow 版本；功能概览、插件开发示例源码、快捷打开插件/项目目录 |
 
 ### 界面体验与配置
 
@@ -291,11 +290,10 @@ def register(api):
     api.register_tool("查看当前图片", inspect_current, description="显示主界面当前图片", group="示例")
 
     def build_tab(parent, plugin_api):
-        import tkinter as tk
-        from tkinter import ttk
-        frame = ttk.Frame(parent, padding=12)
-        ttk.Label(frame, text="我的插件页签").pack(anchor="w")
-        return frame
+        from PySide6.QtWidgets import QLabel, QVBoxLayout
+        layout = QVBoxLayout(parent)
+        layout.addWidget(QLabel("我的插件页签"))
+        return parent
 
     api.register_tab("我的插件", build_tab)
     api.register_hook("image_loaded", lambda path, _api=api: _api.log(f"打开图片：{path}"))
@@ -303,8 +301,8 @@ def register(api):
 
 可用注册接口：
 
-- `api.register_tool(name, callback, description="", group="插件")`：注册工具到插件中心；`callback(api)` 在后台线程执行，只做计算/文件处理，不要直接操作 Tk 控件；返回值可为字符串、字典（可含 `text`/`message`/`image`/`path`）或 `PIL.Image`。
-- `api.register_tab(title, factory, description="")`：注册自定义页签；`factory(parent, api)` 在主线程构建并返回任意 `ttk.Frame` 页面，重新加载后自动出现在左侧“插件页签”区域。
+- `api.register_tool(name, callback, description="", group="插件")`：注册工具到插件中心；`callback(api)` 在后台线程执行，只做计算/文件处理，不要直接操作 Qt 控件；返回值可为字符串、字典（可含 `text`/`message`/`image`/`path`）或 `PIL.Image`。
+- `api.register_tab(title, factory, description="")`：注册自定义页签；`factory(parent, api)` 在主线程在 `parent`（QWidget）上构建布局并返回 `parent`（或返回一个 QWidget 子控件），重新加载后自动出现在左侧“插件页签”区域。
 - `api.register_hook(event, callback)`：监听 `image_loaded`、`result`、`task_started`、`task_finished`、`app_ready` 事件；回调在主线程执行。
 - `api.watermark` / `api.blind` / `api.attack` / `api.recovery` 暴露核心模块；`api.current_image_path`、`api.root`、`api.log(text)`、`api.refresh()` 便于读取状态与刷新界面。
 
@@ -319,23 +317,20 @@ def register(api):
 
 ## 打包为独立桌面应用（macOS / Windows / Linux）
 
-可将图形界面打包为自带 Python 解释器、Tcl/Tk、NumPy、Pillow 的独立应用，目标机器**无需安装 Python 或任何环境**，解压即用。
+可将 PySide6 图形界面打包为自带 Python 解释器、PySide6/Qt、NumPy、Pillow 的独立应用，目标机器**无需安装 Python 或任何环境**，解压即用。
 
 ```bash
 cd Python
+bash package_all.sh        # 任意一个平台一次生成 macOS + Windows + Linux 三套包
 bash package_macos.sh      # macOS → dist/macos/QcoreWatermark.app + zip
-bash package_linux.sh      # Linux → dist/linux/QcoreWatermark/ + tar.gz
-package_windows.bat        # Windows → dist\windows\QcoreWatermark\QcoreWatermark.exe + zip
+bash package_linux.sh      # Linux → dist/linux/QcoreWatermark/ + tar.gz（可在 macOS/Windows 交叉组装）
+package_windows.bat        # Windows → dist\windows\QcoreWatermark\ + zip（跨平台用 package.py --target windows）
 ```
 
-- 构建机只需有 Python 3.9–3.14（带 tkinter）和网络；脚本自动创建按平台隔离的 `.package-venv-<target>/` 安装 PyInstaller 与运行依赖，不影响系统环境；
-- 支持 `--target`、`--python`、`--no-archive`、`--recreate-venv`、`--skip-venv-update`，详见 [`packaging/README.md`](packaging/README.md)；
-- PyInstaller 不支持交叉编译，三个脚本会强制校验目标平台，不会在 macOS 上误把 `package_linux.sh` 打成 macOS 包：
-  - `package_macos.sh` 仅 macOS；
-  - `package_linux.sh` 在 Linux 原生构建，macOS 安装 Docker Desktop 后会自动用 Linux 容器构建；
-  - `package_windows.bat` 仅 Windows（macOS 无法执行 `.bat`，请用 Windows 机器或 GitHub Actions）；
-  - 推送仓库后可在 GitHub Actions 手动运行 `Package Desktop Apps` 工作流，一次生成三平台压缩包；
-- 构建产物 `dist/`、`build/`、`.package-venv*/` 已加入 `.gitignore`。
+- **单机三平台**：主机平台用 PyInstaller 原生构建；Windows/Linux/macOS 其他平台通过 micromamba 下载目标平台 Python 3.12 + PySide6 + NumPy + Pillow 独立运行时并组装启动器，**无需 Docker / Wine / 目标系统机器**；
+- 构建机只需有 Python 3.10–3.14 和网络；原生构建会自动创建 `.package-venv-<target>-<arch>/` 安装 PyInstaller 与项目依赖，交叉构建缓存位于 `.package-cache/`；
+- 支持 `--target all|macos|windows|linux`、`--arch`、`--cross-only`、`--python`、`--no-archive`、`--recreate-venv`、`--skip-venv-update`，详见 [`packaging/README.md`](packaging/README.md)；
+- 构建产物 `dist/`、`build/`、`.package-venv*/`、`.package-cache/` 已加入 `.gitignore`。
 
 ## 与 iOS 端一致性说明
 
@@ -365,7 +360,7 @@ package_windows.bat        # Windows → dist\windows\QcoreWatermark\QcoreWaterm
 ```bash
 cd Python
 python3 -m unittest tests.test_watermark -v
-python3 -m unittest tests.test_gui_smoke -v   # 需要可创建 Tk 窗口，否则自动跳过
+python3 -m unittest tests.test_gui_smoke -v   # PySide6 离屏运行（QT_QPA_PLATFORM=offscreen），缺少 PySide6 时自动跳过
 python3 -m unittest tests.test_gui_features -v
 python3 -m unittest tests.test_batch_scan -v
 python3 -m unittest tests.test_api_batch -v
@@ -373,7 +368,7 @@ python3 -m unittest tests.test_api_batch -v
 python3 -m unittest discover -s tests -v
 ```
 
-当前共 76 项自测（含核心、GUI 冒烟、GUI 功能细节、批量目录扫描与 15 项接口批量提取测试）覆盖：DCT legacy/512-bit/JPEG/旋转/缩放、盲水印固定帧与攻击、自由水印文本与图片、核心重复帧、扩展帧、紧凑 JSON 裁剪、容量、裁剪恢复、旋转自动恢复、截屏留白恢复、无原图纯裁剪（64 相位、旋转感知、2.0× 搜索范围）、白/黑边自动恢复、超时错误码、固定帧直接提取、确定性载体像素哈希基线、错误参数校验；接口批量测试覆盖字段路径（点号/下标/方括号/根节点）、URL 分隔符拆分、字符串数组展开、相对 URL 补全、含空格/中文 URL 编码、URL 文本解析（括注/中文标点/括号保留/去重）、URL 文本直接批量提取（并发、预览、最大图片数、空文本）、模板占位符分页、查询参数分页、POST 请求体分页、`hasMore`/总页数/总记录数停止、空页/重复页停止、跨页与页内去重、第一页预览、HTTP/JSON/参数错误、取消、下载失败与未检测水印记录以及接口页签 GUI 集成（接口分页与 URL 文本两种来源）（请求→分页→下载→提取→选中详情→预览缓存/复制水印/导出路径与打开按钮→配置持久化→清空）；GUI 冒烟覆盖 10 个内置页签构建与主题切换、生成→提取闭环、固定帧/自由水印、容量与 JSON 裁剪、脚本控制台、插件工具/页签注册及重载移除、批量目录递归添加/去重与子目录输出布局（默认嵌入原图并保留尺寸）、批量生成方式切换/结果图片预览/可复制详情/导出路径与打开按钮/生成后重新批量提取；拖拽文件与目录（含空格路径、`file://`、批量递归去重、自动切换批量页、生成/提取/攻击/恢复/盲水印页载入与悬停状态恢复）；全部页面布局稳定性（图片预览加载/清除、结果明细刷新、路径错误提示、攻击类型/恢复模式/盲水印输入模式切换、滚动条槽位宽度固定、内部控件自动滚动到可视区域且不重复抖动）；GUI 功能细节覆盖配置持久化/最近目录/损坏回退、生成页实时校验与容量联动及强度滑块、设置页环境自检与恢复默认、控制台历史持久化/恢复/重置变量、攻击预设与历史筛选/导出/清空、批量结果筛选与失败重试、主题持久化与插件汇总；批量目录扫描测试覆盖递归/非递归扫描、目录名根前缀、目录与图片混合多选去重、隐藏目录与符号链接跳过。
+当前共 75 项自测（含核心、GUI 冒烟、GUI 功能细节、批量目录扫描与 15 项接口批量提取测试）覆盖：DCT legacy/512-bit/JPEG/旋转/缩放、盲水印固定帧与攻击、自由水印文本与图片、核心重复帧、扩展帧、紧凑 JSON 裁剪、容量、裁剪恢复、旋转自动恢复、截屏留白恢复、无原图纯裁剪（64 相位、旋转感知、2.0× 搜索范围）、白/黑边自动恢复、超时错误码、固定帧直接提取、确定性载体像素哈希基线、错误参数校验；接口批量测试覆盖字段路径（点号/下标/方括号/根节点）、URL 分隔符拆分、字符串数组展开、相对 URL 补全、含空格/中文 URL 编码、URL 文本解析（括注/中文标点/括号保留/去重）、URL 文本直接批量提取（并发、预览、最大图片数、空文本）、模板占位符分页、查询参数分页、POST 请求体分页、`hasMore`/总页数/总记录数停止、空页/重复页停止、跨页与页内去重、第一页预览、HTTP/JSON/参数错误、取消、下载失败与未检测水印记录以及接口页签 GUI 集成（接口分页与 URL 文本两种来源）（请求→分页→下载→提取→选中详情→预览缓存/复制水印/导出路径与打开按钮→配置持久化→清空）；GUI 冒烟覆盖 11 个内置页签构建与主题切换、生成→提取闭环、固定帧/自由水印、容量与 JSON 裁剪、脚本控制台、插件工具/页签注册及重载移除、批量目录递归添加/去重与子目录输出布局（默认嵌入原图并保留尺寸）、批量生成方式切换/结果图片预览/可复制详情/导出路径与打开按钮/生成后重新批量提取；拖拽文件与目录（含空格路径、`file://`、批量递归去重、自动切换批量页、生成/提取/攻击/恢复/盲水印页载入与悬停状态恢复）；全部页面布局稳定性（图片预览加载/清除、结果明细刷新、路径错误提示、攻击类型/恢复模式/盲水印输入模式切换、滚动条槽位宽度固定、内部控件自动滚动到可视区域且不重复抖动）；GUI 功能细节覆盖配置持久化/最近目录/损坏回退、生成页实时校验与容量联动及强度滑块、设置页环境自检与恢复默认、控制台历史持久化/恢复/重置变量、攻击预设与历史筛选/导出/清空、批量结果筛选与失败重试、主题持久化与插件汇总；批量目录扫描测试覆盖递归/非递归扫描、目录名根前缀、目录与图片混合多选去重、隐藏目录与符号链接跳过。
 ## 目录结构
 
 ```text
@@ -392,7 +387,7 @@ Python/
 │   ├── attack.py              # 攻击模拟
 │   ├── recovery.py            # 裁剪/透视/旋转自动恢复
 │   ├── cli.py                 # 命令行实现
-│   └── gui/                   # Tkinter 图形界面
+│   └── gui/                   # PySide6 图形界面
 │       ├── __init__.py        # gui.main 入口导出
 │       ├── __main__.py        # python -m qcore_watermark.gui
 │       ├── app.py             # 主窗口、分组侧边栏、后台任务、状态栏、toast、快捷键与插件页签管理
@@ -416,8 +411,8 @@ Python/
 │       └── example_plugin.py  # 可安装的示例插件（工具、页签、钩子）
 ├── tests/
 │   ├── test_watermark.py      # 核心自测（21 项）
-│   ├── test_gui_smoke.py      # GUI 冒烟测试（9 项，无 Tk 环境自动跳过）
-│   ├── test_gui_features.py   # GUI 功能细节测试（9 项，无 Tk 环境自动跳过）
+│   ├── test_gui_smoke.py      # PySide6 GUI 冒烟测试（8 项，离屏运行）
+│   ├── test_gui_features.py   # PySide6 GUI 功能细节测试（10 项，离屏运行）
 │   ├── test_batch_scan.py     # 批量目录/图片选择与递归扫描测试（5 项）
 │   └── test_api_batch.py      # 接口批量提取测试（15 项，含 URL 文本批量提取、GUI 集成、预览复制导出与布局稳定性）
 ├── tools/
@@ -425,15 +420,17 @@ Python/
 ├── scripts/
 │   └── verify_ios_parity.py   # iOS ↔ Python 跨端一致性验证脚本
 ├── packaging/
-│   ├── package.py             # 跨平台打包主脚本（自动构建虚拟环境、打包、校验、压缩）
-│   ├── QcoreWatermark.spec    # PyInstaller 打包配置
-│   ├── launch_gui.py          # 冻结应用入口
+│   ├── package.py             # 跨平台打包主脚本（原生 PyInstaller + micromamba 单机三平台交叉组装）
+│   ├── QcoreWatermark.spec    # PyInstaller 打包配置（PySide6）
+│   ├── launch_gui.py          # 冻结/独立运行时应用入口
 │   ├── make_icon.py           # 生成 PNG / ICO / ICNS 应用图标
-│   ├── requirements-build.txt # 构建期依赖（pyinstaller>=6.10、tkinterdnd2>=0.4.0）
+│   ├── requirements-build.txt # 构建期依赖（PyInstaller）
 │   └── README.md              # 打包说明
-├── package_macos.sh           # macOS 一键打包
-├── package_windows.bat        # Windows 一键打包
-├── package_linux.sh           # Linux 一键打包
+├── package_all.sh             # 单机一键三平台打包（macOS/Linux）
+├── package_all.bat            # 单机一键三平台打包（Windows）
+├── package_macos.sh           # macOS 打包入口（支持跨平台）
+├── package_windows.bat        # Windows 打包入口
+├── package_linux.sh           # Linux 打包入口（支持跨平台）
 ├── pyproject.toml
 └── README.md
 ```

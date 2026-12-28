@@ -1,8 +1,7 @@
 @echo off
-rem 仅在 Windows 上打包 QcoreScanKit 水印工具为独立应用目录（自带 Python 环境）。
-rem 用法：双击本文件，或在命令行执行 package_windows.bat [--no-archive]
-rem 注意：macOS 无法运行 .bat，也无法用 PyInstaller 交叉编译 Windows 产物；
-rem       请在 Windows 运行本脚本，或使用 GitHub Actions 的 package-desktop 工作流。
+rem 构建 Windows 独立应用（自带 Python + PySide6 运行环境）。
+rem 支持在 Windows 原生构建，也可在 macOS/Linux 上交叉组装（运行 package_all.sh 或 python3 packaging/package.py --target windows）。
+rem 用法：package_windows.bat [--arch x64] [--no-archive] [--cross-only]
 setlocal
 chcp 65001 >nul
 cd /d "%~dp0"
@@ -17,7 +16,7 @@ if %errorlevel%==0 (
     python packaging\package.py %* --target windows
     goto :done
 )
-echo 未找到 Python 3，请先安装 Python 3.9-3.14（安装时勾选 tcl/tk 与 Add Python to PATH）。
+echo 未找到 Python 3（3.10-3.14），请先安装 Python 或通过 PACKAGE_PYTHON 指定解释器。
 set EXIT_CODE=1
 goto :end
 

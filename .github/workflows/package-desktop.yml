@@ -36,12 +36,12 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install Linux tkinter
+      - name: Install Linux build dependencies
         if: runner.os == 'Linux'
         shell: bash
         run: |
           sudo apt-get update
-          sudo apt-get install -y python3 python3-venv python3-tk
+          sudo apt-get install -y python3 python3-venv libegl1 libgl1 libxkbcommon-x11-0 libxcb-cursor0 libfontconfig1
 
       - name: Build macOS app
         if: matrix.target == 'macos'
