@@ -5,10 +5,13 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 PY="${PACKAGE_PYTHON:-}"
+if [[ -z "$PY" && -x ".venv/bin/python" ]]; then
+  PY=".venv/bin/python"
+fi
 if [[ -z "$PY" ]]; then
-  for c in python3.12 python3.13 python3.11 python3.10 python3 python; do
+  for c in python3.12; do
     if command -v "$c" >/dev/null 2>&1; then PY="$c"; break; fi
   done
 fi
-if [[ -z "$PY" ]]; then echo "未找到 Python 3（3.10–3.14）" >&2; exit 1; fi
+if [[ -z "$PY" ]]; then echo "未找到 Python 3.12，请先安装或通过 PACKAGE_PYTHON 指定" >&2; exit 1; fi
 exec "$PY" packaging/package.py "$@" --target all

@@ -1,8 +1,5 @@
 .venv/
-.venv-pyside/
 venv/
-.package-venv/
-.package-venv-*/
 __pycache__/
 *.py[cod]
 *.egg-info/
@@ -14,7 +11,4 @@ packaging/app_icon.icns
 
 .idea/
 .DS_Store
-
 .package-cache/
-.package-venv-*/
-.package-runtime-*/

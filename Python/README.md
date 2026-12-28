@@ -12,18 +12,20 @@
 
 ## 环境要求
 
-- Python 3.10+
+- Python 3.12（固定版本，`.python-version` 已声明）
 - 依赖：`numpy>=1.22`、`Pillow>=9.0`、`PySide6-Essentials>=6.5`（PySide6/Qt 6 核心组件，跨平台图形界面内置文件/目录拖拽支持）
+- **统一虚拟环境**：运行、测试、插件和打包全部共用 `Python/.venv`（Python 3.12，内含运行依赖与 PyInstaller），不再创建 `.venv-pyside` 或 `.package-venv-*`
 
 ```bash
-# 在仓库的 Python 目录执行
+# 在仓库的 Python 目录执行（首次创建统一环境）
 cd Python
-pip install -e .
+python3.12 -m venv .venv
+.venv/bin/python -m pip install -e . -r packaging/requirements-build.txt
 # 如仅使用源码，也可直接运行（不安装）
-python3 -m qcore_watermark --help
+.venv/bin/python -m qcore_watermark --help
 ```
 
-安装后会提供命令行入口 `qcore-watermark` 与图形界面入口 `qcore-watermark-gui`（也可用 `python3 -m qcore_watermark.gui` 直接启动）。
+安装后会提供命令行入口 `qcore-watermark` 与图形界面入口 `qcore-watermark-gui`（也可用 `.venv/bin/python -m qcore_watermark.gui` 直接启动）。
 
 ## 快速开始
 
@@ -328,9 +330,9 @@ package_windows.bat        # Windows → dist\windows\QcoreWatermark\ + zip（�
 ```
 
 - **单机三平台**：主机平台用 PyInstaller 原生构建；Windows/Linux/macOS 其他平台通过 micromamba 下载目标平台 Python 3.12 + PySide6 + NumPy + Pillow 独立运行时并组装启动器，**无需 Docker / Wine / 目标系统机器**；
-- 构建机只需有 Python 3.10–3.14 和网络；原生构建会自动创建 `.package-venv-<target>-<arch>/` 安装 PyInstaller 与项目依赖，交叉构建缓存位于 `.package-cache/`；
+- 构建机只需有 Python 3.12 和网络；所有运行、测试与原生 PyInstaller 构建共用统一虚拟环境 `Python/.venv`，跨平台目标运行时缓存在 `.package-cache/`；
 - 支持 `--target all|macos|windows|linux`、`--arch`、`--cross-only`、`--python`、`--no-archive`、`--recreate-venv`、`--skip-venv-update`，详见 [`packaging/README.md`](packaging/README.md)；
-- 构建产物 `dist/`、`build/`、`.package-venv*/`、`.package-cache/` 已加入 `.gitignore`。
+- 构建产物 `dist/`、`build/`、`.package-cache/` 与统一虚拟环境 `.venv/` 已加入 `.gitignore`。
 
 ## 与 iOS 端一致性说明
 

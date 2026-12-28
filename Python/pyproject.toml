@@ -7,7 +7,7 @@ name = "qcore-watermark"
 version = "1.2.0"
 description = "QcoreScanKit image watermark Python implementation (bit-level compatible with iOS QCWatermark/QCBlindWatermark)"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.12,<3.13"
 dependencies = [
     "numpy>=1.22",
     "Pillow>=9.0",

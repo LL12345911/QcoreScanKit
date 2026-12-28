@@ -127,25 +127,19 @@ def _candidate_pythons(explicit: str | None) -> list[list[str]]:
         return [[env_python]]
     candidates: list[list[str]] = []
     if sys.platform == "win32":
-        for ver in ("3.12", "3.13", "3.11", "3.10", "3.14"):
-            candidates.append(["py", f"-{ver}"])
+        candidates.append(["py", f"-{PYTHON_VERSION}"])
         candidates.extend([["py", "-3"], ["python"], ["python3"]])
     else:
         home = Path.home()
-        for ver in ("3.12", "3.13", "3.11", "3.10", "3.14"):
-            found = shutil.which(f"python{ver}")
-            if found:
-                candidates.append([found])
-            for base in (Path("/opt/homebrew/bin"), Path("/usr/local/bin"), home / ".local/bin"):
-                item = base / f"python{ver}"
-                if item.exists():
-                    candidates.append([str(item)])
-        for venv_name in (".venv", ".venv-pyside"):
-            venv_python = ROOT / venv_name / "bin" / "python"
-            if venv_python.exists():
-                candidates.append([str(venv_python)])
+        found = shutil.which(f"python{PYTHON_VERSION}")
+        if found:
+            candidates.append([found])
+        for base in (Path("/opt/homebrew/bin"), Path("/usr/local/bin"), home / ".local/bin"):
+            item = base / f"python{PYTHON_VERSION}"
+            if item.exists():
+                candidates.append([str(item)])
         candidates.append([sys.executable])
-        candidates.append(["python3"])
+        candidates.append([f"python{PYTHON_VERSION}"])
     seen: set[tuple[str, ...]] = set()
     unique: list[list[str]] = []
     for item in candidates:
@@ -157,28 +151,29 @@ def _candidate_pythons(explicit: str | None) -> list[list[str]]:
 
 
 def select_build_python(explicit: str | None) -> list[str]:
-    """选择用于创建本机 PyInstaller 构建虚拟环境的 Python（3.10–3.14）。"""
+    """选择用于初始化统一虚拟环境 `.venv` 的本机 Python（固定 3.12）。"""
     last_error = ""
     for cmd in _candidate_pythons(explicit):
         version = _probe_python(cmd)
         if version is None:
             continue
         major, minor = version
-        if major == 3 and 10 <= minor <= 14:
+        if major == 3 and f"{major}.{minor}" == PYTHON_VERSION:
             log(f"选择本机构建 Python：{' '.join(cmd)}（Python {major}.{minor}）")
             return cmd
-        last_error = f"{' '.join(cmd)} 的 Python {major}.{minor} 不在推荐范围（3.10–3.14）"
+        last_error = f"{' '.join(cmd)} 的 Python {major}.{minor} 不是要求的 {PYTHON_VERSION}"
     if explicit:
         raise SystemExit(f"指定的 Python 不可用：{explicit}（{last_error or '无法运行'}）")
     raise SystemExit(
-        "未找到可用的 Python 3.10–3.14。\n"
-        "请先安装 Python，或通过 --python 指定解释器路径；"
+        f"未找到可用的 Python {PYTHON_VERSION}。\n"
+        "请先安装 Python 3.12，或通过 --python 指定解释器路径；"
         f"最近一次尝试：{last_error or '无可用候选'}"
     )
 
 
 def native_venv_dir(target: str, arch: str) -> Path:
-    return ROOT / f".package-venv-{target}-{arch}"
+    """所有运行、测试与打包共用同一个虚拟环境：Python/.venv。"""
+    return ROOT / ".venv"
 
 
 def venv_python_path(venv_dir: Path) -> Path:
@@ -192,13 +187,13 @@ def ensure_build_venv(python_cmd: list[str], target: str, arch: str, recreate: b
     venv_dir = native_venv_dir(target, arch)
     py = venv_python_path(venv_dir)
     if skip_update and py.exists():
-        log(f"复用本机构建环境：{venv_dir}")
+        log(f"复用统一虚拟环境：{venv_dir}")
         return py
     if recreate and venv_dir.exists():
-        log(f"移除旧构建虚拟环境：{venv_dir}")
+        log(f"移除旧统一虚拟环境：{venv_dir}")
         shutil.rmtree(venv_dir, ignore_errors=True)
     if not py.exists():
-        log(f"创建独立构建虚拟环境：{venv_dir}")
+        log(f"创建统一虚拟环境：{venv_dir}")
         run(python_cmd + ["-m", "venv", str(venv_dir)])
     run([str(py), "-m", "pip", "install", "--upgrade", "pip", "wheel", "setuptools"])
     log("安装打包工具（PyInstaller）")
@@ -673,8 +668,8 @@ def main(argv: list[str] | None = None) -> int:
                         help="即使目标平台等于当前主机也使用独立运行时组装，而不使用 PyInstaller")
     parser.add_argument("--python", default=None, help="本机原生构建使用的 Python 解释器路径")
     parser.add_argument("--no-archive", action="store_true", help="只生成应用目录，不生成压缩包")
-    parser.add_argument("--recreate-venv", action="store_true", help="重新创建本机 PyInstaller 构建虚拟环境")
-    parser.add_argument("--skip-venv-update", action="store_true", help="复用本机构建环境，不重新安装依赖")
+    parser.add_argument("--recreate-venv", action="store_true", help="删除并重新创建统一虚拟环境 .venv")
+    parser.add_argument("--skip-venv-update", action="store_true", help="复用统一虚拟环境 .venv，不重新安装依赖")
     args = parser.parse_args(argv)
 
     targets = resolve_targets(args.target)

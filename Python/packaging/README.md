@@ -22,7 +22,7 @@
 
 ## 二、快速开始
 
-在仓库 `Python/` 目录下执行（构建机只需有 Python 3.10–3.14 与网络）：
+在仓库 `Python/` 目录下执行（构建机只需有 Python 3.12 与网络；若存在统一虚拟环境 `Python/.venv`，入口脚本会优先使用它）：
 
 ```bash
 # 一次生成 macOS + Windows + Linux 三套包
@@ -51,7 +51,7 @@ python3 packaging/package.py --help
 - `--cross-only`：即使目标等于当前主机也使用独立运行时组装；
 - `--no-archive`：只生成应用目录，不压缩；
 - `--python PATH`：指定本机原生构建使用的 Python 解释器；
-- `--recreate-venv` / `--skip-venv-update`：重建或复用本机 PyInstaller 构建环境。
+- `--recreate-venv` / `--skip-venv-update`：重建或复用统一虚拟环境 `Python/.venv`。
 
 ## 三、产物结构
 
@@ -107,7 +107,8 @@ dist/linux/QcoreWatermark-linux-x64.tar.gz
 - **Linux 系统库**：运行时内已包含 Python/Qt 及其依赖库，但 Qt `xcb` 平台插件仍需目标系统提供基础 X11/OpenGL 库（如 `libxcb-cursor0`、`libxkbcommon-x11-0`、`libEGL`、`libGL`、`libfontconfig`、中文字体）；无桌面环境的服务器需安装这些常规图形库。
 - **macOS 签名**：原生构建与交叉组装在 macOS 主机上会尝试 `codesign --force --deep --sign -` 做 ad-hoc 签名；跨平台产出的 `.app` 若从网络下载，首次打开可能需要在“系统设置 → 隐私与安全性”中放行。
 - **Windows 杀毒误报**：自解压的独立运行时可能被杀毒软件提示，可添加信任；不依赖目标机器 Python。
-- **构建缓存**：`.package-cache/`、`.package-venv-<target>-<arch>/`、`build/`、`dist/` 均不提交 Git。
+- **统一环境**：运行、测试与原生 PyInstaller 构建全部使用 `Python/.venv`；入口脚本会自动优先选择 `.venv/bin/python`（Windows 为 `.venv\Scripts\python.exe`）。
+- **构建缓存**：`.package-cache/`、`build/`、`dist/` 与 `.venv/` 均不提交 Git。
 - **CI**：`.github/workflows/package-desktop.yml` 仍可在三平台原生 runner 上构建；本地单机请用 `package_all.sh` / `package.py --target all`。
 
 ## 五、打包脚本组成

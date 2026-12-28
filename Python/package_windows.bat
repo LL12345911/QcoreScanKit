@@ -6,9 +6,13 @@ setlocal
 chcp 65001 >nul
 cd /d "%~dp0"
 
+if exist ".venv\Scripts\python.exe" (
+    ".venv\Scripts\python.exe" packaging\package.py %* --target windows
+    goto :done
+)
 where py >nul 2>nul
 if %errorlevel%==0 (
-    py -3 packaging\package.py %* --target windows
+    py -3.12 packaging\package.py %* --target windows
     goto :done
 )
 where python >nul 2>nul
@@ -16,7 +20,7 @@ if %errorlevel%==0 (
     python packaging\package.py %* --target windows
     goto :done
 )
-echo 未找到 Python 3（3.10-3.14），请先安装 Python 或通过 PACKAGE_PYTHON 指定解释器。
+echo 未找到 Python 3.12，请先安装 Python 3.12 或通过 PACKAGE_PYTHON 指定解释器。
 set EXIT_CODE=1
 goto :end
 
