@@ -64,7 +64,7 @@ res = watermark.extract(
 )
 ```
 
-元数据自动裁剪（与 `QCWatermarkCompactPayloadDataFittingCapacity` 一致）：
+元数据自动裁剪（与 `QCWatermarkCompactPayloadDataFittingCapacity` 一致；始终输出合法 JSON，不再生成 `v1|...` 紧凑串）：
 
 ```python
 from qcore_watermark import watermark

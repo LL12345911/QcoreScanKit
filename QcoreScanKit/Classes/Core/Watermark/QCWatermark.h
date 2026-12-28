@@ -135,12 +135,13 @@ FOUNDATION_EXPORT NSData *_Nullable QCWatermarkCompactJSONDataFittingCapacity(NS
 /// companyCode、companyId、userId。
 /// 完整紧凑 JSON 能容纳时原样返回（truncated = NO）；否则按默认优先级逐项删除次要字段，
 /// 每次删除后重新序列化，一旦长度不超过 capacityBytes 立即停止（保留最多字段）。
-/// 若所有可丢弃字段删除后仍超限，则按核心字段重要性依次尝试精简紧凑串 `v1|app|companyCode|companyId|userId|uploadTime|traceId`，
-/// 从次要核心字段开始留空，直到载荷能够容纳或仅剩最重要字段仍超限为止。
+/// 若所有次要字段删除后仍超限，则继续按核心字段次要程度依次删除 appVersion、userId、companyId、companyCode、
+/// app、uploadTime，保留 traceId 到最后；仍超限时依次移除 schema、version、truncated 结构字段，
+/// 始终输出合法 JSON（不再回退 `v1|...` 紧凑串）。
 /// @param metadata 业务元数据字典，需为合法 JSON 对象。
 /// @param capacityBytes 允许的最大 UTF-8 字节数。
-/// @param outTruncated 成功返回时写入是否发生了字段丢弃或回退；可为 NULL。
-/// @return 成功返回紧凑 JSON 或核心紧凑串数据；metadata 非法或最重要字段仍超出容量返回 nil。
+/// @param outTruncated 成功返回时写入是否发生了字段丢弃；可为 NULL。
+/// @return 成功返回紧凑 JSON 数据；metadata 非法或仅剩 traceId 仍超出容量返回 nil。
 FOUNDATION_EXPORT NSData *_Nullable QCWatermarkCompactPayloadDataFittingCapacity(NSDictionary<NSString *, id> *metadata,
                                                                                  NSUInteger capacityBytes,
                                                                                  BOOL *_Nullable outTruncated);

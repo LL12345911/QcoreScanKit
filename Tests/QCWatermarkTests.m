@@ -1208,22 +1208,32 @@ static NSString *QCGoldenSHA256Hex(NSData *data) {
         previousRetainedCount = retainedSecondary;
     }
 
-    // 核心字段 JSON 也放不下：回退紧凑串，并继续从次要核心字段开始丢弃，直到能容纳。
+    // 核心字段 JSON 也放不下：继续丢弃次要核心字段与结构字段，但始终保持合法 JSON（不再回退 v1| 紧凑串）。
     truncated = NO;
-    NSData *compact = QCWatermarkCompactPayloadDataFittingCapacity(metadata, 54u, &truncated);
-    XCTAssertNotNil(compact);
+    NSData *minimal = QCWatermarkCompactPayloadDataFittingCapacity(metadata, 54u, &truncated);
+    XCTAssertNotNil(minimal);
     XCTAssertTrue(truncated);
-    XCTAssertLessThanOrEqual(compact.length, 54u);
-    NSString *compactText = [[NSString alloc] initWithData:compact encoding:NSUTF8StringEncoding];
-    NSString *expectedCompact = [NSString stringWithFormat:@"v1||||||%@", traceId];
-    XCTAssertEqualObjects(compactText, expectedCompact);
+    XCTAssertLessThanOrEqual(minimal.length, 54u);
+    NSString *minimalText = [[NSString alloc] initWithData:minimal encoding:NSUTF8StringEncoding];
+    XCTAssertFalse([minimalText hasPrefix:@"v1|"]);
+    NSDictionary *minimalObj = [NSJSONSerialization JSONObjectWithData:minimal options:0 error:nil];
+    XCTAssertNotNil(minimalObj);
+    XCTAssertEqualObjects(minimalObj[@"traceId"], traceId);
+    XCTAssertNil(minimalObj[@"schema"]);
+    XCTAssertNil(minimalObj[@"version"]);
+    XCTAssertNil(minimalObj[@"truncated"]);
+    NSString *expectedMinimal = [NSString stringWithFormat:@"{\"traceId\":\"%@\"}", traceId];
+    XCTAssertEqualObjects(minimalText, expectedMinimal);
+    XCTAssertNil(QCWatermarkCompactPayloadDataFittingCapacity(metadata, 49u, NULL));
     XCTAssertNil(QCWatermarkCompactPayloadDataFittingCapacity(metadata, 40u, NULL));
 
     NSDictionary *shortTrace = @{@"traceId": @"T-1001"};
     truncated = NO;
-    NSData *shortData = QCWatermarkCompactPayloadDataFittingCapacity(shortTrace, 14u, &truncated);
-    XCTAssertEqualObjects([[NSString alloc] initWithData:shortData encoding:NSUTF8StringEncoding], @"v1||||||T-1001");
-    XCTAssertTrue(truncated);
+    NSData *shortData = QCWatermarkCompactPayloadDataFittingCapacity(shortTrace, 20u, &truncated);
+    XCTAssertNotNil(shortData);
+    XCTAssertFalse(truncated);
+    XCTAssertEqualObjects([[NSString alloc] initWithData:shortData encoding:NSUTF8StringEncoding], @"{\"traceId\":\"T-1001\"}");
+    XCTAssertNil(QCWatermarkCompactPayloadDataFittingCapacity(shortTrace, 19u, NULL));
 
     // 300×300 小图（无法使用核心重复帧）验证优先级载荷可实际嵌入并直接提取。
     CGImageRef source = QCWatermarkTestCreateSolidImage(300, 300, 128);

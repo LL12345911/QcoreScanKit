@@ -684,8 +684,20 @@ def _parse_extended_candidates(raw: Optional[BlindWatermarkRawResult], capacity_
 
 
 # ---------------------------------------------------------------------------
-# 紧凑 JSON 与核心紧凑串
+# 紧凑 JSON 与核心字段裁剪
 # ---------------------------------------------------------------------------
+
+CORE_FIELD_DROP_ORDER: Tuple[str, ...] = (
+    "appVersion",
+    "userId",
+    "companyId",
+    "companyCode",
+    "app",
+    "uploadTime",
+)
+
+_STRUCTURAL_FIELDS = ("schema", "version", "truncated")
+
 
 def _compact_json_data(metadata: Any) -> Optional[bytes]:
     if not isinstance(metadata, dict):
@@ -724,35 +736,8 @@ def compact_json_data_fitting_capacity(metadata: Dict[str, Any], drop_order: Seq
     return None
 
 
-def _compact_string_value(value: Any) -> str:
-    if isinstance(value, str):
-        return value
-    if isinstance(value, bool):
-        return "1" if value else "0"
-    if isinstance(value, (int, float)):
-        if isinstance(value, float) and value.is_integer():
-            return str(int(value))
-        return str(value)
-    return ""
-
-
-def _build_core_payload_data(metadata: Dict[str, Any], retained_core_count: int) -> Optional[bytes]:
-    important = ["traceId", "uploadTime", "app", "companyCode", "companyId", "userId"]
-    has_value = False
-    for i in range(min(retained_core_count, len(important))):
-        if len(_compact_string_value(metadata.get(important[i]))) > 0:
-            has_value = True
-            break
-    if not has_value:
-        return None
-
-    def value_at(index: int) -> str:
-        if index >= retained_core_count or index >= len(important):
-            return ""
-        return _compact_string_value(metadata.get(important[index]))
-
-    compact = f"v1|{value_at(2)}|{value_at(3)}|{value_at(4)}|{value_at(5)}|{value_at(1)}|{value_at(0)}"
-    return compact.encode("utf-8")
+def _has_business_field(metadata: Dict[str, Any]) -> bool:
+    return any(key not in _STRUCTURAL_FIELDS for key in metadata)
 
 
 def compact_payload_data_fitting_capacity(metadata: Dict[str, Any],
@@ -764,13 +749,26 @@ def compact_payload_data_fitting_capacity(metadata: Dict[str, Any],
         return None
     if len(full) <= capacity_bytes:
         return full, False
-    fitted = compact_json_data_fitting_capacity(metadata, DEFAULT_FIELD_DROP_ORDER, capacity_bytes)
+    # 始终输出合法 JSON：先丢弃次要字段，再按核心字段次要程度继续裁剪，traceId 保留到最后。
+    json_drop_order = tuple(DEFAULT_FIELD_DROP_ORDER) + CORE_FIELD_DROP_ORDER
+    fitted = compact_json_data_fitting_capacity(metadata, json_drop_order, capacity_bytes)
     if fitted is not None:
         return fitted
-    for retained in range(6, 0, -1):
-        compact = _build_core_payload_data(metadata, retained)
-        if compact is not None and len(compact) <= capacity_bytes:
-            return compact, True
+    # 仅剩 traceId 与结构字段时仍超限：依次移除 schema、version、truncated，
+    # 生成最小合法 JSON（如 {"traceId":"..."}），不再回退 v1| 紧凑串。
+    working = dict(metadata)
+    for key in json_drop_order:
+        working.pop(key, None)
+    if not _has_business_field(working):
+        return None
+    working["truncated"] = True
+    for key in _STRUCTURAL_FIELDS:
+        if key not in working:
+            continue
+        working.pop(key, None)
+        candidate = _compact_json_data(working)
+        if candidate is not None and len(candidate) <= capacity_bytes:
+            return candidate, True
     return None
 
 

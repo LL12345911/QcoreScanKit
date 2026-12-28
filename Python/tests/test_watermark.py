@@ -89,7 +89,25 @@ class WatermarkTests(unittest.TestCase):
         data, truncated = watermark.compact_payload_data_fitting_capacity(meta, 120)
         self.assertTrue(truncated)
         self.assertLessEqual(len(data), 120)
-        self.assertTrue(data.startswith(b"v1|QcoreScanKitDemo|C001|1001|user-"))
+        self.assertFalse(data.startswith(b"v1|"))
+        self.assertTrue(data.startswith(b"{"))
+        parsed = json.loads(data.decode("utf-8"))
+        self.assertEqual(parsed["traceId"], meta["traceId"])
+        self.assertTrue(parsed["truncated"])
+
+        # 容量极小时继续裁剪核心字段与结构字段，但始终保持合法 JSON，不再回退 v1| 紧凑串。
+        minimal, truncated = watermark.compact_payload_data_fitting_capacity(meta, 40)
+        self.assertTrue(truncated)
+        self.assertLessEqual(len(minimal), 40)
+        minimal_obj = json.loads(minimal.decode("utf-8"))
+        self.assertEqual(minimal_obj, {"traceId": meta["traceId"]})
+        self.assertEqual(watermark.compact_payload_data_fitting_capacity(meta, 27), None)
+
+        short_meta = {"traceId": "T-1001"}
+        short_data, short_truncated = watermark.compact_payload_data_fitting_capacity(short_meta, 20)
+        self.assertFalse(short_truncated)
+        self.assertEqual(short_data, b'{"traceId":"T-1001"}')
+        self.assertEqual(watermark.compact_payload_data_fitting_capacity(short_meta, 19), None)
 
     def test_capacity(self):
         self.assertGreater(watermark.extended_max_payload_bytes(1200, 1200), 2000)

@@ -11,7 +11,7 @@
 //    out/result.json                                  完整校验结果（同时打印到 stdout）
 //
 //  上传照片用例模拟 Demo 上传配置：按图片实际容量自动写入完整 JSON 元数据，
-//  容量不足时逐项裁剪字段或兜底为紧凑串；算法为抗攻击盲水印、strength=24、lumaOnly=YES。
+//  容量不足时按字段重要性逐项裁剪，始终输出合法 JSON；算法为抗攻击盲水印、strength=24、lumaOnly=YES。
 //
 //  编译与运行示例（需先构建 QCore 静态库）：
 //    xcodebuild -project QcoreScanKit.xcodeproj -scheme QCore -configuration Debug \
@@ -340,49 +340,33 @@ static NSDictionary *QCBuildUploadMetadata(NSString *fileName, size_t width, siz
     };
 }
 
-static NSData *QCJSONData(NSDictionary *dict) {
-    if (![NSJSONSerialization isValidJSONObject:dict]) return nil;
-    return [NSJSONSerialization dataWithJSONObject:dict
-                                           options:NSJSONWritingSortedKeys
-                                             error:nil];
-}
-
-/// 按图片实际容量生成上传载荷；与 AliyunOSSConfig.h 的预算、裁剪顺序与兜底逻辑保持一致。
+/// 按图片实际容量生成上传载荷；与 AliyunOSSConfig.h 的预算与 JSON 裁剪逻辑保持一致。
 static NSString *QCBuildUploadPayload(NSDictionary *metadata,
                                       int width,
                                       int height,
                                       NSUInteger *outCapacity,
                                       NSUInteger *outBudget,
                                       NSString **outMode) {
-    NSUInteger capacity = QCWatermarkRecommendedPayloadCapacity(width, height);
+    NSUInteger recommended = QCWatermarkRecommendedPayloadCapacity(width, height);
+    NSUInteger extended = QCWatermarkExtendedMaxPayloadBytes(width, height);
+    NSUInteger capacity = MAX(recommended, extended);
     if (outCapacity) *outCapacity = capacity;
-    // 大图预留 64 字节余量给更高 RS 校验；小图直接使用全部可用容量。
-    NSUInteger budget = capacity > 128 ? (capacity - 64) : capacity;
+    // 使用扩展容量以尽量完整保留 JSON 元数据；嵌入层会按载荷长度自动选择固定/核心/扩展帧。
+    NSUInteger budget = capacity;
     if (outBudget) *outBudget = budget;
     if (capacity == 0) {
         if (outMode) *outMode = @"image_capacity_insufficient";
         return nil;
     }
 
-    NSData *payload = QCJSONData(metadata);
-    if (payload == nil) {
-        if (outMode) *outMode = @"invalid_metadata";
-        return nil;
-    }
     BOOL truncated = NO;
     NSData *fitted = QCWatermarkCompactPayloadDataFittingCapacity(metadata, budget, &truncated);
     if (fitted == nil) {
-        if (outMode) *outMode = @"compact_fallback";
+        if (outMode) *outMode = @"json_capacity_insufficient";
         return nil;
     }
-    payload = fitted;
-    if (truncated) {
-        const uint8_t *first = (const uint8_t *)payload.bytes;
-        BOOL isJSON = payload.length > 0 && first[0] == '{';
-        if (outMode) *outMode = isJSON ? @"truncated_json" : @"compact_fallback";
-    } else if (outMode) {
-        *outMode = @"full_json";
-    }
+    NSData *payload = fitted;
+    if (outMode) *outMode = truncated ? @"truncated_json" : @"full_json";
 
     if (payload.length == 0 || payload.length > budget) {
         return nil;

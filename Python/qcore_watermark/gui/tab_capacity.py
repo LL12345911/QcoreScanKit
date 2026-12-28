@@ -366,7 +366,7 @@ class CapacityTab(BaseTab):
             text = payload.decode("utf-8")
             self.result_info_var.set(
                 f"裁剪完成：{len(payload)} 字节 <= 容量 {capacity} 字节，"
-                f"是否截断：{'是' if truncated else '否'}（优先紧凑 JSON + 丢弃顺序，必要时为 v1 核心串）")
+                f"是否截断：{'是' if truncated else '否'}（始终输出紧凑 JSON，按字段重要性逐项裁剪）")
             self.result_text.delete("1.0", "end")
             self.result_text.insert("1.0", text)
             self.log(f"JSON 裁剪完成：{len(payload)} 字节，truncated={truncated}")

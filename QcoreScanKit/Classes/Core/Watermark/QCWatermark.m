@@ -852,45 +852,27 @@ static NSArray<NSString *> *QCWatermarkDefaultFieldDropOrder(void) {
     return order;
 }
 
-/// 将元数据字段值安全转为紧凑串片段。
-/// @param value 字段值。
-/// @return NSString 原样返回，NSNumber 转描述，其他类型返回空串。
-static NSString *QCWatermarkCompactStringValue(id value) {
-    if ([value isKindOfClass:NSString.class]) {
-        return (NSString *)value;
-    }
-    if ([value isKindOfClass:NSNumber.class]) {
-        return [(NSNumber *)value stringValue];
-    }
-    return @"";
+/// 返回核心字段的次要裁剪顺序（最不重要 → 最重要，traceId 保留到最后）。
+/// @return 返回字段名数组；调用方不应修改。
+static NSArray<NSString *> *QCWatermarkCoreFieldDropOrder(void) {
+    return @[@"appVersion", @"userId", @"companyId", @"companyCode", @"app", @"uploadTime"];
 }
 
-/// 按核心字段重要性构造紧凑串候选（固定 7 段：v1|app|companyCode|companyId|userId|uploadTime|traceId）。
-/// @param metadata 原始元数据。
-/// @param retainedCoreCount 从最重要字段 traceId 开始保留的核心字段数量（1..6）。
-/// @return 返回 UTF-8 紧凑串数据；没有任何非空核心字段时返回 nil。
-static NSData *QCWatermarkBuildCorePayloadData(NSDictionary<NSString *, id> *metadata, NSUInteger retainedCoreCount) {
-    NSArray<NSString *> *important = @[@"traceId", @"uploadTime", @"app", @"companyCode", @"companyId", @"userId"];
-    BOOL hasValue = NO;
-    for (NSUInteger i = 0; i < retainedCoreCount && i < important.count; i++) {
-        if (QCWatermarkCompactStringValue(metadata[important[i]]).length > 0) {
-            hasValue = YES;
-            break;
+/// 判断元数据字典除 schema、version、truncated 结构字段外是否仍有业务字段。
+/// @param metadata 待检查的元数据字典。
+/// @return 存在任意业务字段返回 YES，否则返回 NO。
+static BOOL QCWatermarkJSONHasBusinessField(NSDictionary<NSString *, id> *metadata) {
+    for (NSString *key in metadata) {
+        if (![key isKindOfClass:NSString.class]) {
+            continue;
+        }
+        if (![key isEqualToString:@"schema"] &&
+            ![key isEqualToString:@"version"] &&
+            ![key isEqualToString:@"truncated"]) {
+            return YES;
         }
     }
-    if (!hasValue) {
-        return nil;
-    }
-    NSString *(^valueAt)(NSUInteger) = ^NSString *(NSUInteger importanceIndex) {
-        if (importanceIndex >= retainedCoreCount || importanceIndex >= important.count) {
-            return @"";
-        }
-        return QCWatermarkCompactStringValue(metadata[important[importanceIndex]]);
-    };
-    // 固定段顺序兼容既有服务端解析：app|companyCode|companyId|userId|uploadTime|traceId。
-    NSString *compact = [NSString stringWithFormat:@"v1|%@|%@|%@|%@|%@|%@",
-                         valueAt(2), valueAt(3), valueAt(4), valueAt(5), valueAt(1), valueAt(0)];
-    return [compact dataUsingEncoding:NSUTF8StringEncoding];
+    return NO;
 }
 
 NSData *QCWatermarkCompactPayloadDataFittingCapacity(NSDictionary<NSString *, id> *metadata,
@@ -909,9 +891,13 @@ NSData *QCWatermarkCompactPayloadDataFittingCapacity(NSDictionary<NSString *, id
     if (full.length <= capacityBytes) {
         return full;
     }
+    // 始终输出合法 JSON：先按默认顺序丢弃次要字段，再按核心字段重要性继续丢弃
+    // appVersion、userId、companyId、companyCode、app、uploadTime，最后保留 traceId。
+    NSMutableArray<NSString *> *jsonDropOrder = [NSMutableArray arrayWithArray:QCWatermarkDefaultFieldDropOrder()];
+    [jsonDropOrder addObjectsFromArray:QCWatermarkCoreFieldDropOrder()];
     BOOL jsonTruncated = NO;
     NSData *fitted = QCWatermarkCompactJSONDataFittingCapacity(metadata,
-                                                               QCWatermarkDefaultFieldDropOrder(),
+                                                               jsonDropOrder,
                                                                capacityBytes,
                                                                &jsonTruncated);
     if (fitted) {
@@ -920,15 +906,29 @@ NSData *QCWatermarkCompactPayloadDataFittingCapacity(NSDictionary<NSString *, id
         }
         return fitted;
     }
-    // 核心字段 JSON 仍超限时，按 traceId、uploadTime、app、companyCode、companyId、userId 的重要性依次精简紧凑串，
-    // 优先保留最多核心字段，直到能容纳为止。
-    for (NSUInteger retained = 6; retained >= 1; retained--) {
-        NSData *compact = QCWatermarkBuildCorePayloadData(metadata, retained);
-        if (compact && compact.length <= capacityBytes) {
+    // 仅剩 traceId 与结构字段时仍超限：依次移除 schema、version、truncated 结构字段，
+    // 生成最小合法 JSON（如 {"traceId":"..."}），不再回退 v1| 紧凑串。
+    NSMutableDictionary *working = [metadata mutableCopy];
+    for (NSString *key in jsonDropOrder) {
+        if (working[key] != nil) {
+            [working removeObjectForKey:key];
+        }
+    }
+    if (!QCWatermarkJSONHasBusinessField(working)) {
+        return nil;
+    }
+    working[@"truncated"] = @YES;
+    for (NSString *structuralKey in @[@"schema", @"version", @"truncated"]) {
+        if (working[structuralKey] == nil) {
+            continue;
+        }
+        [working removeObjectForKey:structuralKey];
+        NSData *candidate = QCWatermarkCompactJSONData(working);
+        if (candidate && candidate.length <= capacityBytes) {
             if (outTruncated) {
                 *outTruncated = YES;
             }
-            return compact;
+            return candidate;
         }
     }
     return nil;
