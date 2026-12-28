@@ -1,0 +1,115 @@
+{
+  "version": 1,
+  "samples": [
+    {
+      "name": "dct_256_600",
+      "algorithm": "dct",
+      "width": 600,
+      "height": 600,
+      "luma_only": false,
+      "payload": "Qcore-golden-dct-256",
+      "png": "dct_256_600.png",
+      "pixel_sha256": "7d9924dcd207c88cd4a903097d38593d6be0c071b4983d74f0da9535ba1e208f",
+      "pixel_strict": true,
+      "attacks": []
+    },
+    {
+      "name": "dct_512_600",
+      "algorithm": "dct",
+      "width": 600,
+      "height": 600,
+      "luma_only": false,
+      "payload": "Qcore-golden-dct-512-扩展帧载荷超过二十七字节",
+      "png": "dct_512_600.png",
+      "pixel_sha256": "2f8981c38840543f02918d12c6c99da82376566b02df7ae0d24d6d1d28fc8395",
+      "pixel_strict": true,
+      "attacks": []
+    },
+    {
+      "name": "dct_odd_257",
+      "algorithm": "dct",
+      "width": 257,
+      "height": 193,
+      "luma_only": false,
+      "payload": "Qcore-golden-dct-odd",
+      "png": "dct_odd_257.png",
+      "pixel_sha256": "676b5e5afcd18f1cb004d22930c72b91ac94addc579b5c578615e31a1ca37015",
+      "pixel_strict": true,
+      "attacks": []
+    },
+    {
+      "name": "blind_256_600",
+      "algorithm": "blind",
+      "width": 600,
+      "height": 600,
+      "luma_only": false,
+      "payload": "Qcore-golden-blind-256",
+      "png": "blind_256_600.png",
+      "pixel_sha256": "9b4972b8d96d6e0d1d84b153bacd4c83e600a26ed7505397b149527ab0ff7694",
+      "pixel_strict": false,
+      "attacks": [
+        {
+          "name": "jpeg90",
+          "png": "blind_256_600_jpeg90.png"
+        },
+        {
+          "name": "jpeg70",
+          "png": "blind_256_600_jpeg70.png"
+        },
+        {
+          "name": "bright108",
+          "png": "blind_256_600_bright108.png"
+        },
+        {
+          "name": "salt1pct",
+          "png": "blind_256_600_salt1pct.png"
+        },
+        {
+          "name": "shelter10",
+          "png": "blind_256_600_shelter10.png"
+        },
+        {
+          "name": "rotate90",
+          "png": "blind_256_600_rotate90.png"
+        }
+      ]
+    },
+    {
+      "name": "blind_luma_600",
+      "algorithm": "blind",
+      "width": 600,
+      "height": 600,
+      "luma_only": true,
+      "payload": "Qcore-golden-blind-luma",
+      "png": "blind_luma_600.png",
+      "pixel_sha256": "4be57786ac191997b3dbfd99072941b4e0c940b12c586094db5122dc1a9bcd30",
+      "pixel_strict": false,
+      "attacks": [
+        {
+          "name": "jpeg90",
+          "png": "blind_luma_600_jpeg90.png"
+        },
+        {
+          "name": "jpeg70",
+          "png": "blind_luma_600_jpeg70.png"
+        },
+        {
+          "name": "bright108",
+          "png": "blind_luma_600_bright108.png"
+        },
+        {
+          "name": "salt1pct",
+          "png": "blind_luma_600_salt1pct.png"
+        },
+        {
+          "name": "shelter10",
+          "png": "blind_luma_600_shelter10.png"
+        },
+        {
+          "name": "rotate90",
+          "png": "blind_luma_600_rotate90.png"
+        }
+      ]
+    }
+  ]
+}

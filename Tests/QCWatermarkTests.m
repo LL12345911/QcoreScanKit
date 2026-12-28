@@ -8,6 +8,7 @@
 #import <XCTest/XCTest.h>
 #import <CoreGraphics/CoreGraphics.h>
 #import <ImageIO/ImageIO.h>
+#import <CommonCrypto/CommonDigest.h>
 #import <string.h>
 #import "QCWatermark.h"
 #import "QCBlindWatermark.h"
@@ -314,6 +315,66 @@ static CGImageRef QCWatermarkTestCreateSmoothRGBImage(int width, int height, int
     CGContextRelease(ctx);
     free(pixels);
     return image;
+}
+
+/// 读取黄金样本目录中的 PNG 为 RGBA8 原始字节（与 Python 端 np.asarray(img.convert("RGBA")) 一致）。
+/// @param path PNG 文件路径。
+/// @param outWidth 接收图片宽度，可为 NULL。
+/// @param outHeight 接收图片高度，可为 NULL。
+/// @return 返回紧密排列的 RGBA8 数据；读取失败返回 nil。
+static NSData *QCGoldenReadRGBA(NSString *path, size_t *outWidth, size_t *outHeight) {
+    NSURL *url = [NSURL fileURLWithPath:path];
+    CGImageSourceRef source = CGImageSourceCreateWithURL((__bridge CFURLRef)url, NULL);
+    if (!source) {
+        return nil;
+    }
+    CGImageRef image = CGImageSourceCreateImageAtIndex(source, 0, NULL);
+    CFRelease(source);
+    if (!image) {
+        return nil;
+    }
+    size_t width = CGImageGetWidth(image);
+    size_t height = CGImageGetHeight(image);
+    size_t bytesPerRow = width * 4;
+    uint8_t *pixels = (uint8_t *)calloc(height, bytesPerRow);
+    if (!pixels) {
+        CGImageRelease(image);
+        return nil;
+    }
+    CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
+    CGContextRef context = CGBitmapContextCreate(pixels, width, height, 8, bytesPerRow, colorSpace,
+                                                 kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+    CGColorSpaceRelease(colorSpace);
+    if (!context) {
+        free(pixels);
+        CGImageRelease(image);
+        return nil;
+    }
+    CGContextSetRGBFillColor(context, 1.0, 1.0, 1.0, 1.0);
+    CGContextFillRect(context, CGRectMake(0, 0, (CGFloat)width, (CGFloat)height));
+    CGContextDrawImage(context, CGRectMake(0, 0, (CGFloat)width, (CGFloat)height), image);
+    CGContextRelease(context);
+    CGImageRelease(image);
+    if (outWidth) {
+        *outWidth = width;
+    }
+    if (outHeight) {
+        *outHeight = height;
+    }
+    return [NSData dataWithBytes:pixels length:height * bytesPerRow];
+}
+
+/// 计算 RGBA8 原始字节的 SHA-256 十六进制串（与 Python 端 hashlib.sha256(rgba.tobytes()) 一致）。
+/// @param data RGBA8 原始字节。
+/// @return 返回 64 位小写十六进制字符串。
+static NSString *QCGoldenSHA256Hex(NSData *data) {
+    unsigned char digest[CC_SHA256_DIGEST_LENGTH];
+    CC_SHA256(data.bytes, (CC_LONG)data.length, digest);
+    NSMutableString *hex = [NSMutableString stringWithCapacity:CC_SHA256_DIGEST_LENGTH * 2];
+    for (NSUInteger i = 0; i < CC_SHA256_DIGEST_LENGTH; i++) {
+        [hex appendFormat:@"%02x", digest[i]];
+    }
+    return hex;
 }
 
 @interface QCWatermarkTests : XCTestCase
@@ -1219,6 +1280,76 @@ static CGImageRef QCWatermarkTestCreateSmoothRGBImage(int width, int height, int
         CGImageRelease(embedded);
     }
     CGImageRelease(source);
+}
+
+/// 跨端黄金样本：读取 TestImages/Watermark/Golden/golden.json，
+/// DCT 载体像素须与 Python 记录的 SHA-256 严格一致（两端逐字节相同）；
+/// 全部载体与攻击样本的提取文本须与记录载荷一致。
+- (void)testGoldenSamplesCrossPlatformParity {
+    NSString *testsDir = [@(__FILE__) stringByDeletingLastPathComponent];
+    NSString *goldenDir = [[testsDir stringByDeletingLastPathComponent]
+                           stringByAppendingPathComponent:@"TestImages/Watermark/Golden"];
+    NSString *jsonPath = [goldenDir stringByAppendingPathComponent:@"golden.json"];
+    if (![[NSFileManager defaultManager] fileExistsAtPath:jsonPath]) {
+        return;
+    }
+    NSData *jsonData = [NSData dataWithContentsOfFile:jsonPath];
+    XCTAssertNotNil(jsonData, @"golden.json 读取失败");
+    if (!jsonData) {
+        return;
+    }
+    NSError *jsonError = nil;
+    NSDictionary *root = [NSJSONSerialization JSONObjectWithData:jsonData options:0 error:&jsonError];
+    XCTAssertNotNil(root, @"golden.json 解析失败：%@", jsonError);
+    NSArray<NSDictionary *> *samples = root[@"samples"];
+    XCTAssertGreaterThanOrEqual(samples.count, (NSUInteger)5, @"黄金样本数量不足");
+    NSUInteger attackChecked = 0;
+    for (NSDictionary *sample in samples) {
+        NSString *name = sample[@"name"];
+        NSString *payload = sample[@"payload"];
+        NSString *png = sample[@"png"];
+        NSString *pixelSHA = sample[@"pixel_sha256"];
+        BOOL pixelStrict = [sample[@"pixel_strict"] boolValue];
+        NSString *path = [goldenDir stringByAppendingPathComponent:png];
+        CGImageSourceRef source = CGImageSourceCreateWithURL((__bridge CFURLRef)[NSURL fileURLWithPath:path], NULL);
+        XCTAssertNotNil((__bridge id)source, @"缺少样本 %@", name);
+        if (!source) {
+            continue;
+        }
+        CGImageRef image = CGImageSourceCreateImageAtIndex(source, 0, NULL);
+        CFRelease(source);
+        XCTAssertNotNil((__bridge id)image, @"样本解码失败 %@", name);
+        if (!image) {
+            continue;
+        }
+        NSError *extractError = nil;
+        QCWatermarkResult *result = QCWatermarkExtract(image, &extractError);
+        XCTAssertTrue(result != nil && [result.text isEqualToString:payload],
+                      @"%@ 提取结果 %@ != %@（%@）", name, result.text, payload, extractError.localizedDescription);
+        CGImageRelease(image);
+        if (pixelStrict) {
+            NSData *rgba = QCGoldenReadRGBA(path, NULL, NULL);
+            XCTAssertEqualObjects(QCGoldenSHA256Hex(rgba), pixelSHA, @"%@ 像素哈希与 Python 不一致", name);
+        }
+        for (NSDictionary *attack in sample[@"attacks"]) {
+            NSString *attackPath = [goldenDir stringByAppendingPathComponent:attack[@"png"]];
+            CGImageSourceRef attackSource = CGImageSourceCreateWithURL((__bridge CFURLRef)[NSURL fileURLWithPath:attackPath], NULL);
+            CGImageRef attackImage = attackSource ? CGImageSourceCreateImageAtIndex(attackSource, 0, NULL) : NULL;
+            if (attackSource) {
+                CFRelease(attackSource);
+            }
+            XCTAssertNotNil((__bridge id)attackImage, @"攻击样本解码失败 %@/%@", name, attack[@"name"]);
+            if (!attackImage) {
+                continue;
+            }
+            QCWatermarkResult *attackResult = QCWatermarkExtract(attackImage, NULL);
+            XCTAssertTrue(attackResult != nil && [attackResult.text isEqualToString:payload],
+                          @"%@/%@ 提取结果 %@ != %@", name, attack[@"name"], attackResult.text, payload);
+            CGImageRelease(attackImage);
+            attackChecked++;
+        }
+    }
+    XCTAssertGreaterThanOrEqual(attackChecked, (NSUInteger)10, @"攻击样本覆盖不足");
 }
 
 /// 校验 TestImages 分类目录、各分类 manifest 与实际图片文件一致，确保测试图片整理结果可回归。
