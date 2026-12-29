@@ -1135,6 +1135,7 @@
     QCQRGenerateOptions options = [self currentQRGenerateOptions];
     __weak typeof(self) weakSelf = self;
     QCQRCodeStyleEditorApplyHandler handler = ^(QCQRCodeStyle style,
+                                                 QCQRImageStyle legacyStyle,
                                                  UIImage * _Nullable logoImage,
                                                  UIImage * _Nullable foregroundImage,
                                                  UIImage * _Nullable backgroundImage,
@@ -1145,11 +1146,11 @@
             return;
         }
         strongSelf.qrCodeStyle = style;
-        strongSelf.selectedLegacyStyle = QCQRImageStyleClassic;
+        strongSelf.selectedLegacyStyle = legacyStyle;
         strongSelf.activeQRPresetKey = nil;
         strongSelf.selectedLogoImage = logoImage;
-        strongSelf.selectedForegroundFillImage = foregroundImage;
-        strongSelf.selectedBackgroundFillImage = backgroundImage;
+        strongSelf.selectedForegroundFillImage = (legacyStyle == QCQRImageStyleClassic) ? foregroundImage : nil;
+        strongSelf.selectedBackgroundFillImage = (legacyStyle == QCQRImageStyleClassic) ? backgroundImage : nil;
         strongSelf.qrQuietZone = quietZone;
         strongSelf.qrVersion = version;
         [strongSelf applyQRStyleAppearance];
@@ -1158,6 +1159,7 @@
     QCQRCodeStyleEditorViewController *editor =
         [[QCQRCodeStyleEditorViewController alloc] initWithPayload:[self trimmedPayloadText]
                                                              style:self.qrCodeStyle
+                                                       legacyStyle:self.selectedLegacyStyle
                                                          logoImage:self.selectedLogoImage
                                                    foregroundImage:self.selectedForegroundFillImage
                                                    backgroundImage:self.selectedBackgroundFillImage

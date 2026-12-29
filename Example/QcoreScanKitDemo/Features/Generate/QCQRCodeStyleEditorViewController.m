@@ -1140,6 +1140,7 @@ typedef void (^QCQRFillEditorChangeHandler)(QCQRColorFill fill, UIImage * _Nulla
 @implementation QCQRCodeStyleEditorViewController {
     NSString *_payload;
     QCQRCodeStyle _style;
+    QCQRImageStyle _legacyStyle;
     UIImage *_logoImage;
     UIImage *_foregroundImage;
     UIImage *_backgroundImage;
@@ -1183,6 +1184,7 @@ typedef void (^QCQRFillEditorChangeHandler)(QCQRColorFill fill, UIImage * _Nulla
 
 - (instancetype)initWithPayload:(NSString *)payload
                           style:(QCQRCodeStyle)style
+                    legacyStyle:(QCQRImageStyle)legacyStyle
                       logoImage:(nullable UIImage *)logoImage
                 foregroundImage:(nullable UIImage *)foregroundImage
                 backgroundImage:(nullable UIImage *)backgroundImage
@@ -1192,6 +1194,8 @@ typedef void (^QCQRFillEditorChangeHandler)(QCQRColorFill fill, UIImage * _Nulla
     if (self) {
         _payload = [payload copy] ?: @"";
         _style = style;
+        _legacyStyle = (legacyStyle >= QCQRImageStyleClassic && legacyStyle <= QCQRImageStyleCornerAccentWithCenterLogo)
+            ? legacyStyle : QCQRImageStyleClassic;
         _logoImage = logoImage;
         _foregroundImage = foregroundImage;
         _backgroundImage = backgroundImage;
@@ -1200,14 +1204,18 @@ typedef void (^QCQRFillEditorChangeHandler)(QCQRColorFill fill, UIImage * _Nulla
         _quietZone = MIN(MAX(0, options.quietZone), 32);
         _version = MIN(MAX(0, options.version), 40);
         _lastLogoScale = (style.logoScale > 0.0) ? MIN(MAX(0.06, style.logoScale), 0.35) : 0.22;
-        _activePresetKey = [self matchedPresetKeyForStyle:style];
+        if (_legacyStyle != QCQRImageStyleClassic) {
+            _activePresetKey = [self matchedPresetKeyForLegacyStyle:_legacyStyle];
+        } else {
+            _activePresetKey = [self matchedPresetKeyForStyle:style];
+        }
     }
     return self;
 }
 
-- (NSArray<NSDictionary<NSString *, NSString *> *> *)presetDefinitions {
+- (NSArray<NSDictionary<NSString *, id> *> *)presetDefinitions {
     return @[
-        @{ @"key": @"classic", @"title": @"经典" },
+        @{ @"key": @"classic", @"title": @"经典黑白" },
         @{ @"key": @"rounded", @"title": @"圆点" },
         @{ @"key": @"ocean", @"title": @"海洋" },
         @{ @"key": @"sunset", @"title": @"日落" },
@@ -1215,6 +1223,11 @@ typedef void (^QCQRFillEditorChangeHandler)(QCQRColorFill fill, UIImage * _Nulla
         @{ @"key": @"violet", @"title": @"紫罗兰" },
         @{ @"key": @"bars", @"title": @"条码" },
         @{ @"key": @"midnight", @"title": @"午夜" },
+        @{ @"key": @"legacy-pattern", @"title": @"图案", @"legacy": @(QCQRImageStyleLogoModules) },
+        @{ @"key": @"legacy-red", @"title": @"红底", @"legacy": @(QCQRImageStyleRedWithLogoBackground) },
+        @{ @"key": @"legacy-alternate", @"title": @"交替", @"legacy": @(QCQRImageStyleAlternatingLogoModules) },
+        @{ @"key": @"legacy-teal", @"title": @"青绿", @"legacy": @(QCQRImageStyleTealWithCenterLogo) },
+        @{ @"key": @"legacy-corner", @"title": @"红角", @"legacy": @(QCQRImageStyleCornerAccentWithCenterLogo) },
     ];
 }
 
@@ -1256,10 +1269,22 @@ typedef void (^QCQRFillEditorChangeHandler)(QCQRColorFill fill, UIImage * _Nulla
 }
 
 - (nullable NSString *)matchedPresetKeyForStyle:(QCQRCodeStyle)style {
-    for (NSDictionary<NSString *, NSString *> *preset in [self presetDefinitions]) {
-        QCQRCodeStyle candidate = QCQRCodeStylePreset(preset[@"key"]);
+    for (NSDictionary<NSString *, id> *preset in [self presetDefinitions]) {
+        if (preset[@"legacy"] != nil) { continue; }
+        NSString *key = (NSString *)preset[@"key"];
+        QCQRCodeStyle candidate = QCQRCodeStylePreset(key);
         if (QCQRStyleEqual(style, candidate)) {
-            return preset[@"key"];
+            return key;
+        }
+    }
+    return nil;
+}
+
+- (nullable NSString *)matchedPresetKeyForLegacyStyle:(QCQRImageStyle)legacyStyle {
+    for (NSDictionary<NSString *, id> *preset in [self presetDefinitions]) {
+        NSNumber *legacy = (NSNumber *)preset[@"legacy"];
+        if (legacy != nil && legacy.integerValue == legacyStyle) {
+            return (NSString *)preset[@"key"];
         }
     }
     return nil;
@@ -1523,10 +1548,10 @@ typedef void (^QCQRFillEditorChangeHandler)(QCQRColorFill fill, UIImage * _Nulla
         [presetScroll.heightAnchor constraintEqualToConstant:38.0],
     ]];
     NSMutableArray<UIButton *> *buttons = [NSMutableArray array];
-    NSArray<NSDictionary<NSString *, NSString *> *> *defs = [self presetDefinitions];
+    NSArray<NSDictionary<NSString *, id> *> *defs = [self presetDefinitions];
     for (NSUInteger index = 0; index < defs.count; index++) {
         UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
-        [button setTitle:defs[index][@"title"] forState:UIControlStateNormal];
+        [button setTitle:(NSString *)defs[index][@"title"] forState:UIControlStateNormal];
         button.titleLabel.font = [UIFont systemFontOfSize:13.0 weight:UIFontWeightMedium];
         button.layer.cornerRadius = 16.0;
         button.layer.masksToBounds = YES;
@@ -1534,7 +1559,7 @@ typedef void (^QCQRFillEditorChangeHandler)(QCQRColorFill fill, UIImage * _Nulla
         button.translatesAutoresizingMaskIntoConstraints = NO;
         [button.widthAnchor constraintGreaterThanOrEqualToConstant:54.0].active = YES;
         [button.heightAnchor constraintEqualToConstant:32.0].active = YES;
-        button.accessibilityLabel = [NSString stringWithFormat:@"样式预设 %@", defs[index][@"title"]];
+        button.accessibilityLabel = [NSString stringWithFormat:@"样式预设 %@", (NSString *)defs[index][@"title"]];
         [button addTarget:self action:@selector(presetTapped:) forControlEvents:UIControlEventTouchUpInside];
         [presetStack addArrangedSubview:button];
         [buttons addObject:button];
@@ -1858,10 +1883,11 @@ typedef void (^QCQRFillEditorChangeHandler)(QCQRColorFill fill, UIImage * _Nulla
 }
 
 - (void)refreshPresetSelection {
-    NSArray<NSDictionary<NSString *, NSString *> *> *defs = [self presetDefinitions];
+    NSArray<NSDictionary<NSString *, id> *> *defs = [self presetDefinitions];
     for (NSUInteger index = 0; index < _presetButtons.count && index < defs.count; index++) {
         UIButton *button = _presetButtons[index];
-        BOOL selected = (_activePresetKey != nil && [defs[index][@"key"] isEqualToString:_activePresetKey]);
+        NSString *key = (NSString *)defs[index][@"key"];
+        BOOL selected = (_activePresetKey != nil && [key isEqualToString:_activePresetKey]);
         button.selected = selected;
         button.backgroundColor = selected ? [UIColor systemBlueColor] : [UIColor secondarySystemFillColor];
         [button setTitleColor:(selected ? [UIColor whiteColor] : [UIColor labelColor]) forState:UIControlStateNormal];
@@ -1869,8 +1895,18 @@ typedef void (^QCQRFillEditorChangeHandler)(QCQRColorFill fill, UIImage * _Nulla
 }
 
 - (void)markStyleCustomized {
+    _legacyStyle = QCQRImageStyleClassic;
     _activePresetKey = nil;
     [self refreshPresetSelection];
+}
+
+/// 更换旧版花式样式使用的 Logo 图片时保留旧版预设选中态；可配置样式则视为自定义。
+- (void)markLogoAssetChanged {
+    if (_legacyStyle != QCQRImageStyleClassic) {
+        [self refreshPresetSelection];
+    } else {
+        [self markStyleCustomized];
+    }
 }
 
 #pragma mark - Preview
@@ -1889,18 +1925,30 @@ typedef void (^QCQRFillEditorChangeHandler)(QCQRColorFill fill, UIImage * _Nulla
         return;
     }
     NSError *error = nil;
-    UIImage *image = QCDemoGenerateConfiguredQRImageWithPayloadAndFillImages(_payload,
-                                                                             _baseOptions.errorCorrectionLevel,
-                                                                             360,
-                                                                             _quietZone,
-                                                                             _version,
-                                                                             _baseOptions.maskPattern,
-                                                                             _baseOptions.boostErrorCorrection,
-                                                                             _style,
-                                                                             [self resolvedLogoImage],
-                                                                             _foregroundImage,
-                                                                             _backgroundImage,
-                                                                             &error);
+    UIImage *image = nil;
+    if (_legacyStyle != QCQRImageStyleClassic) {
+        image = QCDemoGenerateStyledQRImageWithPayload(_payload,
+                                                       _baseOptions.errorCorrectionLevel,
+                                                       360,
+                                                       _baseOptions.maskPattern,
+                                                       _baseOptions.boostErrorCorrection,
+                                                       _legacyStyle,
+                                                       [self resolvedLogoImage],
+                                                       &error);
+    } else {
+        image = QCDemoGenerateConfiguredQRImageWithPayloadAndFillImages(_payload,
+                                                                        _baseOptions.errorCorrectionLevel,
+                                                                        360,
+                                                                        _quietZone,
+                                                                        _version,
+                                                                        _baseOptions.maskPattern,
+                                                                        _baseOptions.boostErrorCorrection,
+                                                                        _style,
+                                                                        [self resolvedLogoImage],
+                                                                        _foregroundImage,
+                                                                        _backgroundImage,
+                                                                        &error);
+    }
     if (image != nil) {
         _previewImageView.image = image;
         _previewPlaceholderLabel.hidden = YES;
@@ -1918,13 +1966,21 @@ typedef void (^QCQRFillEditorChangeHandler)(QCQRColorFill fill, UIImage * _Nulla
 #pragma mark - Actions
 
 - (void)presetTapped:(UIButton *)sender {
-    NSArray<NSDictionary<NSString *, NSString *> *> *defs = [self presetDefinitions];
+    NSArray<NSDictionary<NSString *, id> *> *defs = [self presetDefinitions];
     if (sender.tag < 0 || (NSUInteger)sender.tag >= defs.count) { return; }
-    NSString *key = defs[(NSUInteger)sender.tag][@"key"];
-    _style = QCQRCodeStylePreset(key);
+    NSDictionary<NSString *, id> *def = defs[(NSUInteger)sender.tag];
+    NSString *key = (NSString *)def[@"key"];
+    NSNumber *legacy = (NSNumber *)def[@"legacy"];
     _foregroundImage = nil;
     _backgroundImage = nil;
     _activePresetKey = key;
+    if (legacy != nil) {
+        _legacyStyle = (QCQRImageStyle)legacy.integerValue;
+        _style = QCQRCodeStylePreset(@"classic");
+    } else {
+        _legacyStyle = QCQRImageStyleClassic;
+        _style = QCQRCodeStylePreset(key);
+    }
     _lastLogoScale = (_style.logoScale > 0.0) ? MIN(MAX(0.06, _style.logoScale), 0.35) : _lastLogoScale;
     [self syncControlsFromStyle];
     [self refreshPresetSelection];
@@ -2005,7 +2061,7 @@ typedef void (^QCQRFillEditorChangeHandler)(QCQRColorFill fill, UIImage * _Nulla
 - (void)logoDefaultTapped {
     _logoImage = nil;
     _logoImageView.image = [self resolvedLogoImage];
-    [self markStyleCustomized];
+    [self markLogoAssetChanged];
     [self refreshPreviewNow];
 }
 
@@ -2025,11 +2081,11 @@ typedef void (^QCQRFillEditorChangeHandler)(QCQRColorFill fill, UIImage * _Nulla
             if (!strongSelf || ![object isKindOfClass:[UIImage class]]) { return; }
             strongSelf->_logoImage = (UIImage *)object;
             strongSelf->_logoImageView.image = [strongSelf resolvedLogoImage];
-            if (strongSelf->_style.logoScale <= 0.0) {
+            if (strongSelf->_legacyStyle == QCQRImageStyleClassic && strongSelf->_style.logoScale <= 0.0) {
                 strongSelf->_style.logoScale = MIN(MAX(0.06, strongSelf->_lastLogoScale), 0.35);
                 [strongSelf syncControlsFromStyle];
             }
-            [strongSelf markStyleCustomized];
+            [strongSelf markLogoAssetChanged];
             [strongSelf refreshPreviewNow];
         });
     }];
@@ -2087,7 +2143,7 @@ typedef void (^QCQRFillEditorChangeHandler)(QCQRColorFill fill, UIImage * _Nulla
 - (void)applyTapped {
     [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(refreshPreviewNow) object:nil];
     if (_applyHandler != nil) {
-        _applyHandler(_style, _logoImage, _foregroundImage, _backgroundImage, _quietZone, _version);
+        _applyHandler(_style, _legacyStyle, _logoImage, _foregroundImage, _backgroundImage, _quietZone, _version);
     }
     [self dismissViewControllerAnimated:YES completion:nil];
 }
