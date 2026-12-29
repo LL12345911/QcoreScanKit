@@ -32,7 +32,8 @@
 - **Linux musl / Alpine**：解析 Alpine 官方 `APKINDEX`、下载并解压 APK，静态组装运行时，再用内置 ELF `DT_NEEDED` 解析器扫描运行时/Qt 插件/Python/NumPy/Pillow/PySide6，缺失的 soname 自动通过 `provides` 反查补包；启动脚本显式调用包内 `ld-musl-*.so.1` 加载器，并配置 Qt 插件、fontconfig、证书与 Python 环境变量；
 - **其他目标平台或 CPU 架构**：自动交叉组装；**不需要 Docker、Wine 或目标系统的机器**；
 - 首次交叉打包会自动下载 micromamba / conda 包 / Alpine APK，缓存到 `Python/.package-cache/`；后续复用缓存；
-- 交叉产物做静态结构校验（Python 运行时、PySide6/Qt 插件、NumPy、Pillow、启动钩子、项目源码、启动器；musl 额外检查 ELF 动态库闭包与 musl 加载器）后再压缩；
+- 交叉产物做静态结构校验（Python 运行时、PySide6/Qt 插件、NumPy、Pillow、启动钩子、项目源码、启动器；musl 额外检查 ELF 动态库闭包与 musl 加载器）后再压缩，并按平台校验二进制 CPU 架构（Mach-O / PE / ELF），避免产物与目标架构不一致；
+- 批量构建多个架构时，单个架构失败不会中断其他架构，脚本会继续生成其余可用产物，并在收尾汇总失败项且返回非零退出码；
 - 也可以用 `--cross-only` 让 macOS/Windows 当前主机也走独立运行时方案。
 
 ## 二、快速开始
