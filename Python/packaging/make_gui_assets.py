@@ -75,16 +75,46 @@ def _draw_nav_icon(name: str, color: str) -> QImage:
     p.setPen(_pen(color))
     p.setBrush(Qt.BrushStyle.NoBrush)
     if name == "generate":
-        _photo_frame(p, QRectF(9, 15, 38, 34), color)
+        _photo_frame(p, QRectF(7, 13, 38, 34), color)
         p.setPen(_pen(color, 4.0))
-        p.drawLine(QPointF(49, 12), QPointF(49, 26))
-        p.drawLine(QPointF(42, 19), QPointF(56, 19))
+        p.drawLine(QPointF(51, 9), QPointF(51, 23))
+        p.drawLine(QPointF(44, 16), QPointF(58, 16))
+    elif name == "codegen":
+        p.setPen(_pen(color, 3.6))
+        for x, y in ((9, 9), (36, 9), (9, 36)):
+            p.drawRoundedRect(QRectF(x, y, 19, 19), 3.5, 3.5)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QBrush(QColor(color)))
+        for x, y in ((16, 16), (43, 16), (16, 43)):
+            p.drawRoundedRect(QRectF(x, y, 5, 5), 1.2, 1.2)
+        for x, y in ((36, 36), (47, 36), (36, 47), (47, 47)):
+            p.drawRoundedRect(QRectF(x, y, 8, 8), 1.8, 1.8)
+    elif name == "decode":
+        p.setPen(_pen(color, 3.8))
+        for path_points in (
+            ((9, 21), (9, 9), (21, 9)),
+            ((43, 9), (55, 9), (55, 21)),
+            ((55, 43), (55, 55), (43, 55)),
+            ((21, 55), (9, 55), (9, 43)),
+        ):
+            path = QPainterPath()
+            path.moveTo(*path_points[0])
+            path.lineTo(*path_points[1])
+            path.lineTo(*path_points[2])
+            p.drawPath(path)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QBrush(QColor(color)))
+        for x, y, w in ((19, 20, 3.2), (25.5, 20, 5.0), (34, 20, 3.2), (40.5, 20, 5.0)):
+            p.drawRoundedRect(QRectF(x, y, w, 8), 1.2, 1.2)
+            p.drawRoundedRect(QRectF(x, 36, w, 8), 1.2, 1.2)
+        p.setPen(_pen(color, 3.2))
+        p.drawLine(QPointF(13, 32), QPointF(51, 32))
     elif name == "extract":
-        _photo_frame(p, QRectF(8, 10, 36, 32), color)
+        _photo_frame(p, QRectF(7, 12, 38, 34), color)
         p.setPen(_pen(color, 4.0))
-        p.drawLine(QPointF(48, 28), QPointF(48, 48))
-        p.drawLine(QPointF(40, 41), QPointF(48, 49))
-        p.drawLine(QPointF(56, 41), QPointF(48, 49))
+        p.drawLine(QPointF(52, 26), QPointF(52, 50))
+        p.drawLine(QPointF(45, 43), QPointF(52, 50))
+        p.drawLine(QPointF(59, 43), QPointF(52, 50))
     elif name == "blind":
         path = QPainterPath()
         path.moveTo(7, 32)
@@ -449,8 +479,8 @@ def _chevron_icon(up: bool = False) -> QImage:
 
 def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
-    names = ["generate", "extract", "blind", "batch", "api", "attack", "recovery",
-             "capacity", "plugins", "console", "about"]
+    names = ["generate", "codegen", "decode", "extract", "blind", "batch", "api", "attack",
+             "recovery", "capacity", "plugins", "console", "about"]
     for name in names:
         _save(_draw_nav_icon(name, MUTED), f"nav_{name}.png")
         _save(_draw_nav_icon(name, ACTIVE), f"nav_{name}_active.png")

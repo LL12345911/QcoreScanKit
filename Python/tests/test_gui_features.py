@@ -361,7 +361,11 @@ class GuiFeatureTests(unittest.TestCase):
         from qcore_watermark.gui.common import asset_path
         app = self.app
         for name in ("logo.png", "empty_batch.png", "empty_api.png", "empty_preview.png",
-                     "nav_generate.png", "nav_generate_active.png", "check.png", "chevron.png",
+                     "nav_generate.png", "nav_generate_active.png",
+                     "nav_codegen.png", "nav_codegen_active.png",
+                     "nav_decode.png", "nav_decode_active.png",
+                     "nav_extract.png", "nav_extract_active.png",
+                     "check.png", "chevron.png",
                      "checkbox_off.png", "checkbox_on.png", "checkbox_on_hover.png",
                      "checkbox_off_disabled.png", "checkbox_on_disabled.png",
                      "radio_off.png", "radio_on.png", "radio_on_hover.png",
