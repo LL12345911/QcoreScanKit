@@ -812,13 +812,22 @@ class GuiFeatureTests(unittest.TestCase):
         from PySide6.QtCore import QSize
         from qcore_watermark.gui.config import (
             DEFAULT_CONFIG, DEFAULT_MIN_WINDOW_HEIGHT, DEFAULT_MIN_WINDOW_WIDTH, GuiConfig,
-            MIN_WINDOW_HEIGHT_RANGE, MIN_WINDOW_WIDTH_RANGE,
+            MIN_WINDOW_HEIGHT_RANGE, MIN_WINDOW_WIDTH_RANGE, resolve_window_max_size,
         )
 
-        # 默认最小宽高比原 1120×720 更紧凑，且写在默认配置中。
+        # 默认最小宽高比原 1120×720 更紧凑；最大宽高默认 0 表示跟随屏幕可用最大宽高。
         self.assertEqual((DEFAULT_MIN_WINDOW_WIDTH, DEFAULT_MIN_WINDOW_HEIGHT), (1024, 680))
-        self.assertEqual(DEFAULT_CONFIG["window"],
-                         {"min_width": DEFAULT_MIN_WINDOW_WIDTH, "min_height": DEFAULT_MIN_WINDOW_HEIGHT})
+        self.assertEqual(DEFAULT_CONFIG["window"], {
+            "min_width": DEFAULT_MIN_WINDOW_WIDTH,
+            "min_height": DEFAULT_MIN_WINDOW_HEIGHT,
+            "max_width": 0,
+            "max_height": 0,
+        })
+        # 解析逻辑：0 跟随屏幕，超过屏幕按屏幕夹取，且始终不小于最小宽高。
+        self.assertEqual(resolve_window_max_size(0, 0, 1024, 680, 1920, 1080), (1920, 1080))
+        self.assertEqual(resolve_window_max_size(1600, 900, 1024, 680, 1920, 1080), (1600, 900))
+        self.assertEqual(resolve_window_max_size(3000, 2000, 1024, 680, 1920, 1080), (1920, 1080))
+        self.assertEqual(resolve_window_max_size(800, 500, 1024, 680, 1920, 1080), (1024, 680))
 
         app = self.app
         app._select_tab("about")
@@ -827,8 +836,16 @@ class GuiFeatureTests(unittest.TestCase):
         self.assertEqual(about.min_width_spin.maximum(), MIN_WINDOW_WIDTH_RANGE[1])
         self.assertEqual(about.min_height_spin.minimum(), MIN_WINDOW_HEIGHT_RANGE[0])
         self.assertEqual(about.min_height_spin.maximum(), MIN_WINDOW_HEIGHT_RANGE[1])
+        upper_w, upper_h = app.window_max_limits(about.min_width_spin.value(), about.min_height_spin.value())
+        self.assertEqual(about.max_width_spin.minimum(), about.min_width_spin.value())
+        self.assertEqual(about.max_width_spin.maximum(), upper_w)
+        self.assertEqual(about.max_height_spin.minimum(), about.min_height_spin.value())
+        self.assertEqual(about.max_height_spin.maximum(), upper_h)
+        self.assertEqual(about.max_width_spin.value(), app._max_window_width)
+        self.assertEqual(about.max_height_spin.value(), app._max_window_height)
+        self.assertEqual(app.maximumSize(), QSize(app._max_window_width, app._max_window_height))
 
-        # 设置页修改后立即应用到窗口，并持久化到配置文件。
+        # 设置页修改最小宽高后立即应用到窗口，并持久化到配置文件。
         about.min_width_spin.setValue(960)
         about.min_height_spin.setValue(620)
         self.qt_app.processEvents()
@@ -836,7 +853,21 @@ class GuiFeatureTests(unittest.TestCase):
         self.assertEqual(app._min_window_width, 960)
         self.assertEqual(app._min_window_height, 620)
         saved = GuiConfig(app.config.path)
-        self.assertEqual(saved.get("window"), {"min_width": 960, "min_height": 620})
+        self.assertEqual(saved.get("window"), {
+            "min_width": 960, "min_height": 620, "max_width": 0, "max_height": 0,
+        })
+
+        # 设置页修改最大宽高后立即限制窗口，并持久化（不超过当前屏幕上限）。
+        target_w = min(1600, upper_w)
+        target_h = min(1000, upper_h)
+        about.max_width_spin.setValue(target_w)
+        about.max_height_spin.setValue(target_h)
+        self.qt_app.processEvents()
+        self.assertEqual(app.maximumSize(), QSize(target_w, target_h))
+        saved = GuiConfig(app.config.path)
+        self.assertEqual(saved.get("window"), {
+            "min_width": 960, "min_height": 620, "max_width": target_w, "max_height": target_h,
+        })
 
         # 低于下限时由输入框范围夹取。
         about.min_width_spin.setValue(1)
@@ -846,16 +877,30 @@ class GuiFeatureTests(unittest.TestCase):
         self.assertEqual(app.minimumSize(),
                          QSize(MIN_WINDOW_WIDTH_RANGE[0], MIN_WINDOW_HEIGHT_RANGE[0]))
 
-        # 恢复默认设置后最小宽高和输入框同步回到默认值。
+        # 最小高度上调到超过当前最大高度时，最大高度自动跟随抬高，避免上下限冲突。
+        raised_h = target_h + 100
+        about.min_height_spin.setValue(raised_h)
+        self.qt_app.processEvents()
+        self.assertEqual(app.minimumSize().height(), raised_h)
+        self.assertEqual(app.maximumSize().height(), raised_h)
+        self.assertEqual(about.max_height_spin.value(), raised_h)
+        self.assertEqual(about.max_height_spin.minimum(), raised_h)
+
+        # 恢复默认设置后最小/最大宽高和输入框同步回到默认值（最大宽高恢复跟随屏幕）。
         yes = __import__("PySide6.QtWidgets", fromlist=["QMessageBox"]).QMessageBox.StandardButton.Yes
         with mock.patch("qcore_watermark.gui.tab_about.QMessageBox.question", return_value=yes):
             about._reset_settings()
         self.assertEqual(app.minimumSize(), QSize(DEFAULT_MIN_WINDOW_WIDTH, DEFAULT_MIN_WINDOW_HEIGHT))
         self.assertEqual(about.min_width_spin.value(), DEFAULT_MIN_WINDOW_WIDTH)
         self.assertEqual(about.min_height_spin.value(), DEFAULT_MIN_WINDOW_HEIGHT)
+        self.assertEqual(app.maximumSize(), QSize(app._max_window_width, app._max_window_height))
+        self.assertEqual(about.max_width_spin.value(), app._max_window_width)
+        self.assertEqual(about.max_height_spin.value(), app._max_window_height)
         saved = GuiConfig(app.config.path)
-        self.assertEqual(saved.get("window"),
-                         {"min_width": DEFAULT_MIN_WINDOW_WIDTH, "min_height": DEFAULT_MIN_WINDOW_HEIGHT})
+        self.assertEqual(saved.get("window"), {
+            "min_width": DEFAULT_MIN_WINDOW_WIDTH, "min_height": DEFAULT_MIN_WINDOW_HEIGHT,
+            "max_width": 0, "max_height": 0,
+        })
 
 
 if __name__ == "__main__":

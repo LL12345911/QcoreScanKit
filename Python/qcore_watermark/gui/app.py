@@ -22,7 +22,7 @@ from .common import (
     BaseTab, CurrentImageChip, ThemeManager, ToastLabel, asset_icon, asset_path, asset_pixmap,
     copy_to_clipboard, first_image_path, is_image_path, nav_icon, open_path_external, tinted_icon,
 )
-from .config import GuiConfig, normalize_window_min_size, set_active_config
+from .config import GuiConfig, normalize_window_min_size, resolve_window_max_size, set_active_config
 from .plugins import PluginManager
 
 BUILTIN_TABS = [
@@ -176,8 +176,14 @@ class WatermarkApp(QMainWindow):
         self._min_window_width, self._min_window_height = normalize_window_min_size(
             win_cfg.get("min_width"), win_cfg.get("min_height")
         )
-        self.resize(1360, 860)
+        screen_w, screen_h = self._available_screen_max_size()
+        self._max_window_width, self._max_window_height = resolve_window_max_size(
+            win_cfg.get("max_width"), win_cfg.get("max_height"),
+            self._min_window_width, self._min_window_height, screen_w, screen_h,
+        )
+        self.setMaximumSize(self._max_window_width, self._max_window_height)
         self.setMinimumSize(self._min_window_width, self._min_window_height)
+        self.resize(1360, 860)
         geo = self.config.get("geometry", "")
         if isinstance(geo, str) and geo.strip():
             try:
@@ -236,13 +242,54 @@ class WatermarkApp(QMainWindow):
         self.log("欢迎使用 QcoreScanKit 图片水印图形界面（PySide6）。左侧选择功能页，耗时操作均在后台线程执行。")
         self._sync_plugin_summary()
 
+    def _available_screen_max_size(self) -> tuple[int, int]:
+        """返回当前屏幕可用区域宽高（自动排除菜单栏/Dock），无屏幕信息时返回 (0, 0)。"""
+        screen = QApplication.primaryScreen() or self.screen()
+        if screen is None:
+            return 0, 0
+        geo = screen.availableGeometry()
+        return max(0, geo.width()), max(0, geo.height())
+
+    def window_max_limits(self, min_width: int, min_height: int) -> tuple[int, int]:
+        """设置页最大宽高输入框允许的上限：屏幕可用尺寸（离屏等异常场景使用兜底上限）。"""
+        from .config import MAX_WINDOW_HEIGHT_CAP, MAX_WINDOW_WIDTH_CAP
+        screen_w, screen_h = self._available_screen_max_size()
+        if screen_w >= min_width and screen_h >= min_height:
+            return screen_w, screen_h
+        return MAX_WINDOW_WIDTH_CAP, MAX_WINDOW_HEIGHT_CAP
+
+    def _configured_max_window_size(self, min_width: int, min_height: int) -> tuple[int, int]:
+        win_cfg = self.config.get("window", {})
+        if not isinstance(win_cfg, dict):
+            win_cfg = {}
+        screen_w, screen_h = self._available_screen_max_size()
+        return resolve_window_max_size(
+            win_cfg.get("max_width"), win_cfg.get("max_height"),
+            min_width, min_height, screen_w, screen_h,
+        )
+
     def apply_window_min_size(self, width: int, height: int, save: bool = True) -> None:
         """应用并持久化窗口最小宽高，供设置页即时调整。"""
         w, h = normalize_window_min_size(width, height)
+        mw, mh = self._configured_max_window_size(w, h)
         self._min_window_width, self._min_window_height = w, h
+        self._max_window_width, self._max_window_height = mw, mh
+        self.setMaximumSize(mw, mh)
         self.setMinimumSize(w, h)
         if save:
             self.config.update_section("window", min_width=w, min_height=h)
+            self.config.save()
+
+    def apply_window_max_size(self, width: int, height: int, save: bool = True) -> None:
+        """应用并持久化窗口最大宽高；超过屏幕可用尺寸时按屏幕上限夹取。"""
+        screen_w, screen_h = self._available_screen_max_size()
+        mw, mh = resolve_window_max_size(
+            width, height, self._min_window_width, self._min_window_height, screen_w, screen_h,
+        )
+        self._max_window_width, self._max_window_height = mw, mh
+        self.setMaximumSize(mw, mh)
+        if save:
+            self.config.update_section("window", max_width=mw, max_height=mh)
             self.config.save()
 
     # ------------------------------------------------------------------ 界面骨架

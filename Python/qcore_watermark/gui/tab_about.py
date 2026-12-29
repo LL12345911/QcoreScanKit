@@ -94,6 +94,21 @@ class AboutTab(BaseTab):
         size_row.addWidget(self.min_height_spin)
         size_row.addStretch(1)
         settings.body.addLayout(size_row)
+
+        # 窗口最大宽高：默认跟随屏幕可用最大宽高，也可手动设置（不超过屏幕）。
+        max_row = QHBoxLayout()
+        max_row.setSpacing(8)
+        max_row.addWidget(make_label("窗口最大宽度", "muted"))
+        self.max_width_spin = QSpinBox()
+        self.max_width_spin.setSuffix(" px")
+        max_row.addWidget(self.max_width_spin)
+        max_row.addSpacing(12)
+        max_row.addWidget(make_label("窗口最大高度", "muted"))
+        self.max_height_spin = QSpinBox()
+        self.max_height_spin.setSuffix(" px")
+        max_row.addWidget(self.max_height_spin)
+        max_row.addStretch(1)
+        settings.body.addLayout(max_row)
         self.min_size_hint = make_label("", "hint")
         self.min_size_hint.setWordWrap(True)
         settings.body.addWidget(self.min_size_hint)
@@ -105,8 +120,11 @@ class AboutTab(BaseTab):
         settings.body.addWidget(cfg_label)
 
         self._loading_settings = True
+        self._sync_max_window_controls()
         self.min_width_spin.valueChanged.connect(self._on_min_window_size_changed)
         self.min_height_spin.valueChanged.connect(self._on_min_window_size_changed)
+        self.max_width_spin.valueChanged.connect(self._on_max_window_size_changed)
+        self.max_height_spin.valueChanged.connect(self._on_max_window_size_changed)
         self._update_min_size_hint()
         self.default_out_picker = PathPicker(settings, "默认输出目录", "dir", on_change=self._on_default_out_changed)
         default_out = str(self.config.get("default_output_dir", "") or "") if self.config is not None else ""
@@ -197,11 +215,23 @@ class AboutTab(BaseTab):
         self._update_theme_label()
         self.toast("已切换主题", "success")
 
+    def _sync_max_window_controls(self) -> None:
+        """按当前最小宽高和屏幕上限刷新最大宽高输入框的范围与取值。"""
+        if not hasattr(self, "max_width_spin"):
+            return
+        min_w = self.min_width_spin.value()
+        min_h = self.min_height_spin.value()
+        upper_w, upper_h = self.app.window_max_limits(min_w, min_h)
+        self.max_width_spin.setRange(min_w, upper_w)
+        self.max_height_spin.setRange(min_h, upper_h)
+        self.max_width_spin.setValue(int(getattr(self.app, "_max_window_width", upper_w)))
+        self.max_height_spin.setValue(int(getattr(self.app, "_max_window_height", upper_h)))
+
     def _update_min_size_hint(self) -> None:
         if hasattr(self, "min_size_hint"):
             self.min_size_hint.setText(
-                f"默认 {DEFAULT_MIN_WINDOW_WIDTH} × {DEFAULT_MIN_WINDOW_HEIGHT} px；"
-                "修改后立即生效，窗口缩小时不会小于该尺寸。"
+                f"最小默认 {DEFAULT_MIN_WINDOW_WIDTH} × {DEFAULT_MIN_WINDOW_HEIGHT} px；"
+                "最大默认跟随屏幕可用最大宽高。修改后立即生效并自动保存。"
             )
 
     def _on_min_window_size_changed(self, *_args: Any) -> None:
@@ -212,6 +242,20 @@ class AboutTab(BaseTab):
         width = self.min_width_spin.value()
         height = self.min_height_spin.value()
         self.app.apply_window_min_size(width, height, save=True)
+        self._loading_settings = True
+        try:
+            self._sync_max_window_controls()
+        finally:
+            self._loading_settings = False
+
+    def _on_max_window_size_changed(self, *_args: Any) -> None:
+        if getattr(self, "_loading_settings", False) or self.config is None:
+            return
+        if not hasattr(self, "max_width_spin") or not hasattr(self, "max_height_spin"):
+            return
+        width = self.max_width_spin.value()
+        height = self.max_height_spin.value()
+        self.app.apply_window_max_size(width, height, save=True)
 
     def _on_default_out_changed(self, value: str) -> None:
         if getattr(self, "_loading_settings", False) or self.config is None:
@@ -252,6 +296,7 @@ class AboutTab(BaseTab):
             self.min_width_spin.setValue(DEFAULT_MIN_WINDOW_WIDTH)
             self.min_height_spin.setValue(DEFAULT_MIN_WINDOW_HEIGHT)
             self.app.apply_window_min_size(DEFAULT_MIN_WINDOW_WIDTH, DEFAULT_MIN_WINDOW_HEIGHT, save=False)
+            self._sync_max_window_controls()
         finally:
             self._loading_settings = False
         self._update_theme_label()

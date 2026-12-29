@@ -15,6 +15,32 @@ DEFAULT_MIN_WINDOW_WIDTH = 1024
 DEFAULT_MIN_WINDOW_HEIGHT = 680
 MIN_WINDOW_WIDTH_RANGE = (880, 1920)
 MIN_WINDOW_HEIGHT_RANGE = (560, 1400)
+# 最大宽高默认 0 表示跟随屏幕可用最大宽高；以下为屏幕尺寸不可用时的兜底上限。
+DEFAULT_MAX_WINDOW_WIDTH = 0
+DEFAULT_MAX_WINDOW_HEIGHT = 0
+MAX_WINDOW_WIDTH_CAP = 7680
+MAX_WINDOW_HEIGHT_CAP = 4320
+
+
+def resolve_window_max_size(max_width: Any, max_height: Any, min_width: int, min_height: int,
+                            screen_width: int, screen_height: int) -> tuple[int, int]:
+    """解析窗口最大宽高：0/非法/超过屏幕时取屏幕可用尺寸，且不小于最小宽高。"""
+    if screen_width >= min_width and screen_height >= min_height:
+        upper_w, upper_h = screen_width, screen_height
+    else:
+        # 屏幕信息不可用（如离屏/无显示器）或小于最小窗口时使用兜底上限。
+        upper_w, upper_h = MAX_WINDOW_WIDTH_CAP, MAX_WINDOW_HEIGHT_CAP
+
+    def resolve(value: Any, lower: int, upper: int) -> int:
+        try:
+            v = int(value)
+        except (TypeError, ValueError):
+            v = 0
+        if v <= 0 or v > upper:
+            v = upper
+        return max(lower, min(upper, v))
+
+    return resolve(max_width, min_width, upper_w), resolve(max_height, min_height, upper_h)
 
 
 def normalize_window_min_size(width: Any, height: Any) -> tuple[int, int]:
@@ -39,6 +65,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "window": {
         "min_width": DEFAULT_MIN_WINDOW_WIDTH,
         "min_height": DEFAULT_MIN_WINDOW_HEIGHT,
+        "max_width": DEFAULT_MAX_WINDOW_WIDTH,
+        "max_height": DEFAULT_MAX_WINDOW_HEIGHT,
     },
     "recent_dirs": {},
     "default_output_dir": "",
