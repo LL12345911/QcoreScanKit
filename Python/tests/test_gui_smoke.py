@@ -6,6 +6,7 @@ import json
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from PIL import Image
 
@@ -206,7 +207,24 @@ class GuiSmokeTests(unittest.TestCase):
         self.assertIsNotNone(bat.result_preview.image)
         self.assertIn("Embed-embed_src", bat.result_detail_text.toPlainText())
         self.assertTrue(bat.copy_result_btn.isEnabled())
+        self.assertTrue(bat.save_image_btn.isEnabled())
         self.assertTrue(bat.open_result_btn.isEnabled())
+
+        saved_path = self.tmp_path / "batch_saved.png"
+        with mock.patch("qcore_watermark.gui.tab_batch.QFileDialog.getSaveFileName",
+                        return_value=(str(saved_path), "")):
+            bat._save_selected_image()
+        self.assertTrue(saved_path.is_file())
+        with Image.open(saved_path) as im, Image.open(generated) as ref:
+            self.assertEqual(im.size, ref.size)
+            self.assertEqual(im.tobytes(), ref.tobytes())
+
+        all_dir = self.tmp_path / "batch_saved_all"
+        all_dir.mkdir(exist_ok=True)
+        with mock.patch("qcore_watermark.gui.tab_batch.QFileDialog.getExistingDirectory",
+                        return_value=str(all_dir)):
+            bat._save_all_images()
+        self.assertTrue((all_dir / "embed_src_watermarked.png").is_file())
 
         export_path = self.tmp_path / "batch_export.json"
         bat._export_to_path(str(export_path), "json", reveal=False)

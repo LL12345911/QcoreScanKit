@@ -25,7 +25,7 @@ from .chooser import (
 from .common import (
     BaseTab, Card, ImagePreview, PathPicker, asset_pixmap, copy_to_clipboard,
     first_image_path, is_image_path, make_button, make_label, make_scroll_body,
-    make_text_edit, open_path_external, save_image_smart,
+    make_text_edit, open_path_external, save_image_smart, save_image_to_path,
 )
 
 
@@ -217,6 +217,9 @@ class BatchTab(BaseTab):
         res_tools.addWidget(self.only_success)
         self.retry_btn = make_button("重试失败项", "secondary", self._retry_failed)
         res_tools.addWidget(self.retry_btn)
+        self.save_all_images_btn = make_button("保存全部图片…", "secondary", self._save_all_images)
+        self.save_all_images_btn.setEnabled(False)
+        res_tools.addWidget(self.save_all_images_btn)
         res_tools.addStretch(1)
         self.result_count_label = make_label("共 0 项结果（成功 0 / 失败 0 / 跳过 0）", "muted")
         res_tools.addWidget(self.result_count_label)
@@ -260,10 +263,13 @@ class BatchTab(BaseTab):
         detail_bar.addWidget(make_label("结果详情", "section"))
         detail_bar.addStretch(1)
         self.copy_result_btn = make_button("复制水印/载荷", "secondary", self._copy_selected_result)
+        self.save_image_btn = make_button("保存图片…", "secondary", self._save_selected_image)
         self.open_result_btn = make_button("打开文件", "secondary", self._open_selected_file)
         self.copy_result_btn.setEnabled(False)
+        self.save_image_btn.setEnabled(False)
         self.open_result_btn.setEnabled(False)
         detail_bar.addWidget(self.copy_result_btn)
+        detail_bar.addWidget(self.save_image_btn)
         detail_bar.addWidget(self.open_result_btn)
         detail_layout.addLayout(detail_bar)
         self.result_preview = ImagePreview(detail, min_height=170)
@@ -760,6 +766,7 @@ class BatchTab(BaseTab):
         has_results = bool(self._results)
         self.export_json_btn.setEnabled(has_results)
         self.export_csv_btn.setEnabled(has_results)
+        self.save_all_images_btn.setEnabled(has_results)
 
     def _refresh_result_view(self) -> None:
         selected = self._selected_result_record()
@@ -804,6 +811,7 @@ class BatchTab(BaseTab):
         self._set_detail_text("在左侧选择一条结果，可查看图片预览、完整水印文本或输出文件信息。")
         self.result_preview.clear("暂无图片预览\n选中结果可查看原图或生成结果")
         self.copy_result_btn.setEnabled(False)
+        self.save_image_btn.setEnabled(False)
         self.open_result_btn.setEnabled(False)
 
     def _preview_target(self, record: dict) -> Optional[Path]:
@@ -905,6 +913,7 @@ class BatchTab(BaseTab):
         can_copy = bool(record.get("text") or record.get("summary"))
         path_exists = any(p and Path(str(p)).is_file() for p in (record.get("output"), record.get("file")))
         self.copy_result_btn.setEnabled(can_copy)
+        self.save_image_btn.setEnabled(path_exists)
         self.open_result_btn.setEnabled(path_exists)
 
     def _copy_selected_result(self) -> None:
@@ -923,6 +932,88 @@ class BatchTab(BaseTab):
             return
         copy_to_clipboard(self, value)
         self.toast(f"已复制{label}（{len(value)} 字符）", "success")
+
+    def _save_selected_image(self) -> None:
+        record = self._selected_result_record()
+        if not record:
+            self.toast("请先选择一条处理结果", "warning")
+            return
+        source = self._preview_target(record)
+        if source is None or not source.is_file():
+            self.toast("当前结果没有可保存的图片", "warning")
+            return
+        initial_dir = ""
+        if hasattr(self.config, "recent_dir"):
+            initial_dir = self.config.recent_dir("image_save") or ""
+        if not initial_dir:
+            initial_dir = self.output_dir.get() or str(self.config.get("default_output_dir", "") or "")
+        if not initial_dir:
+            initial_dir = str(source.parent)
+        default_name = source.name
+        path, _ = QFileDialog.getSaveFileName(
+            self, "保存处理图片", str(Path(initial_dir) / default_name),
+            "图片文件 (*.png *.jpg *.jpeg *.bmp *.webp *.tif *.tiff);;所有文件 (*)")
+        if not path:
+            return
+        try:
+            saved = save_image_to_path(source, path)
+            if hasattr(self.config, "push_recent_dir"):
+                self.config.push_recent_dir(Path(saved).parent, "image_save")
+            self.log(f"批量处理图片已保存：{saved}")
+            self.toast(f"图片已保存：{Path(saved).name}", "success")
+        except Exception as exc:  # noqa: BLE001
+            self.log(f"保存批量处理图片失败：{exc}")
+            self.toast(f"保存失败：{exc}", "error")
+
+    def _save_all_images(self) -> None:
+        targets: list[tuple[Path, dict]] = []
+        for record in self._results:
+            if record.get("status") == "失败":
+                continue
+            source = self._preview_target(record)
+            if source is not None and source.is_file():
+                targets.append((source, record))
+        if not targets:
+            self.toast("当前没有可保存的处理图片", "warning")
+            return
+        initial_dir = ""
+        if hasattr(self.config, "recent_dir"):
+            initial_dir = self.config.recent_dir("image_save") or ""
+        if not initial_dir:
+            initial_dir = self.output_dir.get() or str(self.config.get("default_output_dir", "") or "")
+        folder = QFileDialog.getExistingDirectory(self, "选择图片保存目录", initial_dir or str(Path.home()))
+        if not folder:
+            return
+        out_dir = Path(folder).expanduser()
+        saved_count = 0
+        failed: list[str] = []
+        used: set[str] = set()
+        for source, record in targets:
+            rel_text = str(record.get("relative") or source.name)
+            rel_path = Path(rel_text)
+            if not rel_path.name:
+                rel_path = Path(source.name)
+            out_name = source.name if record.get("output") else rel_path.name
+            dest = out_dir / rel_path.parent / out_name
+            candidate = dest
+            dedupe = 2
+            while str(candidate.resolve()) in used or (candidate.exists() and candidate.resolve() != source.resolve()):
+                candidate = dest.with_name(f"{dest.stem}_{dedupe}{dest.suffix}")
+                dedupe += 1
+            used.add(str(candidate.resolve()))
+            try:
+                save_image_to_path(source, candidate)
+                saved_count += 1
+            except Exception as exc:  # noqa: BLE001
+                failed.append(f"{source.name}: {exc}")
+        if hasattr(self.config, "push_recent_dir"):
+            self.config.push_recent_dir(out_dir, "image_save")
+        if failed:
+            self.log(f"批量保存图片完成：成功 {saved_count}，失败 {len(failed)}；{'; '.join(failed[:5])}")
+            self.toast(f"已保存 {saved_count} 张，失败 {len(failed)} 张", "warning")
+        else:
+            self.log(f"批量保存图片完成：共 {saved_count} 张，目录：{out_dir}")
+            self.toast(f"已保存 {saved_count} 张图片到 {out_dir.name or out_dir}", "success")
 
     def _open_selected_file(self) -> None:
         record = self._selected_result_record()

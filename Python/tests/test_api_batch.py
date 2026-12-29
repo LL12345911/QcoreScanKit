@@ -11,6 +11,7 @@ import unittest
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from unittest import mock
 
 from PIL import Image
 
@@ -525,6 +526,15 @@ class ApiBatchTests(unittest.TestCase):
                 qt_app.processEvents()
                 record = first.data(0, 0x0100)  # Qt.ItemDataRole.UserRole
                 self.assertTrue(Path(record["preview_path"]).is_file())
+                self.assertTrue(Path(record["download_path"]).is_file())
+                self.assertEqual(Path(record["download_path"]).stat().st_size, record["size_bytes"])
+                self.assertTrue(tab.save_image_btn.isEnabled())
+                saved_image = tmp_path / "api_saved.png"
+                with mock.patch("qcore_watermark.gui.tab_api.QFileDialog.getSaveFileName",
+                                return_value=(str(saved_image), "")):
+                    tab._save_selected_image()
+                self.assertTrue(saved_image.is_file())
+                self.assertEqual(saved_image.read_bytes(), Path(record["download_path"]).read_bytes())
                 viewer = tab.result_preview.viewer_data()
                 self.assertEqual(len(viewer[0]), 3)
                 self.assertEqual(viewer[1], 0)
@@ -547,6 +557,13 @@ class ApiBatchTests(unittest.TestCase):
                 exported = json.loads(out_path.read_text(encoding="utf-8"))
                 self.assertEqual(len(exported["results"]), 3)
                 self.assertTrue(all("preview_path" not in r for r in exported["results"]))
+                self.assertTrue(all("download_path" not in r for r in exported["results"]))
+                save_all_dir = tmp_path / "api_saved_all"
+                save_all_dir.mkdir(exist_ok=True)
+                with mock.patch("qcore_watermark.gui.tab_api.QFileDialog.getExistingDirectory",
+                                return_value=str(save_all_dir)):
+                    tab._save_all_images()
+                self.assertEqual(len(list(save_all_dir.iterdir())), 3)
                 self.assertIn("导出结果.json", tab.export_path_label.text())
                 self.assertTrue(tab.open_export_btn.isEnabled())
                 self.assertTrue(tab.reveal_export_btn.isEnabled())

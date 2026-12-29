@@ -961,6 +961,30 @@ def _save_preview_image(img: Image.Image, preview_dir: str, index: int) -> str:
         return ""
 
 
+_IMAGE_FORMAT_EXT = {
+    "JPEG": ".jpg", "JPG": ".jpg", "PNG": ".png", "WEBP": ".webp", "BMP": ".bmp",
+    "GIF": ".gif", "TIFF": ".tiff", "TIF": ".tiff",
+}
+
+
+def _save_download_image(data: bytes, img: Image.Image, preview_dir: str, index: int) -> str:
+    """把下载的原始图片字节保存到预览缓存目录，供“保存图片到本地”使用；失败返回空串。"""
+    try:
+        folder = Path(preview_dir)
+        folder.mkdir(parents=True, exist_ok=True)
+        fmt = str(getattr(img, "format", "") or "").upper()
+        ext = _IMAGE_FORMAT_EXT.get(fmt)
+        if ext:
+            target = folder / f"api_{index:05d}{ext}"
+            target.write_bytes(data)
+        else:
+            target = folder / f"api_{index:05d}.png"
+            img.save(target, "PNG")
+        return str(target)
+    except Exception:  # noqa: BLE001
+        return ""
+
+
 def _process_one(index: int, url: str, cfg: ApiBatchConfig, download_headers: Dict[str, str],
                  cancel_event: Optional[threading.Event],
                  preview_dir: Optional[str] = None) -> Dict[str, Any]:
@@ -982,6 +1006,7 @@ def _process_one(index: int, url: str, cfg: ApiBatchConfig, download_headers: Di
         "elapsed_ms": 0,
         "error": "",
         "preview_path": "",
+        "download_path": "",
     }
     try:
         if _is_cancelled(cancel_event):
@@ -997,6 +1022,7 @@ def _process_one(index: int, url: str, cfg: ApiBatchConfig, download_headers: Di
             img.load()
             if preview_dir:
                 record["preview_path"] = _save_preview_image(img, preview_dir, index)
+                record["download_path"] = _save_download_image(data, img, preview_dir, index)
             result = watermark.extract(img, error_on_failure=True)
         if result is None:  # pragma: no cover - error_on_failure=True 时不会返回 None
             raise ApiBatchError("未检测到水印")
@@ -1128,6 +1154,7 @@ def _run_extraction_stage(cfg: ApiBatchConfig, urls: List[str], info: Dict[str, 
                         "height": 0, "size_bytes": 0, "elapsed_ms": 0,
                         "error": f"处理失败：{getattr(exc, 'message', exc)}",
                         "preview_path": "",
+                        "download_path": "",
                     }
                 handle_record(record)
                 completed += 1

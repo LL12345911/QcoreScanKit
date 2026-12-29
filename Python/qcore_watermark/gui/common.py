@@ -124,6 +124,31 @@ def save_image_smart(image: Image.Image, path: str | Path) -> str:
     return str(target)
 
 
+def save_image_to_path(source: Any, path: str | Path) -> str:
+    """把本地图片路径或 Pillow 图像另存到指定路径，返回实际保存路径。
+
+    - 源文件与目标后缀一致时直接复制原始字节，避免二次编码损失；
+    - 后缀不同时按目标格式转换保存，JPG 自动白底合成透明通道。
+    """
+    target = Path(path).expanduser()
+    if not target.suffix:
+        suffix = Path(str(source)).suffix if isinstance(source, (str, Path)) else ""
+        target = target.with_suffix(suffix or ".png")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if isinstance(source, Image.Image):
+        return save_image_smart(source, target)
+    src = Path(str(source)).expanduser()
+    if not src.is_file():
+        raise FileNotFoundError(f"图片不存在：{src}")
+    if src.suffix.lower() == target.suffix.lower():
+        if src.resolve() != target.resolve():
+            shutil.copy2(src, target)
+        return str(target)
+    with Image.open(src) as img:
+        img.load()
+        return save_image_smart(img, target)
+
+
 def parse_drop_paths(_parent: Any = None, data: Any = None) -> list[str]:
     """解析拖拽数据（支持 file:// URI、花括号包裹的含空格路径文本）。"""
     if data is None:

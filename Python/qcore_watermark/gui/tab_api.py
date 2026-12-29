@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import csv
 import json
+import re
 import shutil
 import tempfile
 from pathlib import Path
+from urllib.parse import unquote, urlparse
 from typing import Any, Optional
 
 from PySide6.QtCore import Qt
@@ -22,7 +24,7 @@ from ..api_batch import ApiBatchConfig, ApiBatchError
 from .common import (
     BaseTab, Card, ImagePreview, ResultPanel, asset_pixmap, copy_to_clipboard,
     format_bytes, make_button, make_label, make_scroll_body, make_text_edit,
-    open_path_external, parse_float, parse_int,
+    open_path_external, parse_float, parse_int, save_image_to_path,
 )
 
 PAGINATION_MODES = [
@@ -351,11 +353,14 @@ class ApiBatchTab(BaseTab):
         tools.setSpacing(8)
         self.export_json_btn = make_button("导出 JSON…", "secondary", lambda: self._export("json"))
         self.export_csv_btn = make_button("导出 CSV…", "secondary", lambda: self._export("csv"))
+        self.save_all_images_btn = make_button("保存全部图片…", "secondary", self._save_all_images)
         self.copy_all_btn = make_button("复制全部水印文本", "secondary", self._copy_all_texts)
         self.export_json_btn.setEnabled(False)
         self.export_csv_btn.setEnabled(False)
+        self.save_all_images_btn.setEnabled(False)
         tools.addWidget(self.export_json_btn)
         tools.addWidget(self.export_csv_btn)
+        tools.addWidget(self.save_all_images_btn)
         tools.addWidget(self.copy_all_btn)
         tools.addStretch(1)
         self.result_card.body.addLayout(tools)
@@ -421,10 +426,13 @@ class ApiBatchTab(BaseTab):
         dbar.addStretch(1)
         self.copy_text_btn = make_button("复制水印", "secondary", self._copy_selected_text)
         self.copy_url_btn = make_button("复制 URL", "secondary", self._copy_selected_url)
+        self.save_image_btn = make_button("保存图片…", "secondary", self._save_selected_image)
         self.copy_text_btn.setEnabled(False)
         self.copy_url_btn.setEnabled(False)
+        self.save_image_btn.setEnabled(False)
         dbar.addWidget(self.copy_text_btn)
         dbar.addWidget(self.copy_url_btn)
+        dbar.addWidget(self.save_image_btn)
         detail_layout.addLayout(dbar)
         # 固定预览与结果面板高度，避免切换记录时视图抖动
         self.preview_holder = QWidget()
@@ -727,11 +735,36 @@ class ApiBatchTab(BaseTab):
         self.result_preview.clear(message or "暂无图片预览")
         self.preview_info_label.setText("")
 
+    def _record_image_path(self, record: Optional[dict]) -> Optional[Path]:
+        if not record:
+            return None
+        for key in ("download_path", "preview_path"):
+            text = str(record.get(key) or "")
+            if text:
+                path = Path(text)
+                if path.is_file():
+                    return path
+        return None
+
+    def _default_image_filename(self, record: dict) -> str:
+        url = str(record.get("url") or "")
+        name = unquote(Path(urlparse(url).path).name) if url else ""
+        name = re.sub(r'[\\/:*?"<>|\x00-\x1f]+', "_", name).strip(". ")
+        valid_exts = (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif", ".tif", ".tiff")
+        if not name or Path(name).suffix.lower() not in valid_exts:
+            source = self._record_image_path(record)
+            ext = source.suffix.lower() if source is not None else ".jpg"
+            if ext not in valid_exts:
+                ext = ".png"
+            name = f"image_{int(record.get('index', 0) or 0):05d}{ext}"
+        return name
+
     def _set_copy_buttons(self, record: Optional[dict]) -> None:
         can_text = bool(record and record.get("status") == "成功" and record.get("text"))
         can_url = bool(record and record.get("url"))
         self.copy_text_btn.setEnabled(can_text)
         self.copy_url_btn.setEnabled(can_url)
+        self.save_image_btn.setEnabled(self._record_image_path(record) is not None)
 
     def _begin_run_ui(self, *, busy_text: str, result_text: str) -> str:
         self._reset_preview_dir()
@@ -988,6 +1021,7 @@ class ApiBatchTab(BaseTab):
         enabled = bool(self._results)
         self.export_json_btn.setEnabled(enabled)
         self.export_csv_btn.setEnabled(enabled)
+        self.save_all_images_btn.setEnabled(enabled)
 
     def _on_preview_done(self, preview: dict) -> None:
         self._set_running(False)
@@ -1291,6 +1325,76 @@ class ApiBatchTab(BaseTab):
             self.result_panel.set_hint("请检查图片是否可访问、是否包含 QcoreScanKit 水印，或稍后重试。")
         self.result_panel.set_details(details)
 
+    def _save_selected_image(self) -> None:
+        record = self._selected_record()
+        source = self._record_image_path(record)
+        if record is None or source is None:
+            self.toast("请先选择一条带本地图片的记录", "warning")
+            return
+        initial_dir = ""
+        if hasattr(self.config, "recent_dir"):
+            initial_dir = self.config.recent_dir("image_save") or ""
+        if not initial_dir:
+            initial_dir = str(self.config.get("default_output_dir", "") or "") or str(source.parent)
+        default_name = self._default_image_filename(record)
+        path, _ = QFileDialog.getSaveFileName(
+            self, "保存图片到本地", str(Path(initial_dir) / default_name),
+            "图片文件 (*.png *.jpg *.jpeg *.bmp *.webp *.tif *.tiff);;所有文件 (*)")
+        if not path:
+            return
+        try:
+            saved = save_image_to_path(source, path)
+            if hasattr(self.config, "push_recent_dir"):
+                self.config.push_recent_dir(Path(saved).parent, "image_save")
+            self.log(f"接口批量图片已保存：{saved}")
+            self.toast(f"图片已保存：{Path(saved).name}", "success")
+        except Exception as exc:  # noqa: BLE001
+            self.log(f"保存接口批量图片失败：{exc}")
+            self.toast(f"保存失败：{exc}", "error")
+
+    def _save_all_images(self) -> None:
+        targets: list[tuple[Path, dict]] = []
+        for record in self._results:
+            source = self._record_image_path(record)
+            if source is not None:
+                targets.append((source, record))
+        if not targets:
+            self.toast("当前没有可保存的图片", "warning")
+            return
+        initial_dir = ""
+        if hasattr(self.config, "recent_dir"):
+            initial_dir = self.config.recent_dir("image_save") or ""
+        if not initial_dir:
+            initial_dir = str(self.config.get("default_output_dir", "") or "") or str(Path.home())
+        folder = QFileDialog.getExistingDirectory(self, "选择图片保存目录", initial_dir)
+        if not folder:
+            return
+        out_dir = Path(folder).expanduser()
+        saved_count = 0
+        failed: list[str] = []
+        used: set[str] = set()
+        for source, record in targets:
+            name = self._default_image_filename(record)
+            candidate = out_dir / name
+            dedupe = 2
+            while str(candidate.resolve()) in used or candidate.exists():
+                candidate = out_dir / f"{Path(name).stem}_{dedupe}{Path(name).suffix}"
+                dedupe += 1
+            used.add(str(candidate.resolve()))
+            try:
+                save_image_to_path(source, candidate)
+                saved_count += 1
+            except Exception as exc:  # noqa: BLE001
+                failed.append(f"{name}: {exc}")
+        if hasattr(self.config, "push_recent_dir"):
+            self.config.push_recent_dir(out_dir, "image_save")
+        if failed:
+            self.log(f"批量保存接口图片完成：成功 {saved_count}，失败 {len(failed)}；{'; '.join(failed[:5])}")
+            self.toast(f"已保存 {saved_count} 张，失败 {len(failed)} 张", "warning")
+        else:
+            self.log(f"批量保存接口图片完成：共 {saved_count} 张，目录：{out_dir}")
+            self.toast(f"已保存 {saved_count} 张图片到 {out_dir.name or out_dir}", "success")
+
     def _copy_selected_text(self) -> None:
         record = self._selected_record()
         if not record:
@@ -1366,7 +1470,8 @@ class ApiBatchTab(BaseTab):
         target = Path(path).expanduser().resolve()
         target.parent.mkdir(parents=True, exist_ok=True)
         if fmt == "json":
-            public_results = [{k: v for k, v in record.items() if k != "preview_path"} for record in self._results]
+            public_results = [{k: v for k, v in record.items() if k not in ("preview_path", "download_path")}
+                              for record in self._results]
             payload = {"summary": self._last_summary, "fetch": self._last_fetch, "results": public_results}
             target.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
         else:
