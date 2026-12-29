@@ -163,6 +163,10 @@ class PluginManager:
         self.tabs.clear()
         for event in self.hooks:
             self.hooks[event].clear()
+        for record in self.records:
+            module_name = getattr(record.module, "__name__", "")
+            if module_name.startswith("qcore_wm_plugin_"):
+                sys.modules.pop(module_name, None)
         self.records.clear()
         seen_paths: set[str] = set()
         for directory in self.directories:
@@ -241,6 +245,59 @@ class PluginManager:
         resolved = Path(path).expanduser().resolve()
         if resolved not in self.manual_files:
             self.manual_files.append(resolved)
+
+    def is_managed_path(self, path: Path) -> bool:
+        """判断插件文件是否位于插件目录内（卸载时可删除文件）。"""
+        try:
+            resolved = Path(path).expanduser().resolve()
+        except OSError:
+            return False
+        for directory in self.directories:
+            try:
+                resolved.relative_to(directory.resolve())
+                return True
+            except (OSError, ValueError):
+                continue
+        return False
+
+    def uninstall_record(self, record: PluginRecord) -> dict[str, Any]:
+        """卸载插件并重新加载列表。
+
+        插件目录内的 .py 文件会被删除；手动添加的外部文件仅从已加载列表移除，
+        不删除原文件。返回卸载结果供界面提示。
+        """
+        if not isinstance(record, PluginRecord):
+            raise TypeError("record 必须是 PluginRecord")
+        raw_path = Path(record.path).expanduser()
+        try:
+            path = raw_path.resolve()
+        except OSError:
+            path = raw_path
+        managed = self.is_managed_path(path)
+        removed_file = False
+        if managed and path.exists():
+            if not path.is_file():
+                raise OSError(f"插件路径不是文件：{path}")
+            path.unlink()
+            removed_file = True
+            cache_dir = path.parent / "__pycache__"
+            if cache_dir.is_dir():
+                for pyc in cache_dir.glob(f"{path.stem}.*.pyc"):
+                    try:
+                        pyc.unlink()
+                    except OSError:
+                        pass
+        self.manual_files = [
+            p for p in self.manual_files
+            if p.expanduser().resolve() != path
+        ]
+        self.load_all()
+        return {
+            "name": record.name,
+            "path": str(path),
+            "managed": managed,
+            "removed_file": removed_file,
+        }
 
     def install_example(self) -> Path:
         self.default_dir.mkdir(parents=True, exist_ok=True)

@@ -1,4 +1,4 @@
-"""插件中心页签（PySide6）：管理插件目录、查看已加载插件/工具/钩子、执行插件工具并安装示例插件。"""
+"""插件中心页签（PySide6）：管理插件目录、查看已加载插件/工具/钩子、执行插件工具、安装示例插件与卸载插件。"""
 
 from __future__ import annotations
 
@@ -39,6 +39,7 @@ API_DOC = """插件开放接口（在插件 .py 文件中定义 register(api)）
   ~/.qcore_watermark/plugins/*.py
   以及环境变量 QCORE_WATERMARK_PLUGIN_DIR 指定的目录（可用 os.pathsep 分隔多个）
   也可点击“添加插件文件…”加载任意位置的 .py 文件。
+  选中插件后点击“卸载选中插件”：插件目录内的文件会被删除；手动添加的外部文件仅从列表移除。
 
 最小示例：
   from PySide6.QtWidgets import QLabel, QVBoxLayout
@@ -80,9 +81,13 @@ class PluginsTab(BaseTab):
         tools.setSpacing(8)
         self.reload_btn = make_button("重新加载插件", "primary", self._reload)
         self.add_plugin_btn = make_button("添加插件文件…", "secondary", self._add_plugin_file)
+        self.uninstall_btn = make_button("卸载选中插件", "secondary", self._uninstall_selected)
+        self.uninstall_btn.setToolTip("删除插件目录内的插件文件并重新加载；手动添加的外部插件仅从列表移除")
+        self.uninstall_btn.setEnabled(False)
         self.install_example_btn = make_button("安装示例插件", "secondary", self._install_example)
         self.open_dir_btn = make_button("打开插件目录", "secondary", self._open_dir)
-        for b in (self.reload_btn, self.add_plugin_btn, self.install_example_btn, self.open_dir_btn):
+        for b in (self.reload_btn, self.add_plugin_btn, self.uninstall_btn,
+                  self.install_example_btn, self.open_dir_btn):
             tools.addWidget(b)
         tools.addStretch(1)
         body.addLayout(tools)
@@ -114,7 +119,8 @@ class PluginsTab(BaseTab):
             self.plugin_tree.setColumnWidth(col, width)
         self.plugin_tree.header().setStretchLastSection(True)
         self.plugin_tree.itemDoubleClicked.connect(self._on_plugin_double_click)
-        self.plugin_tree.setToolTip("双击插件行查看详情与错误信息")
+        self.plugin_tree.itemSelectionChanged.connect(self._update_uninstall_state)
+        self.plugin_tree.setToolTip("双击插件行查看详情与错误信息；选中后可点击“卸载选中插件”")
         left_card.body.addWidget(self.plugin_tree)
 
         self.preview_holder = QWidget()
@@ -173,6 +179,7 @@ class PluginsTab(BaseTab):
         text = "  |  ".join([str(d) for d in dirs] + manual)
         self.dir_label.setText("插件目录：" + (text or "（无）"))
         self.plugin_tree.clear()
+        self._update_uninstall_state()
         failed = 0
         for rec in manager.records:
             status = "已加载" if rec.error is None else "失败"
@@ -202,6 +209,53 @@ class PluginsTab(BaseTab):
             self.log(f"插件中心：{failed} 个插件加载失败，可双击插件行查看错误详情")
 
     refresh_view = refresh
+
+    def _update_uninstall_state(self) -> None:
+        has_selection = bool(self.plugin_tree.selectedItems()) or self.plugin_tree.currentItem() is not None
+        self.uninstall_btn.setEnabled(has_selection)
+
+    def _uninstall_selected(self) -> None:
+        item = self.plugin_tree.currentItem()
+        if item is None:
+            selected = self.plugin_tree.selectedItems()
+            item = selected[0] if selected else None
+        if item is None:
+            self.toast("请先在“已加载插件”中选中要卸载的插件", "warning")
+            return
+        rec = item.data(0, Qt.ItemDataRole.UserRole)
+        if rec is None:
+            return
+        manager = self.app.plugins
+        managed = manager.is_managed_path(rec.path)
+        if managed:
+            if rec.path.exists():
+                detail = f"将删除插件文件：\n{rec.path}\n\n并重新加载插件列表。"
+            else:
+                detail = "插件文件已不存在，将从已加载插件列表中移除。"
+        else:
+            detail = (f"该插件来自手动添加的外部文件：\n{rec.path}\n\n"
+                      "仅从插件列表移除，不删除原文件。")
+        reply = QMessageBox.question(
+            self, "卸载插件", f"确定卸载插件“{rec.name}”吗？\n\n{detail}",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            outcome = manager.uninstall_record(rec)
+            self.app.refresh_plugins_ui()
+            self.refresh()
+            summary = (f"已卸载插件：{outcome['name']}（已删除插件文件）" if outcome["removed_file"]
+                       else f"已卸载插件：{outcome['name']}（已从列表移除）")
+            self.result_text.setPlainText(summary + f"\n路径：{outcome['path']}")
+            self.preview.clear()
+            self.log(summary + f"：{outcome['path']}")
+            self.toast(summary, "success")
+        except Exception as exc:  # noqa: BLE001
+            self.result_text.setPlainText(f"卸载失败：{exc}")
+            self.log(f"卸载插件失败：{exc}")
+            self.toast(f"卸载失败：{exc}", "error")
 
     def _on_plugin_double_click(self, item: QTreeWidgetItem, _column: int) -> None:
         rec = item.data(0, Qt.ItemDataRole.UserRole) if item is not None else None

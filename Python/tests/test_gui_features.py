@@ -304,6 +304,58 @@ class GuiFeatureTests(unittest.TestCase):
         self.assertEqual(app.theme.name, "light")
         self.assertEqual(app.config.get("theme"), "light")
 
+    def test_078_plugin_uninstall_managed_and_external(self):
+        from PySide6.QtWidgets import QMessageBox
+        from qcore_watermark.gui.plugins import EXAMPLE_PLUGIN_SOURCE
+
+        app = self.app
+        managed = self.plugin_dir / "uninstall_managed.py"
+        external = self.tmp_path / "uninstall_external.py"
+        managed.write_text(EXAMPLE_PLUGIN_SOURCE, encoding="utf-8")
+        external.write_text(EXAMPLE_PLUGIN_SOURCE, encoding="utf-8")
+        self.addCleanup(lambda: managed.unlink() if managed.exists() else None)
+        self.addCleanup(lambda: external.unlink() if external.exists() else None)
+        app.plugins.add_manual_file(external)
+        app.plugins.load_all()
+        app.refresh_plugins_ui()
+        self.qt_app.processEvents()
+        app._select_tab("plugins")
+        pt = app.tab_instances["plugins"]
+        self.qt_app.processEvents()
+
+        def find_item(name: str):
+            for i in range(pt.plugin_tree.topLevelItemCount()):
+                item = pt.plugin_tree.topLevelItem(i)
+                if item.text(0) == name:
+                    return item
+            return None
+
+        managed_item = find_item("uninstall_managed")
+        self.assertIsNotNone(managed_item)
+        pt.plugin_tree.setCurrentItem(managed_item)
+        self.qt_app.processEvents()
+        self.assertTrue(pt.uninstall_btn.isEnabled())
+        with mock.patch("qcore_watermark.gui.tab_plugins.QMessageBox.question",
+                        return_value=QMessageBox.StandardButton.Yes):
+            pt._uninstall_selected()
+        self.qt_app.processEvents()
+        self.assertFalse(managed.exists())
+        self.assertIsNone(find_item("uninstall_managed"))
+        self.assertFalse([k for k in app.tab_instances if "uninstall_managed" in k])
+
+        external_item = find_item("uninstall_external")
+        self.assertIsNotNone(external_item)
+        pt.plugin_tree.setCurrentItem(external_item)
+        self.qt_app.processEvents()
+        with mock.patch("qcore_watermark.gui.tab_plugins.QMessageBox.question",
+                        return_value=QMessageBox.StandardButton.Yes):
+            pt._uninstall_selected()
+        self.qt_app.processEvents()
+        self.assertTrue(external.exists(), "外部手动插件卸载时不应删除原文件")
+        self.assertIsNone(find_item("uninstall_external"))
+        self.assertNotIn(external.resolve(), app.plugins.manual_files)
+        self.assertFalse([k for k in app.tab_instances if k.startswith("plugin:")])
+
     def test_075_preview_click_large_view_and_keyboard_switch(self):
         from PySide6.QtCore import Qt
         from PySide6.QtTest import QTest
