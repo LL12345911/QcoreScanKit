@@ -242,30 +242,68 @@
     y = CGRectGetMaxY(self.typeHintLabel.frame) + 12.0;
 
     // QR 选项卡片仅在选中 QR Code 时显示；其他码类不占用纵向空间。
+    // 窄屏（如 iPhone SE / 分屏窗口）自动把标签与控件改为上下排布，避免分段控件和标签被压缩截断。
     if (!self.qrOptionsCardView.hidden) {
-        self.qrOptionsCardView.frame = CGRectMake(left, y, contentWidth, 338.0);
-        CGFloat labelWidth = 76.0;
-        CGFloat controlLeft = 14.0 + labelWidth;
-        CGFloat controlWidth = MAX(contentWidth - controlLeft - 14.0, 40.0);
-        self.ecLevelLabel.frame = CGRectMake(14.0, 12.0, labelWidth, 32.0);
-        self.ecLevelControl.frame = CGRectMake(controlLeft, 12.0, controlWidth, 32.0);
-        self.pixelSizeLabel.frame = CGRectMake(14.0, 52.0, labelWidth, 32.0);
-        self.pixelSizeControl.frame = CGRectMake(controlLeft, 52.0, controlWidth, 32.0);
-        self.maskLabel.frame = CGRectMake(14.0, 92.0, labelWidth, 32.0);
-        self.maskControl.frame = CGRectMake(controlLeft, 92.0, controlWidth, 32.0);
-        self.boostLabel.frame = CGRectMake(14.0, 132.0, labelWidth, 32.0);
-        self.boostSwitch.frame = CGRectMake(controlLeft, 132.0, 51.0, 32.0);
-        self.qrStyleLabel.frame = CGRectMake(14.0, 170.0, MAX(contentWidth - 28.0, 100.0), 20.0);
-        self.qrPresetScrollView.frame = CGRectMake(14.0, 194.0, MAX(contentWidth - 28.0, 100.0), 38.0);
-        [self layoutQRPresetButtonsWithWidth:MAX(contentWidth - 28.0, 100.0)];
-        CGFloat editWidth = 92.0;
-        CGFloat summaryWidth = MAX(contentWidth - 28.0 - editWidth - 8.0, 100.0);
-        self.qrStyleHintLabel.frame = CGRectMake(14.0, 238.0, summaryWidth, 42.0);
-        self.qrEditStyleButton.frame = CGRectMake(CGRectGetMaxX(self.qrStyleHintLabel.frame) + 8.0, 241.0, editWidth, 36.0);
-        self.qrLogoImageView.frame = CGRectMake(14.0, 288.0, 36.0, 36.0);
-        self.qrLogoButton.frame = CGRectMake(58.0, 288.0, 104.0, 36.0);
-        CGFloat logoNameLeft = 170.0;
-        self.qrLogoNameLabel.frame = CGRectMake(logoNameLeft, 288.0, MAX(contentWidth - logoNameLeft - 14.0, 40.0), 36.0);
+        const CGFloat side = 14.0;
+        const CGFloat labelHeight = 18.0;
+        const CGFloat controlHeight = 32.0;
+        const CGFloat fullWidth = MAX(contentWidth - side * 2.0, 80.0);
+        const CGFloat labelWidth = 86.0;
+        const CGFloat controlLeft = side + labelWidth + 10.0;
+        const CGFloat horizontalControlWidth = MAX(fullWidth - labelWidth - 10.0, 60.0);
+        const BOOL stacked = (contentWidth < 380.0) || (horizontalControlWidth < 214.0);
+        NSArray<UILabel *> *labels = @[self.ecLevelLabel, self.pixelSizeLabel, self.maskLabel, self.boostLabel];
+        NSArray<UIView *> *controls = @[self.ecLevelControl, self.pixelSizeControl, self.maskControl, self.boostSwitch];
+        CGFloat cursor = 12.0;
+        for (NSUInteger i = 0; i < labels.count && i < controls.count; i++) {
+            UILabel *label = labels[i];
+            UIView *control = controls[i];
+            const BOOL isSwitch = (control == self.boostSwitch);
+            if (stacked) {
+                label.frame = CGRectMake(side, cursor, fullWidth, labelHeight);
+                CGFloat controlTop = cursor + labelHeight + 4.0;
+                if (isSwitch) {
+                    control.frame = CGRectMake(side, controlTop, MIN(51.0, fullWidth), 31.0);
+                } else {
+                    control.frame = CGRectMake(side, controlTop, fullWidth, controlHeight);
+                }
+                cursor = controlTop + controlHeight + 10.0;
+            } else {
+                label.frame = CGRectMake(side, cursor + (controlHeight - labelHeight) * 0.5, labelWidth, labelHeight);
+                if (isSwitch) {
+                    control.frame = CGRectMake(controlLeft, cursor, MIN(51.0, horizontalControlWidth), 31.0);
+                } else {
+                    control.frame = CGRectMake(controlLeft, cursor, horizontalControlWidth, controlHeight);
+                }
+                cursor += controlHeight + 10.0;
+            }
+        }
+
+        CGFloat styleTop = cursor + 2.0;
+        self.qrStyleLabel.frame = CGRectMake(side, styleTop, fullWidth, 20.0);
+        CGFloat presetTop = CGRectGetMaxY(self.qrStyleLabel.frame) + 4.0;
+        self.qrPresetScrollView.frame = CGRectMake(side, presetTop, fullWidth, 38.0);
+        [self layoutQRPresetButtonsWithWidth:fullWidth];
+
+        const CGFloat hintHeight = 46.0;
+        CGFloat hintTop = CGRectGetMaxY(self.qrPresetScrollView.frame) + 8.0;
+        CGFloat editWidth = MAX(76.0, MIN(92.0, fullWidth * 0.24));
+        CGFloat summaryWidth = MAX(fullWidth - editWidth - 8.0, 100.0);
+        self.qrStyleHintLabel.frame = CGRectMake(side, hintTop, summaryWidth, hintHeight);
+        self.qrEditStyleButton.frame = CGRectMake(CGRectGetMaxX(self.qrStyleHintLabel.frame) + 8.0,
+                                                  hintTop + 3.0, editWidth, 36.0);
+
+        CGFloat logoTop = hintTop + hintHeight + 10.0;
+        self.qrLogoImageView.frame = CGRectMake(side, logoTop, 36.0, 36.0);
+        CGFloat logoButtonWidth = MIN(104.0, MAX(78.0, fullWidth * 0.32));
+        CGFloat logoButtonLeft = side + 44.0;
+        self.qrLogoButton.frame = CGRectMake(logoButtonLeft, logoTop, logoButtonWidth, 36.0);
+        CGFloat logoNameLeft = CGRectGetMaxX(self.qrLogoButton.frame) + 8.0;
+        self.qrLogoNameLabel.frame = CGRectMake(logoNameLeft, logoTop,
+                                                MAX(fullWidth - (logoNameLeft - side), 40.0), 36.0);
+
+        CGFloat cardHeight = logoTop + 36.0 + 14.0;
+        self.qrOptionsCardView.frame = CGRectMake(left, y, contentWidth, cardHeight);
         y = CGRectGetMaxY(self.qrOptionsCardView.frame) + 16.0;
     } else {
         self.qrOptionsCardView.frame = CGRectZero;
@@ -483,6 +521,9 @@
         _ecLevelLabel.font = [UIFont systemFontOfSize:13.0];
         _ecLevelLabel.textColor = [UIColor secondaryLabelColor];
         _ecLevelLabel.text = @"纠错等级";
+        _ecLevelLabel.numberOfLines = 1;
+        _ecLevelLabel.adjustsFontSizeToFitWidth = YES;
+        _ecLevelLabel.minimumScaleFactor = 0.75;
     }
     return _ecLevelLabel;
 }
@@ -491,6 +532,9 @@
     if (!_ecLevelControl) {
         _ecLevelControl = [[UISegmentedControl alloc] initWithItems:@[@"L", @"M", @"Q", @"H"]];
         _ecLevelControl.selectedSegmentIndex = 1;
+        UIFont *ecFont = [UIFont systemFontOfSize:12.0 weight:UIFontWeightMedium];
+        [_ecLevelControl setTitleTextAttributes:@{ NSFontAttributeName: ecFont } forState:UIControlStateNormal];
+        [_ecLevelControl setTitleTextAttributes:@{ NSFontAttributeName: ecFont } forState:UIControlStateSelected];
         _ecLevelControl.accessibilityLabel = @"QR 纠错等级";
         [_ecLevelControl addTarget:self action:@selector(qrOptionChanged:) forControlEvents:UIControlEventValueChanged];
     }
@@ -503,6 +547,9 @@
         _pixelSizeLabel.font = [UIFont systemFontOfSize:13.0];
         _pixelSizeLabel.textColor = [UIColor secondaryLabelColor];
         _pixelSizeLabel.text = @"尺寸(px)";
+        _pixelSizeLabel.numberOfLines = 1;
+        _pixelSizeLabel.adjustsFontSizeToFitWidth = YES;
+        _pixelSizeLabel.minimumScaleFactor = 0.75;
     }
     return _pixelSizeLabel;
 }
@@ -511,6 +558,9 @@
     if (!_pixelSizeControl) {
         _pixelSizeControl = [[UISegmentedControl alloc] initWithItems:@[@"300", @"600", @"1000", @"1500", @"2000"]];
         _pixelSizeControl.selectedSegmentIndex = 1;
+        UIFont *sizeFont = [UIFont systemFontOfSize:12.0 weight:UIFontWeightMedium];
+        [_pixelSizeControl setTitleTextAttributes:@{ NSFontAttributeName: sizeFont } forState:UIControlStateNormal];
+        [_pixelSizeControl setTitleTextAttributes:@{ NSFontAttributeName: sizeFont } forState:UIControlStateSelected];
         _pixelSizeControl.accessibilityLabel = @"QR 图片尺寸";
         [_pixelSizeControl addTarget:self action:@selector(qrOptionChanged:) forControlEvents:UIControlEventValueChanged];
     }
@@ -648,6 +698,9 @@
         _maskLabel.font = [UIFont systemFontOfSize:13.0];
         _maskLabel.textColor = [UIColor secondaryLabelColor];
         _maskLabel.text = @"掩码模式";
+        _maskLabel.numberOfLines = 1;
+        _maskLabel.adjustsFontSizeToFitWidth = YES;
+        _maskLabel.minimumScaleFactor = 0.75;
     }
     return _maskLabel;
 }
@@ -656,7 +709,11 @@
     if (!_maskControl) {
         _maskControl = [[UISegmentedControl alloc] initWithItems:@[@"自动", @"0", @"1", @"2", @"3", @"4", @"5", @"6", @"7"]];
         _maskControl.selectedSegmentIndex = 0;
+        _maskControl.apportionsSegmentWidthsByContent = NO;
         _maskControl.accessibilityLabel = @"QR 掩码模式";
+        UIFont *maskFont = [UIFont systemFontOfSize:11.0 weight:UIFontWeightMedium];
+        [_maskControl setTitleTextAttributes:@{ NSFontAttributeName: maskFont } forState:UIControlStateNormal];
+        [_maskControl setTitleTextAttributes:@{ NSFontAttributeName: maskFont } forState:UIControlStateSelected];
         [_maskControl addTarget:self action:@selector(qrOptionChanged:) forControlEvents:UIControlEventValueChanged];
     }
     return _maskControl;
@@ -668,6 +725,9 @@
         _boostLabel.font = [UIFont systemFontOfSize:13.0];
         _boostLabel.textColor = [UIColor secondaryLabelColor];
         _boostLabel.text = @"自动提升纠错";
+        _boostLabel.numberOfLines = 1;
+        _boostLabel.adjustsFontSizeToFitWidth = YES;
+        _boostLabel.minimumScaleFactor = 0.75;
     }
     return _boostLabel;
 }
