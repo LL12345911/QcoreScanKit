@@ -902,6 +902,51 @@ class GuiFeatureTests(unittest.TestCase):
             "max_width": 0, "max_height": 0,
         })
 
+    def test_083_generate_carrier_mode_switch_syncs_controls(self):
+        app = self.app
+        app._select_tab("generate")
+        gen = app.tab_instances["generate"]
+        self.qt_app.processEvents()
+
+        # 默认载体模式：载体图片输入禁用、默认载体尺寸可用。
+        gen.blank_radio.setChecked(True)
+        self.qt_app.processEvents()
+        self.assertFalse(gen.carrier_picker.isEnabled())
+        self.assertTrue(gen.size_box.isEnabled())
+        self.assertIn("600×600", gen.capacity_label.text())
+        self.assertEqual(app.config.get("generate", {}).get("source_mode"), "blank")
+        self.assertTrue(gen.run_btn.isEnabled())
+
+        # 切换到已有图片载体：输入启用、默认尺寸禁用、容量提示选择载体、生成按钮禁用。
+        gen.custom_radio.setChecked(True)
+        self.qt_app.processEvents()
+        self.assertFalse(gen.blank_radio.isChecked())
+        self.assertTrue(gen.custom_radio.isChecked())
+        self.assertTrue(gen.carrier_picker.isEnabled())
+        self.assertFalse(gen.size_box.isEnabled())
+        self.assertIn("请选择载体图片", gen.capacity_label.text())
+        self.assertFalse(gen.run_btn.isEnabled())
+        self.assertEqual(app.config.get("generate", {}).get("source_mode"), "custom")
+
+        # 选择已有图片后预览、容量和校验恢复。
+        carrier = self.tmp_path / "carrier_mode_switch.png"
+        Image.new("RGB", (520, 380), (120, 160, 200)).save(carrier)
+        gen.carrier_picker.set(str(carrier))
+        self.qt_app.processEvents()
+        self.assertIn("520×380", gen.capacity_label.text())
+        self.assertTrue(gen.run_btn.isEnabled())
+        self.assertEqual(gen.error_label.text(), "")
+
+        # 切回默认载体：控件状态与预览/容量全部切回默认载体。
+        gen.blank_radio.setChecked(True)
+        self.qt_app.processEvents()
+        self.assertTrue(gen.blank_radio.isChecked())
+        self.assertFalse(gen.carrier_picker.isEnabled())
+        self.assertTrue(gen.size_box.isEnabled())
+        self.assertIn("600×600", gen.capacity_label.text())
+        self.assertTrue(gen.run_btn.isEnabled())
+        self.assertEqual(app.config.get("generate", {}).get("source_mode"), "blank")
+
 
 if __name__ == "__main__":
     unittest.main()

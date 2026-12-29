@@ -61,6 +61,7 @@ class GenerateTab(BaseTab):
         self.mode_group.addButton(self.blank_radio, 0)
         self.mode_group.addButton(self.custom_radio, 1)
         self.blank_radio.setChecked(True)
+        self.mode_group.buttonToggled.connect(self._on_source_mode_toggled)
         mode_row.addWidget(self.blank_radio)
         mode_row.addWidget(self.custom_radio)
         mode_row.addStretch(1)
@@ -308,6 +309,13 @@ class GenerateTab(BaseTab):
         finally:
             self._updating = False
         self._update_capacity()
+
+    def _on_source_mode_toggled(self, button: Any, checked: bool) -> None:
+        """切换默认载体 / 已有图片载体时同步控件状态、预览、容量与校验。"""
+        if not checked or self._updating:
+            return
+        self._sync_source()
+        self._save_config()
 
     def _sync_source(self) -> None:
         custom = self.custom_radio.isChecked()
