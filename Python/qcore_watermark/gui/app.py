@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (
 
 from .common import (
     BaseTab, CurrentImageChip, ThemeManager, ToastLabel, asset_icon, asset_pixmap,
-    copy_to_clipboard, first_image_path, is_image_path, nav_icon, open_path_external,
+    copy_to_clipboard, first_image_path, is_image_path, nav_icon, open_path_external, tinted_icon,
 )
 from .config import GuiConfig, set_active_config
 from .plugins import PluginManager
@@ -265,7 +265,7 @@ class WatermarkApp(QMainWindow):
         self.task_badge.setProperty("state", "success")
         right.addWidget(self.task_badge)
         self.settings_btn = QPushButton("设置")
-        self.settings_btn.setIcon(asset_icon("icon_settings.png"))
+        self.settings_btn.setIcon(self._themed_icon("icon_settings.png", "settings_icon"))
         self.settings_btn.setIconSize(QSize(16, 16))
         self.settings_btn.setToolTip("打开设置与关于")
         self.settings_btn.clicked.connect(lambda: self._select_tab("about"))
@@ -340,7 +340,7 @@ class WatermarkApp(QMainWindow):
         button = QPushButton(title)
         button.setObjectName("sidebarButton")
         button.setCheckable(True)
-        button.setIcon(nav_icon(key))
+        button.setIcon(self._nav_icon(key))
         button.setIconSize(QSize(18, 18))
         button.setMinimumHeight(38)
         button.setToolTip(tooltip)
@@ -580,12 +580,24 @@ class WatermarkApp(QMainWindow):
                     pass
         self.log(f"已切换到{'深色' if name == 'dark' else '浅色'}主题")
 
+    def _themed_icon(self, name: str, color_key: str):
+        pal = self.theme.palette
+        return tinted_icon(name, pal.get(color_key, ""))
+
+    def _nav_icon(self, key: str):
+        pal = self.theme.palette
+        return nav_icon(key, pal.get("nav_icon", ""), pal.get("nav_icon_active", ""))
+
     def _update_theme_button(self) -> None:
         if hasattr(self, "theme_btn"):
             dark = self.theme.name == "dark"
             self.theme_btn.setText("切换到浅色主题" if dark else "切换到深色主题")
-            self.theme_btn.setIcon(asset_icon("theme_sun.png" if dark else "theme_moon.png"))
+            self.theme_btn.setIcon(self._themed_icon("theme_sun.png" if dark else "theme_moon.png", "theme_icon"))
             self.theme_btn.setIconSize(QSize(16, 16))
+        if hasattr(self, "settings_btn"):
+            self.settings_btn.setIcon(self._themed_icon("icon_settings.png", "settings_icon"))
+        for key, button in self.nav_buttons.items():
+            button.setIcon(self._nav_icon(key))
 
     # ------------------------------------------------------------------ 当前图片
     def set_current_image(self, path: str) -> None:

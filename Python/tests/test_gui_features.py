@@ -425,13 +425,19 @@ class GuiFeatureTests(unittest.TestCase):
                      "radio_off_disabled.png", "radio_on_disabled.png"):
             self.assertTrue(asset_path(name).is_file(), name)
         sheet = self.qt_app.styleSheet()
+        from qcore_watermark.gui.common import DARK_PALETTE, LIGHT_PALETTE
         for token in ("checkbox_on.png", "radio_on.png", "QPushButton#sidebarButton:checked",
-                      "#45617E", "#86A9CA", "border-left: 4px solid", "QSlider::handle:horizontal",
+                      LIGHT_PALETTE["sidebar_selected_from"], LIGHT_PALETTE["sidebar_border"],
+                      "border-left: 4px solid", "QSlider::handle:horizontal",
                       "QWidget#appStatusBar"):
             self.assertIn(token, sheet)
-        from qcore_watermark.gui.common import DARK_PALETTE, LIGHT_PALETTE
         self.assertEqual(LIGHT_PALETTE["header"], LIGHT_PALETTE["bg"])
         self.assertEqual(DARK_PALETTE["header"], DARK_PALETTE["bg"])
+        # 浅色主题采用类似豆包工作的白灰中性配色：浅色侧栏配深色文字。
+        self.assertEqual(LIGHT_PALETTE["sidebar"], LIGHT_PALETTE["bg"])
+        self.assertEqual(LIGHT_PALETTE["sidebar_top"], LIGHT_PALETTE["bg"])
+        self.assertEqual(LIGHT_PALETTE["sidebar_text"], "#1D1D1F")
+        self.assertNotEqual(LIGHT_PALETTE["nav_icon"], LIGHT_PALETTE["nav_icon_active"])
         self.assertEqual(app.nav_buttons["generate"].styleSheet(), "")
         app.show()
         app._select_tab("generate")
@@ -462,9 +468,11 @@ class GuiFeatureTests(unittest.TestCase):
             exec_mock.assert_called_once()
 
         old_theme = app.theme.name
+        before_icon = app.nav_buttons["generate"].icon().cacheKey()
         app.toggle_theme()
         self.assertNotEqual(app.theme.name, old_theme)
         self.assertFalse(app.theme_btn.icon().isNull())
+        self.assertNotEqual(app.nav_buttons["generate"].icon().cacheKey(), before_icon)
         app.toggle_theme()
         self.assertEqual(app.theme.name, old_theme)
 

@@ -15,7 +15,7 @@ from typing import Any, Callable, Iterable, Optional
 
 from PIL import Image
 from PySide6.QtCore import Qt, QSize, QTimer, Signal
-from PySide6.QtGui import QGuiApplication, QIcon, QImage, QPixmap
+from PySide6.QtGui import QColor, QGuiApplication, QIcon, QImage, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QComboBox, QDialog, QFileDialog, QFrame,
     QHBoxLayout, QLabel, QLineEdit, QListView, QListWidget, QListWidgetItem,
@@ -208,14 +208,66 @@ def asset_icon(name: str, active_name: str = "") -> QIcon:
     return icon
 
 
-def nav_icon(key: str) -> QIcon:
-    """侧边栏导航图标（含未选中/选中两种图片）。"""
+def tinted_pixmap(name: str, color: str) -> QPixmap:
+    """按颜色给透明底图标着色（保留原始 alpha 轮廓），结果带缓存。"""
+    key = (str(name), str(color), "tint")
+    cached = _ASSET_PIXMAP_CACHE.get(key)
+    if cached is not None:
+        return cached
+    base = asset_pixmap(name)
+    if base.isNull() or not color:
+        _ASSET_PIXMAP_CACHE[key] = base
+        return base
+    result = QPixmap(base.size())
+    result.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(result)
+    painter.drawPixmap(0, 0, base)
+    painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceIn)
+    painter.fillRect(result.rect(), QColor(color))
+    painter.end()
+    _ASSET_PIXMAP_CACHE[key] = result
+    return result
+
+
+def tinted_icon(name: str, color: str) -> QIcon:
+    """加载单色图标并按当前主题颜色着色。"""
+    key = (str(name), str(color), "tint-icon")
+    cached = _ASSET_ICON_CACHE.get(key)  # type: ignore[arg-type]
+    if cached is not None:
+        return cached
+    icon = QIcon()
+    pixmap = tinted_pixmap(name, color)
+    if not pixmap.isNull():
+        for mode in (QIcon.Mode.Normal, QIcon.Mode.Active, QIcon.Mode.Selected, QIcon.Mode.Disabled):
+            icon.addPixmap(pixmap, mode, QIcon.State.Off)
+    _ASSET_ICON_CACHE[key] = icon  # type: ignore[index]
+    return icon
+
+
+def nav_icon(key: str, normal_color: str = "", active_color: str = "") -> QIcon:
+    """侧边栏导航图标（含未选中/选中两种状态），可按主题传入着色。"""
     normal_name = f"nav_{key}.png"
     active_name = f"nav_{key}_active.png"
     if not asset_path(normal_name).is_file():
         fallback = {"codegen": "generate", "decode": "extract"}.get(key, "plugins")
         normal_name, active_name = f"nav_{fallback}.png", f"nav_{fallback}_active.png"
-    return asset_icon(normal_name, active_name)
+    if not normal_color and not active_color:
+        return asset_icon(normal_name, active_name)
+    cache_key = (normal_name, active_name, normal_color, active_color, "nav-tint")
+    cached = _ASSET_ICON_CACHE.get(cache_key)  # type: ignore[arg-type]
+    if cached is not None:
+        return cached
+    icon = QIcon()
+    normal = tinted_pixmap(normal_name, normal_color or active_color)
+    active = tinted_pixmap(active_name, active_color or normal_color)
+    if not normal.isNull():
+        for mode in (QIcon.Mode.Normal, QIcon.Mode.Active, QIcon.Mode.Selected):
+            icon.addPixmap(normal, mode, QIcon.State.Off)
+    if not active.isNull():
+        for mode in (QIcon.Mode.Normal, QIcon.Mode.Active, QIcon.Mode.Selected):
+            icon.addPixmap(active, mode, QIcon.State.On)
+    _ASSET_ICON_CACHE[cache_key] = icon  # type: ignore[index]
+    return icon
 
 
 def pil_to_qpixmap(image: Image.Image, max_size: tuple[int, int] = (1400, 1400)) -> QPixmap:
@@ -293,23 +345,28 @@ def load_preview(image_source: Any, max_size: tuple[int, int] = (1400, 1400)) ->
 
 # ---------------------------------------------------------------------------- 主题
 LIGHT_PALETTE = {
-    "bg": "#F6F7F8", "card": "#FFFFFF", "border": "#E4E7EC", "border_strong": "#C9D1DC",
-    "input": "#FFFFFF", "header": "#F6F7F8",
-    "text": "#1F2937", "muted": "#627083", "hint": "#8A95A3",
-    "accent": "#3F6C9E", "accent_hover": "#345A85", "accent_soft": "#EDF2F7",
+    # 浅色主题采用中性白灰配色：浅灰侧栏 + 白色内容卡片，弱化蓝色倾向，风格更克制自然。
+    "bg": "#F7F7F8", "card": "#FFFFFF", "border": "#E7E7EA", "border_strong": "#D1D2D7",
+    "input": "#FFFFFF", "header": "#F7F7F8",
+    "text": "#1D1D1F", "muted": "#6E7178", "hint": "#9A9DA4",
+    "accent": "#24292F", "accent_hover": "#15181C", "accent_soft": "#EFEFF1",
     "on_accent": "#FFFFFF",
-    "success": "#2E7D5F", "warning": "#A5661F", "error": "#B4483D",
-    "success_soft": "#E9F4EF", "warning_soft": "#FAF1E3", "error_soft": "#FBEDEA",
-    "sidebar": "#1D2530", "sidebar_top": "#26303C", "sidebar_border": "#394555",
-    "sidebar_text": "#F5F6F8", "sidebar_muted": "#A0ABB8",
-    "sidebar_active": "#334050", "sidebar_hover": "#2A3442",
-    "sidebar_selected_from": "#45617E", "sidebar_selected_to": "#39526E",
-    "sidebar_selected_hover_from": "#506D8B", "sidebar_selected_hover_to": "#425D7A",
-    "sidebar_selected_border": "#86A9CA",
-    "tree_alt": "#F8F9FB", "selection": "#DCE6F1", "selection_text": "#2C4864",
-    "row_hover": "#F1F4F8",
-    "scrollbar": "#CDD5DF", "scrollbar_hover": "#AEBAC8",
-    "nav_scrollbar": "#3F4D5E", "nav_scrollbar_hover": "#526275",
+    "success": "#2F7A55", "warning": "#9A6518", "error": "#B44A3F",
+    "success_soft": "#EAF4EE", "warning_soft": "#FAF2E4", "error_soft": "#FBECEA",
+    "sidebar": "#F7F7F8", "sidebar_top": "#F7F7F8", "sidebar_border": "#E5E5E8",
+    "sidebar_text": "#1D1D1F", "sidebar_muted": "#8A8D93",
+    "sidebar_group": "#9A9DA4", "sidebar_footer": "#F0F0F2",
+    "sidebar_hover_text": "#1D1D1F", "sidebar_selected_text": "#1D1D1F",
+    "sidebar_active": "#E4E5E8", "sidebar_hover": "#ECECEF",
+    "sidebar_selected_from": "#ECECEF", "sidebar_selected_to": "#E7E8EB",
+    "sidebar_selected_hover_from": "#E5E6E9", "sidebar_selected_hover_to": "#DFE0E4",
+    "sidebar_selected_border": "transparent",
+    "nav_icon": "#62656B", "nav_icon_active": "#1D1D1F",
+    "theme_icon": "#6E7178", "settings_icon": "#1D1D1F",
+    "tree_alt": "#FAFAFB", "selection": "#ECECEF", "selection_text": "#1D1D1F",
+    "row_hover": "#F3F3F5",
+    "scrollbar": "#D8D8DC", "scrollbar_hover": "#BEBFC5",
+    "nav_scrollbar": "#D8D8DC", "nav_scrollbar_hover": "#BEBFC5",
 }
 
 DARK_PALETTE = {
@@ -322,6 +379,10 @@ DARK_PALETTE = {
     "success_soft": "#1B3229", "warning_soft": "#352A1B", "error_soft": "#382322",
     "sidebar": "#141A21", "sidebar_top": "#1D2530", "sidebar_border": "#2E3946",
     "sidebar_text": "#F2F5F8", "sidebar_muted": "#8F9BA9",
+    "sidebar_group": "#7F92B0", "sidebar_footer": "#222C38",
+    "sidebar_hover_text": "#FFFFFF", "sidebar_selected_text": "#FFFFFF",
+    "nav_icon": "#93A6C4", "nav_icon_active": "#FFFFFF",
+    "theme_icon": "#A9BBD6", "settings_icon": "#86A8CF",
     "sidebar_active": "#2D3A49", "sidebar_hover": "#222C38",
     "sidebar_selected_from": "#3D566F", "sidebar_selected_to": "#32485F",
     "sidebar_selected_hover_from": "#47617C", "sidebar_selected_hover_to": "#3B526A",
@@ -368,10 +429,11 @@ class ThemeManager:
         QWidget#appStatusBar {{ background: {pal['header']}; border-top: 1px solid {pal['border']}; }}
         QFrame#currentImageChip {{ background: {pal['bg']}; border: 1px solid {pal['border']}; border-radius: 11px; }}
         QFrame#currentImageChip:hover {{ border-color: {pal['accent']}; background: {pal['accent_soft']}; }}
-        QFrame#sidebar {{ background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 {pal['sidebar_top']}, stop:1 {pal['sidebar']}); border: none; }}
+        QFrame#sidebar {{ background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 {pal['sidebar_top']}, stop:1 {pal['sidebar']});
+                           border: none; border-right: 1px solid {pal['sidebar_border']}; }}
         QScrollArea#navScroll, QScrollArea#navScroll > QWidget, QWidget#navContainer, QWidget#navGroup {{ background: transparent; border: none; }}
         QStackedWidget#recoveryHolder, QStackedWidget#recoveryHolder > QWidget {{ background: transparent; border: none; }}
-        QFrame#sidebarFooter {{ background: {pal['sidebar_hover']}; border: 1px solid {pal['sidebar_border']}; border-radius: 12px; }}
+        QFrame#sidebarFooter {{ background: {pal['sidebar_footer']}; border: 1px solid {pal['sidebar_border']}; border-radius: 12px; }}
         QLabel {{ background: transparent; }}
         QLabel#title {{ font-size: 23px; font-weight: 700; color: {pal['text']}; }}
         QLabel#subtitle {{ font-size: 12px; color: {pal['muted']}; }}
@@ -392,7 +454,7 @@ class ThemeManager:
         QLabel#sidebarTitle {{ color: {pal['sidebar_text']}; font-size: 18px; font-weight: 700; }}
         QLabel#sidebarSub {{ color: {pal['sidebar_muted']}; font-size: 11px; }}
         QLabel#sidebarMuted {{ color: {pal['sidebar_muted']}; font-size: 11px; }}
-        QLabel#sidebarGroup {{ color: #7F92B0; font-size: 11px; font-weight: 700; padding: 8px 8px 2px 8px; }}
+        QLabel#sidebarGroup {{ color: {pal['sidebar_group']}; font-size: 11px; font-weight: 700; padding: 8px 8px 2px 8px; }}
         QPushButton {{ background: {pal['input']}; color: {pal['text']}; border: 1px solid {pal['border']};
                        border-radius: 9px; padding: 7px 14px; min-height: 18px; font-weight: 500; }}
         QPushButton:hover {{ border-color: {pal['accent']}; background: {pal['accent_soft']}; }}
@@ -409,14 +471,14 @@ class ThemeManager:
         QPushButton#sidebarButton {{ background: transparent; color: {pal['sidebar_text']}; border: none;
                                      border-left: 4px solid transparent; text-align: left;
                                      padding: 9px 12px 9px 9px; border-radius: 10px; font-size: 13px; font-weight: 500; }}
-        QPushButton#sidebarButton:hover {{ background: {pal['sidebar_hover']}; color: #FFFFFF; }}
+        QPushButton#sidebarButton:hover {{ background: {pal['sidebar_hover']}; color: {pal['sidebar_hover_text']}; }}
         QPushButton#sidebarButton:pressed {{ background: {pal['sidebar_active']}; }}
         QPushButton#sidebarButton:checked {{ background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
                                              stop:0 {pal['sidebar_selected_from']}, stop:1 {pal['sidebar_selected_to']});
-                                             color: #FFFFFF; border-left: 4px solid {pal['sidebar_selected_border']}; font-weight: 700; }}
+                                             color: {pal['sidebar_selected_text']}; border-left: 4px solid {pal['sidebar_selected_border']}; font-weight: 700; }}
         QPushButton#sidebarButton:checked:hover {{ background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
-                                             stop:0 {pal['sidebar_selected_hover_from']}, stop:1 {pal['sidebar_selected_hover_to']}); color: #FFFFFF; }}
-        QPushButton#sidebarButton:checked:pressed {{ background: {pal['sidebar_selected_to']}; color: #FFFFFF; }}
+                                             stop:0 {pal['sidebar_selected_hover_from']}, stop:1 {pal['sidebar_selected_hover_to']}); color: {pal['sidebar_selected_text']}; }}
+        QPushButton#sidebarButton:checked:pressed {{ background: {pal['sidebar_selected_to']}; color: {pal['sidebar_selected_text']}; }}
         QPushButton#sidebarLink {{ background: transparent; color: {pal['sidebar_muted']}; border: 1px solid transparent;
                                    text-align: left; padding: 7px 8px; border-radius: 8px; }}
         QPushButton#sidebarLink:hover {{ color: {pal['sidebar_text']}; background: {pal['sidebar_hover']}; }}
