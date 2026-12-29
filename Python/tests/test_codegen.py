@@ -617,10 +617,11 @@ class CodeGenGuiTests(unittest.TestCase):
         from PySide6.QtGui import QImage
         from qcore_watermark.gui.tab_codegen import _module_shape_icon, _MODULE_ICON_SAMPLE
 
-        # 码点图标应为 10×10 微型码阵预览，不再是单个形状符号。
-        self.assertEqual(len(_MODULE_ICON_SAMPLE), 10)
+        # 码点图标应为 6×6 微型码阵预览，不再是单个形状符号；
+        # 6×6 让图标在实际 20px 显示尺寸下仍能分辨每个码点形状。
+        self.assertEqual(len(_MODULE_ICON_SAMPLE), 6)
         for row in _MODULE_ICON_SAMPLE:
-            self.assertEqual(len(row), 10)
+            self.assertEqual(len(row), 6)
             self.assertTrue(set(row) <= {"#", "."})
         hashes = set()
         for _label, key in qrcode_gen.MODULE_SHAPES:
@@ -640,6 +641,21 @@ class CodeGenGuiTests(unittest.TestCase):
             self.assertGreaterEqual(max(ys) - min(ys) + 1, 72, key)
         # 14 种形状的图标必须彼此可区分（网格不能退化成普通方块）。
         self.assertEqual(len(hashes), len(qrcode_gen.MODULE_SHAPES))
+        # 实际显示尺寸 20px（1x 与 Retina 2x）下也应保持 14 种图标互不相同。
+        for dpr in (1.0, 2.0):
+            small_hashes = set()
+            for _label, key in qrcode_gen.MODULE_SHAPES:
+                icon = _module_shape_icon(key, 20)
+                img = icon.pixmap(20, 20).toImage()
+                if dpr != 1.0:
+                    img = icon.pixmap(20, 20).toImage()
+                    # 通过 QIcon.pixmap 的真实 Retina 路径取 2x 位图。
+                    from PySide6.QtCore import QSize
+                    pix = icon.pixmap(QSize(20, 20), dpr)
+                    img = pix.toImage()
+                img = img.convertToFormat(QImage.Format.Format_RGBA8888)
+                small_hashes.add(hashlib.md5(bytes(img.constBits()[:img.sizeInBytes()])).hexdigest())
+            self.assertEqual(len(small_hashes), len(qrcode_gen.MODULE_SHAPES), dpr)
 
     def test_13_grid_module_shape_renders_lattice(self):
         opts = qrcode_gen.QRGenerateOptions(pixel_size=480)
