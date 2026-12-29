@@ -722,6 +722,51 @@ static double QCBlindQuantizeSigma(double sigma, double d, int bit) {
     return (base + 0.25 + 0.5 * (double)(bit & 1)) * d;
 }
 
+/// 可见性优化量化：已位于正确判决安全区间时保持奇异值不变，否则仅移动到 0.5±margin 的最近安全边界。
+/// 与 Python 端 `_quantize_sigma_visibility` 判定顺序和常量完全一致，确保跨端一致。
+/// @param sigma 原始奇异值。
+/// @param d 量化步长，需大于 0。
+/// @param bit 目标比特（0 或 1）。
+/// @return 返回量化后的奇异值。
+/// 可见性优化量化：已位于正确判决安全区间的奇异值保持不变，否则最小改动到 0.5±margin 边界。
+/// margin=0.08 与 Python 端 BLIND_VISIBILITY_DECISION_MARGIN 对齐，兼顾画质与旋转/缩放恢复。
+static double QCBlindQuantizeSigmaVisibility(double sigma, double d, int bit) {
+    const double margin = 0.08;
+    double base = floor(sigma / d);
+    double rem = sigma / d - base;
+    if (bit & 1) {
+        if (rem >= 0.5 + margin) {
+            return sigma;
+        }
+        return (base + 0.5 + margin) * d;
+    }
+    if (rem <= 0.5 - margin) {
+        return sigma;
+    }
+    return (base + 0.5 - margin) * d;
+}
+
+/// 计算 4×4 近似子带相邻系数平均绝对差，用于判断是否属于低细节平滑块，与 Python 端计算顺序一致。
+/// @param block 输入 4×4 cA 系数。
+/// @return 返回 x/y 相邻差均值的平均值。
+static double QCBlindBlockDetailForVisibility(const double block[4][4]) {
+    double sumX = 0.0;
+    double sumY = 0.0;
+    for (int r = 0; r < 4; r++) {
+        for (int c = 0; c < 3; c++) {
+            sumX += fabs(block[r][c + 1] - block[r][c]);
+        }
+    }
+    for (int c = 0; c < 4; c++) {
+        for (int r = 0; r < 3; r++) {
+            sumY += fabs(block[r + 1][c] - block[r][c]);
+        }
+    }
+    double dx = sumX / 12.0;
+    double dy = sumY / 12.0;
+    return (dx + dy) * 0.5;
+}
+
 /// 从奇异值提取归一化余数：bit 0 接近 0.25，bit 1 接近 0.75。
 /// @param sigma 提取到的奇异值。
 /// @param d 量化步长，需大于 0。
@@ -1147,11 +1192,19 @@ static void QCBlindEmbedBlock64(const double original[4][4],
 
     double d1 = opts->d1 * strengthScale;
     double d2 = opts->d2 * strengthScale;
-    double newSigma0 = QCBlindQuantizeSigma(sigma[0], d1, bit);
+    BOOL smoothVisibility = NO;
+    if (opts->visibilityOptimized) {
+        smoothVisibility = (QCBlindBlockDetailForVisibility(original) < 4.0);
+    }
+    double newSigma0 = smoothVisibility
+        ? QCBlindQuantizeSigmaVisibility(sigma[0], d1, bit)
+        : QCBlindQuantizeSigma(sigma[0], d1, bit);
     double newSigma1 = sigma[1];
     BOOL useSecond = (!opts->fastMode && d2 > 0.0);
     if (useSecond) {
-        newSigma1 = QCBlindQuantizeSigma(sigma[1], d2, bit);
+        newSigma1 = smoothVisibility
+            ? QCBlindQuantizeSigmaVisibility(sigma[1], d2, bit)
+            : QCBlindQuantizeSigma(sigma[1], d2, bit);
     }
     double modified[4][4];
     for (int r = 0; r < 4; r++) {
@@ -2035,6 +2088,7 @@ QCBlindWatermarkOptions QCBlindWatermarkOptionsDefault(void) {
     options.fastMode = NO;
     options.lumaOnly = NO;
     options.adaptiveStrength = NO;
+    options.visibilityOptimized = NO;
     return options;
 }
 

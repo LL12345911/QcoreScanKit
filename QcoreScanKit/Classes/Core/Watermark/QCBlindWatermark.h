@@ -53,9 +53,13 @@ typedef struct {
     /// YES 时按 8×8 瓦片 2×2 内高频纹理自适应缩放 d1/d2：平滑区域保持基础强度，纹理丰富区域最高约升到 34/28；
     /// 嵌入与提取使用同一确定性度量，默认 NO。有损重编码会改变高频纹理估计、造成步长漂移，扩展上传水印路径保持固定强度不启用该选项。
     BOOL adaptiveStrength;
+    /// YES 时启用可见性优化：仅对低细节平滑块，在保证判决结果正确的前提下将奇异值最小改动到最接近的
+    /// 判决安全边界，已位于正确安全区间的分块保持不变，减少块均值偏移与块边界接缝；纹理块仍用居中量化。
+    /// 不改变提取端量化规则，默认 NO（保持 raw blind 旧行为）；上传水印链路默认开启，旧图仍可直接提取。
+    BOOL visibilityOptimized;
 } QCBlindWatermarkOptions;
 
-/// 默认抗攻击盲水印选项：d1 = 36、d2 = 20、passwordImage = 1、passwordWatermark = 1、fastMode = NO、lumaOnly = NO、adaptiveStrength = NO。
+/// 默认抗攻击盲水印选项：d1 = 36、d2 = 20、passwordImage = 1、passwordWatermark = 1、fastMode = NO、lumaOnly = NO、adaptiveStrength = NO、visibilityOptimized = NO。
 /// @return 返回初始化后的选项结构体。
 FOUNDATION_EXPORT QCBlindWatermarkOptions QCBlindWatermarkOptionsDefault(void);
 

@@ -1025,10 +1025,10 @@ static NSString *QCGoldenSHA256Hex(NSData *data) {
     QCWatermarkTestMetrics metrics;
     XCTAssertTrue(QCWatermarkTestComputeMetrics(source, embedded, &metrics));
     XCTAssertLessThanOrEqual(metrics.maxChromaSpread, 2, @"仅亮度固定帧不应产生彩色块");
-    XCTAssertGreaterThan(metrics.psnr, 39.0);
-    XCTAssertLessThan(metrics.smoothShiftAvg, 2.6);
-    XCTAssertLessThanOrEqual(metrics.smoothShiftMax, 4.5);
-    XCTAssertLessThan(metrics.smoothSeam, 3.2);
+    XCTAssertGreaterThan(metrics.psnr, 42.8);
+    XCTAssertLessThan(metrics.smoothShiftAvg, 1.3);
+    XCTAssertLessThanOrEqual(metrics.smoothShiftMax, 3.2);
+    XCTAssertLessThan(metrics.smoothSeam, 1.65);
 
     error = nil;
     QCWatermarkResult *result = QCWatermarkExtract(embedded, &error);
@@ -1081,11 +1081,58 @@ static NSString *QCGoldenSHA256Hex(NSData *data) {
             QCWatermarkTestMetrics metrics;
             XCTAssertTrue(QCWatermarkTestComputeMetrics(source, embedded, &metrics));
             XCTAssertEqual(metrics.smoothBlockCount, (NSUInteger)(100u * 56u));
-            XCTAssertGreaterThan(metrics.psnr, 39.0, @"kind=%d", kind);
-            XCTAssertLessThan(metrics.smoothShiftAvg, 2.6, @"kind=%d", kind);
-            XCTAssertLessThanOrEqual(metrics.smoothShiftMax, 4.5, @"kind=%d", kind);
-            XCTAssertLessThan(metrics.smoothSeam, 3.2, @"kind=%d", kind);
+            XCTAssertGreaterThan(metrics.psnr, 42.8, @"kind=%d", kind);
+            XCTAssertLessThan(metrics.smoothShiftAvg, 1.3, @"kind=%d", kind);
+            XCTAssertLessThanOrEqual(metrics.smoothShiftMax, 3.2, @"kind=%d", kind);
+            XCTAssertLessThan(metrics.smoothSeam, 1.65, @"kind=%d", kind);
             CGImageRelease(embedded);
+        }
+        CGImageRelease(source);
+    }
+}
+
+/// 校验 visibilityOptimized 默认关闭、平滑样本画质相对旧量化提升，且直接/JPEG 提取保持一致。
+- (void)testBlindVisibilityOptimizedReducesSmoothArtifacts {
+    QCBlindWatermarkOptions defaults = QCBlindWatermarkOptionsDefault();
+    XCTAssertFalse(defaults.visibilityOptimized);
+    NSString *payload = @"W1:AbCdEfGhIjKlMnOpQrStUv";
+    QCBlindWatermarkOptions legacy = defaults;
+    legacy.lumaOnly = YES;
+    QCBlindWatermarkOptions optimized = legacy;
+    optimized.visibilityOptimized = YES;
+    for (int kind = 0; kind < 3; kind++) {
+        CGImageRef source = QCWatermarkTestCreateSmoothRGBImage(800, 450, kind);
+        XCTAssertTrue(source != NULL);
+        NSError *legacyError = nil;
+        CGImageRef legacyImage = QCBlindWatermarkEmbedImage(source, payload, &legacy, &legacyError);
+        NSError *optimizedError = nil;
+        CGImageRef optimizedImage = QCBlindWatermarkEmbedImage(source, payload, &optimized, &optimizedError);
+        XCTAssertTrue(legacyImage != NULL, @"%@", legacyError);
+        XCTAssertTrue(optimizedImage != NULL, @"%@", optimizedError);
+        if (legacyImage && optimizedImage) {
+            QCWatermarkTestMetrics legacyMetrics;
+            QCWatermarkTestMetrics optimizedMetrics;
+            XCTAssertTrue(QCWatermarkTestComputeMetrics(source, legacyImage, &legacyMetrics));
+            XCTAssertTrue(QCWatermarkTestComputeMetrics(source, optimizedImage, &optimizedMetrics));
+            XCTAssertGreaterThan(optimizedMetrics.psnr, legacyMetrics.psnr + 1.2, @"kind=%d", kind);
+            XCTAssertLessThan(optimizedMetrics.smoothShiftAvg, legacyMetrics.smoothShiftAvg, @"kind=%d", kind);
+            XCTAssertLessThan(optimizedMetrics.smoothSeam, legacyMetrics.smoothSeam, @"kind=%d", kind);
+            NSError *extractError = nil;
+            QCBlindWatermarkResult *result = QCBlindWatermarkExtract(optimizedImage, &optimized, &extractError);
+            XCTAssertNotNil(result, @"%@", extractError);
+            XCTAssertEqualObjects(result.text, payload);
+            NSData *jpeg = QCWatermarkTestJPEGData(optimizedImage, 0.85);
+            CGImageRef decoded = QCWatermarkTestImageFromData(jpeg);
+            XCTAssertTrue(decoded != NULL);
+            if (decoded) {
+                extractError = nil;
+                QCBlindWatermarkResult *jpegResult = QCBlindWatermarkExtract(decoded, &optimized, &extractError);
+                XCTAssertNotNil(jpegResult, @"%@", extractError);
+                XCTAssertEqualObjects(jpegResult.text, payload);
+                CGImageRelease(decoded);
+            }
+            CGImageRelease(optimizedImage);
+            CGImageRelease(legacyImage);
         }
         CGImageRelease(source);
     }

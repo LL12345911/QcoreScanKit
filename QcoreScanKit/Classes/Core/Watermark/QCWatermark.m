@@ -175,6 +175,8 @@ static QCBlindWatermarkOptions QCWatermarkMakeBlindOptions(double strength) {
     QCBlindWatermarkOptions options = QCBlindWatermarkOptionsDefault();
     options.d1 = strength * 1.5;
     options.d2 = strength * (5.0 / 6.0);
+    // 上传水印链路启用可见性优化：保持提取规则不变，仅减少平滑区不必要的量化扰动。
+    options.visibilityOptimized = YES;
     return options;
 }
 
@@ -186,6 +188,8 @@ static QCBlindWatermarkOptions QCWatermarkMakeExtendedBlindOptions(double streng
     QCBlindWatermarkOptions options = QCWatermarkMakeBlindOptions(strength);
     options.lumaOnly = YES;
     options.adaptiveStrength = NO;
+    // 扩展自由水印依赖较强信号做裁剪/透视模板恢复，保持居中量化避免削弱恢复得分。
+    options.visibilityOptimized = NO;
     return options;
 }
 
