@@ -786,6 +786,20 @@ class GuiFeatureTests(unittest.TestCase):
         self.assertTrue(atk._history)
         self.assertEqual(atk._history[-1]["key"], "rotate_resize")
 
+    def test_081_application_icon_asset_and_window_icon(self):
+        from qcore_watermark.gui.app import _app_icon_path, apply_application_icon
+
+        path = _app_icon_path()
+        self.assertIsNotNone(path)
+        self.assertTrue(path.is_file())
+        self.assertEqual(path.name, "app_icon.png")
+        apply_application_icon(self.qt_app)
+        self.assertFalse(self.qt_app.windowIcon().isNull())
+        self.assertFalse(self.app.windowIcon().isNull())
+        sizes = self.qt_app.windowIcon().availableSizes()
+        self.assertTrue(sizes)
+        self.assertGreaterEqual(max(size.width() for size in sizes), 512)
+
 
 if __name__ == "__main__":
     unittest.main()

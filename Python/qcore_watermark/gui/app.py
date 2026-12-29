@@ -12,14 +12,14 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 from PySide6.QtCore import QEvent, QObject, Qt, QThread, QTimer, Signal, QSize
-from PySide6.QtGui import QColor, QKeySequence, QShortcut
+from PySide6.QtGui import QColor, QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication, QFrame, QHBoxLayout, QLabel, QMainWindow, QPlainTextEdit,
     QProgressBar, QPushButton, QScrollArea, QStackedWidget, QVBoxLayout, QWidget,
 )
 
 from .common import (
-    BaseTab, CurrentImageChip, ThemeManager, ToastLabel, asset_icon, asset_pixmap,
+    BaseTab, CurrentImageChip, ThemeManager, ToastLabel, asset_icon, asset_path, asset_pixmap,
     copy_to_clipboard, first_image_path, is_image_path, nav_icon, open_path_external, tinted_icon,
 )
 from .config import GuiConfig, set_active_config
@@ -56,6 +56,74 @@ TAB_GROUPS = {
     "console": "扩展",
     "about": "扩展",
 }
+
+
+def _app_icon_path() -> Optional[Path]:
+    """返回运行时应用图标路径：优先高清 app_icon.png，兼容旧资源 logo.png。"""
+    for name in ("app_icon.png", "logo.png"):
+        path = asset_path(name)
+        if path.is_file():
+            return path
+    return None
+
+
+def _apply_macos_dock_icon() -> None:
+    """macOS 从 python -m 启动时设置 Dock / Cmd-Tab 图标，避免显示默认 Python 图标。"""
+    if sys.platform != "darwin":
+        return
+    try:
+        qt_app = QApplication.instance()
+        if qt_app is None or qt_app.platformName() != "cocoa":
+            return
+        icon_path = _app_icon_path()
+        if icon_path is None:
+            return
+        import ctypes
+        objc = ctypes.CDLL("/usr/lib/libobjc.A.dylib")
+        objc.objc_getClass.restype = ctypes.c_void_p
+        objc.objc_getClass.argtypes = [ctypes.c_char_p]
+        objc.sel_registerName.restype = ctypes.c_void_p
+        objc.sel_registerName.argtypes = [ctypes.c_char_p]
+        msg = objc.objc_msgSend
+        sel = lambda name: objc.sel_registerName(name.encode())
+
+        def call(restype, argtypes, obj, selector, *args):
+            msg.restype = restype
+            msg.argtypes = [ctypes.c_void_p, ctypes.c_void_p, *argtypes]
+            return msg(obj, selector, *args)
+
+        nsapp = call(ctypes.c_void_p, [], objc.objc_getClass(b"NSApplication"), sel("sharedApplication"))
+        if not nsapp:
+            return
+        nsstr = call(ctypes.c_void_p, [ctypes.c_char_p], objc.objc_getClass(b"NSString"),
+                     sel("stringWithUTF8String:"), str(icon_path).encode("utf-8"))
+        if not nsstr:
+            return
+        allocated = call(ctypes.c_void_p, [], objc.objc_getClass(b"NSImage"), sel("alloc"))
+        if not allocated:
+            return
+        image = call(ctypes.c_void_p, [ctypes.c_void_p], allocated,
+                     sel("initWithContentsOfFile:"), nsstr)
+        if not image:
+            return
+        call(None, [ctypes.c_void_p], nsapp, sel("setApplicationIconImage:"), image)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def apply_application_icon(app: QApplication) -> None:
+    """为窗口、任务栏与 macOS Dock 设置应用图标。"""
+    icon_path = _app_icon_path()
+    if icon_path is None:
+        return
+    icon = QIcon(str(icon_path))
+    if icon.isNull():
+        return
+    app.setWindowIcon(icon)
+    if sys.platform == "darwin":
+        _apply_macos_dock_icon()
+        # 等应用完成启动后再应用一次，防止系统在启动阶段重置 Dock 图标。
+        QTimer.singleShot(0, _apply_macos_dock_icon)
 
 
 class TaskThread(QThread):
@@ -95,6 +163,9 @@ class WatermarkApp(QMainWindow):
         self.qt_app = QApplication.instance()
         if self.qt_app is None:
             self.qt_app = QApplication(sys.argv[:1])
+        apply_application_icon(self.qt_app)
+        if not self.qt_app.windowIcon().isNull():
+            self.setWindowIcon(self.qt_app.windowIcon())
         self.config = GuiConfig(config_path)
         set_active_config(self.config)
         self.theme = ThemeManager(self.qt_app, theme_name or self.config.get("theme", "light"))
@@ -521,6 +592,7 @@ class WatermarkApp(QMainWindow):
     def showEvent(self, event) -> None:  # noqa: N802
         super().showEvent(event)
         QTimer.singleShot(0, self._apply_native_titlebar_theme)
+        QTimer.singleShot(0, _apply_macos_dock_icon)
 
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
@@ -880,6 +952,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         print(f"qcore-watermark-gui {__version__}")
         return 0
     app = QApplication.instance() or QApplication(sys.argv[:1])
+    apply_application_icon(app)
     window = WatermarkApp(theme_name=args.theme, plugin_dirs=args.plugin_dir,
                           initial_tab=args.tab, config_path=args.config)
     window.show()

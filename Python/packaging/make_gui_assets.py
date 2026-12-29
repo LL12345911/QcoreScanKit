@@ -497,11 +497,13 @@ def main() -> None:
         _save(_draw_radio_indicator(state), f"radio_{state}.png")
     _save(_chevron_icon(False), "chevron.png")
     _save(_chevron_icon(True), "chevron_up.png")
-    # logo：使用应用图标缩放为适合侧边栏的尺寸
+    # logo / app_icon：使用应用图标生成侧边栏 Logo 与运行时窗口/Dock 图标
     src = PACKAGING / "app_icon.png"
     if src.exists():
-        with Image.open(src) as logo:
-            logo.resize((192, 192), Image.Resampling.LANCZOS).save(OUT / "logo.png")
+        with Image.open(src) as icon:
+            icon = icon.convert("RGBA")
+            icon.save(OUT / "app_icon.png")
+            icon.resize((192, 192), Image.Resampling.LANCZOS).save(OUT / "logo.png")
     print(f"已生成 {len(list(OUT.glob('*.png')))} 个 GUI 图片资源：{OUT}")
 
 
