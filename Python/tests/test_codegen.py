@@ -386,6 +386,27 @@ class CodeGenGuiTests(unittest.TestCase):
         tab.generate_preview()
         app._select_tab("generate")
 
+    def test_05_preview_stays_visible_on_right_while_editing(self):
+        from PySide6.QtCore import QPoint, Qt
+
+        app = self.app
+        app.show()
+        app.resize(1360, 900)
+        tab = self._tab()
+        self.qt_app.processEvents()
+        self.assertEqual(tab.splitter.orientation(), Qt.Orientation.Horizontal)
+        editor_x = tab.base_card.mapTo(tab, QPoint(0, 0)).x()
+        preview_x = tab.preview_card.mapTo(tab, QPoint(0, 0)).x()
+        self.assertGreater(preview_x, editor_x + 200)
+        preview_y = tab.preview_card.mapTo(tab, QPoint(0, 0)).y()
+        self.assertTrue(tab.preview_card.isVisible())
+        # 左侧参数区滚动时，右侧预览位置保持不变，便于边改参数边看结果
+        bar = tab.left_scroll.verticalScrollBar()
+        bar.setValue(bar.maximum())
+        self.qt_app.processEvents()
+        self.assertEqual(tab.preview_card.mapTo(tab, QPoint(0, 0)).y(), preview_y)
+        self.assertTrue(tab.preview_card.isVisible())
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -9,8 +9,9 @@ from typing import Any, Optional, Sequence, Tuple
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
-    QCheckBox, QColorDialog, QComboBox, QFileDialog, QGridLayout, QHBoxLayout,
-    QLabel, QLineEdit, QPushButton, QSizePolicy, QSpinBox, QVBoxLayout, QWidget,
+    QCheckBox, QColorDialog, QComboBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout,
+    QLabel, QLineEdit, QPushButton, QScrollArea, QSizePolicy, QSpinBox, QSplitter,
+    QVBoxLayout, QWidget,
 )
 
 from ..barcode_gen import (
@@ -21,7 +22,7 @@ from ..qrcode_gen import (
 )
 from .common import (
     BaseTab, Card, ImagePreview, ResultPanel, copy_to_clipboard, make_button,
-    make_label, make_scroll_body, make_text_edit, save_image_smart, show_error,
+    make_label, make_text_edit, save_image_smart, show_error,
 )
 
 QR_PRESETS = [
@@ -169,13 +170,35 @@ class CodeGenTab(BaseTab):
         return box
 
     # ------------------------------------------------------------------ 界面
+    @staticmethod
+    def _panel_scroll(content: QWidget) -> QScrollArea:
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setWidget(content)
+        return scroll
+
     def _build_ui(self) -> None:
-        body = make_scroll_body(self)
+        root = QVBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
+
+        # 左侧参数区独立滚动，右侧预览/结果保持可见，修改参数时无需来回滚动查找预览
+        self.splitter = QSplitter(Qt.Orientation.Horizontal)
+        self.splitter.setChildrenCollapsible(False)
+        self.splitter.setHandleWidth(10)
+        root.addWidget(self.splitter, 1)
+
+        left_content = QWidget()
+        left_content.setObjectName("tabContent")
+        body = QVBoxLayout(left_content)
         self.body = body
+        body.setContentsMargins(20, 14, 12, 18)
+        body.setSpacing(12)
 
         # 编码类型与内容
         self.base_card = Card("编码内容")
-        grid = self._grid()
         self.kind_combo = QComboBox()
         for key, label in CODE_KINDS:
             self.kind_combo.addItem(label, key)
@@ -210,49 +233,88 @@ class CodeGenTab(BaseTab):
         self._other_grid = self._build_other_grid()
         self.other_card.body.addLayout(self._other_grid)
         body.addWidget(self.other_card)
+        body.addStretch(1)
+        self.left_scroll = self._panel_scroll(left_content)
 
-        # 操作按钮
-        action_row = QHBoxLayout()
-        action_row.setSpacing(8)
+        right_content = QWidget()
+        right_content.setObjectName("tabContent")
+        right_body = QVBoxLayout(right_content)
+        right_body.setContentsMargins(12, 12, 20, 12)
+        right_body.setSpacing(8)
+
+        # 操作按钮固定在预览侧，生成后可立即保存/复制
+        action_grid = QGridLayout()
+        action_grid.setHorizontalSpacing(8)
+        action_grid.setVerticalSpacing(6)
         self.generate_btn = make_button("生成并预览", "primary", self.generate_preview)
         self.save_btn = make_button("保存 PNG", "secondary", self._save_image)
         self.copy_code_btn = make_button("复制 Python 代码", "ghost", self._copy_python_code)
         self.reset_btn = make_button("重置样式", "ghost", lambda: self._apply_preset("classic"))
-        action_row.addWidget(self.generate_btn)
-        action_row.addWidget(self.save_btn)
-        action_row.addWidget(self.copy_code_btn)
-        action_row.addWidget(self.reset_btn)
-        action_row.addStretch(1)
-        body.addLayout(action_row)
+        for btn in (self.generate_btn, self.save_btn, self.copy_code_btn, self.reset_btn):
+            btn.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        action_grid.addWidget(self.generate_btn, 0, 0)
+        action_grid.addWidget(self.save_btn, 0, 1)
+        action_grid.addWidget(self.copy_code_btn, 1, 0)
+        action_grid.addWidget(self.reset_btn, 1, 1)
+        action_grid.setColumnStretch(0, 1)
+        action_grid.setColumnStretch(1, 1)
+        right_body.addLayout(action_grid)
 
         self.error_label = QLabel("")
         self.error_label.setObjectName("error")
         self.error_label.setWordWrap(True)
         self.error_label.setVisible(False)
-        body.addWidget(self.error_label)
+        right_body.addWidget(self.error_label)
 
         # 预览 + 结果
-        result_row = QHBoxLayout()
-        result_row.setSpacing(12)
         self.preview_card = Card("生成预览")
-        self.preview = ImagePreview(self, min_height=300)
-        self.preview.setMinimumWidth(260)
+        self.preview = ImagePreview(self, min_height=190)
+        self.preview.setMinimumWidth(220)
         self.preview_card.body.addWidget(self.preview)
-        self.preview_card.setMinimumWidth(280)
-        result_row.addWidget(self.preview_card, 3)
+        self.preview_card.setMinimumWidth(240)
+        self.preview_card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        right_body.addWidget(self.preview_card, 1)
 
         self.result_card = Card("生成结果")
-        self.result_card.setMinimumWidth(260)
-        self.result = ResultPanel(self, height=150, placeholder="生成后在此显示码类型、尺寸与参数摘要",
+        self.result_card.setMinimumWidth(240)
+        self.result = ResultPanel(self, height=100, placeholder="生成后在此显示码类型、尺寸与参数摘要",
                                   copy_text="复制生成信息")
         self.result_card.body.addWidget(self.result)
-        result_row.addWidget(self.result_card, 2)
-        body.addLayout(result_row)
+        right_body.addWidget(self.result_card)
+        self.right_scroll = self._panel_scroll(right_content)
+
+        self.splitter.addWidget(self.left_scroll)
+        self.splitter.addWidget(self.right_scroll)
+        self.splitter.setStretchFactor(0, 3)
+        self.splitter.setStretchFactor(1, 2)
+        self.splitter.setSizes([640, 430])
+        self._layout_vertical = None
+        self._apply_responsive_layout(self.width())
 
         # 信号连接
         self.kind_combo.currentIndexChanged.connect(self._on_kind_changed)
         self.content_edit.textChanged.connect(self._schedule_preview)
-        self.preview_card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+
+    # ------------------------------------------------------------------ 响应式
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        if hasattr(self, "splitter"):
+            self._apply_responsive_layout(event.size().width())
+
+    def _apply_responsive_layout(self, width: int) -> None:
+        vertical = width < 760
+        if self._layout_vertical == vertical:
+            return
+        self._layout_vertical = vertical
+        self.splitter.setOrientation(
+            Qt.Orientation.Vertical if vertical else Qt.Orientation.Horizontal
+        )
+        if vertical:
+            total = max(1, self.height())
+            self.splitter.setSizes([max(180, int(total * 0.55)), max(160, int(total * 0.45))])
+        else:
+            total = max(1, width)
+            self.splitter.setSizes([max(360, int(total * 0.6)), max(300, total - int(total * 0.6))])
 
     def _build_qr_preset_row(self) -> QHBoxLayout:
         row = QHBoxLayout()
