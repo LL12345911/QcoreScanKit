@@ -125,6 +125,52 @@ class CodeGenAlgorithmTests(unittest.TestCase):
         colors = rgb.getcolors(maxcolors=10_000_000) or []
         self.assertGreater(len(colors), 8)
 
+    def test_qr_extended_shapes_eye_styles_and_image_fills(self):
+        from qcore_watermark.decoder import DecodeOptions, decode_qr_all
+
+        self.assertEqual(len(qrcode_gen.MODULE_SHAPES), 14)
+        self.assertEqual(len(qrcode_gen.EYE_STYLE_PRESETS), 13)
+        self.assertEqual(len(qrcode_gen.FOREGROUND_PATTERNS), 14)
+
+        text = "STYLE-ALL-2026"
+        opts = qrcode_gen.QRGenerateOptions(ec_level="M", pixel_size=360, quiet_zone=4)
+        decode_opts = DecodeOptions(effort="balanced")
+
+        def assert_case(name: str, style) -> None:
+            img = qrcode_gen.render_qr_image(text, opts, style)
+            self.assertEqual(img.size, (360, 360), name)
+            results = decode_qr_all(img, decode_opts)
+            self.assertIn(text, [item.text for item in results], name)
+
+        # 14 种码点形状
+        for _label, shape in qrcode_gen.MODULE_SHAPES:
+            style = qrcode_gen.preset_style("classic")
+            style.module_shape = shape
+            style.dot_fill = qrcode_gen.solid("#1D4ED8")
+            assert_case("module=" + shape, style)
+        # 13 种码眼组合样式
+        for _key, label, frame, ball in qrcode_gen.EYE_STYLE_PRESETS:
+            style = qrcode_gen.preset_style("classic")
+            style.eye_frame_shape = frame
+            style.eye_ball_shape = ball
+            assert_case("eye=" + label, style)
+        # 径向渐变与 14 个内置前景图
+        style = qrcode_gen.preset_style("classic")
+        style.dot_fill = qrcode_gen.radial_gradient("#2E6BE6", "#7B4DFF")
+        assert_case("radial-gradient", style)
+        for index, (label, _key) in enumerate(qrcode_gen.FOREGROUND_PATTERNS):
+            style = qrcode_gen.preset_style("classic")
+            style.dot_fill = qrcode_gen.foreground(pattern=index)
+            assert_case("pattern=" + label, style)
+        # 自定义前景图整图填充
+        img = Image.new("RGB", (160, 120), (24, 132, 214))
+        for x in range(160):
+            for y in range(120):
+                img.putpixel((x, y), ((x * 3) % 256, (y * 2) % 256, 200))
+        style = qrcode_gen.preset_style("classic")
+        style.dot_fill = qrcode_gen.foreground(image=img)
+        assert_case("custom-image-fill", style)
+
     def test_qr_star_geometry_and_tilde_logo_path(self):
         class _FakeDraw:
             def __init__(self):
@@ -322,6 +368,63 @@ class CodeGenGuiTests(unittest.TestCase):
         self.assertEqual(info["version"], 4)
         self.assertEqual(info["ec_level"], "H")
         self.assertEqual(info["mask"], 3)
+
+    def test_06_extended_shapes_fills_and_layout(self):
+        from PySide6.QtWidgets import QScrollArea
+
+        tab = self._tab()
+        tab.kind_combo.setCurrentIndex(tab.kind_combo.findData("qrcode"))
+        tab.content_edit.setPlainText("STYLE-GUI-2026")
+        tab.qr_preset.setCurrentIndex(tab.qr_preset.findData("classic"))
+        tab.generate_preview()
+        self.assertEqual(tab.result.status_label.text(), "生成成功")
+
+        # 14 种码点、13 种草料码眼样式逐项生成
+        self.assertEqual(tab.qr_module.count(), 14)
+        self.assertEqual(tab.qr_eye.count(), 13)
+        for idx in range(tab.qr_module.count()):
+            tab.qr_module.setCurrentIndex(idx)
+            tab.generate_preview()
+            self.assertEqual(tab.result.status_label.text(), "生成成功", tab.qr_module.currentText())
+        for idx in range(tab.qr_eye.count()):
+            tab.qr_eye.setCurrentIndex(idx)
+            tab.generate_preview()
+            self.assertEqual(tab.result.status_label.text(), "生成成功", tab.qr_eye.currentText())
+
+        # 码颜色：纯色 / 渐变（含中心径向）/ 前景图（内置图案与上传图）
+        tab.dot_mode.setCurrentIndex(tab.dot_mode.findData("solid"))
+        tab.generate_preview()
+        self.assertEqual(tab.result.status_label.text(), "生成成功")
+        tab.dot_mode.setCurrentIndex(tab.dot_mode.findData("gradient"))
+        tab.dot_direction.setCurrentIndex(tab.dot_direction.findData("center"))
+        tab.generate_preview()
+        self.assertEqual(tab.result.status_label.text(), "生成成功")
+        tab.dot_mode.setCurrentIndex(tab.dot_mode.findData("image"))
+        self.assertEqual(tab.dot_editor._pattern_buttons[3].isVisible(), True)
+        tab.dot_editor._pattern_buttons[3].click()
+        tab.generate_preview()
+        self.assertEqual(tab.result.status_label.text(), "生成成功")
+
+        # 自定义码眼颜色与码背景色渐变
+        tab.custom_eye.setChecked(True)
+        tab.bg_editor.mode_combo.setCurrentIndex(tab.bg_editor.mode_combo.findData("gradient"))
+        tab.bg_editor.direction_combo.setCurrentIndex(tab.bg_editor.direction_combo.findData("diagonal"))
+        tab.generate_preview()
+        self.assertEqual(tab.result.status_label.text(), "生成成功")
+
+        # 窄屏下所有可见滚动区不得横向溢出
+        self.app.resize(1120, 720)
+        self.qt_app.processEvents()
+        for area in tab.findChildren(QScrollArea):
+            if not area.isVisible() or area.widget() is None:
+                continue
+            self.assertLessEqual(area.widget().width(), area.viewport().width() + 1,
+                                 "扩展样式面板出现横向溢出")
+        self.app.resize(1360, 900)
+        tab.kind_combo.setCurrentIndex(tab.kind_combo.findData("qrcode"))
+        tab.qr_preset.setCurrentIndex(tab.qr_preset.findData("classic"))
+        tab.generate_preview()
+        self.qt_app.processEvents()
 
     def test_03_error_state_save_and_copy_code(self):
         from unittest import mock

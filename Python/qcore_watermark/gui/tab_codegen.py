@@ -6,8 +6,10 @@ import time
 from pathlib import Path
 from typing import Any, Optional, Sequence, Tuple
 
-from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QColor
+from PIL import Image
+
+from PySide6.QtCore import QSignalBlocker, QSize, Qt, QTimer
+from PySide6.QtGui import QColor, QIcon, QImage, QPixmap
 from PySide6.QtWidgets import (
     QCheckBox, QColorDialog, QComboBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout,
     QLabel, QLineEdit, QPushButton, QScrollArea, QSizePolicy, QSpinBox, QSplitter,
@@ -18,7 +20,10 @@ from ..barcode_gen import (
     CODE_KINDS, LinearBarcodeOptions, MatrixBarcodeOptions, generate_code_image,
 )
 from ..qrcode_gen import (
-    ColorFill, QRCodeStyle, QRGenerateOptions, encode_qr, gradient, preset_style, solid,
+    COLOR_PALETTE, EYE_SHAPE_OPTIONS, EYE_STYLE_FRAME_BALL, EYE_STYLE_PRESETS,
+    FOREGROUND_PATTERNS, MODULE_SHAPES, ColorFill, QRCodeStyle, QRGenerateOptions,
+    _draw_eye_masks, _draw_module_shapes, _pattern_field, encode_qr, foreground,
+    gradient, preset_style, radial_gradient, solid,
 )
 from .common import (
     BaseTab, Card, ImagePreview, ResultPanel, copy_to_clipboard, make_button,
@@ -37,11 +42,7 @@ QR_PRESETS = [
     ("午夜暗色", "midnight"),
 ]
 
-MODULE_SHAPES = [
-    ("方形", "square"), ("圆角", "rounded"), ("圆形", "circle"),
-    ("菱形", "diamond"), ("星形", "star"), ("横条", "bar"),
-]
-EYE_SHAPES = [("方形", "square"), ("圆角", "rounded"), ("圆形", "circle"), ("菱形", "diamond")]
+EYE_SHAPES = EYE_SHAPE_OPTIONS
 
 LINEAR_KINDS = {"ean13", "upca", "code128", "code39", "itf", "codabar"}
 MATRIX_KINDS = {"datamatrix", "pdf417", "aztec"}
@@ -108,6 +109,408 @@ class ColorButton(QPushButton):
         picked = QColorDialog.getColor(QColor(r, g, b), self, "选择颜色")
         if picked.isValid():
             self.set_color((picked.red(), picked.green(), picked.blue(), 255), notify=True)
+
+
+def _pil_to_qicon(img: Image.Image, size: int = 28) -> QIcon:
+    """将 PIL 图片转为 Qt 图标（保持透明通道）。"""
+    img = img.convert("RGBA")
+    data = img.tobytes("raw", "RGBA")
+    qimg = QImage(data, img.width, img.height, img.width * 4, QImage.Format.Format_RGBA8888).copy()
+    pixmap = QPixmap.fromImage(qimg).scaled(
+        size, size, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation
+    )
+    return QIcon(pixmap)
+
+
+def _mask_rgba(mask: Image.Image) -> Image.Image:
+    rgba = Image.new("RGBA", mask.size, (15, 23, 42, 0))
+    rgba.putalpha(mask)
+    return rgba
+
+
+def _module_shape_icon(shape: str, size: int = 28) -> QIcon:
+    cell = 36
+    mask = Image.new("L", (cell, cell), 0)
+    _draw_module_shapes(mask, [[1]], 1, 0, cell, shape)
+    return _pil_to_qicon(_mask_rgba(mask), size)
+
+
+def _eye_shape_icon(frame_shape: str, ball_shape: str, size: int = 28) -> QIcon:
+    cell = 7
+    side = cell * 7
+    frame = Image.new("L", (side, side), 0)
+    ball = Image.new("L", (side, side), 0)
+    _draw_eye_masks(frame, ball, 0, 0, cell, frame_shape, ball_shape, 0)
+    merged = Image.new("L", (side, side), 0)
+    merged.paste(frame)
+    merged.paste(ball)
+    return _pil_to_qicon(_mask_rgba(merged), size)
+
+
+def _pattern_icon(index: int, size: int = 36) -> QIcon:
+    arr = _pattern_field(index, 96, 0, 0, 96)
+    data = arr.astype("uint8")
+    img = Image.fromarray(data, mode="RGBA")
+    return _pil_to_qicon(img, size)
+
+
+class FillEditor(QWidget):
+    """纯色 / 渐变色 / 前景图填充编辑器（带色板、最近使用与图案选择）。"""
+
+    _DIRECTIONS = [("垂直", "vertical"), ("水平", "horizontal"),
+                   ("对角", "diagonal"), ("中心", "center")]
+    _MODE_LABELS = [("纯色", "solid"), ("渐变色", "gradient"), ("前景图", "image")]
+
+    def __init__(self, initial: ColorFill, on_change: Any, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self._on_change = on_change
+        self._setting = False
+        self._center = False
+        self._selected_pattern = 0
+        self._custom_image: Any = None
+        self._image_path = ""
+        self._recent_colors: list[Tuple[int, int, int, int]] = []
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(6)
+
+        self._mode_row = QHBoxLayout()
+        self._mode_row.setSpacing(6)
+        self.mode_combo = QComboBox()
+        for label, key in self._MODE_LABELS:
+            self.mode_combo.addItem(label, key)
+        self.mode_combo.setFixedWidth(82)
+        self.color1_btn = ColorButton(initial.color1, self._on_any)
+        self._arrow_label = make_label("→", "hint")
+        self.color2_btn = ColorButton(initial.color2, self._on_any)
+        self.custom_color_btn = make_button("自定义颜色", "ghost", self._pick_custom_color)
+        self.custom_color_btn.setFixedHeight(28)
+        self._mode_row.addWidget(self.mode_combo)
+        self._mode_row.addWidget(self.color1_btn)
+        self._mode_row.addWidget(self._arrow_label)
+        self._mode_row.addWidget(self.color2_btn)
+        self._mode_row.addWidget(self.custom_color_btn)
+        self._mode_row.addStretch(1)
+        root.addLayout(self._mode_row)
+
+        self._gradient_wrap = QWidget()
+        grad_layout = QHBoxLayout(self._gradient_wrap)
+        grad_layout.setContentsMargins(0, 0, 0, 0)
+        grad_layout.setSpacing(6)
+        self.direction_combo = QComboBox()
+        for label, key in self._DIRECTIONS:
+            self.direction_combo.addItem(label, key)
+        self.angle_spin = QSpinBox()
+        self.angle_spin.setRange(0, 360)
+        self.angle_spin.setSuffix("°")
+        self.angle_spin.setFixedWidth(66)
+        grad_layout.addWidget(make_label("渐变方向", "muted"))
+        grad_layout.addWidget(self.direction_combo)
+        grad_layout.addWidget(make_label("角度", "hint"))
+        grad_layout.addWidget(self.angle_spin)
+        grad_layout.addStretch(1)
+        root.addWidget(self._gradient_wrap)
+
+        self._palette_wrap = QWidget()
+        palette_layout = QVBoxLayout(self._palette_wrap)
+        palette_layout.setContentsMargins(0, 0, 0, 0)
+        palette_layout.setSpacing(4)
+        palette_head = QHBoxLayout()
+        palette_head.setSpacing(6)
+        palette_head.addWidget(make_label("色板", "hint"))
+        palette_head.addWidget(make_label("应用至", "hint"))
+        self.palette_target = QComboBox()
+        self.palette_target.addItem("颜色 1", 1)
+        self.palette_target.addItem("颜色 2", 2)
+        self.palette_target.setFixedWidth(76)
+        palette_head.addWidget(self.palette_target)
+        palette_head.addStretch(1)
+        palette_layout.addLayout(palette_head)
+        swatch_grid = QGridLayout()
+        swatch_grid.setHorizontalSpacing(3)
+        swatch_grid.setVerticalSpacing(3)
+        for i, hex_color in enumerate(COLOR_PALETTE):
+            rgba = _rgba(hex_color)
+            btn = QPushButton()
+            btn.setFixedSize(20, 20)
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn.setToolTip(hex_color.upper())
+            btn.setStyleSheet(
+                f"QPushButton {{ background: {hex_color}; border: 1px solid rgba(100,110,125,0.4);"
+                " border-radius: 4px; padding: 0; }"
+                "QPushButton:hover { border: 2px solid #2563EB; }"
+            )
+            btn.clicked.connect(lambda _checked=False, c=rgba: self._apply_palette_color(c))
+            swatch_grid.addWidget(btn, i // 9, i % 9)
+        palette_layout.addLayout(swatch_grid)
+        recent_row = QHBoxLayout()
+        recent_row.setSpacing(4)
+        recent_row.addWidget(make_label("最近使用", "hint"))
+        self._recent_row = recent_row
+        recent_row.addStretch(1)
+        palette_layout.addLayout(recent_row)
+        root.addWidget(self._palette_wrap)
+
+        self._image_wrap = QWidget()
+        image_layout = QVBoxLayout(self._image_wrap)
+        image_layout.setContentsMargins(0, 0, 0, 0)
+        image_layout.setSpacing(4)
+        pattern_grid = QGridLayout()
+        pattern_grid.setHorizontalSpacing(5)
+        pattern_grid.setVerticalSpacing(5)
+        self.upload_btn = QPushButton("上传")
+        self.upload_btn.setFixedSize(48, 48)
+        self.upload_btn.setToolTip("上传自定义前景图（PNG / JPG / WebP）")
+        self.upload_btn.clicked.connect(self._pick_image)
+        pattern_grid.addWidget(self.upload_btn, 0, 0)
+        self._pattern_buttons: list[QPushButton] = []
+        for i, (label, _key) in enumerate(FOREGROUND_PATTERNS):
+            btn = QPushButton()
+            btn.setFixedSize(48, 48)
+            btn.setIcon(_pattern_icon(i, 40))
+            btn.setIconSize(QSize(40, 40))
+            btn.setToolTip(label)
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn.clicked.connect(lambda _checked=False, idx=i: self._select_pattern(idx))
+            pattern_grid.addWidget(btn, (i + 1) // 6, (i + 1) % 6)
+            self._pattern_buttons.append(btn)
+        image_layout.addLayout(pattern_grid)
+        self.image_hint = make_label("可选择内置图案，或点击“上传”使用自定义图片", "hint")
+        self.image_hint.setWordWrap(True)
+        image_layout.addWidget(self.image_hint)
+        root.addWidget(self._image_wrap)
+
+        self.mode_combo.currentIndexChanged.connect(self._on_mode_changed)
+        self.direction_combo.currentIndexChanged.connect(self._on_direction_changed)
+        self.angle_spin.valueChanged.connect(self._on_angle_changed)
+        self.palette_target.currentIndexChanged.connect(self._on_any)
+        self.set_fill(initial, notify=False)
+
+    # ---- FillEditor API
+    def mode(self) -> str:
+        return str(self.mode_combo.currentData() or "solid")
+
+    def fill(self) -> ColorFill:
+        mode = self.mode()
+        c1 = self.color1_btn.color()
+        c2 = self.color2_btn.color()
+        if mode == "image":
+            image = self._custom_image if self._custom_image is not None else (self._image_path or None)
+            return foreground(pattern=self._selected_pattern if image is None else None,
+                              image=image, fallback=c1)
+        if mode == "gradient":
+            if self._center:
+                return radial_gradient(c1, c2)
+            return gradient(c1, c2, float(self.angle_spin.value()))
+        return solid(c1)
+
+    def set_fill(self, fill: ColorFill, notify: bool = False) -> None:
+        self._setting = True
+        try:
+            mode = fill.mode
+            if mode in ("radial",):
+                combo_mode = "gradient"
+                self._center = True
+            elif mode == "gradient":
+                combo_mode = "gradient"
+                self._center = False
+            elif mode == "image":
+                combo_mode = "image"
+                self._center = False
+            else:
+                combo_mode = "solid"
+                self._center = False
+            blockers = [
+                QSignalBlocker(self.mode_combo), QSignalBlocker(self.direction_combo),
+                QSignalBlocker(self.angle_spin), QSignalBlocker(self.palette_target),
+            ]
+            idx = self.mode_combo.findData(combo_mode)
+            if idx >= 0:
+                self.mode_combo.setCurrentIndex(idx)
+            self.color1_btn.set_color(fill.color1)
+            self.color2_btn.set_color(fill.color2)
+            if mode == "image":
+                self._selected_pattern = int(fill.pattern or 0) % len(FOREGROUND_PATTERNS)
+                if isinstance(fill.image, (str, Path)):
+                    self._image_path = str(fill.image)
+                    self._custom_image = None
+                elif fill.image is not None:
+                    self._custom_image = fill.image
+                    self._image_path = ""
+                else:
+                    self._image_path = ""
+                    self._custom_image = None
+            else:
+                self._selected_pattern = 0
+                self._image_path = ""
+                self._custom_image = None
+            self._sync_direction_from_angle(float(fill.angle))
+            self.angle_spin.setValue(int(round(float(fill.angle))) % 361)
+            del blockers
+        finally:
+            self._setting = False
+        self._update_visibility()
+        self._update_pattern_selection()
+        if notify and callable(self._on_change):
+            self._on_change()
+
+    def sync_enabled(self) -> None:
+        self._update_visibility()
+
+    # ---- internal
+    def _sync_direction_from_angle(self, angle: float) -> None:
+        if self._center:
+            key = "center"
+        else:
+            norm = abs(angle) % 180.0
+            if abs(norm - 90.0) <= 22.5:
+                key = "vertical"
+            elif norm <= 22.5 or norm >= 157.5:
+                key = "horizontal"
+            else:
+                key = "diagonal"
+        idx = self.direction_combo.findData(key)
+        if idx >= 0:
+            with QSignalBlocker(self.direction_combo):
+                self.direction_combo.setCurrentIndex(idx)
+
+    def _update_visibility(self) -> None:
+        mode = self.mode()
+        gradient = mode == "gradient"
+        image = mode == "image"
+        self.color1_btn.setVisible(not image)
+        self._arrow_label.setVisible(gradient)
+        self.color2_btn.setVisible(gradient)
+        self.custom_color_btn.setVisible(not image)
+        self._gradient_wrap.setVisible(gradient)
+        self._palette_wrap.setVisible(not image)
+        self._image_wrap.setVisible(image)
+        self.angle_spin.setEnabled(gradient and not self._center)
+        self.direction_combo.setEnabled(gradient)
+        if not gradient:
+            with QSignalBlocker(self.palette_target):
+                self.palette_target.setCurrentIndex(0)
+            self.palette_target.setEnabled(False)
+        else:
+            self.palette_target.setEnabled(True)
+        self.palette_target.setVisible(gradient)
+
+    def _update_pattern_selection(self) -> None:
+        for i, btn in enumerate(self._pattern_buttons):
+            selected = (self._custom_image is None and not self._image_path
+                        and i == self._selected_pattern)
+            border = "2px solid #2563EB" if selected else "1px solid rgba(120,130,150,0.35)"
+            btn.setStyleSheet(
+                f"QPushButton {{ border: {border}; border-radius: 6px; background: transparent; padding: 0; }}"
+                "QPushButton:hover { border: 2px solid #60A5FA; }"
+            )
+        self.upload_btn.setStyleSheet(
+            "QPushButton { border: 1px solid rgba(120,130,150,0.45); border-radius: 6px;"
+            " background: transparent; color: palette(mid); }"
+            "QPushButton:hover { border: 2px solid #60A5FA; }"
+        )
+        if self._image_path:
+            self.image_hint.setText(f"自定义前景图：{Path(self._image_path).name}")
+        elif self._custom_image is not None:
+            self.image_hint.setText("自定义前景图")
+        else:
+            label = FOREGROUND_PATTERNS[self._selected_pattern][0]
+            self.image_hint.setText(f"当前图案：{label}（可点击“上传”使用自定义图片）")
+
+    def _on_any(self, *_args: Any) -> None:
+        if self._setting:
+            return
+        if callable(self._on_change):
+            self._on_change()
+
+    def _on_mode_changed(self, *_args: Any) -> None:
+        if self._setting:
+            return
+        self._update_visibility()
+        self._on_any()
+
+    def _on_direction_changed(self, *_args: Any) -> None:
+        if self._setting:
+            return
+        key = str(self.direction_combo.currentData() or "vertical")
+        with QSignalBlocker(self.angle_spin):
+            if key == "center":
+                self._center = True
+            else:
+                self._center = False
+                self.angle_spin.setValue({"vertical": 90, "horizontal": 0, "diagonal": 45}.get(key, 90))
+        self._update_visibility()
+        self._on_any()
+
+    def _on_angle_changed(self, *_args: Any) -> None:
+        if self._setting:
+            return
+        self._center = False
+        self._sync_direction_from_angle(float(self.angle_spin.value()))
+        self._update_visibility()
+        self._on_any()
+
+    def _active_color_target(self) -> Tuple[int, ColorButton]:
+        target = int(self.palette_target.currentData() or 1) if self.mode() == "gradient" else 1
+        return target, (self.color2_btn if target == 2 else self.color1_btn)
+
+    def _apply_palette_color(self, rgba: Tuple[int, int, int, int]) -> None:
+        _target, btn = self._active_color_target()
+        btn.set_color(rgba)
+        self._remember_color(rgba)
+        self._on_any()
+
+    def _remember_color(self, rgba: Tuple[int, int, int, int]) -> None:
+        if rgba in self._recent_colors:
+            self._recent_colors.remove(rgba)
+        self._recent_colors.insert(0, rgba)
+        self._recent_colors = self._recent_colors[:7]
+        while self._recent_row.count() > 2:
+            item = self._recent_row.takeAt(1)
+            widget = item.widget()
+            if widget is not None:
+                widget.deleteLater()
+        for i, color in enumerate(self._recent_colors):
+            btn = QPushButton()
+            btn.setFixedSize(20, 20)
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn.setToolTip(_hex(color).upper())
+            btn.setStyleSheet(
+                f"QPushButton {{ background: {_hex(color)}; border: 1px solid rgba(100,110,125,0.4);"
+                " border-radius: 4px; padding: 0; }"
+            )
+            btn.clicked.connect(lambda _checked=False, c=color: self._apply_palette_color(c))
+            self._recent_row.insertWidget(self._recent_row.count() - 1, btn)
+
+    def _pick_custom_color(self) -> None:
+        _target, btn = self._active_color_target()
+        r, g, b, _a = btn.color()
+        picked = QColorDialog.getColor(QColor(r, g, b), self, "选择颜色")
+        if picked.isValid():
+            rgba = (picked.red(), picked.green(), picked.blue(), 255)
+            btn.set_color(rgba)
+            self._remember_color(rgba)
+            self._on_any()
+
+    def _select_pattern(self, index: int) -> None:
+        self._selected_pattern = index
+        self._custom_image = None
+        self._image_path = ""
+        self._update_pattern_selection()
+        self._on_any()
+
+    def _pick_image(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self, "选择前景图", "",
+            "图片文件 (*.png *.jpg *.jpeg *.webp *.bmp *.tif *.tiff);;所有文件 (*)",
+        )
+        if not path:
+            return
+        self._image_path = path
+        self._custom_image = None
+        self._update_pattern_selection()
+        self._on_any()
 
 
 class CodeGenTab(BaseTab):
@@ -332,32 +735,79 @@ class CodeGenTab(BaseTab):
     def _build_qr_shape_grid(self) -> QGridLayout:
         grid = self._grid()
         self.qr_module = self._combo(MODULE_SHAPES, "square")
-        self.qr_frame = self._combo(EYE_SHAPES, "square")
-        self.qr_ball = self._combo(EYE_SHAPES, "square")
-        self._cell(grid, 0, "码点形状", self.qr_module, "码眼外框", self.qr_frame)
-        self._cell(grid, 1, "码眼内点", self.qr_ball)
-        for combo in (self.qr_module, self.qr_frame, self.qr_ball):
-            combo.currentIndexChanged.connect(self._on_style_edited)
+        for idx, (_label, key) in enumerate(MODULE_SHAPES):
+            self.qr_module.setItemIcon(idx, _module_shape_icon(key, 24))
+        self.qr_module.setIconSize(QSize(24, 24))
+        self.qr_eye = self._combo(EYE_SHAPE_OPTIONS, "square")
+        for idx, (key, _label, frame, ball) in enumerate(EYE_STYLE_PRESETS):
+            self.qr_eye.setItemIcon(idx, _eye_shape_icon(frame, ball, 24))
+        self.qr_eye.setIconSize(QSize(24, 24))
+        # 兼容旧接口：保留隐藏的外框/内点两段式选择，由组合码眼样式同步。
+        self.qr_frame = QComboBox()
+        self.qr_ball = QComboBox()
+        for label, key in EYE_SHAPE_OPTIONS:
+            self.qr_frame.addItem(label, key)
+            self.qr_ball.addItem(label, key)
+        self.qr_frame.setCurrentIndex(max(0, self.qr_frame.findData("square")))
+        self.qr_ball.setCurrentIndex(max(0, self.qr_ball.findData("square")))
+        self.qr_frame.hide()
+        self.qr_ball.hide()
+        self._cell(grid, 0, "码点形状", self.qr_module, "码眼形状", self.qr_eye)
+        self.qr_module.currentIndexChanged.connect(self._on_style_edited)
+        self.qr_eye.currentIndexChanged.connect(self._on_eye_style_changed)
+        self.qr_frame.currentIndexChanged.connect(self._on_eye_parts_changed)
+        self.qr_ball.currentIndexChanged.connect(self._on_eye_parts_changed)
         return grid
+
+    def _on_eye_style_changed(self, *_args: Any) -> None:
+        if self._applying:
+            return
+        key = str(self.qr_eye.currentData() or "square")
+        frame, ball = EYE_STYLE_FRAME_BALL.get(key, ("square", "square"))
+        with QSignalBlocker(self.qr_frame), QSignalBlocker(self.qr_ball):
+            self._set_combo_data(self.qr_frame, frame)
+            self._set_combo_data(self.qr_ball, ball)
+        self._on_style_edited()
+
+    def _on_eye_parts_changed(self, *_args: Any) -> None:
+        if self._applying:
+            return
+        self._sync_eye_combo_from_parts()
+        self._on_style_edited()
+
+    def _sync_eye_combo_from_parts(self) -> None:
+        frame = str(self.qr_frame.currentData() or "square")
+        ball = str(self.qr_ball.currentData() or "square")
+        key = ""
+        for k, _label, f, b in EYE_STYLE_PRESETS:
+            if f == frame and b == ball:
+                key = k
+                break
+        if not key:
+            for k, _label, f, _b in EYE_STYLE_PRESETS:
+                if f == frame:
+                    key = k
+                    break
+        if not key:
+            key = "square"
+        with QSignalBlocker(self.qr_eye):
+            self._set_combo_data(self.qr_eye, key)
 
     def _build_qr_color_grid(self) -> QGridLayout:
         grid = self._grid()
-        # 码点颜色：纯色 / 线性渐变
-        self.dot_color = ColorButton((0, 0, 0, 255), self._on_style_edited)
-        self.dot_mode = self._combo([("纯色", "solid"), ("线性渐变", "gradient")], "solid")
-        self.dot_color2 = ColorButton((46, 107, 230, 255), self._on_style_edited)
-        self.dot_angle = self._spin(0, 360, 90, "°", 72)
-        dot_box = QHBoxLayout()
-        dot_box.setSpacing(6)
-        dot_box.addWidget(self.dot_color)
-        dot_box.addWidget(self.dot_mode)
-        dot_box.addWidget(make_label("止", "hint"))
-        dot_box.addWidget(self.dot_color2)
-        dot_box.addWidget(self.dot_angle)
-        grid.addWidget(make_label("码点填充", "muted"), 0, 0)
-        grid.addLayout(dot_box, 0, 1, 1, 3)
-        self.dot_color.setToolTip("码点渐变的起始颜色")
-        self.dot_color2.setToolTip("码点渐变的结束颜色")
+        # 码颜色：纯色 / 渐变色 / 前景图
+        self.dot_editor = FillEditor(solid((0, 0, 0)), self._on_style_edited, self)
+        self.dot_mode = self.dot_editor.mode_combo
+        self.dot_color = self.dot_editor.color1_btn
+        self.dot_color2 = self.dot_editor.color2_btn
+        self.dot_angle = self.dot_editor.angle_spin
+        self.dot_direction = self.dot_editor.direction_combo
+        self.dot_color.setToolTip("码点填充颜色 1")
+        self.dot_color2.setToolTip("码点渐变结束颜色")
+        dot_label = make_label("码颜色", "muted")
+        dot_label.setContentsMargins(0, 6, 0, 0)
+        grid.addWidget(dot_label, 0, 0, Qt.AlignmentFlag.AlignTop)
+        grid.addWidget(self.dot_editor, 0, 1, 1, 3)
 
         # 自定义码眼颜色
         self.custom_eye = QCheckBox("自定义码眼颜色")
@@ -366,28 +816,30 @@ class CodeGenTab(BaseTab):
         eye_row = QHBoxLayout()
         eye_row.setSpacing(8)
         eye_row.addWidget(self.custom_eye)
-        eye_row.addWidget(make_label("外框", "hint"))
+        eye_row.addWidget(make_label("码外眼颜色", "hint"))
         eye_row.addWidget(self.eye_frame_color)
-        eye_row.addWidget(make_label("内点", "hint"))
+        eye_row.addWidget(make_label("码内眼颜色", "hint"))
         eye_row.addWidget(self.eye_ball_color)
         eye_row.addStretch(1)
         grid.addLayout(eye_row, 1, 0, 1, 4)
 
-        # 背景与边距
-        self.bg_color = ColorButton((255, 255, 255, 255), self._on_style_edited)
+        # 码背景色：同样支持纯色 / 渐变色 / 前景图
+        self.bg_editor = FillEditor(solid((255, 255, 255)), self._on_style_edited, self)
+        self.bg_color = self.bg_editor.color1_btn
+        self.bg_color.setToolTip("码背景颜色 1")
+        bg_label = make_label("码背景色", "muted")
+        bg_label.setContentsMargins(0, 6, 0, 0)
+        grid.addWidget(bg_label, 2, 0, Qt.AlignmentFlag.AlignTop)
+        grid.addWidget(self.bg_editor, 2, 1, 1, 3)
+
         self.qr_quiet = self._spin(0, 16, 4, " 模块", 84)
         self.qr_pixel = self._spin(120, 4096, 600, " px", 96)
-        self._cell(grid, 2, "背景颜色", self.bg_color, "导出边长", self.qr_pixel)
-        self._cell(grid, 3, "静区边距", self.qr_quiet)
-        for combo in (self.dot_mode,):
-            combo.currentIndexChanged.connect(self._on_style_edited)
-        self.dot_angle.valueChanged.connect(self._on_style_edited)
+        self._cell(grid, 3, "静区边距", self.qr_quiet, "导出边长", self.qr_pixel)
         self.custom_eye.toggled.connect(self._on_style_edited)
         self.qr_quiet.valueChanged.connect(self._on_style_edited)
         self.qr_pixel.valueChanged.connect(self._on_style_edited)
         self._sync_eye_enabled()
         return grid
-
     def _build_qr_logo_rows(self) -> QVBoxLayout:
         layer = QVBoxLayout()
         layer.setSpacing(8)
@@ -556,7 +1008,7 @@ class CodeGenTab(BaseTab):
         self._set_grid_row_visible(self._other_grid, 11, False)
 
         hints = {
-            "qrcode": "二维码支持码点/码眼形状、纯色或线性渐变、背景、Logo、边距、容错、版本与掩码等样式。",
+            "qrcode": "二维码支持 14 种码点形状、13 种码眼样式、纯色/渐变/前景图填充、自定义码眼颜色、背景、Logo、边距、容错、版本与掩码等样式。",
             "ean13": "EAN-13：12 位数字自动补校验位，或输入 13 位完整码。",
             "upca": "UPC-A：11 位数字自动补校验位，或输入 12 位完整码。",
             "code128": "Code 128：支持 ASCII 文本与数字（Start B 编码）。",
@@ -602,16 +1054,15 @@ class CodeGenTab(BaseTab):
         try:
             self._set_combo_data(self.qr_preset, key)
             self._set_combo_data(self.qr_module, style.module_shape)
-            self._set_combo_data(self.qr_frame, style.eye_frame_shape)
-            self._set_combo_data(self.qr_ball, style.eye_ball_shape)
-            self.dot_mode.setCurrentIndex(max(0, self.dot_mode.findData(style.dot_fill.mode)))
-            self.dot_color.set_color(style.dot_fill.color1)
-            self.dot_color2.set_color(style.dot_fill.color2)
-            self.dot_angle.setValue(int(round(style.dot_fill.angle)))
+            with QSignalBlocker(self.qr_frame), QSignalBlocker(self.qr_ball):
+                self._set_combo_data(self.qr_frame, style.eye_frame_shape)
+                self._set_combo_data(self.qr_ball, style.eye_ball_shape)
+            self._sync_eye_combo_from_parts()
+            self.dot_editor.set_fill(style.dot_fill)
             self.custom_eye.setChecked(bool(style.custom_eye_colors))
             self.eye_frame_color.set_color(style.eye_frame_fill.color1)
             self.eye_ball_color.set_color(style.eye_ball_fill.color1)
-            self.bg_color.set_color(style.background_fill.color1)
+            self.bg_editor.set_fill(style.background_fill)
             self._set_combo_data(self.logo_shape, style.logo_shape)
             self.logo_scale.setValue(int(round(style.logo_scale * 100)))
             self.logo_padding.setValue(int(round(style.logo_padding * 100)))
@@ -643,9 +1094,8 @@ class CodeGenTab(BaseTab):
         enabled = self.custom_eye.isChecked()
         self.eye_frame_color.setEnabled(enabled)
         self.eye_ball_color.setEnabled(enabled)
-        mode = str(self.dot_mode.currentData() or "solid")
-        self.dot_color2.setEnabled(mode == "gradient")
-        self.dot_angle.setEnabled(mode == "gradient")
+        self.dot_editor.sync_enabled()
+        self.bg_editor.sync_enabled()
 
     def _pick_logo(self) -> None:
         path, _ = QFileDialog.getOpenFileName(
@@ -661,19 +1111,11 @@ class CodeGenTab(BaseTab):
         self._preview_timer.start()
 
     # ------------------------------------------------------------------ 参数收集
-    def _fill_from_ui(self, mode: str, c1: Tuple[int, int, int, int],
-                      c2: Tuple[int, int, int, int], angle: int) -> ColorFill:
-        if mode == "gradient":
-            return gradient(c1, c2, float(angle))
-        return solid(c1)
-
     def _qr_style(self) -> QRCodeStyle:
-        dot_mode = str(self.dot_mode.currentData() or "solid")
-        dot_fill = self._fill_from_ui(dot_mode, self.dot_color.color(),
-                                      self.dot_color2.color(), self.dot_angle.value())
+        dot_fill = self.dot_editor.fill()
         custom_eye = self.custom_eye.isChecked()
-        frame_color = self.eye_frame_color.color() if custom_eye else self.dot_color.color()
-        ball_color = self.eye_ball_color.color() if custom_eye else self.dot_color.color()
+        frame_color = self.eye_frame_color.color() if custom_eye else dot_fill.color1
+        ball_color = self.eye_ball_color.color() if custom_eye else dot_fill.color1
         return QRCodeStyle(
             module_shape=str(self.qr_module.currentData() or "square"),
             eye_frame_shape=str(self.qr_frame.currentData() or "square"),
@@ -682,7 +1124,7 @@ class CodeGenTab(BaseTab):
             custom_eye_colors=custom_eye,
             eye_frame_fill=solid(frame_color),
             eye_ball_fill=solid(ball_color),
-            background_fill=solid(self.bg_color.color()),
+            background_fill=self.bg_editor.fill(),
             logo_shape=str(self.logo_shape.currentData() or "rounded"),
             logo_scale=self.logo_scale.value() / 100.0,
             logo_padding=self.logo_padding.value() / 100.0,
