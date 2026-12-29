@@ -516,7 +516,7 @@ class ThemeManager:
         QPlainTextEdit#log {{ font-family: Menlo, Consolas, monospace; font-size: 12px; }}
         QComboBox QAbstractItemView {{ background: {pal['card']}; color: {pal['text']}; border: 1px solid {pal['border']};
             border-radius: 8px; padding: 4px; outline: 0; selection-background-color: {pal['selection']}; selection-color: {pal['selection_text']}; }}
-        QComboBox QAbstractItemView::item {{ padding: 3px 6px; min-height: 22px; }}
+        QComboBox QAbstractItemView::item {{ padding: 2px 5px; min-height: 18px; }}
         QCheckBox, QRadioButton {{ spacing: 8px; background: transparent; padding: 1px 0; }}
         QCheckBox::indicator, QRadioButton::indicator {{ width: 18px; height: 18px; border: none; background: transparent; }}
         QCheckBox::indicator {{ image: url("{assets}/checkbox_off.png"); }}

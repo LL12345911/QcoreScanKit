@@ -13,7 +13,7 @@ from PySide6.QtGui import QColor, QIcon, QImage, QPalette, QPixmap
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QColorDialog, QComboBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout,
     QLabel, QLineEdit, QPushButton, QScrollArea, QSizePolicy, QSpinBox, QSplitter,
-    QVBoxLayout, QWidget,
+    QStyledItemDelegate, QVBoxLayout, QWidget,
 )
 
 from ..barcode_gen import (
@@ -219,15 +219,14 @@ def _mask_rgba(mask: Image.Image, color: Tuple[int, int, int, int]) -> Image.Ima
 
 
 def _shape_qicon(mask: Image.Image, size: int, color: Tuple[int, int, int, int]) -> QIcon:
-    """生成带 Normal / Selected 两套配色的形状图标，避免选中行图标看不清。"""
+    """生成在普通行与选中行都清晰可见的码点/码眼形状图标。
+
+    浅色主题选中背景为淡蓝、深色主题为深蓝，均与码点图标配色有足够对比，
+    因此 Selected 位图沿用同一前景色，避免白色图标落在浅色选中行上看不清。
+    """
     icon = QIcon()
-    app = QApplication.instance()
-    selected = (255, 255, 255, 255)
-    if app is not None:
-        c = app.palette().color(QPalette.ColorRole.HighlightedText)
-        selected = (c.red(), c.green(), c.blue(), 255)
     normal_rgba = _mask_rgba(mask, color)
-    selected_rgba = _mask_rgba(mask, selected)
+    selected_rgba = normal_rgba
     # 同时提供 1x/2x 位图，避免 Retina 屏上 10×10 微型码阵被放大后发虚。
     for dpr in (1, 2):
         for pix, mode in (
@@ -250,10 +249,23 @@ _MODULE_ICON_SAMPLE = (
     "###.#.",
     "#..#.#",
 )
-_MODULE_ICON_SIZE = 20
+_MODULE_ICON_SIZE = 16
+_MODULE_ICON_ROW_HEIGHT = 20
 _MODULE_ICON_CELL = 12
 _MODULE_ICON_DIM = 21
 _MODULE_ICON_OFFSET = 7
+
+
+class _CompactComboItemDelegate(QStyledItemDelegate):
+    """固定下拉列表项高度，让带小图标的形状列表更紧凑。"""
+
+    def __init__(self, row_height: int, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self._row_height = row_height
+
+    def sizeHint(self, option: Any, index: Any) -> QSize:
+        size = super().sizeHint(option, index)
+        return QSize(size.width(), self._row_height)
 
 
 def _module_shape_icon(shape: str, size: int = 28,
@@ -932,6 +944,10 @@ class CodeGenTab(BaseTab):
         self.qr_eye = self._combo(EYE_SHAPE_OPTIONS, "square")
         self.qr_module.setIconSize(QSize(_MODULE_ICON_SIZE, _MODULE_ICON_SIZE))
         self.qr_eye.setIconSize(QSize(16, 16))
+        # 收紧码点/码眼下拉列表行高，避免图标缩小后列表仍显得偏高。
+        for combo in (self.qr_module, self.qr_eye):
+            delegate = _CompactComboItemDelegate(_MODULE_ICON_ROW_HEIGHT, combo.view())
+            combo.view().setItemDelegate(delegate)
         self._refresh_shape_icons()
         # 兼容旧接口：保留隐藏的外框/内点两段式选择，由组合码眼样式同步。
         self.qr_frame = QComboBox()

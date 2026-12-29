@@ -656,6 +656,13 @@ class CodeGenGuiTests(unittest.TestCase):
                 img = img.convertToFormat(QImage.Format.Format_RGBA8888)
                 small_hashes.add(hashlib.md5(bytes(img.constBits()[:img.sizeInBytes()])).hexdigest())
             self.assertEqual(len(small_hashes), len(qrcode_gen.MODULE_SHAPES), dpr)
+        # 选择器图标缩小为 16px，下拉列表最小行高收紧为 20px，整体更紧凑。
+        from PySide6.QtCore import QSize
+        tab = self._tab()
+        self.assertEqual(tab.qr_module.iconSize(), QSize(16, 16))
+        self.assertEqual(tab.qr_eye.iconSize(), QSize(16, 16))
+        self.assertLessEqual(tab.qr_module.view().sizeHintForRow(0), 20)
+        self.assertLessEqual(tab.qr_eye.view().sizeHintForRow(0), 20)
 
     def test_13_grid_module_shape_renders_lattice(self):
         opts = qrcode_gen.QRGenerateOptions(pixel_size=480)
