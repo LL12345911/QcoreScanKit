@@ -429,6 +429,9 @@ class GuiFeatureTests(unittest.TestCase):
                       "#45617E", "#86A9CA", "border-left: 4px solid", "QSlider::handle:horizontal",
                       "QWidget#appStatusBar"):
             self.assertIn(token, sheet)
+        from qcore_watermark.gui.common import DARK_PALETTE, LIGHT_PALETTE
+        self.assertEqual(LIGHT_PALETTE["header"], LIGHT_PALETTE["bg"])
+        self.assertEqual(DARK_PALETTE["header"], DARK_PALETTE["bg"])
         self.assertEqual(app.nav_buttons["generate"].styleSheet(), "")
         app.show()
         app._select_tab("generate")

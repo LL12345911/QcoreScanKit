@@ -293,8 +293,8 @@ def load_preview(image_source: Any, max_size: tuple[int, int] = (1400, 1400)) ->
 
 # ---------------------------------------------------------------------------- 主题
 LIGHT_PALETTE = {
-    "bg": "#F4F5F7", "card": "#FFFFFF", "border": "#E2E6EC", "border_strong": "#C9D1DC",
-    "input": "#FFFFFF", "header": "#FFFFFF",
+    "bg": "#F6F7F8", "card": "#FFFFFF", "border": "#E4E7EC", "border_strong": "#C9D1DC",
+    "input": "#FFFFFF", "header": "#F6F7F8",
     "text": "#1F2937", "muted": "#627083", "hint": "#8A95A3",
     "accent": "#3F6C9E", "accent_hover": "#345A85", "accent_soft": "#EDF2F7",
     "on_accent": "#FFFFFF",
@@ -314,7 +314,7 @@ LIGHT_PALETTE = {
 
 DARK_PALETTE = {
     "bg": "#12161D", "card": "#1A2028", "border": "#2B3441", "border_strong": "#3D4958",
-    "input": "#141A21", "header": "#161C24",
+    "input": "#141A21", "header": "#12161D",
     "text": "#ECF0F4", "muted": "#A3AFBC", "hint": "#808D9B",
     "accent": "#86A8CF", "accent_hover": "#9CBADB", "accent_soft": "#273646",
     "on_accent": "#12161D",
