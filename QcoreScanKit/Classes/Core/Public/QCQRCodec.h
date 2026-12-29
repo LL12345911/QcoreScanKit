@@ -250,6 +250,8 @@ typedef struct {
     CGFloat logoScale;
     /// Logo 留白占 Logo 区域的比例（0...0.25，默认 0.06）。
     CGFloat logoPadding;
+    /// Logo 圆角占 Logo 短边的比例（0...0.5，默认 0.42；0 为直角，0.5 接近圆形），仅 logoShape 为圆角时生效。
+    CGFloat logoCornerRadius;
     /// Logo 底色。
     QCQRColor logoBackgroundColor;
 } QCQRCodeStyle;

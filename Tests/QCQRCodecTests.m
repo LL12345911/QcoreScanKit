@@ -612,6 +612,68 @@ static CGImageRef QCTestCreateTransparentLogoImage(void) CF_RETURNS_RETAINED {
     CGImageRelease(logo);
 }
 
+- (void)testConfiguredStyleLogoCornerRadiusConfigurable {
+    QCQRCodeStyle defaults = QCQRCodeStyleDefault();
+    XCTAssertEqualWithAccuracy((double)defaults.logoCornerRadius, 0.42, 0.0001);
+
+    QCQRGenerateOptions opts = QCQRGenerateOptionsDefault();
+    opts.pixelSize = 420;
+    opts.quietZone = 4;
+    opts.errorCorrectionLevel = QCQRErrorCorrectionLevelH;
+    NSString *text = @"LOGO CORNER RADIUS 123";
+    CGImageRef logo = QCTestCreateLogoImage();
+    XCTAssertTrue(logo != NULL);
+    if (logo == NULL) { return; }
+
+    QCQRCodeStyle style = QCQRCodeStyleDefault();
+    style.logoShape = QCQRLogoShapeRounded;
+    style.logoScale = 0.28;
+    style.logoPadding = 0.0;
+    style.logoBackgroundColor = QCQRColorMake(1.0, 1.0, 1.0, 1.0);
+
+    NSError *error = nil;
+    style.logoCornerRadius = 0.0;
+    CGImageRef squareCorner = QCQRCreateConfiguredStyleImage(text, &opts, style, logo, &error);
+    XCTAssertTrue(squareCorner != NULL, @"error=%@", error);
+
+    error = nil;
+    style.logoCornerRadius = 0.5;
+    CGImageRef roundedCorner = QCQRCreateConfiguredStyleImage(text, &opts, style, logo, &error);
+    XCTAssertTrue(roundedCorner != NULL, @"error=%@", error);
+
+    if (squareCorner != NULL && roundedCorner != NULL) {
+        XCTAssertEqual(CGImageGetWidth(squareCorner), CGImageGetWidth(roundedCorner));
+        XCTAssertEqual(CGImageGetHeight(squareCorner), CGImageGetHeight(roundedCorner));
+        CFDataRef dataA = CGDataProviderCopyData(CGImageGetDataProvider(squareCorner));
+        CFDataRef dataB = CGDataProviderCopyData(CGImageGetDataProvider(roundedCorner));
+        XCTAssertTrue(dataA != NULL && dataB != NULL);
+        if (dataA != NULL && dataB != NULL) {
+            XCTAssertNotEqual(CFDataGetLength(dataA), (CFIndex)0);
+            XCTAssertEqual(CFDataGetLength(dataA), CFDataGetLength(dataB));
+            XCTAssertFalse(CFDataGetLength(dataA) == CFDataGetLength(dataB) &&
+                           memcmp(CFDataGetBytePtr(dataA), CFDataGetBytePtr(dataB),
+                                  (size_t)CFDataGetLength(dataA)) == 0,
+                           @"不同圆角比例应产生不同的 Logo 裁切结果");
+        }
+        if (dataA != NULL) { CFRelease(dataA); }
+        if (dataB != NULL) { CFRelease(dataB); }
+        QCQRResult *result = QCQRDecode(roundedCorner, NULL, NULL);
+        XCTAssertTrue(result.decoded);
+        XCTAssertEqualObjects(result.text, text);
+    }
+    if (squareCorner != NULL) { CGImageRelease(squareCorner); }
+    if (roundedCorner != NULL) { CGImageRelease(roundedCorner); }
+
+    // 非有限圆角值应被参数校验拒绝。
+    style.logoCornerRadius = NAN;
+    error = nil;
+    CGImageRef invalid = QCQRCreateConfiguredStyleImage(text, &opts, style, logo, &error);
+    XCTAssertTrue(invalid == NULL);
+    if (invalid != NULL) { CGImageRelease(invalid); }
+    XCTAssertEqual(error.code, QCoreErrorInvalidArgument);
+    CGImageRelease(logo);
+}
+
 - (void)testConfiguredStyleRejectsNonFiniteFillParameters {
     QCQRGenerateOptions opts = QCQRGenerateOptionsDefault();
     opts.pixelSize = 300;

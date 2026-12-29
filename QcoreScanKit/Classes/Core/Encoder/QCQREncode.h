@@ -1647,6 +1647,7 @@ QCQRCodeStyle QCQRCodeStyleDefault(void) {
     style.logoShape = QCQRLogoShapeRounded;
     style.logoScale = 0.22;
     style.logoPadding = 0.06;
+    style.logoCornerRadius = 0.42;
     style.logoBackgroundColor = white;
     return style;
 }
@@ -2393,6 +2394,9 @@ static inline void QCQRDrawConfiguredLogo(CGContextRef ctx, CGImageRef _Nullable
     CGFloat paddingRatio = style.logoPadding;
     if (paddingRatio < 0.0) { paddingRatio = 0.0; }
     if (paddingRatio > 0.25) { paddingRatio = 0.25; }
+    CGFloat cornerRadiusRatio = style.logoCornerRadius;
+    if (cornerRadiusRatio < 0.0) { cornerRadiusRatio = 0.0; }
+    if (cornerRadiusRatio > 0.5) { cornerRadiusRatio = 0.5; }
 
     int logoBox = (int)lround((double)side * (double)scaleFactor);
     if (logoBox < 8) { logoBox = 8; }
@@ -2415,7 +2419,7 @@ static inline void QCQRDrawConfiguredLogo(CGContextRef ctx, CGImageRef _Nullable
         CGMutablePathRef backPath = CGPathCreateMutable();
         if (backPath) {
             QCQRAddShapeSubpath(backPath, backRect, shapeCode,
-                                (CGFloat)backingSide * (shapeCode == 1 ? 0.42 : 0.22));
+                                (CGFloat)backingSide * (shapeCode == 1 ? cornerRadiusRatio : 0.22));
             CGContextSaveGState(ctx);
             CGContextAddPath(ctx, backPath);
             CGContextClip(ctx);
@@ -2445,7 +2449,7 @@ static inline void QCQRDrawConfiguredLogo(CGContextRef ctx, CGImageRef _Nullable
         CGMutablePathRef clipPath = CGPathCreateMutable();
         if (clipPath) {
             QCQRAddShapeSubpath(clipPath, drawRect, shapeCode,
-                                MIN(drawW, drawH) * (shapeCode == 1 ? 0.42 : 0.22));
+                                MIN(drawW, drawH) * (shapeCode == 1 ? cornerRadiusRatio : 0.22));
             CGContextAddPath(ctx, clipPath);
             CGContextClip(ctx);
             CGPathRelease(clipPath);
@@ -2493,6 +2497,7 @@ static inline CGImageRef _Nullable QCQRRenderConfiguredStyleMatrixWithFillImages
         style.eyeBallFill.patternIndex < -1 || style.eyeBallFill.patternIndex > 13 ||
         style.backgroundFill.patternIndex < -1 || style.backgroundFill.patternIndex > 13 ||
         !isfinite((double)style.logoScale) || !isfinite((double)style.logoPadding) ||
+        !isfinite((double)style.logoCornerRadius) ||
         !isfinite((double)style.dotFill.angle) || !isfinite((double)style.eyeFrameFill.angle) ||
         !isfinite((double)style.eyeBallFill.angle) || !isfinite((double)style.backgroundFill.angle) ||
         !QCQRColorIsFinite(style.dotFill.startColor) || !QCQRColorIsFinite(style.dotFill.endColor) ||
