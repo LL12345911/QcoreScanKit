@@ -25,6 +25,7 @@
 - Linux glibc 运行时来自 conda-forge（micromamba --platform）；Windows arm64 的 Python/NumPy/Pillow 来自 conda-forge，
   PySide6 从 PyPI 安装 win_arm64 轮子；Linux musl 运行时由 Alpine 官方 APK 包静态组装，无需 root / Docker / apt。
 - 多架构构建时各架构应用目录输出到 dist/<target>/<arch>/，压缩包统一输出到 dist/<target>/。
+- 交叉产物会校验 Qt 平台插件与二进制 CPU 架构；单个架构失败时会继续构建其余架构，最后汇总报错并返回非零退出码。
 - 首次交叉打包会下载 micromamba / conda 包 / Alpine APK 包，缓存在 .package-cache/ 下。
 """
 
@@ -1200,6 +1201,8 @@ def verify_musl_bundle(artifact: Path, arch: str) -> None:
     loader, python, plugin_root = _find_musl_runtime_paths(runtime)
     if not (plugin_root / "platforms" / "libqxcb.so").exists():
         raise SystemExit("Alpine musl 产物缺少 Qt 平台插件 platforms/libqxcb.so")
+    _verify_binary_arch(loader, arch, "musl 动态加载器")
+    _verify_binary_arch(python, arch, "Alpine 运行时 Python")
     site = _runtime_site_packages(runtime)
     if site is None:
         raise SystemExit(f"Alpine musl 运行时缺少 site-packages：{runtime}")
@@ -1301,8 +1304,64 @@ def build_cross(target: str, arch: str, out_base: Path) -> Path:
     return artifact
 
 
+def _binary_arch(path: Path) -> str | None:
+    """读取可执行文件/动态库的 CPU 架构，用于校验交叉产物与目标架构一致。"""
+    try:
+        with open(path, "rb") as fh:
+            head = fh.read(4)
+            if head == b"\x7fELF":
+                fh.seek(0)
+                data = fh.read(20)
+                if len(data) < 20:
+                    return None
+                endian = "<" if data[5] == 1 else ">"
+                machine = struct.unpack_from(endian + "H", data, 18)[0]
+                return {
+                    62: "x64",
+                    183: "arm64",
+                    40: "armv7",
+                    21: "ppc64le",
+                    243: "riscv64",
+                    22: "s390x",
+                    258: "loongarch64",
+                }.get(machine)
+            if head[:2] == b"MZ":
+                fh.seek(0x3C)
+                raw = fh.read(4)
+                if len(raw) < 4:
+                    return None
+                pe_off = struct.unpack("<I", raw)[0]
+                fh.seek(pe_off)
+                pe = fh.read(6)
+                if len(pe) < 6 or pe[:4] != b"PE\x00\x00":
+                    return None
+                machine = struct.unpack_from("<H", pe, 4)[0]
+                return {0x8664: "x64", 0xAA64: "arm64", 0x014C: "x86"}.get(machine)
+            # Mach-O 64-bit（小端）：magic cffaedfe，cputype 位于偏移 4。
+            if head in (b"\xcf\xfa\xed\xfe", b"\xce\xfa\xed\xfe"):
+                fh.seek(4)
+                raw = fh.read(4)
+                if len(raw) < 4:
+                    return None
+                cpu = struct.unpack("<I", raw)[0]
+                return {0x01000007: "x64", 0x0100000C: "arm64"}.get(cpu)
+    except OSError:
+        return None
+    return None
+
+
+def _verify_binary_arch(path: Path, expected_arch: str, label: str) -> None:
+    actual = _binary_arch(path)
+    if actual is None:
+        raise SystemExit(f"无法识别 {label} 的二进制格式或架构：{path}")
+    if actual != expected_arch:
+        raise SystemExit(
+            f"{label} 架构不匹配：期望 {expected_arch}，实际 {actual}（{path}）"
+        )
+
+
 def verify_cross_bundle(target: str, artifact: Path, arch: str) -> None:
-    """静态校验跨平台产物结构，避免在错误平台上产出不完整包。"""
+    """静态校验跨平台产物结构与 CPU 架构，避免在错误平台上产出不完整包。"""
     if target == "linux-musl":
         verify_musl_bundle(artifact, arch)
         return
@@ -1349,9 +1408,25 @@ def verify_cross_bundle(target: str, artifact: Path, arch: str) -> None:
     plugin_roots = [p for p in plugin_candidates if p.exists()]
     if not plugin_roots:
         raise SystemExit("跨平台产物缺少 Qt 平台插件目录")
-    platform_name = "qwindows.dll" if target == "windows" else "libqxcb.so"
-    if not any((root / "platforms" / platform_name).exists() for root in plugin_roots):
+    if target == "macos":
+        platform_name = "libqcocoa.dylib"
+    elif target == "windows":
+        platform_name = "qwindows.dll"
+    else:
+        platform_name = "libqxcb.so"
+    plugin_paths = [root / "platforms" / platform_name for root in plugin_roots]
+    plugin_path = next((p for p in plugin_paths if p.exists()), None)
+    if plugin_path is None:
         raise SystemExit(f"跨平台产物缺少 Qt 平台插件 platforms/{platform_name}")
+    if target == "macos":
+        runtime_python = bundle / "runtime" / "bin" / "python3"
+        _verify_binary_arch(runtime_python, arch, "macOS 运行时 Python")
+        _verify_binary_arch(plugin_path, arch, f"Qt 插件 {platform_name}")
+    elif target == "windows":
+        _verify_binary_arch(bundle / "runtime" / "QcoreWatermark.exe", arch, "Windows 启动器")
+        _verify_binary_arch(plugin_path, arch, f"Qt 插件 {platform_name}")
+    else:
+        _verify_binary_arch(bundle / "runtime" / "bin" / "python3", arch, "Linux 运行时 Python")
     log(f"静态校验通过：{artifact.name}（目标 {target}/{arch}）")
 
 
@@ -1464,51 +1539,64 @@ def main(argv: list[str] | None = None) -> int:
     log(f"主机平台：{HOST_TARGET}/{host_arch()}；目标：" +
         ", ".join(f"{target}[{','.join(arches)}]" for target, arches in plan))
     results: list[tuple[str, str, Path, list[Path]]] = []
+    failures: list[tuple[str, str, str]] = []
     for target, arches in plan:
         multi_arch = len(arches) > 1
         for arch in arches:
             out_base = DIST_ROOT / target / arch if multi_arch else DIST_ROOT / target
-            if args.native:
-                if target == "linux-musl":
-                    raise SystemExit("--native 不支持 linux-musl；musl 运行时始终由 Alpine APK 组装")
-                if target != HOST_TARGET or arch != host_arch():
-                    raise SystemExit(
-                        f"--native 仅支持当前主机与架构匹配的构建：当前 {HOST_TARGET}/{host_arch()}，目标 {target}/{arch}"
+            try:
+                if args.native:
+                    if target == "linux-musl":
+                        raise SystemExit("--native 不支持 linux-musl；musl 运行时始终由 Alpine APK 组装")
+                    if target != HOST_TARGET or arch != host_arch():
+                        raise SystemExit(
+                            f"--native 仅支持当前主机与架构匹配的构建：当前 {HOST_TARGET}/{host_arch()}，目标 {target}/{arch}"
+                        )
+                    use_native = True
+                else:
+                    # Linux glibc 默认使用 conda-forge glibc 2.17 基线运行时，避免绑定构建机发行版的 glibc 版本
+                    use_native = (
+                        target in ("macos", "windows")
+                        and target == HOST_TARGET
+                        and arch == host_arch()
+                        and not args.cross_only
                     )
-                use_native = True
-            else:
-                # Linux glibc 默认使用 conda-forge glibc 2.17 基线运行时，避免绑定构建机发行版的 glibc 版本
-                use_native = (
-                    target in ("macos", "windows")
-                    and target == HOST_TARGET
-                    and arch == host_arch()
-                    and not args.cross_only
-                )
-            build_mode = "PyInstaller 原生" if use_native else ("Alpine musl 运行时组装" if target == "linux-musl" else "独立运行时组装")
-            log(f"===== 构建 {target}/{arch}（{build_mode}）=====")
-            if use_native:
-                python_cmd = select_build_python(args.python)
-                build_py = ensure_build_venv(python_cmd, target, arch, args.recreate_venv,
-                                             skip_update=args.skip_venv_update)
-                ensure_icons(build_py)
-                artifact = build_native(build_py, target, arch, out_base)
-            else:
-                artifact = build_cross(target, arch, out_base)
-            outputs: list[Path] = []
-            if not args.no_archive:
-                archive_path = archive_artifact(target, artifact, arch)
-                if archive_path:
-                    outputs.append(archive_path)
-                if target in ("linux", "linux-musl") and not args.no_installers:
-                    outputs.extend(build_linux_installers(target, artifact, arch, DIST_ROOT / target))
-            results.append((target, arch, artifact, outputs))
+                build_mode = "PyInstaller 原生" if use_native else ("Alpine musl 运行时组装" if target == "linux-musl" else "独立运行时组装")
+                log(f"===== 构建 {target}/{arch}（{build_mode}）=====")
+                if use_native:
+                    python_cmd = select_build_python(args.python)
+                    build_py = ensure_build_venv(python_cmd, target, arch, args.recreate_venv,
+                                                 skip_update=args.skip_venv_update)
+                    ensure_icons(build_py)
+                    artifact = build_native(build_py, target, arch, out_base)
+                else:
+                    artifact = build_cross(target, arch, out_base)
+                outputs: list[Path] = []
+                if not args.no_archive:
+                    archive_path = archive_artifact(target, artifact, arch)
+                    if archive_path:
+                        outputs.append(archive_path)
+                    if target in ("linux", "linux-musl") and not args.no_installers:
+                        outputs.extend(build_linux_installers(target, artifact, arch, DIST_ROOT / target))
+                results.append((target, arch, artifact, outputs))
+            except (Exception, SystemExit) as exc:
+                message = str(exc) or exc.__class__.__name__
+                log(f"构建失败 {target}/{arch}：{message}")
+                failures.append((target, arch, message))
 
-    log("全部完成。最终产物：")
-    for target, arch, artifact, outputs in results:
-        print(f"  [{target}/{arch}] 应用：{artifact}")
-        for output in outputs:
-            label = "安装包" if output.suffix in (".deb", ".rpm", ".apk", ".zst", ".xz") or ".pkg.tar" in output.name else "压缩包"
-            print(f"  [{target}/{arch}] {label}：{output}")
+    if results:
+        log("已完成的产物：")
+        for target, arch, artifact, outputs in results:
+            print(f"  [{target}/{arch}] 应用：{artifact}")
+            for output in outputs:
+                label = "安装包" if output.suffix in (".deb", ".rpm", ".apk", ".zst", ".xz") or ".pkg.tar" in output.name else "压缩包"
+                print(f"  [{target}/{arch}] {label}：{output}")
+    if failures:
+        log("以下目标构建失败：")
+        for target, arch, message in failures:
+            print(f"  [{target}/{arch}] {message}")
+        return 1
+    log("全部完成。")
     return 0
 
 
