@@ -873,7 +873,28 @@ class BatchTab(BaseTab):
         self.result_preview.set_gallery(
             images, current, titles,
             lambda idx: self._select_result_record(gallery[idx][1]) if 0 <= idx < len(gallery) else None,
+            provider=self._viewer_gallery_data,
         )
+
+    def _viewer_gallery_data(self) -> tuple[list[Path], int, list[str], Any]:
+        """大图查看器实时取数：批量任务追加结果时同步图片列表与标题。"""
+        self._gallery_cache = None
+        gallery = self._result_gallery()
+        images = [path for path, _rec, _item in gallery]
+        titles = [
+            f"{rec.get('name') or Path(str(rec.get('file', ''))).name} · {rec.get('status', '成功')}"
+            for _path, rec, _item in gallery
+        ]
+        current_item = self.result_tree.currentItem()
+        current = next((i for i, (_path, _rec, item) in enumerate(gallery) if item is current_item), 0)
+
+        def on_change(idx: int) -> None:
+            self._gallery_cache = None
+            fresh = self._result_gallery()
+            if 0 <= idx < len(fresh):
+                self._select_result_record(fresh[idx][1])
+
+        return images, current, titles, on_change
 
     def _on_result_select(self, *_args) -> None:
         record = self._selected_result_record()

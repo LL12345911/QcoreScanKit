@@ -436,7 +436,7 @@ class ApiBatchTab(BaseTab):
         detail_layout.addLayout(dbar)
         # 固定预览与结果面板高度，避免切换记录时视图抖动
         self.preview_holder = QWidget()
-        self.preview_holder.setFixedHeight(160)
+        self.preview_holder.setFixedHeight(136)
         ph_layout = QVBoxLayout(self.preview_holder)
         ph_layout.setContentsMargins(0, 0, 0, 0)
         ph_layout.setSpacing(2)
@@ -447,14 +447,14 @@ class ApiBatchTab(BaseTab):
         self.preview_info_label.setFixedHeight(20)
         ph_layout.addWidget(self.preview_info_label)
         detail_layout.addWidget(self.preview_holder)
-        self.result_panel = ResultPanel(detail, height=110, copy_text="复制完整结果",
+        self.result_panel = ResultPanel(detail, height=180, copy_text="复制完整结果",
                                         placeholder="在左侧列表选择一条记录，可查看完整水印文本、算法、置信度与错误详情。")
         # 结果文本/明细/提示各自固定高度：有无明细时面板高度自然紧凑，切换记录时不抖动、不重叠
-        self.result_panel.text_edit.setFixedHeight(108)
+        self.result_panel.text_edit.setFixedHeight(180)
         self.result_panel.details_label.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
-        self.result_panel.details_label.setFixedHeight(148)
+        self.result_panel.details_label.setFixedHeight(128)
         self.result_panel.hint_label.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
-        self.result_panel.hint_label.setFixedHeight(40)
+        self.result_panel.hint_label.setFixedHeight(36)
         self.result_text = self.result_panel.text_edit
         detail_layout.addWidget(self.result_panel)
         detail_layout.addStretch(1)
@@ -1246,12 +1246,33 @@ class ApiBatchTab(BaseTab):
         if self._gallery_cache is None:
             gallery: list[tuple[Path, dict, QTreeWidgetItem]] = []
             for item, rec in self._visible_records():
-                p_text = str(rec.get("preview_path") or "")
+                p_text = str(rec.get("download_path") or rec.get("preview_path") or "")
                 p = Path(p_text) if p_text else None
                 if p is not None and p.is_file():
                     gallery.append((p, rec, item))
             self._gallery_cache = gallery
         return self._gallery_cache
+
+    def _viewer_gallery_data(self) -> tuple[list[Path], int, list[str], Any]:
+        """大图查看器实时取数：接口批量下载完成时同步新增图片与标题。"""
+        self._gallery_cache = None
+        gallery = self._record_gallery()
+        images = [path for path, _rec, _item in gallery]
+        titles = []
+        for _path, rec, _item in gallery:
+            url = str(rec.get("url") or "")
+            tail = url.split("?")[0].rsplit("/", 1)[-1] or url
+            titles.append(f"#{rec.get('index', '')} {rec.get('status', '')} · {tail}")
+        current_item = self.tree.currentItem()
+        current = next((i for i, (_path, _rec, item) in enumerate(gallery) if item is current_item), 0)
+
+        def on_change(idx: int) -> None:
+            self._gallery_cache = None
+            fresh = self._record_gallery()
+            if 0 <= idx < len(fresh):
+                self._select_record(fresh[idx][1])
+
+        return images, current, titles, on_change
 
     def _update_record_preview(self, record: dict) -> None:
         path_text = str(record.get("preview_path") or "")
@@ -1276,6 +1297,7 @@ class ApiBatchTab(BaseTab):
             self.result_preview.set_gallery(
                 images, current, titles,
                 lambda idx: self._select_record(gallery[idx][1]) if 0 <= idx < len(gallery) else None,
+                provider=self._viewer_gallery_data,
             )
         else:
             if record.get("status") == "失败" and not record.get("width"):

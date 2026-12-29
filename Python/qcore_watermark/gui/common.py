@@ -137,6 +137,10 @@ def save_image_to_path(source: Any, path: str | Path) -> str:
     target.parent.mkdir(parents=True, exist_ok=True)
     if isinstance(source, Image.Image):
         return save_image_smart(source, target)
+    if isinstance(source, (bytes, bytearray, memoryview)):
+        with Image.open(io.BytesIO(bytes(source))) as img:
+            img.load()
+            return save_image_smart(img, target)
     src = Path(str(source)).expanduser()
     if not src.is_file():
         raise FileNotFoundError(f"图片不存在：{src}")
@@ -925,11 +929,15 @@ class ImageViewerDialog(QDialog):
                  titles: Optional[Iterable[str]] = None,
                  on_index_changed: Optional[Callable[[int], None]] = None,
                  parent: Optional[QWidget] = None,
-                 config: Optional[Any] = None) -> None:
+                 config: Optional[Any] = None,
+                 data_provider: Optional[Callable[[], tuple[list[Any], int, list[str], Optional[Callable[[int], None]]]]] = None) -> None:
         super().__init__(parent)
         self._images = list(images)
         self._titles = list(titles or [])
         self._on_index_changed = on_index_changed
+        self._data_provider = data_provider
+        self._last_gallery_sig: tuple[Any, ...] = self._gallery_signature()
+        self._provider_refreshing = False
         self._cache: dict[int, QPixmap] = {}
         self._pixmap: Optional[QPixmap] = None
         self._thumb_items: list[QListWidgetItem] = []
@@ -1090,14 +1098,18 @@ class ImageViewerDialog(QDialog):
         self.thumbs_button.toggled.connect(self._on_thumbs_toggled)
         self.prev_button = QPushButton("← 上一张")
         self.next_button = QPushButton("下一张 →")
+        self.save_button = QPushButton("保存图片…")
         self.close_button = QPushButton("关闭 (Esc)")
-        for button in (self.prev_button, self.next_button, self.close_button):
+        self.save_button.setToolTip("把当前大图保存到本地（快捷键 S）")
+        for button in (self.prev_button, self.next_button, self.save_button, self.close_button):
             button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.prev_button.clicked.connect(lambda: self.step(-1))
         self.next_button.clicked.connect(lambda: self.step(1))
+        self.save_button.clicked.connect(self._save_current_image)
         self.close_button.clicked.connect(self.accept)
         bottom.addWidget(self.thumbs_button)
         bottom.addStretch(1)
+        bottom.addWidget(self.save_button)
         bottom.addWidget(self.prev_button)
         bottom.addWidget(self.next_button)
         bottom.addWidget(self.close_button)
@@ -1107,6 +1119,11 @@ class ImageViewerDialog(QDialog):
         self.size_combo.currentIndexChanged.connect(self._on_preset_changed)
         self.width_spin.valueChanged.connect(self._on_size_spin_changed)
         self.height_spin.valueChanged.connect(self._on_size_spin_changed)
+        self._refresh_timer = QTimer(self)
+        self._refresh_timer.setInterval(300)
+        self._refresh_timer.timeout.connect(self._refresh_from_provider)
+        if self._data_provider is not None:
+            self._refresh_timer.start()
         self.set_index(index, notify=False)
         self.setFocus()
 
@@ -1206,10 +1223,12 @@ class ImageViewerDialog(QDialog):
             pass
 
     def done(self, result: int) -> None:  # noqa: D401
+        self._refresh_timer.stop()
         self._save_viewer_prefs()
         super().done(result)
 
     def closeEvent(self, event) -> None:  # noqa: N802
+        self._refresh_timer.stop()
         self._save_viewer_prefs()
         super().closeEvent(event)
 
@@ -1302,6 +1321,7 @@ class ImageViewerDialog(QDialog):
             self.image_label.setText("没有可查看的图片")
             self.prev_button.setEnabled(False)
             self.next_button.setEnabled(False)
+            self.save_button.setEnabled(False)
             self._thumb_holder.setVisible(False)
             self.thumbs_button.setVisible(False)
             return
@@ -1328,6 +1348,7 @@ class ImageViewerDialog(QDialog):
         multi = count > 1
         self.prev_button.setVisible(multi)
         self.next_button.setVisible(multi)
+        self.save_button.setEnabled(count > 0)
         self._thumbs_guard = True
         self.thumbs_button.setChecked(self._show_thumbs)
         self._thumbs_guard = False
@@ -1382,6 +1403,123 @@ class ImageViewerDialog(QDialog):
                 self._syncing_size = False
         self._render()
 
+    def _gallery_signature(self) -> tuple[Any, ...]:
+        count = len(self._images)
+        if count == 0:
+            return (0,)
+        first = self._images[0]
+        last = self._images[-1]
+        first_key = str(first) if isinstance(first, (str, Path)) else id(first)
+        last_key = str(last) if isinstance(last, (str, Path)) else id(last)
+        title = self._titles[-1] if self._titles else ""
+        return (count, first_key, last_key, title)
+
+    @staticmethod
+    def _same_gallery_image(a: Any, b: Any) -> bool:
+        if isinstance(a, (str, Path)) and isinstance(b, (str, Path)):
+            return str(a) == str(b)
+        return a is b
+
+    def _rebuild_thumbnails(self) -> None:
+        self.thumb_list.blockSignals(True)
+        self.thumb_list.clear()
+        self._thumb_items = []
+        self._cache.clear()
+        self._build_thumbnails()
+        self.thumb_list.blockSignals(False)
+
+    def _refresh_from_provider(self) -> None:
+        """批量/接口任务运行期间实时同步新增结果，停留在末尾时自动跟随最新图片。"""
+        if self._data_provider is None or self._provider_refreshing:
+            return
+        self._provider_refreshing = True
+        try:
+            data = self._data_provider()
+            if not data or len(data) < 4:
+                return
+            new_images = list(data[0])
+            new_titles = list(data[2] or [])
+            new_on_change = data[3]
+            if not new_images:
+                return
+            old_images = self._images
+            old_count = len(old_images)
+            old_index = self.current_index
+            old_source = old_images[old_index] if 0 <= old_index < old_count else None
+            sig = (len(new_images),
+                   str(new_images[0]) if isinstance(new_images[0], (str, Path)) else id(new_images[0]),
+                   str(new_images[-1]) if isinstance(new_images[-1], (str, Path)) else id(new_images[-1]),
+                   new_titles[-1] if new_titles else "")
+            if sig == self._last_gallery_sig and len(new_images) == len(self._images):
+                return
+            follow_tail = old_count > 0 and old_index >= old_count - 1 and len(new_images) > old_count
+            self._images = new_images
+            self._titles = new_titles
+            self._on_index_changed = new_on_change
+            self._last_gallery_sig = sig
+            self._rebuild_thumbnails()
+            if follow_tail:
+                new_index = len(new_images) - 1
+            else:
+                new_index = min(old_index, len(new_images) - 1)
+                if old_source is not None:
+                    for i, candidate in enumerate(new_images):
+                        if self._same_gallery_image(candidate, old_source):
+                            new_index = i
+                            break
+            changed = new_index != old_index or len(new_images) != old_count
+            self.set_index(new_index, notify=changed)
+        except Exception:  # noqa: BLE001
+            pass
+        finally:
+            self._provider_refreshing = False
+
+    def _save_current_image(self) -> None:
+        if not self._images:
+            return
+        source = self._images[self.current_index % len(self._images)]
+        try:
+            if isinstance(source, (str, Path)):
+                source_path = Path(source).expanduser()
+                default_name = source_path.name or f"image_{self.current_index + 1}.png"
+                fallback_dir = str(source_path.parent)
+            else:
+                suffix = Path(str(source)).suffix if isinstance(source, (bytes, bytearray)) else ""
+                default_name = f"image_{self.current_index + 1:05d}{suffix or '.png'}"
+                fallback_dir = str(Path.home())
+            initial_dir = ""
+            if self._config is not None:
+                try:
+                    initial_dir = self._config.recent_dir("image_save") or ""
+                    if not initial_dir:
+                        initial_dir = str(self._config.get("default_output_dir", "") or "")
+                except Exception:  # noqa: BLE001
+                    initial_dir = ""
+            initial_dir = initial_dir or fallback_dir
+            path, _ = QFileDialog.getSaveFileName(
+                self, "保存图片到本地", str(Path(initial_dir) / default_name),
+                "图片文件 (*.png *.jpg *.jpeg *.bmp *.webp *.tif *.tiff);;所有文件 (*)")
+            if not path:
+                return
+            saved = save_image_to_path(source, path)
+            if self._config is not None:
+                try:
+                    self._config.push_recent_dir(Path(saved).parent, "image_save")
+                    self._config.save()
+                except Exception:  # noqa: BLE001
+                    pass
+            old_hint = self.hint_label.text()
+            message = f"已保存：{Path(saved).name}"
+            self.hint_label.setText(message)
+            QTimer.singleShot(2500, lambda: self.hint_label.setText(old_hint)
+                               if self.hint_label.text() == message else None)
+        except Exception as exc:  # noqa: BLE001
+            old_hint = self.hint_label.text()
+            message = f"保存失败：{exc}"
+            self.hint_label.setText(message)
+            QTimer.singleShot(3000, lambda: self.hint_label.setText(old_hint)
+                               if self.hint_label.text() == message else None)
+
     def keyPressEvent(self, event) -> None:  # noqa: N802
         key = event.key()
         if key in (Qt.Key.Key_Left, Qt.Key.Key_Up, Qt.Key.Key_PageUp, Qt.Key.Key_A):
@@ -1402,6 +1540,10 @@ class ImageViewerDialog(QDialog):
             return
         if key == Qt.Key.Key_T and len(self._images) > 1:
             self._set_thumbs_visible(not self._show_thumbs, persist=True)
+            event.accept()
+            return
+        if key == Qt.Key.Key_S:
+            self._save_current_image()
             event.accept()
             return
         if key == Qt.Key.Key_Escape:
@@ -1452,6 +1594,7 @@ class ImagePreview(QFrame):
         self._gallery_titles: list[str] = []
         self._gallery_index = 0
         self._gallery_on_change: Optional[Callable[[int], None]] = None
+        self._gallery_provider: Optional[Callable[[], tuple[list[Any], int, list[str], Optional[Callable[[int], None]]]]] = None
         self._empty_pixmap = asset_pixmap("empty_preview.png", 88, 60)
         self.clear("暂无预览")
 
@@ -1465,6 +1608,7 @@ class ImagePreview(QFrame):
         self._gallery_titles = []
         self._gallery_index = 0
         self._gallery_on_change = None
+        self._gallery_provider = None
         self.empty_label.setText("")
         self.empty_label.setVisible(False)
         self._update_interactivity()
@@ -1472,12 +1616,14 @@ class ImagePreview(QFrame):
 
     def set_gallery(self, images: Iterable[Any], current_index: int = 0,
                     titles: Optional[Iterable[str]] = None,
-                    on_index_changed: Optional[Callable[[int], None]] = None) -> None:
+                    on_index_changed: Optional[Callable[[int], None]] = None,
+                    provider: Optional[Callable[[], tuple[list[Any], int, list[str], Optional[Callable[[int], None]]]]] = None) -> None:
         """设置多图切换列表；点击预览后可在查看器中用键盘左右切换。"""
         self._gallery_images = list(images)
         self._gallery_titles = list(titles or [])
         self._gallery_index = max(0, min(int(current_index), max(0, len(self._gallery_images) - 1)))
         self._gallery_on_change = on_index_changed
+        self._gallery_provider = provider
         self._update_interactivity()
 
     def viewer_data(self) -> tuple[list[Any], int, list[str], Optional[Callable[[int], None]]]:
@@ -1486,6 +1632,9 @@ class ImagePreview(QFrame):
         if self._source_ref is not None:
             return [self._source_ref], 0, [], None
         return [], 0, [], None
+
+    def viewer_provider(self) -> Optional[Callable[[], tuple[list[Any], int, list[str], Optional[Callable[[int], None]]]]]:
+        return self._gallery_provider if self._gallery_images else None
 
     def _update_interactivity(self) -> None:
         images, _index, _titles, _callback = self.viewer_data()
@@ -1510,6 +1659,7 @@ class ImagePreview(QFrame):
         self._gallery_titles = []
         self._gallery_index = 0
         self._gallery_on_change = None
+        self._gallery_provider = None
         self._update_interactivity()
         self.image_label_clear(message)
 
@@ -1530,7 +1680,8 @@ class ImagePreview(QFrame):
         if not images:
             return
         dialog = ImageViewerDialog(images, index, titles=titles, on_index_changed=on_change,
-                                   parent=self.window(), config=getattr(self.window(), "config", None))
+                                   parent=self.window(), config=getattr(self.window(), "config", None),
+                                   data_provider=self.viewer_provider())
         dialog.exec()
 
     def mousePressEvent(self, event) -> None:  # noqa: N802

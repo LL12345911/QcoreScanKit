@@ -415,7 +415,8 @@ class ApiBatchTests(unittest.TestCase):
             tab._clear_results()
             qt_app.processEvents()
             self.assertEqual(tab.splitter.minimumHeight(), 450)
-            self.assertLess(tab.result_panel.height(), 280)
+            self.assertLess(tab.result_panel.height(), 460)
+            self.assertGreaterEqual(tab.result_panel.text_edit.height(), 170)
             records = [
                 {"status": "成功", "text": "短水印", "url": "/img/a.jpg",
                  "algorithm": 1, "algorithm_name": "blind", "confidence": 0.92,
@@ -429,6 +430,7 @@ class ApiBatchTests(unittest.TestCase):
             ]
             items = [tab._insert_record(rec) for rec in records]
             tab._update_empty_state()
+            qt_app.processEvents()
             qt_app.processEvents()
             self.assertEqual(tab.splitter.minimumHeight(), 600)
             snapshots = []
@@ -547,6 +549,9 @@ class ApiBatchTests(unittest.TestCase):
                 self.assertIn("原图 300 × 300 像素", tab.preview_info_label.text())
                 self.assertTrue(tab.copy_text_btn.isEnabled())
                 self.assertTrue(tab.copy_url_btn.isEnabled())
+                self.assertIsNotNone(tab.result_preview.viewer_provider())
+                provider_data = tab.result_preview.viewer_provider()()
+                self.assertEqual(len(provider_data[0]), 3)
                 tab._copy_selected_text()
                 self.assertEqual(qt_app.clipboard().text(), record["text"])
 

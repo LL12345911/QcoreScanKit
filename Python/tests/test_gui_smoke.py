@@ -209,6 +209,8 @@ class GuiSmokeTests(unittest.TestCase):
         self.assertTrue(bat.copy_result_btn.isEnabled())
         self.assertTrue(bat.save_image_btn.isEnabled())
         self.assertTrue(bat.open_result_btn.isEnabled())
+        self.assertIsNotNone(bat.result_preview.viewer_provider())
+        self.assertEqual(len(bat.result_preview.viewer_provider()()[0]), 1)
 
         saved_path = self.tmp_path / "batch_saved.png"
         with mock.patch("qcore_watermark.gui.tab_batch.QFileDialog.getSaveFileName",

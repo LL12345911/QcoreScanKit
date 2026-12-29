@@ -965,6 +965,55 @@ class GuiFeatureTests(unittest.TestCase):
         gen.blank_radio.setChecked(True)
         self.qt_app.processEvents()
 
+    def test_086_large_viewer_live_update_and_save(self):
+        from qcore_watermark.gui.common import ImageViewerDialog
+        app = self.qt_app
+        paths = []
+        for idx, color in enumerate(((220, 80, 80), (80, 200, 100), (80, 100, 220)), start=1):
+            path = self.tmp_path / f"viewer_live_{idx}.png"
+            Image.new("RGB", (120, 90), color).save(path)
+            paths.append(path)
+        live_images = [paths[0]]
+        live_titles = ["结果 1"]
+        called = []
+
+        def provider():
+            return list(live_images), 0, list(live_titles), lambda idx: called.append(idx)
+
+        dialog = ImageViewerDialog(live_images, 0, titles=live_titles, data_provider=provider)
+        try:
+            dialog._refresh_timer.stop()
+            dialog.show()
+            self.qt_app.processEvents()
+            self.assertEqual(dialog.counter_label.text(), "1 / 1")
+            self.assertTrue(dialog.save_button.isEnabled())
+
+            live_images.append(paths[1])
+            live_titles.append("结果 2")
+            dialog._refresh_from_provider()
+            self.qt_app.processEvents()
+            self.assertEqual(len(dialog._images), 2)
+            self.assertEqual(dialog.current_index, 1)
+            self.assertEqual(dialog.counter_label.text(), "2 / 2")
+
+            saved = self.tmp_path / "viewer_saved.png"
+            with mock.patch("qcore_watermark.gui.common.QFileDialog.getSaveFileName",
+                            return_value=(str(saved), "")):
+                dialog._save_current_image()
+            self.assertTrue(saved.is_file())
+            self.assertEqual(saved.read_bytes(), paths[1].read_bytes())
+
+            dialog.set_index(0, notify=False)
+            live_images.append(paths[2])
+            live_titles.append("结果 3")
+            dialog._refresh_from_provider()
+            self.qt_app.processEvents()
+            self.assertEqual(len(dialog._images), 3)
+            self.assertEqual(dialog.current_index, 0)
+            self.assertEqual(dialog.counter_label.text(), "1 / 3")
+        finally:
+            dialog.close()
+
     def test_085_window_bounds_respect_current_screen_and_clamp_min(self):
         from PySide6.QtCore import QSize
         from qcore_watermark.gui.config import (
