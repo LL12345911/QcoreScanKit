@@ -318,7 +318,7 @@ Demo 首页演示了：
 - 首页内容支持上下滚动；结果区为可选中、可滚动的 `UITextView`；存在解码结果时「复制解码结果」按钮高亮可用，点击复制最近一次结果或连续扫描累计的全部结果。
 - 提供「自定义扫描页」入口，源码位于 `Example/QcoreScanKitDemo/Features/Scanner/CustomScannerViewController.h/.m`，演示主题色、取景框尺寸、按钮文案/颜色、自定义返回图片与二次确认关闭，以及安全区内叠加自定义控件。
 - 通过 `UIImage (QCQRCode)` 生成内置示例二维码图片，再调用图片解码 API 识别，验证生成与解码闭环。
-- 提供「自定义生成码图」入口，源码位于 `Example/QcoreScanKitDemo/Features/Generate/GenerateCodeViewController.h/.m`：可选择 QR Code、EAN-13、UPC-A、Code 128、Code 39、ITF、Codabar、PDF417、Data Matrix、Aztec、MaxiCode、水印码共 12 种码类，输入自定义值后预览生成结果，并通过 Photos 框架保存到系统相册（已配置 `NSPhotoLibraryAddUsageDescription`）。QR Code 同时支持 8 个预设样式、旧版 5 种花式样式与相册 Logo 选择，并可打开样式编辑器配置码点/码眼形状、渐变、独立码眼配色、背景、Logo 形状/占比/留白/底色、静区、纠错等级、版本与掩码（见「花式二维码生成」「可配置二维码样式」）。码类枚举、QR 参数映射、码图生成与识别验证拆分在 `Features/Generate/QCDemoGenerateSupport.h/.m`。
+- 提供「自定义生成码图」入口，源码位于 `Example/QcoreScanKitDemo/Features/Generate/GenerateCodeViewController.h/.m`：可选择 QR Code、EAN-13、UPC-A、Code 128、Code 39、ITF、Codabar、PDF417、Data Matrix、Aztec、MaxiCode、水印码共 12 种码类，输入自定义值后预览生成结果，并通过 Photos 框架保存到系统相册（已配置 `NSPhotoLibraryAddUsageDescription`）。QR Code 同时支持 8 个预设样式、旧版 5 种花式样式与相册 Logo 选择，并可打开样式编辑器配置码点/码眼形状、渐变、独立码眼配色、背景、Logo 形状/占比/圆角/留白/底色、静区、纠错等级、版本与掩码（见「花式二维码生成」「可配置二维码样式」）。码类枚举、QR 参数映射、码图生成与识别验证拆分在 `Features/Generate/QCDemoGenerateSupport.h/.m`。
 - 新增「混合扫码（全部码类）」入口：单页相机识别 QR / 一维码 / PDF417 / Data Matrix / Aztec / MaxiCode，相册选图额外尝试隐藏水印；源码位于 `QcoreScanKit/Classes/Scanner/QCMixedScannerViewController.h/.m`。
 - 新增「可选模块」分组：「MaxiCode 独立扫描」打开独立相机 / 相册扫描页；「水印码（生成 / 提取）」打开独立页面，默认生成 600×600 抗攻击盲水印图（可切换标准 DCT；≤58 字节固定帧，长文本自动扩展自由水印，600×600 最多 600 字节），也可从相册选择图片将水印直接嵌入其中（按图片尺寸计算扩展容量）、保存到相册，以及从相册选图或相机拍照提取水印文本并展示算法/帧信息；「自定义生成码图」选择水印码时同样生成抗攻击盲水印并支持扩展容量。
 - 通过统一 `resultsHandler` 回调接收识别结果与取消事件，单次扫描结束后按进入方式自动 dismiss 或 pop。
@@ -1805,7 +1805,7 @@ if (styled != NULL) {
 - 码点形状：方形 / 圆角 / 圆形 / 菱形 / 星形 / 横向胶囊条；
 - 码眼外框与内点形状：方形 / 圆角 / 圆形 / 菱形，可分别配色；
 - 颜色填充：码点、码眼外框、码眼内点、背景均支持纯色或线性渐变（可设角度）；
-- 中心 Logo：可选图片、原图 / 圆角 / 圆形裁切、占比 6%–35%、留白 0–25%、底色；
+- 中心 Logo：可选图片、原图 / 圆角 / 圆形裁切、圆角半径 0%–50%（`logoCornerRadius`，仅圆角形状生效，0% 为直角、50% 接近圆形，默认 42%）、占比 6%–35%、留白 0–25%、底色；
 - 生成参数：静区、输出边长、纠错等级、版本、掩码、自动提升纠错等级；
 - 内置预设：`classic`、`rounded`、`ocean`、`sunset`、`forest`、`violet`、`bars`、`midnight`。
 
@@ -1829,7 +1829,7 @@ CGImageRef image = QCQRCreateConfiguredStyleImage(@"CUSTOM STYLE 12345 中文",
                                                   &options, style, logo.CGImage, &error);
 ```
 
-Demo「生成码图」页选中 QR Code 后提供 8 个新预设 + 5 个旧版样式模板、样式摘要与「编辑样式」入口；编辑器源码位于 `Example/QcoreScanKitDemo/Features/Generate/QCQRCodeStyleEditorViewController.h/.m`，支持实时预览、预设切换、自定义码眼配色、相册 Logo 选择及逐项参数调节。解码端对菱形码眼与中心 Logo 遮挡补充了定位角点还原和中心区域码字擦除重试，保证生成的样式码可被本库回读校验。
+Demo「生成码图」页选中 QR Code 后提供 8 个新预设 + 5 个旧版样式模板、样式摘要与「编辑样式」入口；编辑器源码位于 `Example/QcoreScanKitDemo/Features/Generate/QCQRCodeStyleEditorViewController.h/.m`，支持实时预览、预设切换、自定义码眼配色、相册 Logo 选择、Logo 圆角滑杆（仅圆角形状启用）及逐项参数调节。解码端对菱形码眼与中心 Logo 遮挡补充了定位角点还原和中心区域码字擦除重试，保证生成的样式码可被本库回读校验。
 
 生成后回读校验、保存到系统相册（宿主需配置 `NSPhotoLibraryAddUsageDescription`）：
 
