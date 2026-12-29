@@ -181,24 +181,36 @@ static void QCQRIconAddRoundedRect(CGMutablePathRef path, CGRect rect, CGFloat r
     CGPathAddRoundedRect(path, NULL, rect, r, r);
 }
 
-static void QCQRIconAddLens(CGMutablePathRef path, CGRect rect) {
-    CGFloat x0 = CGRectGetMinX(rect), x1 = CGRectGetMaxX(rect);
-    CGFloat cy = CGRectGetMidY(rect), ry = rect.size.height * 0.5;
-    const int steps = 18;
-    for (int i = 0; i <= steps; i++) {
-        double s = (double)i / (double)steps;
-        double taper = pow(sin(M_PI * s), 0.72);
-        CGFloat x = x0 + (x1 - x0) * (CGFloat)s;
-        CGFloat y = cy - ry * (CGFloat)taper;
-        if (i == 0) { CGPathMoveToPoint(path, NULL, x, y); }
-        else { CGPathAddLineToPoint(path, NULL, x, y); }
-    }
-    for (int i = steps; i >= 0; i--) {
-        double s = (double)i / (double)steps;
-        double taper = pow(sin(M_PI * s), 0.72);
-        CGFloat x = x0 + (x1 - x0) * (CGFloat)s;
-        CGFloat y = cy + ry * (CGFloat)taper;
-        CGPathAddLineToPoint(path, NULL, x, y);
+static void QCQRIconAddRoundedRect4(CGMutablePathRef path, CGRect rect,
+                                    CGFloat rTL, CGFloat rTR, CGFloat rBR, CGFloat rBL) {
+    CGFloat x0 = CGRectGetMinX(rect), y0 = CGRectGetMinY(rect);
+    CGFloat x1 = CGRectGetMaxX(rect), y1 = CGRectGetMaxY(rect);
+    CGFloat limit = MIN(rect.size.width, rect.size.height) * 0.5;
+    rTL = MIN(MAX(0.0, rTL), limit); rTR = MIN(MAX(0.0, rTR), limit);
+    rBR = MIN(MAX(0.0, rBR), limit); rBL = MIN(MAX(0.0, rBL), limit);
+    const int steps = 6;
+    struct { CGFloat cx, cy, r, a0, a1; } corners[4] = {
+        {x0 + rTL, y0 + rTL, rTL, 180.0, 270.0},
+        {x1 - rTR, y0 + rTR, rTR, 270.0, 360.0},
+        {x1 - rBR, y1 - rBR, rBR, 0.0, 90.0},
+        {x0 + rBL, y1 - rBL, rBL, 90.0, 180.0},
+    };
+    BOOL first = YES;
+    for (int ci = 0; ci < 4; ci++) {
+        if (corners[ci].r <= 1e-6) {
+            CGPoint pt = CGPointMake(corners[ci].cx, corners[ci].cy);
+            if (first) { CGPathMoveToPoint(path, NULL, pt.x, pt.y); first = NO; }
+            else { CGPathAddLineToPoint(path, NULL, pt.x, pt.y); }
+            continue;
+        }
+        for (int i = 0; i <= steps; i++) {
+            double ang = (corners[ci].a0 + (corners[ci].a1 - corners[ci].a0) * (double)i / (double)steps)
+                         * 3.14159265358979323846 / 180.0;
+            CGFloat px = corners[ci].cx + corners[ci].r * (CGFloat)cos(ang);
+            CGFloat py = corners[ci].cy + corners[ci].r * (CGFloat)sin(ang);
+            if (first) { CGPathMoveToPoint(path, NULL, px, py); first = NO; }
+            else { CGPathAddLineToPoint(path, NULL, px, py); }
+        }
     }
     CGPathCloseSubpath(path);
 }
@@ -332,7 +344,6 @@ static void QCQRDrawEyeGlyph(CGContextRef ctx, CGRect rect, QCQREyeShape frame, 
         case QCQREyeShapeCircleBold: insetFactor = 1.15 / 7.0; break;
         case QCQREyeShapeCircleThin: insetFactor = 0.65 / 7.0; break;
         case QCQREyeShapeStar: insetFactor = 1.05 / 7.0; break;
-        case QCQREyeShapeEye: insetFactor = 1.05 / 7.0; break;
         default: insetFactor = 1.0 / 7.0; break;
     }
     CGRect inner = CGRectInset(outer, cell * insetFactor, cell * insetFactor);
@@ -365,27 +376,21 @@ static void QCQRDrawEyeGlyph(CGContextRef ctx, CGRect rect, QCQREyeShape frame, 
             break;
         }
         case QCQREyeShapeBubble: {
-            UIBezierPath *bo = [UIBezierPath bezierPathWithRoundedRect:outer
-                                                         cornerRadius:cell * 0.16];
-            CGPathAddPath(ring, NULL, bo.CGPath);
-            UIBezierPath *bi = [UIBezierPath bezierPathWithRoundedRect:inner
-                                                         cornerRadius:cell * 0.11];
-            CGPathAddPath(ring, NULL, bi.CGPath);
+            CGFloat m = cell / 7.0;
+            QCQRIconAddRoundedRect4(ring, outer, m * 1.85, m * 0.15, m * 1.85, m * 1.85);
+            QCQRIconAddRoundedRect4(ring, inner, m * 1.0, m * 0.10, m * 1.0, m * 1.0);
             break;
         }
-        case QCQREyeShapeEye:
-            QCQRIconAddLens(ring, outer);
-            QCQRIconAddLens(ring, inner);
+        case QCQREyeShapeEye: {
+            CGFloat m = cell / 7.0;
+            QCQRIconAddRoundedRect4(ring, outer, 0.0, m * 1.85, 0.0, m * 1.85);
+            QCQRIconAddRoundedRect4(ring, inner, 0.0, m * 1.0, 0.0, m * 1.0);
             break;
+        }
         case QCQREyeShapeSingleRounded: {
-            UIBezierPath *bo = [UIBezierPath bezierPathWithRoundedRect:outer
-                                                      byRoundingCorners:UIRectCornerTopLeft
-                                                            cornerRadii:CGSizeMake(cell * 0.34, cell * 0.34)];
-            CGPathAddPath(ring, NULL, bo.CGPath);
-            UIBezierPath *bi = [UIBezierPath bezierPathWithRoundedRect:inner
-                                                      byRoundingCorners:UIRectCornerTopLeft
-                                                            cornerRadii:CGSizeMake(cell * 0.16, cell * 0.16)];
-            CGPathAddPath(ring, NULL, bi.CGPath);
+            CGFloat m = cell / 7.0;
+            QCQRIconAddRoundedRect4(ring, outer, m * 1.85, 0.0, 0.0, 0.0);
+            QCQRIconAddRoundedRect4(ring, inner, m * 1.0, 0.0, 0.0, 0.0);
             break;
         }
         default:
@@ -416,10 +421,17 @@ static void QCQRDrawEyeGlyph(CGContextRef ctx, CGRect rect, QCQREyeShape frame, 
         case QCQREyeShapeCircle:
         case QCQREyeShapeCircleBold:
         case QCQREyeShapeCircleThin:
-        case QCQREyeShapeBubble:
-        case QCQREyeShapeEye:
-        case QCQREyeShapeSingleRounded:
             CGPathAddEllipseInRect(bp, NULL, ballBox);
+            break;
+        case QCQREyeShapeBubble:
+            QCQRIconAddRoundedRect4(bp, ballBox, ballSize * 0.30, ballSize * 0.06,
+                                    ballSize * 0.30, ballSize * 0.30);
+            break;
+        case QCQREyeShapeEye:
+            QCQRIconAddRoundedRect4(bp, ballBox, 0.0, ballSize * 0.30, 0.0, ballSize * 0.30);
+            break;
+        case QCQREyeShapeSingleRounded:
+            QCQRIconAddRoundedRect4(bp, ballBox, ballSize * 0.30, 0.0, 0.0, 0.0);
             break;
         case QCQREyeShapeDiamond:
             QCQRIconAddDiamond(bp, ballBox);
@@ -1202,9 +1214,9 @@ typedef void (^QCQRFillEditorChangeHandler)(QCQRColorFill fill, UIImage * _Nulla
         @{ @"title": @"细圆形", @"frame": @(QCQREyeShapeCircleThin), @"ball": @(QCQREyeShapeCircleThin) },
         @{ @"title": @"菱形", @"frame": @(QCQREyeShapeCircleBold), @"ball": @(QCQREyeShapeDiamond) },
         @{ @"title": @"星形", @"frame": @(QCQREyeShapeCircleBold), @"ball": @(QCQREyeShapeStar) },
-        @{ @"title": @"气泡", @"frame": @(QCQREyeShapeBubble), @"ball": @(QCQREyeShapeRoundedBold) },
-        @{ @"title": @"眼睛", @"frame": @(QCQREyeShapeEye), @"ball": @(QCQREyeShapeRoundedBold) },
-        @{ @"title": @"单圆角", @"frame": @(QCQREyeShapeSingleRounded), @"ball": @(QCQREyeShapeRoundedBold) },
+        @{ @"title": @"气泡", @"frame": @(QCQREyeShapeBubble), @"ball": @(QCQREyeShapeBubble) },
+        @{ @"title": @"眼睛", @"frame": @(QCQREyeShapeEye), @"ball": @(QCQREyeShapeEye) },
+        @{ @"title": @"单圆角", @"frame": @(QCQREyeShapeSingleRounded), @"ball": @(QCQREyeShapeSingleRounded) },
         @{ @"title": @"四码眼", @"frame": @(QCQREyeShapeFourEye), @"ball": @(QCQREyeShapeFourEye) },
     ];
 }
