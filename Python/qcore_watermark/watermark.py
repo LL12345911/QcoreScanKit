@@ -240,7 +240,7 @@ def _make_extended_blind_options(strength: float) -> BlindWatermarkOptions:
     opts = _make_blind_options(strength)
     opts.luma_only = True
     opts.adaptive_strength = False
-    # 扩展自由水印依赖较强的低强度信号做裁剪/透视模板恢复，保持居中量化避免削弱恢复得分。
+    # 扩展自由水印依赖较强的嵌入信号做裁剪/透视模板恢复，保持居中量化避免削弱恢复得分。
     opts.visibility_optimized = False
     return opts
 

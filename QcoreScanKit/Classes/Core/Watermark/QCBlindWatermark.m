@@ -722,14 +722,12 @@ static double QCBlindQuantizeSigma(double sigma, double d, int bit) {
     return (base + 0.25 + 0.5 * (double)(bit & 1)) * d;
 }
 
-/// 可见性优化量化：已位于正确判决安全区间时保持奇异值不变，否则仅移动到 0.5±margin 的最近安全边界。
-/// 与 Python 端 `_quantize_sigma_visibility` 判定顺序和常量完全一致，确保跨端一致。
+/// 可见性优化量化：已位于正确安全区间时保持奇异值不变，否则对齐到当前量化周期内 0.5±margin 的安全边界。
+/// 判定分支和常量与 Python 端 `_quantize_sigma_visibility` 一致；仅对齐周期内边界，不跨量化周期 wrap。
 /// @param sigma 原始奇异值。
 /// @param d 量化步长，需大于 0。
 /// @param bit 目标比特（0 或 1）。
-/// @return 返回量化后的奇异值。
-/// 可见性优化量化：已位于正确判决安全区间的奇异值保持不变，否则最小改动到 0.5±margin 边界。
-/// margin=0.08 与 Python 端 BLIND_VISIBILITY_DECISION_MARGIN 对齐，兼顾画质与旋转/缩放恢复。
+/// @return 返回对齐后的奇异值；margin=0.08 与 Python 端 BLIND_VISIBILITY_DECISION_MARGIN 对齐。
 static double QCBlindQuantizeSigmaVisibility(double sigma, double d, int bit) {
     const double margin = 0.08;
     double base = floor(sigma / d);
@@ -746,7 +744,7 @@ static double QCBlindQuantizeSigmaVisibility(double sigma, double d, int bit) {
     return (base + 0.5 - margin) * d;
 }
 
-/// 计算 4×4 近似子带相邻系数平均绝对差，用于判断是否属于低细节平滑块，与 Python 端计算顺序一致。
+/// 计算 4×4 近似子带相邻系数平均绝对差，用于判断是否属于低细节平滑块；公式和阈值与 Python 端一致（浮点归约顺序可能不同）。
 /// @param block 输入 4×4 cA 系数。
 /// @return 返回 x/y 相邻差均值的平均值。
 static double QCBlindBlockDetailForVisibility(const double block[4][4]) {

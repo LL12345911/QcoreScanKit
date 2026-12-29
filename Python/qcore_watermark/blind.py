@@ -265,14 +265,14 @@ BLIND_VISIBILITY_SMOOTH_DETAIL_LIMIT = 4.0
 
 
 def _block_detail_for_visibility(original: np.ndarray) -> np.ndarray:
-    """original: (N,4,4)，返回相邻 cA 系数平均绝对差（与 iOS 端逐项一致的顺序）。"""
+    """original: (N,4,4)，返回相邻 cA 系数平均绝对差；公式和阈值与 iOS 端一致（浮点归约顺序可能不同）。"""
     dx = np.mean(np.abs(original[:, :, 1:] - original[:, :, :-1]), axis=(1, 2))
     dy = np.mean(np.abs(original[:, 1:, :] - original[:, :-1, :]), axis=(1, 2))
     return (dx + dy) * 0.5
 
 
 def _quantize_sigma_visibility(sigma: np.ndarray, d: np.ndarray, bits: np.ndarray) -> np.ndarray:
-    """在保证提取端判决正确的前提下最小化奇异值改动量（与 iOS 端逐项一致）。"""
+    """在保证提取端判决正确的前提下，将奇异值对齐到当前量化周期内 0.5±margin 的安全边界；判定分支和常量与 iOS 端一致。"""
     b = bits.astype(np.float64)
     q = sigma / d
     base = np.floor(q)

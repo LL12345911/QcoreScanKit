@@ -170,7 +170,7 @@ static BOOL QCWatermarkResolveAlgorithm(const QCWatermarkOptions *opts,
 
 /// 将 QCWatermark 强度映射为盲水印奇异值量化步长选项。
 /// @param strength 标准强度（8..64）。
-/// @return 返回默认密码、关闭 fastMode 的盲水印选项。
+/// @return 返回默认密码、关闭 fastMode 并开启可见性优化的盲水印选项。
 static QCBlindWatermarkOptions QCWatermarkMakeBlindOptions(double strength) {
     QCBlindWatermarkOptions options = QCBlindWatermarkOptionsDefault();
     options.d1 = strength * 1.5;
@@ -183,7 +183,7 @@ static QCBlindWatermarkOptions QCWatermarkMakeBlindOptions(double strength) {
 /// 扩展自由水印（长载荷）专用选项：仅使用亮度通道 Y 嵌入/提取，避免 U/V 色度被量化后出现肉眼可见的彩色块状痕迹。
 /// 仍保持原有扩展强度以保留抗重编码能力；旧版三通道扩展水印图片可从 Y 通道兼容提取。
 /// @param strength 标准强度（8..64）。
-/// @return 返回仅亮度通道的盲水印选项。
+/// @return 返回仅亮度通道且关闭可见性优化的盲水印选项。
 static QCBlindWatermarkOptions QCWatermarkMakeExtendedBlindOptions(double strength) {
     QCBlindWatermarkOptions options = QCWatermarkMakeBlindOptions(strength);
     options.lumaOnly = YES;
