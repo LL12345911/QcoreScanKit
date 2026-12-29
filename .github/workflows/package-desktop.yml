@@ -41,6 +41,14 @@ jobs:
             target: linux
             arch: arm64
             args: "--arch arm64"
+          - os: ubuntu-22.04
+            target: linux-musl
+            arch: x64
+            args: "--arch x64"
+          - os: ubuntu-22.04
+            target: linux-musl
+            arch: arm64
+            args: "--arch arm64"
     defaults:
       run:
         working-directory: Python
@@ -65,10 +73,15 @@ jobs:
         shell: bash
         run: bash package_macos.sh ${{ matrix.args }}
 
-      - name: Build Linux app
+      - name: Build Linux glibc app
         if: matrix.target == 'linux'
         shell: bash
         run: bash package_linux.sh ${{ matrix.args }}
+
+      - name: Build Linux musl (Alpine) app
+        if: matrix.target == 'linux-musl'
+        shell: bash
+        run: bash package_linux_musl.sh ${{ matrix.args }}
 
       - name: Build Windows app
         if: matrix.target == 'windows'
@@ -81,7 +94,7 @@ jobs:
         shell: bash
         run: |
           ls -la dist/${{ matrix.target }}
-          if [ "${{ matrix.target }}" = "windows" ] || [ "${{ matrix.target }}" = "linux" ]; then
+          if [ "${{ matrix.target }}" = "windows" ] || [ "${{ matrix.target }}" = "linux" ] || [ "${{ matrix.target }}" = "linux-musl" ]; then
             test -d "dist/${{ matrix.target }}/QcoreWatermark"
           else
             test -d "dist/${{ matrix.target }}/QcoreWatermark.app"
