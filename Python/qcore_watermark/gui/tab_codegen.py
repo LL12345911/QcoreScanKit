@@ -1072,16 +1072,29 @@ class CodeGenTab(BaseTab):
 
         grid = self._grid()
         self.logo_shape = self._combo([("保持原图", "original"), ("圆角", "rounded"), ("圆形", "circle")], "rounded")
+        self.logo_radius = self._spin(0, 50, 42, "%", 76)
+        self.logo_radius.setToolTip("Logo 圆角占短边比例，仅“圆角”形状生效：0% 直角，50% 接近圆形")
         self.logo_scale = self._spin(8, 32, 22, "%", 76)
         self.logo_padding = self._spin(0, 20, 6, "%", 76)
         self.logo_bg = ColorButton((255, 255, 255, 255), self._on_style_edited)
         self._cell(grid, 0, "Logo 形状", self.logo_shape, "Logo 占比", self.logo_scale)
-        self._cell(grid, 1, "Logo 留白", self.logo_padding, "Logo 底色", self.logo_bg)
+        self._cell(grid, 1, "Logo 圆角", self.logo_radius, "Logo 留白", self.logo_padding)
+        self._cell(grid, 2, "Logo 底色", self.logo_bg)
         layer.addLayout(grid)
-        self.logo_shape.currentIndexChanged.connect(self._on_style_edited)
+        self.logo_shape.currentIndexChanged.connect(self._on_logo_shape_changed)
+        self.logo_radius.valueChanged.connect(self._on_style_edited)
         self.logo_scale.valueChanged.connect(self._on_style_edited)
         self.logo_padding.valueChanged.connect(self._on_style_edited)
+        self._sync_logo_radius_enabled()
         return layer
+
+    def _sync_logo_radius_enabled(self) -> None:
+        rounded = str(self.logo_shape.currentData() or "") == "rounded"
+        self.logo_radius.setEnabled(rounded)
+
+    def _on_logo_shape_changed(self, *_args: Any) -> None:
+        self._sync_logo_radius_enabled()
+        self._on_style_edited()
 
     def _build_qr_encode_grid(self) -> QGridLayout:
         grid = self._grid()
@@ -1276,12 +1289,14 @@ class CodeGenTab(BaseTab):
             self.eye_ball_color.set_color(style.eye_ball_fill.color1)
             self.bg_editor.set_fill(style.background_fill)
             self._set_combo_data(self.logo_shape, style.logo_shape)
+            self.logo_radius.setValue(int(round(style.logo_corner_radius * 100)))
             self.logo_scale.setValue(int(round(style.logo_scale * 100)))
             self.logo_padding.setValue(int(round(style.logo_padding * 100)))
             self.logo_bg.set_color(style.logo_background)
         finally:
             self._applying = False
         self._sync_eye_enabled()
+        self._sync_logo_radius_enabled()
         self._schedule_preview()
 
     def _on_preset_selected(self, *_args: Any) -> None:
@@ -1386,6 +1401,7 @@ class CodeGenTab(BaseTab):
             eye_ball_fill=solid(ball_color),
             background_fill=self.bg_editor.fill(),
             logo_shape=str(self.logo_shape.currentData() or "rounded"),
+            logo_corner_radius=self.logo_radius.value() / 100.0,
             logo_scale=self.logo_scale.value() / 100.0,
             logo_padding=self.logo_padding.value() / 100.0,
             logo_background=self.logo_bg.color(),

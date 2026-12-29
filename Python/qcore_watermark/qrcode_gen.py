@@ -3,7 +3,7 @@
 编码部分对齐 iOS `QCQREncode.h`：Numeric / Alphanumeric / Byte 混合分段、ECI 26、
 Reed-Solomon 分块交织、8 种掩码罚分自动选择、版本与纠错自动提升。
 渲染部分提供草料式可配置样式：14 种码点形状、13 种码眼样式、纯色 / 线性渐变 /
-径向渐变 / 前景图填充、码眼自定义内外颜色、码背景、码边距、Logo 形状/大小/底色与
+径向渐变 / 前景图填充、码眼自定义内外颜色、码背景、码边距、Logo 形状/圆角/大小/底色与
 阴影留白，以及 8 套内置风格预设。
 """
 
@@ -210,6 +210,7 @@ class QRCodeStyle:
     eye_ball_fill: ColorFill = field(default_factory=lambda: ColorFill("solid", (0, 0, 0, 255)))
     background_fill: ColorFill = field(default_factory=lambda: ColorFill("solid", (255, 255, 255, 255)))
     logo_shape: str = "rounded"        # original/rounded/circle
+    logo_corner_radius: float = 0.42   # 圆角占短边比例 0..0.5，仅 logo_shape="rounded" 生效
     logo_scale: float = 0.22           # 占整张图片边长的比例 0.08..0.32
     logo_padding: float = 0.06         # 白底留白占 Logo 区域比例 0..0.20
     logo_background: Tuple[int, int, int, int] = (255, 255, 255, 255)
@@ -257,6 +258,7 @@ def _style(
     eye_ball_fill=None,
     background_fill=None,
     logo_shape="rounded",
+    logo_corner_radius=0.42,
     logo_scale=0.22,
     logo_padding=0.06,
     logo_background=(255, 255, 255, 255),
@@ -271,6 +273,7 @@ def _style(
         eye_ball_fill=eye_ball_fill or solid((0, 0, 0)),
         background_fill=background_fill or solid((255, 255, 255)),
         logo_shape=logo_shape,
+        logo_corner_radius=logo_corner_radius,
         logo_scale=logo_scale,
         logo_padding=logo_padding,
         logo_background=_rgba(logo_background),
@@ -1429,6 +1432,11 @@ def render_qr_image(
         center_y = side // 2
         back_x0 = center_x - backing_side // 2
         back_y0 = center_y - backing_side // 2
+        # Logo / 底色圆角比例占短边：0=直角，0.5=半圆（圆形），与 iOS 端保持一致。
+        radius_ratio = float(style.logo_corner_radius)
+        if not math.isfinite(radius_ratio):
+            radius_ratio = 0.42
+        radius_ratio = max(0.0, min(0.5, radius_ratio))
         if pad > 0 or style.logo_shape in ("rounded", "circle"):
             back_mask = Image.new("L", (backing_side * 2, backing_side * 2), 0)
             bdraw = ImageDraw.Draw(back_mask)
@@ -1436,7 +1444,7 @@ def render_qr_image(
                 bdraw.ellipse([0, 0, backing_side * 2 - 1, backing_side * 2 - 1], fill=255)
             elif style.logo_shape == "rounded":
                 bdraw.rounded_rectangle([0, 0, backing_side * 2 - 1, backing_side * 2 - 1],
-                                        radius=backing_side * 0.42, fill=255)
+                                        radius=backing_side * 2 * radius_ratio, fill=255)
             else:
                 bdraw.rectangle([0, 0, backing_side * 2 - 1, backing_side * 2 - 1], fill=255)
             back_mask = back_mask.resize((backing_side, backing_side), Image.Resampling.LANCZOS)
@@ -1454,7 +1462,8 @@ def render_qr_image(
         if style.logo_shape == "circle":
             ldraw.ellipse([0, 0, lw * 2 - 1, lh * 2 - 1], fill=255)
         elif style.logo_shape == "rounded":
-            ldraw.rounded_rectangle([0, 0, lw * 2 - 1, lh * 2 - 1], radius=min(lw, lh) * 0.42, fill=255)
+            ldraw.rounded_rectangle([0, 0, lw * 2 - 1, lh * 2 - 1],
+                                    radius=min(lw, lh) * 2 * radius_ratio, fill=255)
         else:
             ldraw.rectangle([0, 0, lw * 2 - 1, lh * 2 - 1], fill=255)
         logo_mask = logo_mask.resize((lw, lh), Image.Resampling.LANCZOS)

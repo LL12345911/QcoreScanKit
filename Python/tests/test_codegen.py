@@ -109,6 +109,7 @@ class CodeGenAlgorithmTests(unittest.TestCase):
             eye_ball_fill=qrcode_gen.solid("#FF5500"),
             background_fill=qrcode_gen.solid("#F5F7FB"),
             logo_shape="circle",
+            logo_corner_radius=0.35,
             logo_scale=0.24,
             logo_padding=0.08,
             logo_background=(255, 255, 255, 255),
@@ -124,6 +125,28 @@ class CodeGenAlgorithmTests(unittest.TestCase):
         rgb = img.convert("RGB")
         colors = rgb.getcolors(maxcolors=10_000_000) or []
         self.assertGreater(len(colors), 8)
+
+        # Logo 圆角可配置：0% 为直角，50% 接近圆形；默认 42%。
+        self.assertEqual(qrcode_gen.QRCodeStyle().logo_corner_radius, 0.42)
+        corner_logo = Image.new("RGBA", (120, 120), (220, 40, 40, 255))
+        base_style = qrcode_gen.QRCodeStyle(
+            logo_shape="rounded",
+            logo_corner_radius=0.0,
+            logo_scale=0.30,
+            logo_padding=0.0,
+            logo_background=(255, 255, 255, 255),
+        )
+        qr_opts = qrcode_gen.QRGenerateOptions(ec_level="H", pixel_size=400, quiet_zone=4)
+        img_square = qrcode_gen.render_qr_image("LOGO-RADIUS-2026", qr_opts, base_style, corner_logo)
+        base_style.logo_corner_radius = 0.5
+        img_circle_corner = qrcode_gen.render_qr_image("LOGO-RADIUS-2026", qr_opts, base_style, corner_logo)
+        base_style.logo_corner_radius = 0.2
+        img_small_radius = qrcode_gen.render_qr_image("LOGO-RADIUS-2026", qr_opts, base_style, corner_logo)
+        self.assertNotEqual(img_square.tobytes(), img_circle_corner.tobytes())
+        self.assertNotEqual(img_small_radius.tobytes(), img_circle_corner.tobytes())
+        # 400px 画布、Logo 占比 30%、留白 0：Logo 区域从 (140,140) 到 (260,260)
+        self.assertEqual(img_square.getpixel((142, 142)), (220, 40, 40, 255))
+        self.assertNotEqual(img_circle_corner.getpixel((142, 142)), (220, 40, 40, 255))
 
     def test_qr_extended_shapes_eye_styles_and_image_fills(self):
         from qcore_watermark.decoder import DecodeOptions, decode_qr_all
@@ -419,9 +442,14 @@ class CodeGenGuiTests(unittest.TestCase):
         Image.new("RGBA", (96, 96), (30, 120, 220, 255)).save(logo_path)
         tab.logo_edit.setText(str(logo_path))
         tab.logo_shape.setCurrentIndex(tab.logo_shape.findData("circle"))
+        self.assertFalse(tab.logo_radius.isEnabled())
+        tab.logo_shape.setCurrentIndex(tab.logo_shape.findData("rounded"))
+        self.assertTrue(tab.logo_radius.isEnabled())
+        tab.logo_radius.setValue(18)
         tab.logo_scale.setValue(20)
         tab.generate_preview()
         self.assertEqual(tab.result.status_label.text(), "生成成功")
+        self.assertAlmostEqual(tab._qr_style().logo_corner_radius, 0.18)
         self.assertIn("logo.png", dict(tab.result._details).get("Logo", "") or tab.result.get_text())
         tab.logo_edit.clear()
         tab.generate_preview()
