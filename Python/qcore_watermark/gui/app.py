@@ -291,6 +291,7 @@ class WatermarkApp(QMainWindow):
         main_layout.addWidget(self.log_panel)
 
         status_bar = QWidget()
+        status_bar.setObjectName("appStatusBar")
         status_layout = QHBoxLayout(status_bar)
         status_layout.setContentsMargins(22, 6, 22, 8)
         status_layout.setSpacing(8)

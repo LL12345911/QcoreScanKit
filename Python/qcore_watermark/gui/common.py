@@ -356,12 +356,16 @@ class ThemeManager:
     def apply(self) -> None:
         pal = self.palette
         assets = ASSETS_DIR.resolve().as_posix()
+        chev_suffix = "dark" if self.name == "dark" else "light"
+        chev_down = f"{assets}/chevron_{chev_suffix}.png"
+        chev_up = f"{assets}/chevron_up_{chev_suffix}.png"
         qss = f"""
         QWidget {{ background: {pal['bg']}; color: {pal['text']}; font-size: 13px; }}
         QMainWindow, QDialog {{ background: {pal['bg']}; }}
         QFrame#card, QFrame#resultCard {{ background: {pal['card']}; border: 1px solid {pal['border']}; border-radius: 14px; }}
         QFrame#cardAccent {{ background: {pal['accent']}; border: none; border-radius: 2px; }}
         QFrame#appHeader {{ background: {pal['header']}; border: none; border-bottom: 1px solid {pal['border']}; }}
+        QWidget#appStatusBar {{ background: {pal['header']}; border-top: 1px solid {pal['border']}; }}
         QFrame#currentImageChip {{ background: {pal['bg']}; border: 1px solid {pal['border']}; border-radius: 11px; }}
         QFrame#currentImageChip:hover {{ border-color: {pal['accent']}; background: {pal['accent_soft']}; }}
         QFrame#sidebar {{ background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 {pal['sidebar_top']}, stop:1 {pal['sidebar']}); border: none; }}
@@ -424,15 +428,15 @@ class ThemeManager:
         QLineEdit#dropTarget[dragActive="true"] {{ border: 2px dashed {pal['accent']}; background: {pal['accent_soft']}; }}
         QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled, QDoubleSpinBox:disabled {{ color: {pal['hint']}; background: {pal['bg']}; }}
         QComboBox::drop-down {{ border: none; width: 24px; }}
-        QComboBox::down-arrow {{ image: url("{assets}/chevron.png"); width: 11px; height: 11px; }}
+        QComboBox::down-arrow {{ image: url("{chev_down}"); width: 11px; height: 11px; }}
         QSpinBox::up-button, QDoubleSpinBox::up-button {{ subcontrol-origin: border; subcontrol-position: top right;
             width: 20px; margin: 3px 3px 0 0; border: none; background: transparent; }}
         QSpinBox::down-button, QDoubleSpinBox::down-button {{ subcontrol-origin: border; subcontrol-position: bottom right;
             width: 20px; margin: 0 3px 3px 0; border: none; background: transparent; }}
         QSpinBox::up-button:hover, QDoubleSpinBox::up-button:hover,
         QSpinBox::down-button:hover, QDoubleSpinBox::down-button:hover {{ background: {pal['accent_soft']}; border-radius: 4px; }}
-        QSpinBox::up-arrow, QDoubleSpinBox::up-arrow {{ image: url("{assets}/chevron_up.png"); width: 9px; height: 9px; }}
-        QSpinBox::down-arrow, QDoubleSpinBox::down-arrow {{ image: url("{assets}/chevron.png"); width: 9px; height: 9px; }}
+        QSpinBox::up-arrow, QDoubleSpinBox::up-arrow {{ image: url("{chev_up}"); width: 9px; height: 9px; }}
+        QSpinBox::down-arrow, QDoubleSpinBox::down-arrow {{ image: url("{chev_down}"); width: 9px; height: 9px; }}
         QPlainTextEdit, QTextEdit {{ background: {pal['input']}; color: {pal['text']}; border: 1px solid {pal['border']};
             border-radius: 10px; padding: 9px; selection-background-color: {pal['accent']}; selection-color: {pal['on_accent']}; }}
         QPlainTextEdit:focus, QTextEdit:focus {{ border: 1px solid {pal['accent']}; }}
@@ -885,10 +889,10 @@ class ImageViewerDialog(QDialog):
             "QComboBox QAbstractItemView { background: #141F30; color: #EAF1FF; border: 1px solid #2A3D57;"
             " selection-background-color: #24406A; selection-color: #FFFFFF; outline: 0; }"
             "QComboBox::drop-down { border: none; width: 20px; }"
-            f'QComboBox::down-arrow {{ image: url("{assets}/chevron.png"); width: 10px; height: 10px; }}'
+            f'QComboBox::down-arrow {{ image: url("{assets}/chevron_dark.png"); width: 10px; height: 10px; }}'
             "QSpinBox::up-button, QSpinBox::down-button { width: 16px; border: none; background: transparent; }"
-            f'QSpinBox::up-arrow {{ image: url("{assets}/chevron_up.png"); width: 8px; height: 8px; }}'
-            f'QSpinBox::down-arrow {{ image: url("{assets}/chevron.png"); width: 8px; height: 8px; }}'
+            f'QSpinBox::up-arrow {{ image: url("{assets}/chevron_up_dark.png"); width: 8px; height: 8px; }}'
+            f'QSpinBox::down-arrow {{ image: url("{assets}/chevron_dark.png"); width: 8px; height: 8px; }}'
             "QListWidget#viewerThumbs { background: #0E1623; border: 1px solid #223149; border-radius: 10px;"
             " padding: 4px; outline: 0; }"
             "QListWidget#viewerThumbs::item { border: 2px solid transparent; border-radius: 8px; padding: 2px;"

@@ -418,6 +418,7 @@ class GuiFeatureTests(unittest.TestCase):
                      "nav_decode.png", "nav_decode_active.png",
                      "nav_extract.png", "nav_extract_active.png",
                      "check.png", "chevron.png",
+                     "chevron_light.png", "chevron_dark.png", "chevron_up_light.png", "chevron_up_dark.png",
                      "checkbox_off.png", "checkbox_on.png", "checkbox_on_hover.png",
                      "checkbox_off_disabled.png", "checkbox_on_disabled.png",
                      "radio_off.png", "radio_on.png", "radio_on_hover.png",
@@ -425,7 +426,8 @@ class GuiFeatureTests(unittest.TestCase):
             self.assertTrue(asset_path(name).is_file(), name)
         sheet = self.qt_app.styleSheet()
         for token in ("checkbox_on.png", "radio_on.png", "QPushButton#sidebarButton:checked",
-                      "#45617E", "#86A9CA", "border-left: 4px solid", "QSlider::handle:horizontal"):
+                      "#45617E", "#86A9CA", "border-left: 4px solid", "QSlider::handle:horizontal",
+                      "QWidget#appStatusBar"):
             self.assertIn(token, sheet)
         self.assertEqual(app.nav_buttons["generate"].styleSheet(), "")
         app.show()
