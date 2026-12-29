@@ -227,109 +227,145 @@ static UIImage *QCQRStyleIconImage(CGSize size, void (^draw)(CGContextRef ctx, C
     }];
 }
 
-static void QCQRDrawModuleGlyph(CGContextRef ctx, CGRect rect, QCQRModuleShape shape) {
-    CGFloat side = MIN(rect.size.width, rect.size.height);
-    CGRect box = CGRectMake(CGRectGetMidX(rect) - side * 0.36, CGRectGetMidY(rect) - side * 0.36,
-                            side * 0.72, side * 0.72);
-    CGFloat cell = box.size.width;
-    CGPoint center = CGPointMake(CGRectGetMidX(box), CGRectGetMidY(box));
+/// 码点形状选择器使用的 10×10 示例码阵，与 Python _MODULE_ICON_SAMPLE 对齐。
+static const uint8_t kQCQRModuleGlyphSample[10][10] = {
+    {1, 0, 1, 0, 0, 0, 1, 0, 1, 0},
+    {0, 0, 0, 1, 1, 1, 0, 1, 1, 1},
+    {1, 1, 1, 0, 1, 0, 0, 1, 1, 0},
+    {0, 1, 1, 1, 1, 0, 0, 0, 0, 0},
+    {1, 0, 0, 0, 0, 1, 1, 1, 1, 1},
+    {0, 1, 0, 1, 0, 0, 0, 0, 1, 1},
+    {1, 1, 0, 0, 0, 1, 1, 1, 0, 0},
+    {0, 0, 1, 1, 0, 1, 1, 0, 0, 1},
+    {1, 0, 0, 1, 1, 0, 1, 1, 1, 1},
+    {0, 0, 1, 0, 1, 1, 1, 0, 0, 0},
+};
+
+static void QCQRAddModuleGlyphSubpath(CGMutablePathRef path, CGRect rect, QCQRModuleShape shape,
+                                      CGFloat cell, int row, int col,
+                                      BOOL darkRight, BOOL darkDown) {
+    CGFloat cx = CGRectGetMidX(rect), cy = CGRectGetMidY(rect);
     switch (shape) {
-        case QCQRModuleShapeSquare:
-            CGContextFillRect(ctx, box);
-            break;
-        case QCQRModuleShapeRounded:
-        case QCQRModuleShapeTile: {
-            CGFloat inset = (shape == QCQRModuleShapeTile) ? cell * 0.10 : 0.0;
-            CGMutablePathRef p = CGPathCreateMutable();
-            QCQRIconAddRoundedRect(p, CGRectInset(box, inset, inset), cell * 0.24);
-            CGContextAddPath(ctx, p); CGContextFillPath(ctx); CGPathRelease(p);
+        case QCQRModuleShapeRounded: {
+            CGFloat radius = MIN(cell * 0.5, MAX(1.0, cell * 0.24));
+            QCQRIconAddRoundedRect(path, rect, radius);
             break;
         }
         case QCQRModuleShapeCircle:
         case QCQRModuleShapeDotSmall: {
             CGFloat inset = (shape == QCQRModuleShapeCircle) ? cell * 0.08 : cell * 0.22;
-            CGContextFillEllipseInRect(ctx, CGRectInset(box, inset, inset));
+            CGPathAddEllipseInRect(path, NULL, CGRectInset(rect, inset, inset));
             break;
         }
         case QCQRModuleShapeDotSquare:
-            CGContextFillRect(ctx, CGRectInset(box, cell * 0.24, cell * 0.24));
+            CGPathAddRect(path, NULL, CGRectInset(rect, cell * 0.24, cell * 0.24));
             break;
         case QCQRModuleShapeDiamond: {
-            CGMutablePathRef p = CGPathCreateMutable();
-            QCQRIconAddDiamond(p, box);
-            CGContextAddPath(ctx, p); CGContextFillPath(ctx); CGPathRelease(p);
+            CGFloat inset = MAX(0.5, cell * 0.02);
+            QCQRIconAddDiamond(path, CGRectInset(rect, inset, inset));
             break;
         }
         case QCQRModuleShapeStar:
         case QCQRModuleShapeStarThin: {
             CGFloat radius = (shape == QCQRModuleShapeStar) ? cell * 0.5 : cell * 0.48;
-            double exp = (shape == QCQRModuleShapeStar) ? 2.5 : 2.9;
-            CGPathRef p = QCQRIconCreateStarPath(center, radius, exp);
-            CGContextAddPath(ctx, p); CGContextFillPath(ctx); CGPathRelease(p);
+            double exponent = (shape == QCQRModuleShapeStar) ? 2.5 : 2.9;
+            CGPathRef star = QCQRIconCreateStarPath(CGPointMake(cx, cy), radius, exponent);
+            CGPathAddPath(path, NULL, star);
+            CGPathRelease(star);
+            break;
+        }
+        case QCQRModuleShapeTile: {
+            CGFloat inset = cell * 0.11;
+            CGRect box = CGRectInset(rect, inset, inset);
+            CGFloat radius = MIN(cell * 0.24, box.size.width * 0.5);
+            QCQRIconAddRoundedRect(path, box, radius);
             break;
         }
         case QCQRModuleShapeStripe:
         case QCQRModuleShapeHStripe:
         case QCQRModuleShapeVStripe: {
             BOOL horiz = (shape == QCQRModuleShapeHStripe) ||
-                         (shape == QCQRModuleShapeStripe && ((0 * 5 + 0 * 3) % 3) == 0);
-            if (shape == QCQRModuleShapeStripe) horiz = YES;
-            CGFloat bw = horiz ? cell * 0.78 : cell * 0.32;
-            CGFloat bh = horiz ? cell * 0.32 : cell * 0.78;
-            if (shape == QCQRModuleShapeStripe) {
-                // 条纹图标用一横一竖两颗胶囊示意横竖交替。
-                CGMutablePathRef p = CGPathCreateMutable();
-                QCQRIconAddRoundedRect(p, CGRectMake(center.x - cell * 0.42, center.y - cell * 0.38, cell * 0.84, cell * 0.26), cell * 0.13);
-                QCQRIconAddRoundedRect(p, CGRectMake(center.x - cell * 0.44, center.y - cell * 0.42, cell * 0.26, cell * 0.84), cell * 0.13);
-                CGContextAddPath(ctx, p); CGContextFillPath(ctx); CGPathRelease(p);
-            } else {
-                CGMutablePathRef p = CGPathCreateMutable();
-                QCQRIconAddRoundedRect(p, CGRectMake(center.x - bw * 0.5, center.y - bh * 0.5, bw, bh), MIN(bw, bh) * 0.5);
-                CGContextAddPath(ctx, p); CGContextFillPath(ctx); CGPathRelease(p);
-            }
+                         (shape == QCQRModuleShapeStripe && ((row * 5 + col * 3) % 3) == 0);
+            CGFloat bw = horiz ? cell * 0.78 : cell * 0.38;
+            CGFloat bh = horiz ? cell * 0.38 : cell * 0.78;
+            CGRect bar = CGRectMake(cx - bw * 0.5, cy - bh * 0.5, bw, bh);
+            QCQRIconAddRoundedRect(path, bar, MIN(bw, bh) * 0.5);
             break;
         }
         case QCQRModuleShapeLiquid:
         case QCQRModuleShapeLiquidRound: {
-            CGMutablePathRef p = CGPathCreateMutable();
-            if (shape == QCQRModuleShapeLiquidRound) {
-                CGPathAddEllipseInRect(p, NULL, CGRectMake(center.x - cell * 0.44, center.y - cell * 0.40, cell * 0.48, cell * 0.48));
-                CGPathAddEllipseInRect(p, NULL, CGRectMake(center.x - cell * 0.04, center.y - cell * 0.04, cell * 0.48, cell * 0.48));
-                QCQRIconAddRoundedRect(p, CGRectMake(center.x - cell * 0.20, center.y - cell * 0.18, cell * 0.34, cell * 0.30), cell * 0.14);
-            } else {
-                QCQRIconAddRoundedRect(p, CGRectMake(center.x - cell * 0.42, center.y - cell * 0.42, cell * 0.50, cell * 0.50), cell * 0.18);
-                CGPathAddEllipseInRect(p, NULL, CGRectMake(center.x - cell * 0.02, center.y - cell * 0.28, cell * 0.42, cell * 0.42));
-                QCQRIconAddRoundedRect(p, CGRectMake(center.x - cell * 0.30, center.y + cell * 0.02, cell * 0.36, cell * 0.36), cell * 0.10);
+            CGFloat connectW = cell * 0.62;
+            if (darkRight) {
+                CGRect h = CGRectMake(cx, cy - connectW * 0.5, cell, connectW);
+                QCQRIconAddRoundedRect(path, h, connectW * 0.5);
+                CGPathAddEllipseInRect(path, NULL, CGRectMake(cx + cell - connectW * 0.5,
+                                                              cy - connectW * 0.5,
+                                                              connectW, connectW));
             }
-            CGContextAddPath(ctx, p); CGContextFillPath(ctx); CGPathRelease(p);
+            if (darkDown) {
+                CGRect v = CGRectMake(cx - connectW * 0.5, cy, connectW, cell);
+                QCQRIconAddRoundedRect(path, v, connectW * 0.5);
+                CGPathAddEllipseInRect(path, NULL, CGRectMake(cx - connectW * 0.5,
+                                                              cy + cell - connectW * 0.5,
+                                                              connectW, connectW));
+            }
+            if (shape == QCQRModuleShapeLiquidRound) {
+                CGPathAddEllipseInRect(path, NULL, CGRectInset(rect, -cell * 0.05, -cell * 0.05));
+            } else {
+                int kind = (row * 7 + col * 13) % 3;
+                if (kind == 0) {
+                    QCQRIconAddRoundedRect(path, rect, cell * 0.36);
+                } else if (kind == 1) {
+                    CGPathAddEllipseInRect(path, NULL, CGRectInset(rect, cell * 0.04, cell * 0.04));
+                } else {
+                    QCQRIconAddRoundedRect(path, rect, cell * 0.22);
+                }
+            }
             break;
         }
         case QCQRModuleShapeGrid: {
-            CGMutablePathRef p = CGPathCreateMutable();
-            CGFloat half = cell * 0.40;
-            QCQRIconAddRoundedRect(p, CGRectMake(center.x - half, center.y - half, half * 0.72, cell * 0.18), cell * 0.04);
-            QCQRIconAddRoundedRect(p, CGRectMake(center.x + half - half * 0.72, center.y - half, half * 0.72, cell * 0.18), cell * 0.04);
-            QCQRIconAddRoundedRect(p, CGRectMake(center.x - half, center.y + half - cell * 0.18, half * 0.72, cell * 0.18), cell * 0.04);
-            QCQRIconAddRoundedRect(p, CGRectMake(center.x + half - half * 0.72, center.y + half - cell * 0.18, half * 0.72, cell * 0.18), cell * 0.04);
-            QCQRIconAddRoundedRect(p, CGRectMake(center.x - half + cell * 0.28, center.y - half, cell * 0.16, cell * 0.80), cell * 0.04);
-            QCQRIconAddRoundedRect(p, CGRectMake(center.x + half - cell * 0.44, center.y - half, cell * 0.16, cell * 0.80), cell * 0.04);
-            CGContextAddPath(ctx, p); CGContextFillPath(ctx); CGPathRelease(p);
-            break;
-        }
-        case QCQRModuleShapeBar: {
-            for (int i = 0; i < 3; i++) {
-                CGRect r = CGRectMake(CGRectGetMinX(box), CGRectGetMinY(box) + (CGFloat)i * cell * 0.30,
-                                      cell, cell * 0.18);
-                CGMutablePathRef p = CGPathCreateMutable();
-                QCQRIconAddRoundedRect(p, r, cell * 0.09);
-                CGContextAddPath(ctx, p); CGContextFillPath(ctx); CGPathRelease(p);
+            CGFloat inset = cell * 0.16;
+            CGPathAddRect(path, NULL, CGRectInset(rect, inset, inset));
+            CGFloat bar = MAX(1.0, (CGFloat)lround((double)(cell * 0.24)));
+            if (darkRight) {
+                CGPathAddRect(path, NULL, CGRectMake(cx, cy - bar * 0.5, cell, bar));
+            }
+            if (darkDown) {
+                CGPathAddRect(path, NULL, CGRectMake(cx - bar * 0.5, cy, bar, cell));
             }
             break;
         }
         default:
-            CGContextFillRect(ctx, box);
+            CGPathAddRect(path, NULL, rect);
             break;
     }
+}
+
+static void QCQRDrawModuleGlyph(CGContextRef ctx, CGRect rect, QCQRModuleShape shape) {
+    // 在 120×120 逻辑坐标中绘制，与 Python 端 cell=12 的码点几何保持一致。
+    const CGFloat logicalSide = 120.0;
+    const CGFloat cell = 12.0;
+    CGFloat side = MIN(rect.size.width, rect.size.height);
+    CGFloat glyphSide = side * 0.86;
+    CGFloat scale = glyphSide / logicalSide;
+    CGContextSaveGState(ctx);
+    CGContextTranslateCTM(ctx, CGRectGetMidX(rect) - glyphSide * 0.5,
+                          CGRectGetMidY(rect) - glyphSide * 0.5);
+    CGContextScaleCTM(ctx, scale, scale);
+    CGMutablePathRef path = CGPathCreateMutable();
+    for (int row = 0; row < 10; row++) {
+        for (int col = 0; col < 10; col++) {
+            if (!kQCQRModuleGlyphSample[row][col]) { continue; }
+            BOOL darkRight = (col + 1 < 10) && kQCQRModuleGlyphSample[row][col + 1];
+            BOOL darkDown = (row + 1 < 10) && kQCQRModuleGlyphSample[row + 1][col];
+            CGRect cellRect = CGRectMake((CGFloat)col * cell, (CGFloat)row * cell, cell, cell);
+            QCQRAddModuleGlyphSubpath(path, cellRect, shape, cell, row, col, darkRight, darkDown);
+        }
+    }
+    CGContextAddPath(ctx, path);
+    CGContextFillPath(ctx);
+    CGPathRelease(path);
+    CGContextRestoreGState(ctx);
 }
 
 static void QCQRDrawEyeGlyph(CGContextRef ctx, CGRect rect, QCQREyeShape frame, QCQREyeShape ball) {
