@@ -66,7 +66,7 @@ jobs:
         shell: bash
         run: |
           sudo apt-get update
-          sudo apt-get install -y libegl1 libgl1 libxkbcommon-x11-0 libxcb-cursor0 libfontconfig1
+          sudo apt-get install -y libegl1 libgl1 libxkbcommon-x11-0 libxcb-cursor0 libfontconfig1 zstd
 
       - name: Build macOS app
         if: matrix.target == 'macos'
@@ -99,6 +99,11 @@ jobs:
           else
             test -d "dist/${{ matrix.target }}/QcoreWatermark.app"
           fi
+          if [ "${{ matrix.target }}" = "linux" ]; then
+            ls dist/linux/*.tar.gz dist/linux/*.deb dist/linux/*.rpm dist/linux/*.pkg.tar.*
+          elif [ "${{ matrix.target }}" = "linux-musl" ]; then
+            ls dist/linux-musl/*.tar.gz dist/linux-musl/*.apk
+          fi
 
       - name: Upload desktop package
         uses: actions/upload-artifact@v4
@@ -107,4 +112,8 @@ jobs:
           path: |
             Python/dist/${{ matrix.target }}/*.zip
             Python/dist/${{ matrix.target }}/*.tar.gz
+            Python/dist/${{ matrix.target }}/*.deb
+            Python/dist/${{ matrix.target }}/*.rpm
+            Python/dist/${{ matrix.target }}/*.apk
+            Python/dist/${{ matrix.target }}/*.pkg.tar.*
           if-no-files-found: error
