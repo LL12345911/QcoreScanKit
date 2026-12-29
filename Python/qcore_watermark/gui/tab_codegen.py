@@ -6,7 +6,7 @@ import time
 from pathlib import Path
 from typing import Any, Optional, Sequence, Tuple
 
-from PIL import Image
+from PIL import Image, ImageChops, ImageDraw
 
 from PySide6.QtCore import QSignalBlocker, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QIcon, QImage, QPalette, QPixmap
@@ -263,10 +263,23 @@ def _eye_shape_icon(frame_shape: str, ball_shape: str, size: int = 28,
     side = cell * 7
     frame = Image.new("L", (side, side), 0)
     ball = Image.new("L", (side, side), 0)
-    _draw_eye_masks(frame, ball, 0, 0, cell, frame_shape, ball_shape, 0)
-    merged = Image.new("L", (side, side), 0)
-    merged.paste(frame)
-    merged.paste(ball)
+    if frame_shape == "four_eye":
+        # 四码眼图标：加粗外框 + 居中细小方点，与选择器参考图一致。
+        fdraw = ImageDraw.Draw(frame)
+        bdraw = ImageDraw.Draw(ball)
+        fdraw.rectangle((0, 0, side - 1, side - 1), fill=255)
+        inset = int(round(cell * 1.36))
+        fdraw.rectangle((inset, inset, side - 1 - inset, side - 1 - inset), fill=0)
+        half = cell * 0.72
+        cx = cy = (side - 1) / 2.0
+        bdraw.rectangle((cx - half, cy - half, cx + half, cy + half), fill=255)
+    else:
+        # 气泡图标按参考图将尖角放在右下角；眼睛与单圆角使用左上基准朝向。
+        mirror_v = "bubble" in (frame_shape, ball_shape)
+        _draw_eye_masks(frame, ball, 0, 0, cell, frame_shape, ball_shape, 0,
+                        mirror_h=False, mirror_v=mirror_v)
+    # 码眼外框与内点可能重叠，必须取并集而不是直接 paste 覆盖外框。
+    merged = ImageChops.lighter(frame, ball)
     return _shape_qicon(merged, size, color)
 
 

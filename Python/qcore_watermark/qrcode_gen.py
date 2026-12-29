@@ -1256,12 +1256,15 @@ def _draw_eye_shape(draw: ImageDraw.ImageDraw, shape: str, box, fill: int = 255,
 
 
 def _draw_eye_masks(frame_mask: Image.Image, ball_mask: Image.Image, er: int, ec: int, cell: int,
-                    frame_shape: str, ball_shape: str, quiet: int):
+                    frame_shape: str, ball_shape: str, quiet: int,
+                    mirror_h: Optional[bool] = None, mirror_v: Optional[bool] = None):
     """绘制码眼外框（outer - inner 镂空）与内点。"""
     ox = (quiet + ec) * cell
     oy = (quiet + er) * cell
-    mirror_h = ec > 0
-    mirror_v = er > 0
+    if mirror_h is None:
+        mirror_h = ec > 0
+    if mirror_v is None:
+        mirror_v = er > 0
     fdraw = ImageDraw.Draw(frame_mask)
     bdraw = ImageDraw.Draw(ball_mask)
     outer = (ox, oy, ox + 7 * cell - 1, oy + 7 * cell - 1)

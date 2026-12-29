@@ -587,6 +587,32 @@ class CodeGenGuiTests(unittest.TestCase):
         self.qt_app.processEvents()
         assert_icons_visible()
 
+    def test_11_eye_icons_keep_frame_and_reference_orientation(self):
+        from qcore_watermark.gui.tab_codegen import _eye_shape_icon
+
+        # 每个码眼图标必须同时包含外框与内点，并符合参考图朝向：
+        # 眼睛=左上/右下尖角，气泡=右下尖角，单圆角=左上圆角，方正/四码眼=四角直角。
+        cases = {
+            "square": (True, True, True, True),
+            "eye": (True, False, True, False),
+            "bubble": (False, False, True, False),
+            "single_rounded": (False, True, True, True),
+            "four_eye": (True, True, True, True),
+        }
+        for shape, corners in cases.items():
+            icon = _eye_shape_icon(shape, shape, 96)
+            img = icon.pixmap(96, 96).toImage()
+            alpha = lambda x, y: img.pixelColor(x, y).alpha()
+            self.assertGreater(alpha(48, 48), 128, f"{shape} center ball missing")
+            for (x, y), expected in zip(
+                ((1, 1), (94, 1), (94, 94), (1, 94)), corners
+            ):
+                self.assertEqual(alpha(x, y) > 5, expected, f"{shape} corner {(x, y)}")
+        # 外框与内点之间应保留透明间隙，避免内点覆盖外框或整块实心。
+        eye_img = _eye_shape_icon("eye", "eye", 96).pixmap(96, 96).toImage()
+        self.assertGreater(eye_img.pixelColor(4, 48).alpha(), 128)
+        self.assertEqual(eye_img.pixelColor(24, 48).alpha(), 0)
+
     def test_09_all_eye_shape_selections_and_presets_apply(self):
         from qcore_watermark.qrcode_gen import EYE_STYLE_PRESETS, QR_STYLE_PRESETS
 
