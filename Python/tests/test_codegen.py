@@ -613,6 +613,49 @@ class CodeGenGuiTests(unittest.TestCase):
         self.assertGreater(eye_img.pixelColor(4, 48).alpha(), 128)
         self.assertEqual(eye_img.pixelColor(24, 48).alpha(), 0)
 
+    def test_12_module_icons_show_reference_mosaic(self):
+        from PySide6.QtGui import QImage
+        from qcore_watermark.gui.tab_codegen import _module_shape_icon, _MODULE_ICON_SAMPLE
+
+        # 码点图标应为 10×10 微型码阵预览，不再是单个形状符号。
+        self.assertEqual(len(_MODULE_ICON_SAMPLE), 10)
+        for row in _MODULE_ICON_SAMPLE:
+            self.assertEqual(len(row), 10)
+            self.assertTrue(set(row) <= {"#", "."})
+        hashes = set()
+        for _label, key in qrcode_gen.MODULE_SHAPES:
+            icon = _module_shape_icon(key, 96)
+            img = icon.pixmap(96, 96).toImage().convertToFormat(QImage.Format.Format_RGBA8888)
+            data = bytes(img.constBits()[:img.sizeInBytes()])
+            hashes.add(hashlib.md5(data).hexdigest())
+            xs, ys = [], []
+            for y in range(96):
+                for x in range(96):
+                    if img.pixelColor(x, y).alpha() > 32:
+                        xs.append(x)
+                        ys.append(y)
+            coverage = len(xs) / (96 * 96)
+            self.assertGreater(coverage, 0.05, key)
+            self.assertGreaterEqual(max(xs) - min(xs) + 1, 72, key)
+            self.assertGreaterEqual(max(ys) - min(ys) + 1, 72, key)
+        # 14 种形状的图标必须彼此可区分（网格不能退化成普通方块）。
+        self.assertEqual(len(hashes), len(qrcode_gen.MODULE_SHAPES))
+
+    def test_13_grid_module_shape_renders_lattice(self):
+        opts = qrcode_gen.QRGenerateOptions(pixel_size=480)
+        text = "https://caroltech.cn/styles/grid"
+        square = qrcode_gen.render_qr_image(
+            text, opts, qrcode_gen.QRCodeStyle(module_shape="square")
+        ).convert("L")
+        grid = qrcode_gen.render_qr_image(
+            text, opts, qrcode_gen.QRCodeStyle(module_shape="grid")
+        ).convert("L")
+        sq_dark = sum(1 for v in square.tobytes() if v < 128) / (480 * 480)
+        gr_dark = sum(1 for v in grid.tobytes() if v < 128) / (480 * 480)
+        self.assertGreater(sq_dark, 0.2)
+        self.assertLess(gr_dark, sq_dark * 0.85)
+        self.assertNotEqual(square.tobytes(), grid.tobytes())
+
     def test_09_all_eye_shape_selections_and_presets_apply(self):
         from qcore_watermark.qrcode_gen import EYE_STYLE_PRESETS, QR_STYLE_PRESETS
 

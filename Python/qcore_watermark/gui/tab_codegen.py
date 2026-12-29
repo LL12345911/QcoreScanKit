@@ -221,39 +221,62 @@ def _mask_rgba(mask: Image.Image, color: Tuple[int, int, int, int]) -> Image.Ima
 def _shape_qicon(mask: Image.Image, size: int, color: Tuple[int, int, int, int]) -> QIcon:
     """生成带 Normal / Selected 两套配色的形状图标，避免选中行图标看不清。"""
     icon = QIcon()
-    icon.addPixmap(_pil_to_pixmap(_mask_rgba(mask, color), size), QIcon.Mode.Normal)
     app = QApplication.instance()
     selected = (255, 255, 255, 255)
     if app is not None:
         c = app.palette().color(QPalette.ColorRole.HighlightedText)
         selected = (c.red(), c.green(), c.blue(), 255)
-    icon.addPixmap(_pil_to_pixmap(_mask_rgba(mask, selected), size), QIcon.Mode.Selected)
+    normal_rgba = _mask_rgba(mask, color)
+    selected_rgba = _mask_rgba(mask, selected)
+    # 同时提供 1x/2x 位图，避免 Retina 屏上 10×10 微型码阵被放大后发虚。
+    for dpr in (1, 2):
+        for pix, mode in (
+            (_pil_to_pixmap(normal_rgba, size * dpr), QIcon.Mode.Normal),
+            (_pil_to_pixmap(selected_rgba, size * dpr), QIcon.Mode.Selected),
+        ):
+            pix.setDevicePixelRatio(float(dpr))
+            icon.addPixmap(pix, mode)
     return icon
+
+
+# 码点形状选择器图标使用的 10×10 示例码阵，与 iOS QCQRDrawModuleGlyph 对齐，
+# 让每个预设都呈现为对应形状的微型二维码预览。
+_MODULE_ICON_SAMPLE = (
+    "#.#...#.#.",
+    "...###.###",
+    "###.#..##.",
+    ".####.....",
+    "#....#####",
+    ".#.#....##",
+    "##...###..",
+    "..##.##..#",
+    "#..##.####",
+    "..#.###...",
+)
+_MODULE_ICON_SIZE = 20
+_MODULE_ICON_CELL = 12
+_MODULE_ICON_DIM = 21
+_MODULE_ICON_OFFSET = 7
 
 
 def _module_shape_icon(shape: str, size: int = 28,
                        color: Tuple[int, int, int, int] = (63, 79, 99, 255)) -> QIcon:
-    """绘制单个码点形状图标。
+    """按参考图绘制 10×10 微型二维码预览图标。
 
-    注意：_draw_module_shapes 通过 _is_eye(r, c, dim) 跳过码眼区域，必须使用
-    正常二维码尺寸（dim>=15）并把示例码点放在非码眼位置，否则图标会全透明。
+    示例码阵放在 dim=21 矩阵的右下非码眼区域（行列 7..16），再复用真实码点
+    几何渲染并裁切缩放，保证选择器图标与实际生成效果一致。
     """
-    cell = 36
-    dim = 15
-    if shape in ("grid", "stripe"):
-        # 网格与条纹需要相邻码点才能表现差异，取中心 2x2 区域。
-        rows = cols = (8, 9)
-        crop_box = (8 * cell, 8 * cell, 10 * cell, 10 * cell)
-    else:
-        rows = cols = (7,)
-        crop_box = (7 * cell, 7 * cell, 8 * cell, 8 * cell)
+    cell = _MODULE_ICON_CELL
+    dim = _MODULE_ICON_DIM
+    off = _MODULE_ICON_OFFSET
     mask = Image.new("L", (dim * cell, dim * cell), 0)
     matrix = [[0] * dim for _ in range(dim)]
-    for r in rows:
-        for c in cols:
-            matrix[r][c] = 1
+    for r, row in enumerate(_MODULE_ICON_SAMPLE):
+        for c, ch in enumerate(row):
+            matrix[off + r][off + c] = 1 if ch == "#" else 0
     _draw_module_shapes(mask, matrix, dim, 0, cell, shape)
-    mask = mask.crop(crop_box)
+    side = len(_MODULE_ICON_SAMPLE) * cell
+    mask = mask.crop((off * cell, off * cell, off * cell + side, off * cell + side))
     return _shape_qicon(mask, size, color)
 
 
@@ -893,7 +916,7 @@ class CodeGenTab(BaseTab):
         """按当前主题刷新码点与码眼下拉框的形状示意图。"""
         color = _shape_icon_color()
         for idx, (_label, key) in enumerate(MODULE_SHAPES):
-            self.qr_module.setItemIcon(idx, _module_shape_icon(key, 16, color))
+            self.qr_module.setItemIcon(idx, _module_shape_icon(key, _MODULE_ICON_SIZE, color))
         for idx, (_key, _label, frame, ball) in enumerate(EYE_STYLE_PRESETS):
             self.qr_eye.setItemIcon(idx, _eye_shape_icon(frame, ball, 16, color))
         for combo in (self.qr_module, self.qr_eye):
@@ -910,9 +933,9 @@ class CodeGenTab(BaseTab):
         grid = self._grid()
         self.qr_module = self._combo(MODULE_SHAPES, "square")
         self.qr_eye = self._combo(EYE_SHAPE_OPTIONS, "square")
-        self._refresh_shape_icons()
-        self.qr_module.setIconSize(QSize(16, 16))
+        self.qr_module.setIconSize(QSize(_MODULE_ICON_SIZE, _MODULE_ICON_SIZE))
         self.qr_eye.setIconSize(QSize(16, 16))
+        self._refresh_shape_icons()
         # 兼容旧接口：保留隐藏的外框/内点两段式选择，由组合码眼样式同步。
         self.qr_frame = QComboBox()
         self.qr_ball = QComboBox()
