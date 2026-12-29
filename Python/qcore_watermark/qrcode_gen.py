@@ -1020,7 +1020,7 @@ def _shape_inset(shape: str) -> float:
         "dot_small": 0.22,
         "star": 0.0,
         "star_thin": 0.06,
-        "grid": 0.08,
+        "grid": 0.16,
         "diamond": 0.02,
         "dot_square": 0.24,
         "bar": 0.0,
@@ -1109,10 +1109,11 @@ def _draw_module_shapes(mask: Image.Image, matrix, dim: int, quiet: int, cell: i
             inset = cell * _shape_inset(shape)
             x1 = x0 + cell - 1
             y1 = y0 + cell - 1
-            if shape in ("square", "grid"):
+            if shape == "square":
                 draw.rectangle([x0, y0, x1, y1], fill=255)
-                if shape == "grid":
-                    pass
+            elif shape == "grid":
+                # 网格：模块主体内缩成小方块，再由细连接条搭出网格骨架。
+                draw.rectangle([x0 + inset, y0 + inset, x1 - inset, y1 - inset], fill=255)
             elif shape == "rounded":
                 draw.rounded_rectangle([x0, y0, x1, y1], radius=max(1.0, cell * 0.24), fill=255)
             elif shape == "circle":
@@ -1150,7 +1151,7 @@ def _draw_module_shapes(mask: Image.Image, matrix, dim: int, quiet: int, cell: i
                 draw.rectangle([x0, y0, x1, y1], fill=255)
     if shape == "grid":
         # 网格：相邻深色模块之间补细连接条，中心保持实心确保可采样。
-        bar = max(1, int(round(cell * 0.16)))
+        bar = max(1, int(round(cell * 0.24)))
         for r in range(dim):
             for c in range(dim):
                 if not dark(r, c):

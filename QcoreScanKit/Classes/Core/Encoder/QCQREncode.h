@@ -2187,8 +2187,9 @@ static inline void QCQRAddModuleSubpath(CGMutablePathRef path, CGRect rect, QCQR
             break;
         }
         case QCQRModuleShapeGrid: {
-            CGPathAddRect(path, NULL, rect);
-            CGFloat bar = MAX(1.0, (CGFloat)lround((double)(cell * 0.16)));
+            CGFloat inset = cell * 0.16;
+            CGPathAddRect(path, NULL, CGRectInset(rect, inset, inset));
+            CGFloat bar = MAX(1.0, (CGFloat)lround((double)(cell * 0.24)));
             if (darkRight) {
                 CGPathAddRect(path, NULL, CGRectMake(cx, cy - bar * 0.5, cell, bar));
             }
