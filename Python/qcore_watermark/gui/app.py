@@ -22,7 +22,7 @@ from .common import (
     BaseTab, CurrentImageChip, ThemeManager, ToastLabel, asset_icon, asset_path, asset_pixmap,
     copy_to_clipboard, first_image_path, is_image_path, nav_icon, open_path_external, tinted_icon,
 )
-from .config import GuiConfig, set_active_config
+from .config import GuiConfig, normalize_window_min_size, set_active_config
 from .plugins import PluginManager
 
 BUILTIN_TABS = [
@@ -170,8 +170,14 @@ class WatermarkApp(QMainWindow):
         set_active_config(self.config)
         self.theme = ThemeManager(self.qt_app, theme_name or self.config.get("theme", "light"))
         self.setWindowTitle("QcoreScanKit 图片水印工具")
+        win_cfg = self.config.get("window", {})
+        if not isinstance(win_cfg, dict):
+            win_cfg = {}
+        self._min_window_width, self._min_window_height = normalize_window_min_size(
+            win_cfg.get("min_width"), win_cfg.get("min_height")
+        )
         self.resize(1360, 860)
-        self.setMinimumSize(1120, 720)
+        self.setMinimumSize(self._min_window_width, self._min_window_height)
         geo = self.config.get("geometry", "")
         if isinstance(geo, str) and geo.strip():
             try:
@@ -229,6 +235,15 @@ class WatermarkApp(QMainWindow):
         self.emit("app_ready")
         self.log("欢迎使用 QcoreScanKit 图片水印图形界面（PySide6）。左侧选择功能页，耗时操作均在后台线程执行。")
         self._sync_plugin_summary()
+
+    def apply_window_min_size(self, width: int, height: int, save: bool = True) -> None:
+        """应用并持久化窗口最小宽高，供设置页即时调整。"""
+        w, h = normalize_window_min_size(width, height)
+        self._min_window_width, self._min_window_height = w, h
+        self.setMinimumSize(w, h)
+        if save:
+            self.config.update_section("window", min_width=w, min_height=h)
+            self.config.save()
 
     # ------------------------------------------------------------------ 界面骨架
     def _build_layout(self) -> None:

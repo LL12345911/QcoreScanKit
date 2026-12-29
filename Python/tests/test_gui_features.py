@@ -808,6 +808,55 @@ class GuiFeatureTests(unittest.TestCase):
         self.assertEqual((left, top), (100, 100))
         self.assertEqual((right, bottom), (924, 924))
 
+    def test_082_window_min_size_default_and_settings(self):
+        from PySide6.QtCore import QSize
+        from qcore_watermark.gui.config import (
+            DEFAULT_CONFIG, DEFAULT_MIN_WINDOW_HEIGHT, DEFAULT_MIN_WINDOW_WIDTH, GuiConfig,
+            MIN_WINDOW_HEIGHT_RANGE, MIN_WINDOW_WIDTH_RANGE,
+        )
+
+        # 默认最小宽高比原 1120×720 更紧凑，且写在默认配置中。
+        self.assertEqual((DEFAULT_MIN_WINDOW_WIDTH, DEFAULT_MIN_WINDOW_HEIGHT), (1024, 680))
+        self.assertEqual(DEFAULT_CONFIG["window"],
+                         {"min_width": DEFAULT_MIN_WINDOW_WIDTH, "min_height": DEFAULT_MIN_WINDOW_HEIGHT})
+
+        app = self.app
+        app._select_tab("about")
+        about = app.tab_instances["about"]
+        self.assertEqual(about.min_width_spin.minimum(), MIN_WINDOW_WIDTH_RANGE[0])
+        self.assertEqual(about.min_width_spin.maximum(), MIN_WINDOW_WIDTH_RANGE[1])
+        self.assertEqual(about.min_height_spin.minimum(), MIN_WINDOW_HEIGHT_RANGE[0])
+        self.assertEqual(about.min_height_spin.maximum(), MIN_WINDOW_HEIGHT_RANGE[1])
+
+        # 设置页修改后立即应用到窗口，并持久化到配置文件。
+        about.min_width_spin.setValue(960)
+        about.min_height_spin.setValue(620)
+        self.qt_app.processEvents()
+        self.assertEqual(app.minimumSize(), QSize(960, 620))
+        self.assertEqual(app._min_window_width, 960)
+        self.assertEqual(app._min_window_height, 620)
+        saved = GuiConfig(app.config.path)
+        self.assertEqual(saved.get("window"), {"min_width": 960, "min_height": 620})
+
+        # 低于下限时由输入框范围夹取。
+        about.min_width_spin.setValue(1)
+        about.min_height_spin.setValue(1)
+        self.assertEqual(about.min_width_spin.value(), MIN_WINDOW_WIDTH_RANGE[0])
+        self.assertEqual(about.min_height_spin.value(), MIN_WINDOW_HEIGHT_RANGE[0])
+        self.assertEqual(app.minimumSize(),
+                         QSize(MIN_WINDOW_WIDTH_RANGE[0], MIN_WINDOW_HEIGHT_RANGE[0]))
+
+        # 恢复默认设置后最小宽高和输入框同步回到默认值。
+        yes = __import__("PySide6.QtWidgets", fromlist=["QMessageBox"]).QMessageBox.StandardButton.Yes
+        with mock.patch("qcore_watermark.gui.tab_about.QMessageBox.question", return_value=yes):
+            about._reset_settings()
+        self.assertEqual(app.minimumSize(), QSize(DEFAULT_MIN_WINDOW_WIDTH, DEFAULT_MIN_WINDOW_HEIGHT))
+        self.assertEqual(about.min_width_spin.value(), DEFAULT_MIN_WINDOW_WIDTH)
+        self.assertEqual(about.min_height_spin.value(), DEFAULT_MIN_WINDOW_HEIGHT)
+        saved = GuiConfig(app.config.path)
+        self.assertEqual(saved.get("window"),
+                         {"min_width": DEFAULT_MIN_WINDOW_WIDTH, "min_height": DEFAULT_MIN_WINDOW_HEIGHT})
+
 
 if __name__ == "__main__":
     unittest.main()

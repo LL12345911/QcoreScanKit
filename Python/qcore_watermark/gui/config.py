@@ -10,10 +10,36 @@ from typing import Any, Optional
 
 MAX_RECENT_DIRS = 10
 
+# 窗口最小尺寸默认值及设置页可调范围（宽度下限保证侧边栏 + 内容区基本可用）。
+DEFAULT_MIN_WINDOW_WIDTH = 1024
+DEFAULT_MIN_WINDOW_HEIGHT = 680
+MIN_WINDOW_WIDTH_RANGE = (880, 1920)
+MIN_WINDOW_HEIGHT_RANGE = (560, 1400)
+
+
+def normalize_window_min_size(width: Any, height: Any) -> tuple[int, int]:
+    """校验并夹取窗口最小宽高，非法值回退默认值。"""
+    try:
+        w = int(width)
+    except (TypeError, ValueError):
+        w = DEFAULT_MIN_WINDOW_WIDTH
+    try:
+        h = int(height)
+    except (TypeError, ValueError):
+        h = DEFAULT_MIN_WINDOW_HEIGHT
+    w = max(MIN_WINDOW_WIDTH_RANGE[0], min(MIN_WINDOW_WIDTH_RANGE[1], w))
+    h = max(MIN_WINDOW_HEIGHT_RANGE[0], min(MIN_WINDOW_HEIGHT_RANGE[1], h))
+    return w, h
+
+
 DEFAULT_CONFIG: dict[str, Any] = {
     "theme": "light",
     "last_tab": "generate",
     "geometry": "",
+    "window": {
+        "min_width": DEFAULT_MIN_WINDOW_WIDTH,
+        "min_height": DEFAULT_MIN_WINDOW_HEIGHT,
+    },
     "recent_dirs": {},
     "default_output_dir": "",
     "generate": {

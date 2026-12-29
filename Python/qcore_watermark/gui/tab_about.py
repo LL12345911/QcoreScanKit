@@ -11,12 +11,16 @@ import PIL
 import numpy
 import PySide6
 from PySide6.QtCore import Qt, qVersion
-from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QLabel, QMessageBox, QWidget
+from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QLabel, QMessageBox, QSpinBox, QWidget
 
 from .. import __version__
 from .common import (
     BaseTab, Card, PathPicker, make_button, make_label, make_scroll_body, make_text_edit,
     open_path_external,
+)
+from .config import (
+    DEFAULT_MIN_WINDOW_HEIGHT, DEFAULT_MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT_RANGE,
+    MIN_WINDOW_WIDTH_RANGE,
 )
 from .plugins import EXAMPLE_PLUGIN_SOURCE
 
@@ -71,6 +75,29 @@ class AboutTab(BaseTab):
         theme_row.addWidget(self.toggle_theme_btn)
         theme_row.addStretch(1)
         settings.body.addLayout(theme_row)
+
+        # 窗口最小宽高：默认值更紧凑，可在设置中按屏幕大小调整并立即生效。
+        size_row = QHBoxLayout()
+        size_row.setSpacing(8)
+        size_row.addWidget(make_label("窗口最小宽度", "muted"))
+        self.min_width_spin = QSpinBox()
+        self.min_width_spin.setRange(*MIN_WINDOW_WIDTH_RANGE)
+        self.min_width_spin.setSuffix(" px")
+        self.min_width_spin.setValue(int(getattr(self.app, "_min_window_width", DEFAULT_MIN_WINDOW_WIDTH)))
+        size_row.addWidget(self.min_width_spin)
+        size_row.addSpacing(12)
+        size_row.addWidget(make_label("窗口最小高度", "muted"))
+        self.min_height_spin = QSpinBox()
+        self.min_height_spin.setRange(*MIN_WINDOW_HEIGHT_RANGE)
+        self.min_height_spin.setSuffix(" px")
+        self.min_height_spin.setValue(int(getattr(self.app, "_min_window_height", DEFAULT_MIN_WINDOW_HEIGHT)))
+        size_row.addWidget(self.min_height_spin)
+        size_row.addStretch(1)
+        settings.body.addLayout(size_row)
+        self.min_size_hint = make_label("", "hint")
+        self.min_size_hint.setWordWrap(True)
+        settings.body.addWidget(self.min_size_hint)
+
         config_path = self.config.path if self.config is not None else Path.home() / ".qcore_watermark" / "gui_config.json"
         cfg_label = make_label(f"配置文件：{config_path}", "muted")
         cfg_label.setWordWrap(True)
@@ -78,6 +105,9 @@ class AboutTab(BaseTab):
         settings.body.addWidget(cfg_label)
 
         self._loading_settings = True
+        self.min_width_spin.valueChanged.connect(self._on_min_window_size_changed)
+        self.min_height_spin.valueChanged.connect(self._on_min_window_size_changed)
+        self._update_min_size_hint()
         self.default_out_picker = PathPicker(settings, "默认输出目录", "dir", on_change=self._on_default_out_changed)
         default_out = str(self.config.get("default_output_dir", "") or "") if self.config is not None else ""
         if default_out:
@@ -167,6 +197,22 @@ class AboutTab(BaseTab):
         self._update_theme_label()
         self.toast("已切换主题", "success")
 
+    def _update_min_size_hint(self) -> None:
+        if hasattr(self, "min_size_hint"):
+            self.min_size_hint.setText(
+                f"默认 {DEFAULT_MIN_WINDOW_WIDTH} × {DEFAULT_MIN_WINDOW_HEIGHT} px；"
+                "修改后立即生效，窗口缩小时不会小于该尺寸。"
+            )
+
+    def _on_min_window_size_changed(self, *_args: Any) -> None:
+        if getattr(self, "_loading_settings", False) or self.config is None:
+            return
+        if not hasattr(self, "min_width_spin") or not hasattr(self, "min_height_spin"):
+            return
+        width = self.min_width_spin.value()
+        height = self.min_height_spin.value()
+        self.app.apply_window_min_size(width, height, save=True)
+
     def _on_default_out_changed(self, value: str) -> None:
         if getattr(self, "_loading_settings", False) or self.config is None:
             return
@@ -203,6 +249,9 @@ class AboutTab(BaseTab):
         self._loading_settings = True
         try:
             self.default_out_picker.set("")
+            self.min_width_spin.setValue(DEFAULT_MIN_WINDOW_WIDTH)
+            self.min_height_spin.setValue(DEFAULT_MIN_WINDOW_HEIGHT)
+            self.app.apply_window_min_size(DEFAULT_MIN_WINDOW_WIDTH, DEFAULT_MIN_WINDOW_HEIGHT, save=False)
         finally:
             self._loading_settings = False
         self._update_theme_label()
