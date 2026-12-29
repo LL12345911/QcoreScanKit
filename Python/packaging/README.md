@@ -2,48 +2,60 @@
 
 把 `Python/` 下的 **PySide6** 图形界面打包成**自带运行环境的独立桌面应用**：成品内已包含 Python 解释器、PySide6/Qt、NumPy、Pillow 与项目源码，终端用户**无需安装 Python、pip 或任何依赖**，解压即可使用。
 
-## 一、关键能力：一个平台生成三平台应用包
+## 一、关键能力：一个平台生成多平台、多 CPU、多 Linux 发行版应用包
 
 当前打包脚本支持在**任意一台主机**上生成多平台、多 CPU 架构的独立应用：
 
 | 命令 | 产物 |
 | --- | --- |
-| `bash package_all.sh`（macOS / Linux） | 一次生成三平台默认架构产物 |
-| `bash package_all.sh --arch all` | 一次生成 macOS/Windows/Linux 的 x64 与 arm64 共六套产物 |
-| `package_all.bat`（Windows） | 一次生成三平台默认架构产物 |
+| `bash package_all.sh`（macOS / Linux） | 一次生成全部目标平台默认架构产物（macOS / Windows / Linux glibc / Linux musl） |
+| `bash package_all.sh --arch all` | 一次生成 macOS/Windows/Linux glibc 的 x64+arm64，以及 Linux musl 的七种架构产物 |
+| `package_all.bat`（Windows） | 一次生成全部目标平台默认架构产物 |
+| `bash package_linux.sh --arch all` | 只生成 Linux glibc（x64/arm64）产物 |
+| `bash package_linux_musl.sh --arch all` | 只生成 Alpine/musl Linux 七种架构产物 |
+| `python3 packaging/package.py --target linux-all --arch all` | 只生成 Linux glibc + musl 全部架构产物 |
 | `python3 packaging/package.py --target all --arch all` | 等价的多平台多架构入口 |
 
-支持的 CPU 架构：
+支持的平台与 CPU 架构：
 
-| 平台 | x64 | arm64 | 说明 |
+| 平台 | 运行时来源 | CPU 架构 | 说明 |
 | --- | --- | --- | --- |
-| macOS | ✅ | ✅ | conda-forge PySide6 运行时；主机架构匹配时走 PyInstaller，否则交叉组装 |
-| Windows | ✅ | ✅ | arm64 使用 conda-forge Python 3.14/NumPy/Pillow + PyPI `win_arm64` PySide6 轮子 |
-| Linux | ✅ | ✅ | conda-forge 提供 linux-64 / linux-aarch64 运行时 |
+| macOS | conda-forge PySide6 | x64、arm64 | 主机平台且架构匹配时默认走 PyInstaller `.app`，否则交叉组装 |
+| Windows | conda-forge + PyPI | x64、arm64 | arm64 使用 conda-forge Python 3.14/NumPy/Pillow + PyPI `win_arm64` PySide6 轮子 |
+| Linux glibc 发行版 | conda-forge（glibc 2.17 基线） | x64、arm64 | 兼容 Ubuntu / Debian / CentOS / RHEL / Fedora / Arch / openSUSE 等主流 glibc 发行版；Linux 主机也默认使用可移植运行时，`--native` 可显式改用 PyInstaller |
+| Linux musl 发行版（Alpine 等） | Alpine 官方 APK（v3.24） | x64、arm64、armv7、ppc64le、riscv64、s390x、loongarch64 | 纯 Python 下载并静态组装 Alpine rootfs，无需 Docker / root / apt；最新稳定分支可通过 `QCORE_ALPINE_BRANCH` 覆盖，镜像可通过 `QCORE_ALPINE_MIRROR` 覆盖 |
 
 实现方式：
 
-- **当前主机平台且架构匹配**：使用 PyInstaller 原生构建（macOS → `.app`，Windows → `.exe`，Linux → 可执行目录）；
-- **其他目标平台或 CPU 架构**：通过 `micromamba --platform <目标平台>` 从 conda-forge 下载目标平台的 Python 3（一般为 3.12）+ PySide6 + NumPy + Pillow 运行时，再把 `qcore_watermark` 源码和启动器组装进应用目录；Windows arm64 的 conda-forge 运行时目前为 Python 3.14 且暂无 PySide6 包，自动改用 conda-forge 基础运行时 + PyPI `win_arm64` PySide6-Essentials 轮子。**不需要 Docker、Wine 或目标系统的机器**；
-- 首次交叉打包会自动下载 micromamba 与目标平台 conda 包，缓存到 `Python/.package-cache/`；后续复用缓存；
-- 交叉产物做静态结构校验（Python 运行时、PySide6/Qt 插件、NumPy、Pillow、启动钩子、项目源码、启动器）后再压缩；
-- 也可以用 `--cross-only` 让当前主机平台也走独立运行时方案。
+- **macOS / Windows 当前主机且架构匹配**：默认使用 PyInstaller 原生构建（macOS → `.app`，Windows → `.exe`）；
+- **Linux glibc**：默认不走 PyInstaller，而是通过 `micromamba --platform <目标平台>` 下载 conda-forge 的 glibc 2.17 基线 Python + PySide6 + NumPy + Pillow 运行时并组装，避免产物绑定构建机发行版的 glibc 版本；在 Linux 主机上如需原生构建可显式加 `--native`（仅当前主机与架构匹配时可用）；
+- **Linux musl / Alpine**：解析 Alpine 官方 `APKINDEX`、下载并解压 APK，静态组装运行时，再用内置 ELF `DT_NEEDED` 解析器扫描运行时/Qt 插件/Python/NumPy/Pillow/PySide6，缺失的 soname 自动通过 `provides` 反查补包；启动脚本显式调用包内 `ld-musl-*.so.1` 加载器，并配置 Qt 插件、fontconfig、证书与 Python 环境变量；
+- **其他目标平台或 CPU 架构**：自动交叉组装；**不需要 Docker、Wine 或目标系统的机器**；
+- 首次交叉打包会自动下载 micromamba / conda 包 / Alpine APK，缓存到 `Python/.package-cache/`；后续复用缓存；
+- 交叉产物做静态结构校验（Python 运行时、PySide6/Qt 插件、NumPy、Pillow、启动钩子、项目源码、启动器；musl 额外检查 ELF 动态库闭包与 musl 加载器）后再压缩；
+- 也可以用 `--cross-only` 让 macOS/Windows 当前主机也走独立运行时方案。
 
 ## 二、快速开始
 
 在仓库 `Python/` 目录下执行（构建机只需有 Python 3.12 与网络；若存在统一虚拟环境 `Python/.venv`，入口脚本会优先使用它）：
 
 ```bash
-# 一次生成 macOS + Windows + Linux 默认架构三套包
+# 一次生成 macOS + Windows + Linux glibc + Linux musl 默认架构的独立应用
 bash package_all.sh
 
-# 一次生成三平台 x64 + arm64 共六套包（多架构时应用目录位于 dist/<target>/<arch>/）
+# 一次生成全部平台与全部 CPU 架构（macOS/Windows/Linux glibc 各 x64+arm64；Linux musl 七架构）
 bash package_all.sh --arch all
 
-# 或按平台/CPU 架构单独构建（均支持在当前任意平台运行）
-bash package_macos.sh --arch all      # dist/macos/{x64,arm64}/QcoreWatermark.app + 各自 zip
-bash package_linux.sh --arch arm64    # Linux arm64 产物
-bash package_windows.bat --arch arm64 # Windows arm64；跨平台：python3 packaging/package.py --target windows --arch arm64
+# 按平台 / CPU 架构单独构建（均支持在当前任意平台运行）
+bash package_macos.sh --arch all       # dist/macos/{x64,arm64}/QcoreWatermark.app + 各自 zip
+bash package_linux.sh --arch all       # Linux glibc x64/arm64 产物
+bash package_linux_musl.sh --arch all  # Alpine/musl x64、arm64、armv7、ppc64le、riscv64、s390x、loongarch64
+bash package_windows.bat --arch arm64  # Windows arm64；跨平台：python3 packaging/package.py --target windows --arch arm64
+
+# 单架构示例
+bash package_linux.sh --arch arm64
+bash package_linux_musl.sh --arch arm64
+bash package_linux_musl.sh --arch x64,arm64,riscv64
 ```
 
 也可以直接调用主脚本：
@@ -53,16 +65,19 @@ python3 packaging/package.py --target all
 python3 packaging/package.py --target all --arch all
 python3 packaging/package.py --target windows --arch arm64
 python3 packaging/package.py --target linux --arch x64,arm64
+python3 packaging/package.py --target linux-glibc --arch x64
+python3 packaging/package.py --target linux-musl --arch x64,arm64,armv7,ppc64le,riscv64,s390x,loongarch64
+python3 packaging/package.py --target linux-all --arch all
 python3 packaging/package.py --target macos --arch arm64 --no-archive
 python3 packaging/package.py --help
 ```
 
 常用参数：
 
-- `--target auto|all|macos|windows|linux`：目标平台，默认 `auto`（当前主机）；
-- `--arch auto|all|x64|arm64|x64,arm64`：目标 CPU 架构；macOS 默认跟随主机，Windows/Linux 默认 `x64`；
-- 未支持的其他 CPU 架构（如 ppc64le、riscv64）缺少 PySide6/Qt 官方运行时，脚本会明确报错；
+- `--target auto|all|macos|windows|linux|linux-musl|linux-all`：目标平台，默认 `auto`（当前主机；Linux 主机区分 glibc → `linux`、musl/Alpine → `linux-musl`）；`linux` 也接受别名 `linux-glibc` / `glibc`，`linux-musl` 接受 `musl` / `alpine` / `alpine-linux`；
+- `--arch auto|all|...`：目标 CPU 架构，支持 `x64`、`arm64`、`armv7`、`ppc64le`、`riscv64`、`s390x`、`loongarch64` 及逗号组合（如 `x64,arm64`）；macOS 默认跟随主机，Windows/Linux 默认 `x64`（Linux 主机默认跟随主机架构）；`linux`（glibc）仅支持 `x64`/`arm64`，其余 Linux 架构请使用 `--target linux-musl`；
 - `--cross-only`：即使目标等于当前主机也使用独立运行时组装；
+- `--native`：仅在当前主机且架构匹配时使用 PyInstaller 原生构建；与 `--cross-only` 互斥，不支持 `linux-musl`；Linux glibc 主机如需原生 PyInstaller 请显式加此参数；
 - `--no-archive`：只生成应用目录，不压缩；
 - `--python PATH`：指定本机原生构建使用的 Python 解释器；
 - `--recreate-venv` / `--skip-venv-update`：重建或复用统一虚拟环境 `Python/.venv`。
@@ -85,18 +100,18 @@ QcoreWatermark.app/
     ├── Info.plist
     ├── MacOS/QcoreWatermark          # 启动脚本，调用 Resources/runtime/bin/python3
     └── Resources/
-        ├── runtime/                  # Python 3.12 + PySide6 + NumPy + Pillow
+        ├── runtime/                  # Python + PySide6 + NumPy + Pillow
         └── app/                      # qcore_watermark 源码 + run_gui.py
 ```
 
-### Windows（交叉组装）
+### Windows（交叉组装或原生构建）
 
 ```text
 dist/windows/QcoreWatermark/        # 单架构构建；多架构时为 dist/windows/<arch>/QcoreWatermark
 ├── QcoreWatermark.bat               # 双击启动（无控制台窗口）
 ├── runtime/
 │   ├── QcoreWatermark.exe           # 由 pythonw.exe 复制而来，通过 .pth 启动钩子自动打开 GUI
-│   ├── python312.dll ...
+│   ├── python3xx.dll ...
 │   └── Lib/site-packages/{PySide6,numpy,PIL,qcore_watermark 启动钩子}
 └── app/
     ├── run_gui.py
@@ -105,37 +120,65 @@ dist/windows/QcoreWatermark-windows-x64.zip
 dist/windows/QcoreWatermark-windows-arm64.zip
 ```
 
-### Linux（交叉组装或原生 PyInstaller）
+### Linux glibc 发行版（默认可移植运行时；`--native` 可走 PyInstaller）
 
 ```text
 dist/linux/QcoreWatermark/          # 单架构构建；多架构时为 dist/linux/<arch>/QcoreWatermark
 ├── QcoreWatermark                   # 可执行启动脚本：runtime/bin/python3 app/run_gui.py
-├── runtime/                         # Python 3.12 + PySide6 + NumPy + Pillow
+├── runtime/                         # Python + PySide6 + NumPy + Pillow（glibc 2.17 基线）
 └── app/
 dist/linux/QcoreWatermark-linux-x64.tar.gz
 dist/linux/QcoreWatermark-linux-arm64.tar.gz
 ```
+
+### Linux musl 发行版（Alpine 等）
+
+```text
+dist/linux-musl/QcoreWatermark/     # 单架构构建；多架构时为 dist/linux-musl/<arch>/QcoreWatermark
+├── QcoreWatermark                   # 可执行启动脚本：显式调用 runtime/lib/ld-musl-*.so.1 加载 runtime/usr/bin/python3
+├── runtime/
+│   ├── lib/ld-musl-*.so.1           # musl 动态加载器
+│   ├── usr/bin/python3*             # Python 3.14（Alpine v3.24）
+│   ├── usr/lib/python3.*/site-packages/{PySide6,numpy,PIL}
+│   ├── usr/lib/qt6/plugins/...      # Qt 平台插件（platforms/libqxcb.so 等）
+│   ├── usr/share/fonts/...          # DejaVu 字体
+│   └── etc/{fonts/fonts.conf,ssl/certs/...}
+└── app/
+    ├── run_gui.py
+    └── qcore_watermark/
+dist/linux-musl/QcoreWatermark-linux-musl-x64.tar.gz
+dist/linux-musl/QcoreWatermark-linux-musl-arm64.tar.gz
+dist/linux-musl/QcoreWatermark-linux-musl-armv7.tar.gz
+dist/linux-musl/QcoreWatermark-linux-musl-ppc64le.tar.gz
+dist/linux-musl/QcoreWatermark-linux-musl-riscv64.tar.gz
+dist/linux-musl/QcoreWatermark-linux-musl-s390x.tar.gz
+dist/linux-musl/QcoreWatermark-linux-musl-loongarch64.tar.gz
+```
+
+> 多 CPU 架构构建时，应用目录位于 `dist/<target>/<arch>/`，压缩包统一位于 `dist/<target>/`。例如 `bash package_linux_musl.sh --arch all` 生成 `dist/linux-musl/{x64,arm64,...}/QcoreWatermark` 与 `dist/linux-musl/QcoreWatermark-linux-musl-*.tar.gz`。
 
 启动后界面与源码运行版一致：默认配置 `~/.qcore_watermark/gui_config.json`，插件目录 `~/.qcore_watermark/plugins/`。
 
 ## 四、说明与注意事项
 
 - **配置文件与插件**：打包版与源码版一致，见主 README。
-- **Linux 系统库**：运行时内已包含 Python/Qt 及其依赖库，但 Qt `xcb` 平台插件仍需目标系统提供基础 X11/OpenGL 库（如 `libxcb-cursor0`、`libxkbcommon-x11-0`、`libEGL`、`libGL`、`libfontconfig`、中文字体）；无桌面环境的服务器需安装这些常规图形库。
+- **Linux glibc 发行版**：默认 conda 运行时以 glibc 2.17 为基线，可在较老的 CentOS / RHEL / Debian / Ubuntu 上运行；但 Qt `xcb` 平台插件仍需要目标系统提供基础 X11/OpenGL 图形库（如 `libxcb-cursor0`、`libxkbcommon-x11-0`、`libEGL`、`libGL`）与中文字体。无桌面环境的服务器需安装这些常规图形库。
+- **Linux musl 发行版**：产物面向 Alpine 等 musl 系统（x86_64 / aarch64 / armv7 / ppc64le / riscv64 / s390x / loongarch64）；已内置 musl 加载器、Python、Qt 插件与基础依赖，但运行图形界面仍需要目标桌面环境提供 X11/Wayland 显示服务与常规图形驱动。不同 CPU 架构的产物需要在对应架构的 Alpine 环境（或 qemu 模拟环境）中运行；不要在 glibc 发行版上直接执行 musl 产物。
+- **glibc 与 musl 区别**：`--target linux` 生成 glibc 产物（`dist/linux`），`--target linux-musl` 生成 musl 产物（`dist/linux-musl`），两者目录、归档名和运行时结构均独立，不会互相覆盖。
 - **macOS 签名**：原生构建与交叉组装在 macOS 主机上会尝试 `codesign --force --deep --sign -` 做 ad-hoc 签名；跨平台产出的 `.app` 若从网络下载，首次打开可能需要在“系统设置 → 隐私与安全性”中放行。
 - **Windows 杀毒误报**：自解压的独立运行时可能被杀毒软件提示，可添加信任；不依赖目标机器 Python。
 - **统一环境**：运行、测试与原生 PyInstaller 构建全部使用 `Python/.venv`；入口脚本会自动优先选择 `.venv/bin/python`（Windows 为 `.venv\Scripts\python.exe`）。
-- **构建缓存**：`.package-cache/`、`build/`、`dist/` 与 `.venv/` 均不提交 Git。
-- **CI**：`.github/workflows/package-desktop.yml` 已按 `macos-14` / `windows-latest` / `ubuntu-22.04` 构建各自 x64 与 arm64 六套产物；本地单机可执行 `bash package_all.sh --arch all`。
+- **构建缓存**：`.package-cache/`、`build/`、`dist/` 与 `.venv/` 均不提交 Git；Alpine 包与 APKINDEX 缓存位于 `.package-cache/alpine/`。
+- **CI**：`.github/workflows/package-desktop.yml` 已按 `macos-14`、`windows-latest`、`ubuntu-22.04` 构建 macOS/Windows/Linux glibc 的 x64 与 arm64，以及 Linux musl（Alpine）的 x64 与 arm64 共八套产物；本地单机可执行 `bash package_all.sh --arch all` 或 `bash package_linux_musl.sh --arch all` 生成全部架构。
 
 ## 五、打包脚本组成
 
 ```text
 Python/
-├── package_all.sh / package_all.bat     # 一键三平台入口
-├── package_macos.sh / package_linux.sh / package_windows.bat  # 单平台入口（支持跨平台目标）
+├── package_all.sh / package_all.bat     # 一键全部平台入口（含 Linux glibc + Linux musl）
+├── package_macos.sh / package_linux.sh / package_linux_musl.sh / package_windows.bat  # 单平台入口（支持跨平台目标）
 └── packaging/
-    ├── package.py             # 原生 PyInstaller + micromamba 独立运行时交叉组装
+    ├── package.py             # 原生 PyInstaller + micromamba（glibc/Windows/macOS）+ Alpine APK（musl）静态组装
     ├── QcoreWatermark.spec    # PyInstaller 打包配置（PySide6）
     ├── launch_gui.py          # 冻结/独立运行时应用入口
     ├── make_icon.py           # 生成 PNG / ICO / ICNS 图标

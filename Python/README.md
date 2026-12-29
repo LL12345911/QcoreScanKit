@@ -414,22 +414,24 @@ def register(api):
 
 完整示例插件源码见 `examples/plugins/example_plugin.py`，也可在插件中心点击“安装示例插件”写入默认目录后直接修改重载。示例源码中演示了工具、页签与钩子的注册方式（实际运行版本见该文件）。
 
-## 打包为独立桌面应用（macOS / Windows / Linux）
+## 打包为独立桌面应用（macOS / Windows / Linux glibc / Linux musl）
 
 可将 PySide6 图形界面打包为自带 Python 解释器、PySide6/Qt、NumPy、Pillow 的独立应用，目标机器**无需安装 Python 或任何环境**，解压即用。
 
 ```bash
 cd Python
-bash package_all.sh              # 任意一个平台一次生成 macOS + Windows + Linux 默认架构三套包
-bash package_all.sh --arch all   # 一次生成 macOS/Windows/Linux 的 x64 + arm64 共六套包
+bash package_all.sh              # 任意平台一次生成 macOS + Windows + Linux glibc + Linux musl 默认架构包
+bash package_all.sh --arch all   # macOS/Windows/Linux glibc 各 x64+arm64，以及 Linux musl 七种架构
 bash package_macos.sh --arch all # macOS → x64/arm64 两套 .app + zip
-bash package_linux.sh --arch all # Linux → x64/arm64 两套 tar.gz（可在 macOS/Windows 交叉组装）
+bash package_linux.sh --arch all # Linux glibc → x64/arm64 两套 tar.gz（默认用 conda 可移植运行时）
+bash package_linux_musl.sh --arch all # Alpine/musl → x64/arm64/armv7/ppc64le/riscv64/s390x/loongarch64
 package_windows.bat --arch all   # Windows → x64/arm64 两套 zip（跨平台用 package.py --target windows --arch all）
 ```
 
-- **单机多平台多 CPU 架构**：支持 macOS/Windows/Linux 的 x64 与 arm64；主机平台且架构匹配时用 PyInstaller 原生构建，其他平台或架构通过 micromamba 下载目标平台 Python 3（一般为 3.12，Windows arm64 为 3.14）+ PySide6 + NumPy + Pillow 独立运行时并组装启动器（Windows arm64 使用 conda-forge Python 3.14/NumPy/Pillow 与 PyPI `win_arm64` PySide6 轮子），**无需 Docker / Wine / 目标系统机器**；
+- **单机多平台多 CPU 架构**：支持 macOS/Windows/Linux glibc 的 x64 与 arm64，以及 Linux musl（Alpine）的 x64/arm64/armv7/ppc64le/riscv64/s390x/loongarch64；macOS/Windows 主机且架构匹配时默认用 PyInstaller 原生构建，Linux glibc 默认通过 micromamba 下载 conda-forge 的 glibc 2.17 基线运行时（`--native` 可显式改用 PyInstaller），Linux musl 通过 Alpine 官方 APK 静态组装（纯 Python 下载解压 + ELF 动态库闭包校验），**无需 Docker / Wine / 目标系统机器**；
+- Linux glibc 产物可兼容 Ubuntu / Debian / CentOS / RHEL / Fedora / Arch / openSUSE 等主流 glibc 发行版；Linux musl 产物面向 Alpine 等 musl 系统，两种产物目录、归档名与启动器互相独立；
 - 构建机只需有 Python 3.12 和网络；所有运行、测试与原生 PyInstaller 构建共用统一虚拟环境 `Python/.venv`，跨平台目标运行时缓存在 `.package-cache/`；
-- 支持 `--target all|macos|windows|linux`、`--arch auto|all|x64|arm64|x64,arm64`、`--cross-only`、`--python`、`--no-archive`、`--recreate-venv`、`--skip-venv-update`，详见 [`packaging/README.md`](packaging/README.md)；
+- 支持 `--target all|macos|windows|linux|linux-musl|linux-all`、`--arch auto|all|x64|arm64|armv7|ppc64le|riscv64|s390x|loongarch64|逗号组合`、`--native`、`--cross-only`、`--python`、`--no-archive`、`--recreate-venv`、`--skip-venv-update`，详见 [`packaging/README.md`](packaging/README.md)；
 - 构建产物 `dist/`、`build/`、`.package-cache/` 与统一虚拟环境 `.venv/` 已加入 `.gitignore`。
 
 ## 与 iOS 端一致性说明
@@ -541,18 +543,19 @@ Python/
 ├── scripts/
 │   └── verify_ios_parity.py   # iOS ↔ Python 跨端一致性验证脚本
 ├── packaging/
-│   ├── package.py             # 跨平台打包主脚本（原生 PyInstaller + micromamba 单机三平台交叉组装）
+│   ├── package.py             # 跨平台打包主脚本（PyInstaller + micromamba/glibc + Alpine APK/musl 静态组装）
 │   ├── QcoreWatermark.spec    # PyInstaller 打包配置（PySide6）
 │   ├── launch_gui.py          # 冻结/独立运行时应用入口
 │   ├── make_icon.py           # 生成 PNG / ICO / ICNS 应用图标
 │   ├── make_gui_assets.py     # 可重复生成 GUI 内置图标与空状态插画资源
 │   ├── requirements-build.txt # 构建期依赖（PyInstaller）
 │   └── README.md              # 打包说明
-├── package_all.sh             # 单机一键三平台打包（macOS/Linux）
-├── package_all.bat            # 单机一键三平台打包（Windows）
+├── package_all.sh             # 单机一键全平台打包（macOS/Linux）
+├── package_all.bat            # 单机一键全平台打包（Windows）
 ├── package_macos.sh           # macOS 打包入口（支持跨平台）
 ├── package_windows.bat        # Windows 打包入口
-├── package_linux.sh           # Linux 打包入口（支持跨平台）
+├── package_linux.sh           # Linux glibc 打包入口（支持跨平台）
+├── package_linux_musl.sh      # Linux musl / Alpine 打包入口（支持七种 Linux CPU 架构）
 ├── run_gui.sh                 # 统一虚拟环境图形界面运行脚本（参数透传）
 ├── pyproject.toml
 └── README.md
