@@ -227,18 +227,15 @@ static UIImage *QCQRStyleIconImage(CGSize size, void (^draw)(CGContextRef ctx, C
     }];
 }
 
-/// 码点形状选择器使用的 10×10 示例码阵，与 Python _MODULE_ICON_SAMPLE 对齐。
-static const uint8_t kQCQRModuleGlyphSample[10][10] = {
-    {1, 0, 1, 0, 0, 0, 1, 0, 1, 0},
-    {0, 0, 0, 1, 1, 1, 0, 1, 1, 1},
-    {1, 1, 1, 0, 1, 0, 0, 1, 1, 0},
-    {0, 1, 1, 1, 1, 0, 0, 0, 0, 0},
-    {1, 0, 0, 0, 0, 1, 1, 1, 1, 1},
-    {0, 1, 0, 1, 0, 0, 0, 0, 1, 1},
-    {1, 1, 0, 0, 0, 1, 1, 1, 0, 0},
-    {0, 0, 1, 1, 0, 1, 1, 0, 0, 1},
-    {1, 0, 0, 1, 1, 0, 1, 1, 1, 1},
-    {0, 0, 1, 0, 1, 1, 1, 0, 0, 0},
+/// 码点形状选择器使用的 6×6 示例码阵，与 Python _MODULE_ICON_SAMPLE 对齐。
+/// 图标显示尺寸较小，6×6 让每个模块约 4pt，圆点/星形/条纹/网格等形状更易分辨。
+static const uint8_t kQCQRModuleGlyphSample[6][6] = {
+    {1, 0, 1, 0, 0, 1},
+    {0, 1, 1, 1, 0, 1},
+    {1, 1, 0, 1, 1, 1},
+    {1, 0, 1, 1, 1, 0},
+    {1, 1, 1, 0, 1, 0},
+    {1, 0, 0, 1, 0, 1},
 };
 
 static void QCQRAddModuleGlyphSubpath(CGMutablePathRef path, CGRect rect, QCQRModuleShape shape,
@@ -342,8 +339,9 @@ static void QCQRAddModuleGlyphSubpath(CGMutablePathRef path, CGRect rect, QCQRMo
 }
 
 static void QCQRDrawModuleGlyph(CGContextRef ctx, CGRect rect, QCQRModuleShape shape) {
-    // 在 120×120 逻辑坐标中绘制，与 Python 端 cell=12 的码点几何保持一致。
-    const CGFloat logicalSide = 120.0;
+    // 在 72×72 逻辑坐标（6×6、cell=12）中绘制，与 Python 端 cell=12 的码点几何保持一致。
+    const int sampleCount = 6;
+    const CGFloat logicalSide = 72.0;
     const CGFloat cell = 12.0;
     CGFloat side = MIN(rect.size.width, rect.size.height);
     CGFloat glyphSide = side * 0.86;
@@ -353,11 +351,11 @@ static void QCQRDrawModuleGlyph(CGContextRef ctx, CGRect rect, QCQRModuleShape s
                           CGRectGetMidY(rect) - glyphSide * 0.5);
     CGContextScaleCTM(ctx, scale, scale);
     CGMutablePathRef path = CGPathCreateMutable();
-    for (int row = 0; row < 10; row++) {
-        for (int col = 0; col < 10; col++) {
+    for (int row = 0; row < sampleCount; row++) {
+        for (int col = 0; col < sampleCount; col++) {
             if (!kQCQRModuleGlyphSample[row][col]) { continue; }
-            BOOL darkRight = (col + 1 < 10) && kQCQRModuleGlyphSample[row][col + 1];
-            BOOL darkDown = (row + 1 < 10) && kQCQRModuleGlyphSample[row + 1][col];
+            BOOL darkRight = (col + 1 < sampleCount) && kQCQRModuleGlyphSample[row][col + 1];
+            BOOL darkDown = (row + 1 < sampleCount) && kQCQRModuleGlyphSample[row + 1][col];
             CGRect cellRect = CGRectMake((CGFloat)col * cell, (CGFloat)row * cell, cell, cell);
             QCQRAddModuleGlyphSubpath(path, cellRect, shape, cell, row, col, darkRight, darkDown);
         }
