@@ -47,6 +47,11 @@ import zipfile
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
+try:
+    from linux_installers import build_linux_installers
+except ImportError:  # 作为 packaging.package 模块导入时走相对导入
+    from .linux_installers import build_linux_installers
+
 ROOT = Path(__file__).resolve().parent.parent
 PACKAGING_DIR = Path(__file__).resolve().parent
 BUILD_DIR = ROOT / "build" / "pyinstaller"
@@ -1445,7 +1450,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--native", action="store_true",
                         help="仅在当前主机且架构匹配时使用 PyInstaller 原生构建（Linux glibc 默认改用可移植运行时）")
     parser.add_argument("--python", default=None, help="本机原生构建使用的 Python 解释器路径")
-    parser.add_argument("--no-archive", action="store_true", help="只生成应用目录，不生成压缩包")
+    parser.add_argument("--no-archive", action="store_true", help="只生成应用目录，不生成压缩包与安装包")
+    parser.add_argument("--no-installers", action="store_true",
+                        help="Linux 目标只生成通用 tar.gz 应用归档，不生成 .deb/.rpm/.apk/.pkg.tar.zst 原生安装包")
     parser.add_argument("--recreate-venv", action="store_true", help="删除并重新创建统一虚拟环境 .venv")
     parser.add_argument("--skip-venv-update", action="store_true", help="复用统一虚拟环境 .venv，不重新安装依赖")
     args = parser.parse_args(argv)
@@ -1456,7 +1463,7 @@ def main(argv: list[str] | None = None) -> int:
     plan = [(target, resolve_arches(args.arch, target)) for target in targets]
     log(f"主机平台：{HOST_TARGET}/{host_arch()}；目标：" +
         ", ".join(f"{target}[{','.join(arches)}]" for target, arches in plan))
-    results: list[tuple[str, str, Path, Path | None]] = []
+    results: list[tuple[str, str, Path, list[Path]]] = []
     for target, arches in plan:
         multi_arch = len(arches) > 1
         for arch in arches:
@@ -1487,16 +1494,21 @@ def main(argv: list[str] | None = None) -> int:
                 artifact = build_native(build_py, target, arch, out_base)
             else:
                 artifact = build_cross(target, arch, out_base)
-            archive_path = None
+            outputs: list[Path] = []
             if not args.no_archive:
                 archive_path = archive_artifact(target, artifact, arch)
-            results.append((target, arch, artifact, archive_path))
+                if archive_path:
+                    outputs.append(archive_path)
+                if target in ("linux", "linux-musl") and not args.no_installers:
+                    outputs.extend(build_linux_installers(target, artifact, arch, DIST_ROOT / target))
+            results.append((target, arch, artifact, outputs))
 
     log("全部完成。最终产物：")
-    for target, arch, artifact, archive_path in results:
+    for target, arch, artifact, outputs in results:
         print(f"  [{target}/{arch}] 应用：{artifact}")
-        if archive_path:
-            print(f"  [{target}/{arch}] 压缩包：{archive_path}")
+        for output in outputs:
+            label = "安装包" if output.suffix in (".deb", ".rpm", ".apk", ".zst", ".xz") or ".pkg.tar" in output.name else "压缩包"
+            print(f"  [{target}/{arch}] {label}：{output}")
     return 0
 
 
