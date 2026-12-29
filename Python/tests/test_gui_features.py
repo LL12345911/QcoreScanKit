@@ -799,6 +799,14 @@ class GuiFeatureTests(unittest.TestCase):
         sizes = self.qt_app.windowIcon().availableSizes()
         self.assertTrue(sizes)
         self.assertGreaterEqual(max(size.width() for size in sizes), 512)
+        # 图标画布需保留 macOS 标准透明边距（824/1024 主体），避免 Dock 中显得过大。
+        from PIL import Image
+        with Image.open(path) as icon:
+            bbox = icon.convert("RGBA").getchannel("A").getbbox()
+        self.assertIsNotNone(bbox)
+        left, top, right, bottom = bbox
+        self.assertEqual((left, top), (100, 100))
+        self.assertEqual((right, bottom), (924, 924))
 
 
 if __name__ == "__main__":

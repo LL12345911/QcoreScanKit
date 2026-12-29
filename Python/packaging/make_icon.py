@@ -11,10 +11,14 @@ from PIL import Image, ImageDraw
 
 HERE = Path(__file__).resolve().parent
 SIZE = 1024
+# 对齐 macOS 应用图标网格：1024 画布中圆角方形主体占 824（四周留 100 透明边距），
+# 避免 Dock 中图标顶满画布而显得比系统应用图标大一圈。
+CONTENT_SIZE = 824
+MARGIN = (SIZE - CONTENT_SIZE) // 2
 
 
 def _render() -> Image.Image:
-    img = Image.new("RGBA", (SIZE, SIZE), (0, 0, 0, 0))
+    content = Image.new("RGBA", (SIZE, SIZE), (0, 0, 0, 0))
     # 纵向渐变背景
     grad = Image.new("RGBA", (SIZE, SIZE), (0, 0, 0, 255))
     top, bottom = (37, 99, 235), (29, 78, 216)
@@ -26,14 +30,18 @@ def _render() -> Image.Image:
             px[x, y] = color
     mask = Image.new("L", (SIZE, SIZE), 0)
     ImageDraw.Draw(mask).rounded_rectangle((0, 0, SIZE, SIZE), radius=220, fill=255)
-    img.paste(grad, (0, 0), mask)
+    content.paste(grad, (0, 0), mask)
 
-    draw = ImageDraw.Draw(img)
+    draw = ImageDraw.Draw(content)
     # 白色圆环 Q + 尾部
     draw.ellipse((282, 240, 742, 700), outline=(255, 255, 255, 255), width=92)
     draw.line((620, 590, 790, 770), fill=(255, 255, 255, 255), width=92)
     # 水印点
     draw.ellipse((452, 410, 572, 530), fill=(147, 197, 253, 255))
+
+    img = Image.new("RGBA", (SIZE, SIZE), (0, 0, 0, 0))
+    scaled = content.resize((CONTENT_SIZE, CONTENT_SIZE), Image.Resampling.LANCZOS)
+    img.paste(scaled, (MARGIN, MARGIN), scaled)
     return img
 
 
