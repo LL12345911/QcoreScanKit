@@ -1250,6 +1250,50 @@ typedef void (^QCQRFillEditorChangeHandler)(QCQRColorFill fill, UIImage * _Nulla
 #pragma mark - UI Construction
 
 - (void)setupViewHierarchy {
+    // 顶部固定实时预览区，下方样式选项独立滚动，编辑区占满横向空间。
+    UIView *previewHeader = [[UIView alloc] init];
+    previewHeader.translatesAutoresizingMaskIntoConstraints = NO;
+    previewHeader.backgroundColor = [UIColor systemGroupedBackgroundColor];
+    [self.view addSubview:previewHeader];
+
+    UIView *previewContainer = [[UIView alloc] init];
+    previewContainer.backgroundColor = [UIColor whiteColor];
+    previewContainer.layer.cornerRadius = 16.0;
+    previewContainer.layer.borderWidth = 1.0;
+    previewContainer.layer.borderColor = [[UIColor systemGray4Color] colorWithAlphaComponent:0.35].CGColor;
+    previewContainer.layer.masksToBounds = YES;
+    previewContainer.translatesAutoresizingMaskIntoConstraints = NO;
+    [previewHeader addSubview:previewContainer];
+
+    _previewImageView = [[UIImageView alloc] init];
+    _previewImageView.translatesAutoresizingMaskIntoConstraints = NO;
+    _previewImageView.contentMode = UIViewContentModeScaleAspectFit;
+    _previewImageView.image = nil;
+    [previewContainer addSubview:_previewImageView];
+
+    _previewPlaceholderLabel = [[UILabel alloc] init];
+    _previewPlaceholderLabel.translatesAutoresizingMaskIntoConstraints = NO;
+    _previewPlaceholderLabel.text = @"请输入编码内容后查看样式预览";
+    _previewPlaceholderLabel.font = [UIFont systemFontOfSize:14.0 weight:UIFontWeightMedium];
+    _previewPlaceholderLabel.textColor = [UIColor systemGray2Color];
+    _previewPlaceholderLabel.textAlignment = NSTextAlignmentCenter;
+    _previewPlaceholderLabel.numberOfLines = 0;
+    [previewContainer addSubview:_previewPlaceholderLabel];
+
+    _statusLabel = [[UILabel alloc] init];
+    _statusLabel.translatesAutoresizingMaskIntoConstraints = NO;
+    _statusLabel.font = [UIFont systemFontOfSize:12.5];
+    _statusLabel.textColor = [UIColor secondaryLabelColor];
+    _statusLabel.textAlignment = NSTextAlignmentCenter;
+    _statusLabel.numberOfLines = 1;
+    _statusLabel.text = @"正在生成预览…";
+    [previewHeader addSubview:_statusLabel];
+
+    UIView *headerLine = [[UIView alloc] init];
+    headerLine.translatesAutoresizingMaskIntoConstraints = NO;
+    headerLine.backgroundColor = [UIColor separatorColor];
+    [previewHeader addSubview:headerLine];
+
     _scrollView = [[UIScrollView alloc] init];
     _scrollView.translatesAutoresizingMaskIntoConstraints = NO;
     _scrollView.alwaysBounceVertical = YES;
@@ -1268,7 +1312,34 @@ typedef void (^QCQRFillEditorChangeHandler)(QCQRColorFill fill, UIImage * _Nulla
     [contentView addSubview:_contentStack];
 
     [NSLayoutConstraint activateConstraints:@[
-        [_scrollView.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor],
+        [previewHeader.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor],
+        [previewHeader.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
+        [previewHeader.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
+
+        [previewContainer.topAnchor constraintEqualToAnchor:previewHeader.topAnchor constant:8.0],
+        [previewContainer.centerXAnchor constraintEqualToAnchor:previewHeader.centerXAnchor],
+        [previewContainer.widthAnchor constraintEqualToConstant:214.0],
+        [previewContainer.heightAnchor constraintEqualToConstant:214.0],
+
+        [_previewImageView.topAnchor constraintEqualToAnchor:previewContainer.topAnchor constant:12.0],
+        [_previewImageView.leadingAnchor constraintEqualToAnchor:previewContainer.leadingAnchor constant:12.0],
+        [_previewImageView.trailingAnchor constraintEqualToAnchor:previewContainer.trailingAnchor constant:-12.0],
+        [_previewImageView.bottomAnchor constraintEqualToAnchor:previewContainer.bottomAnchor constant:-12.0],
+        [_previewPlaceholderLabel.centerYAnchor constraintEqualToAnchor:previewContainer.centerYAnchor],
+        [_previewPlaceholderLabel.leadingAnchor constraintEqualToAnchor:previewContainer.leadingAnchor constant:20.0],
+        [_previewPlaceholderLabel.trailingAnchor constraintEqualToAnchor:previewContainer.trailingAnchor constant:-20.0],
+
+        [_statusLabel.topAnchor constraintEqualToAnchor:previewContainer.bottomAnchor constant:6.0],
+        [_statusLabel.leadingAnchor constraintEqualToAnchor:previewHeader.leadingAnchor constant:16.0],
+        [_statusLabel.trailingAnchor constraintEqualToAnchor:previewHeader.trailingAnchor constant:-16.0],
+        [_statusLabel.bottomAnchor constraintEqualToAnchor:previewHeader.bottomAnchor constant:-10.0],
+
+        [headerLine.leadingAnchor constraintEqualToAnchor:previewHeader.leadingAnchor],
+        [headerLine.trailingAnchor constraintEqualToAnchor:previewHeader.trailingAnchor],
+        [headerLine.bottomAnchor constraintEqualToAnchor:previewHeader.bottomAnchor],
+        [headerLine.heightAnchor constraintEqualToConstant:1.0 / UIScreen.mainScreen.scale],
+
+        [_scrollView.topAnchor constraintEqualToAnchor:previewHeader.bottomAnchor],
         [_scrollView.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
         [_scrollView.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
         [_scrollView.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
@@ -1279,59 +1350,11 @@ typedef void (^QCQRFillEditorChangeHandler)(QCQRColorFill fill, UIImage * _Nulla
         [contentView.bottomAnchor constraintEqualToAnchor:_scrollView.contentLayoutGuide.bottomAnchor],
         [contentView.widthAnchor constraintEqualToAnchor:_scrollView.frameLayoutGuide.widthAnchor],
 
-        [_contentStack.topAnchor constraintEqualToAnchor:contentView.topAnchor constant:16.0],
+        [_contentStack.topAnchor constraintEqualToAnchor:contentView.topAnchor constant:12.0],
+        [_contentStack.leadingAnchor constraintEqualToAnchor:contentView.leadingAnchor constant:16.0],
+        [_contentStack.trailingAnchor constraintEqualToAnchor:contentView.trailingAnchor constant:-16.0],
         [_contentStack.bottomAnchor constraintEqualToAnchor:contentView.bottomAnchor constant:-24.0],
-        [_contentStack.centerXAnchor constraintEqualToAnchor:contentView.centerXAnchor],
-        [_contentStack.widthAnchor constraintLessThanOrEqualToConstant:620.0],
     ]];
-    NSLayoutConstraint *stackWidth = [_contentStack.widthAnchor constraintEqualToAnchor:contentView.widthAnchor
-                                                                                constant:-40.0];
-    stackWidth.priority = UILayoutPriorityDefaultHigh;
-    stackWidth.active = YES;
-
-    UIView *previewContainer = [[UIView alloc] init];
-    previewContainer.backgroundColor = [UIColor whiteColor];
-    previewContainer.layer.cornerRadius = 16.0;
-    previewContainer.layer.borderWidth = 1.0;
-    previewContainer.layer.borderColor = [[UIColor systemGray4Color] colorWithAlphaComponent:0.35].CGColor;
-    previewContainer.layer.masksToBounds = YES;
-    previewContainer.translatesAutoresizingMaskIntoConstraints = NO;
-    [NSLayoutConstraint activateConstraints:@[
-        [previewContainer.heightAnchor constraintEqualToConstant:230.0],
-    ]];
-
-    _previewImageView = [[UIImageView alloc] init];
-    _previewImageView.translatesAutoresizingMaskIntoConstraints = NO;
-    _previewImageView.contentMode = UIViewContentModeScaleAspectFit;
-    _previewImageView.image = nil;
-    [previewContainer addSubview:_previewImageView];
-
-    _previewPlaceholderLabel = [[UILabel alloc] init];
-    _previewPlaceholderLabel.translatesAutoresizingMaskIntoConstraints = NO;
-    _previewPlaceholderLabel.text = @"请输入编码内容后查看样式预览";
-    _previewPlaceholderLabel.font = [UIFont systemFontOfSize:14.0 weight:UIFontWeightMedium];
-    _previewPlaceholderLabel.textColor = [UIColor systemGray2Color];
-    _previewPlaceholderLabel.textAlignment = NSTextAlignmentCenter;
-    _previewPlaceholderLabel.numberOfLines = 0;
-    [previewContainer addSubview:_previewPlaceholderLabel];
-    [NSLayoutConstraint activateConstraints:@[
-        [_previewImageView.topAnchor constraintEqualToAnchor:previewContainer.topAnchor constant:12.0],
-        [_previewImageView.leadingAnchor constraintEqualToAnchor:previewContainer.leadingAnchor constant:12.0],
-        [_previewImageView.trailingAnchor constraintEqualToAnchor:previewContainer.trailingAnchor constant:-12.0],
-        [_previewImageView.bottomAnchor constraintEqualToAnchor:previewContainer.bottomAnchor constant:-12.0],
-        [_previewPlaceholderLabel.centerYAnchor constraintEqualToAnchor:previewContainer.centerYAnchor],
-        [_previewPlaceholderLabel.leadingAnchor constraintEqualToAnchor:previewContainer.leadingAnchor constant:20.0],
-        [_previewPlaceholderLabel.trailingAnchor constraintEqualToAnchor:previewContainer.trailingAnchor constant:-20.0],
-    ]];
-    [_contentStack addArrangedSubview:previewContainer];
-
-    _statusLabel = [[UILabel alloc] init];
-    _statusLabel.font = [UIFont systemFontOfSize:12.5];
-    _statusLabel.textColor = [UIColor secondaryLabelColor];
-    _statusLabel.textAlignment = NSTextAlignmentCenter;
-    _statusLabel.numberOfLines = 2;
-    _statusLabel.text = @"正在生成预览…";
-    [_contentStack addArrangedSubview:_statusLabel];
 
     [self buildPresetSection];
     [self buildShapeSection];
