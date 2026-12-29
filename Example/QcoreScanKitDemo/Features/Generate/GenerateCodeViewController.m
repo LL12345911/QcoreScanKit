@@ -1126,7 +1126,24 @@
         self.selectedBackgroundFillImage = nil;
     }
     [self applyQRStyleAppearance];
+    [self scrollPresetButtonToCenter:sender animated:YES];
     [self regeneratePreviewIfPossible];
+}
+
+/// 点击样式模板后将对应按钮平滑滚动到可视区域中间，避免右侧预设被裁切看不见。
+- (void)scrollPresetButtonToCenter:(UIButton *)button animated:(BOOL)animated {
+    if (button == nil) {
+        return;
+    }
+    UIScrollView *scrollView = self.qrPresetScrollView;
+    CGFloat viewWidth = CGRectGetWidth(scrollView.bounds);
+    if (viewWidth <= 0.0) {
+        return;
+    }
+    CGFloat maxOffsetX = MAX(0.0, scrollView.contentSize.width - viewWidth);
+    CGFloat targetX = CGRectGetMidX(button.frame) - viewWidth / 2.0;
+    targetX = MIN(MAX(0.0, targetX), maxOffsetX);
+    [scrollView setContentOffset:CGPointMake(targetX, 0.0) animated:animated];
 }
 
 /// 打开完整二维码样式编辑器，应用后同步样式、Logo、静区与版本并刷新预览。

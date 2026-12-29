@@ -1156,6 +1156,7 @@ typedef void (^QCQRFillEditorChangeHandler)(QCQRColorFill fill, UIImage * _Nulla
     UIImageView *_previewImageView;
     UILabel *_previewPlaceholderLabel;
     UILabel *_statusLabel;
+    UIScrollView *_presetScrollView;
     NSArray<UIButton *> *_presetButtons;
     NSArray<QCQRStyleChoiceView *> *_moduleChoices;
     NSArray<QCQRStyleChoiceView *> *_eyeChoices;
@@ -1530,6 +1531,7 @@ typedef void (^QCQRFillEditorChangeHandler)(QCQRColorFill fill, UIImage * _Nulla
 
 - (void)buildPresetSection {
     UIScrollView *presetScroll = [[UIScrollView alloc] init];
+    _presetScrollView = presetScroll;
     presetScroll.showsHorizontalScrollIndicator = NO;
     presetScroll.alwaysBounceHorizontal = YES;
     UIStackView *presetStack = [[UIStackView alloc] init];
@@ -1984,7 +1986,26 @@ typedef void (^QCQRFillEditorChangeHandler)(QCQRColorFill fill, UIImage * _Nulla
     _lastLogoScale = (_style.logoScale > 0.0) ? MIN(MAX(0.06, _style.logoScale), 0.35) : _lastLogoScale;
     [self syncControlsFromStyle];
     [self refreshPresetSelection];
+    [self scrollPresetButtonToCenter:sender animated:YES];
     [self refreshPreviewNow];
+}
+
+/// 点击预设模板后将对应按钮平滑滚动到可视区域中间，避免右侧预设被裁切看不见。
+- (void)scrollPresetButtonToCenter:(UIButton *)button animated:(BOOL)animated {
+    UIScrollView *scroll = _presetScrollView;
+    if (scroll == nil || button == nil) {
+        return;
+    }
+    [scroll layoutIfNeeded];
+    CGFloat viewWidth = CGRectGetWidth(scroll.bounds);
+    if (viewWidth <= 0.0) {
+        return;
+    }
+    CGRect rect = [button convertRect:button.bounds toView:scroll];
+    CGFloat maxOffsetX = MAX(0.0, scroll.contentSize.width - viewWidth);
+    CGFloat targetX = CGRectGetMidX(rect) - viewWidth / 2.0;
+    targetX = MIN(MAX(0.0, targetX), maxOffsetX);
+    [scroll setContentOffset:CGPointMake(targetX, scroll.contentOffset.y) animated:animated];
 }
 
 - (void)moduleChoiceTapped:(QCQRStyleChoiceView *)sender {
