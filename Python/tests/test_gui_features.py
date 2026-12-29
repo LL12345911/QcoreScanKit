@@ -436,8 +436,9 @@ class GuiFeatureTests(unittest.TestCase):
         # 浅色主题采用类似豆包工作的白灰中性配色：浅色侧栏配深色文字。
         self.assertEqual(LIGHT_PALETTE["sidebar"], LIGHT_PALETTE["bg"])
         self.assertEqual(LIGHT_PALETTE["sidebar_top"], LIGHT_PALETTE["bg"])
-        self.assertEqual(LIGHT_PALETTE["sidebar_text"], "#1D1D1F")
+        self.assertEqual(LIGHT_PALETTE["sidebar_text"], LIGHT_PALETTE["text"])
         self.assertNotEqual(LIGHT_PALETTE["nav_icon"], LIGHT_PALETTE["nav_icon_active"])
+        self.assertNotEqual(LIGHT_PALETTE["accent"], "#24292F")
         self.assertEqual(app.nav_buttons["generate"].styleSheet(), "")
         app.show()
         app._select_tab("generate")

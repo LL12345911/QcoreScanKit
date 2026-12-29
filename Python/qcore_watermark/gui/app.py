@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 from PySide6.QtCore import QEvent, QObject, Qt, QThread, QTimer, Signal, QSize
-from PySide6.QtGui import QKeySequence, QShortcut
+from PySide6.QtGui import QColor, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication, QFrame, QHBoxLayout, QLabel, QMainWindow, QPlainTextEdit,
     QProgressBar, QPushButton, QScrollArea, QStackedWidget, QVBoxLayout, QWidget,
@@ -183,11 +183,19 @@ class WatermarkApp(QMainWindow):
         brand_row.addWidget(logo)
         brand_text = QVBoxLayout()
         brand_text.setSpacing(1)
+        title_row = QHBoxLayout()
+        title_row.setContentsMargins(0, 0, 0, 0)
+        title_row.setSpacing(4)
         title = QLabel("QcoreScanKit")
         title.setObjectName("sidebarTitle")
-        sub = QLabel("图片水印工具 · PySide6")
+        chevron = QLabel("›")
+        chevron.setObjectName("sidebarChevron")
+        title_row.addWidget(title)
+        title_row.addWidget(chevron, 0, Qt.AlignmentFlag.AlignVCenter)
+        title_row.addStretch(1)
+        sub = QLabel("图片水印工具")
         sub.setObjectName("sidebarSub")
-        brand_text.addWidget(title)
+        brand_text.addLayout(title_row)
         brand_text.addWidget(sub)
         brand_row.addLayout(brand_text, 1)
         side.addLayout(brand_row)
@@ -510,6 +518,10 @@ class WatermarkApp(QMainWindow):
         height = max(hint.height(), 34)
         self._toast_label.setGeometry((self.width() - width) // 2, 74, width, height)
 
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        QTimer.singleShot(0, self._apply_native_titlebar_theme)
+
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
         self._position_toast()
@@ -584,6 +596,61 @@ class WatermarkApp(QMainWindow):
         pal = self.theme.palette
         return tinted_icon(name, pal.get(color_key, ""))
 
+    def _apply_native_titlebar_theme(self) -> None:
+        """macOS：让原生标题栏与内容头部使用同一主题底色，并随主题切换同步。"""
+        if sys.platform != "darwin":
+            return
+        try:
+            qt_app = QApplication.instance()
+            if qt_app is None or qt_app.platformName() != "cocoa":
+                return
+            import ctypes
+            objc = ctypes.CDLL("/usr/lib/libobjc.A.dylib")
+            objc.objc_getClass.restype = ctypes.c_void_p
+            objc.objc_getClass.argtypes = [ctypes.c_char_p]
+            objc.sel_registerName.restype = ctypes.c_void_p
+            objc.sel_registerName.argtypes = [ctypes.c_char_p]
+            msg = objc.objc_msgSend
+            sel = lambda name: objc.sel_registerName(name.encode())
+
+            def call(restype, argtypes, obj, selector, *args):
+                msg.restype = restype
+                msg.argtypes = [ctypes.c_void_p, ctypes.c_void_p, *argtypes]
+                return msg(obj, selector, *args)
+
+            nsapp = call(ctypes.c_void_p, [], objc.objc_getClass(b"NSApplication"), sel("sharedApplication"))
+            windows = call(ctypes.c_void_p, [], nsapp, sel("windows"))
+            count = int(call(ctypes.c_ulong, [], windows, sel("count")))
+            target = None
+            for index in range(count):
+                window = call(ctypes.c_void_p, [ctypes.c_ulong], windows, sel("objectAtIndex:"), index)
+                title_obj = call(ctypes.c_void_p, [], window, sel("title"))
+                if not title_obj:
+                    continue
+                utf8_ptr = call(ctypes.c_void_p, [], title_obj, sel("UTF8String"))
+                if not utf8_ptr:
+                    continue
+                if ctypes.c_char_p(utf8_ptr).value.decode("utf-8", "ignore") == self.windowTitle():
+                    target = window
+                    break
+            if not target:
+                return
+            header = QColor(self.theme.palette.get("header", "#FFFFFF"))
+            color = call(ctypes.c_void_p, [ctypes.c_double] * 4,
+                         objc.objc_getClass(b"NSColor"), sel("colorWithSRGBRed:green:blue:alpha:"),
+                         header.redF(), header.greenF(), header.blueF(), header.alphaF())
+            call(None, [ctypes.c_bool], target, sel("setTitlebarAppearsTransparent:"), True)
+            call(None, [ctypes.c_void_p], target, sel("setBackgroundColor:"), color)
+            if hasattr(self, "_titlebar_separator_configured"):
+                return
+            try:
+                call(None, [ctypes.c_long], target, sel("setTitlebarSeparatorStyle:"), 1)  # none
+                self._titlebar_separator_configured = True
+            except Exception:  # noqa: BLE001
+                pass
+        except Exception:  # noqa: BLE001
+            pass
+
     def _nav_icon(self, key: str):
         pal = self.theme.palette
         return nav_icon(key, pal.get("nav_icon", ""), pal.get("nav_icon_active", ""))
@@ -598,6 +665,7 @@ class WatermarkApp(QMainWindow):
             self.settings_btn.setIcon(self._themed_icon("icon_settings.png", "settings_icon"))
         for key, button in self.nav_buttons.items():
             button.setIcon(self._nav_icon(key))
+        self._apply_native_titlebar_theme()
 
     # ------------------------------------------------------------------ 当前图片
     def set_current_image(self, path: str) -> None:

@@ -345,28 +345,28 @@ def load_preview(image_source: Any, max_size: tuple[int, int] = (1400, 1400)) ->
 
 # ---------------------------------------------------------------------------- 主题
 LIGHT_PALETTE = {
-    # 浅色主题采用中性白灰配色：浅灰侧栏 + 白色内容卡片，弱化蓝色倾向，风格更克制自然。
-    "bg": "#F7F7F8", "card": "#FFFFFF", "border": "#E7E7EA", "border_strong": "#D1D2D7",
-    "input": "#FFFFFF", "header": "#F7F7F8",
-    "text": "#1D1D1F", "muted": "#6E7178", "hint": "#9A9DA4",
-    "accent": "#24292F", "accent_hover": "#15181C", "accent_soft": "#EFEFF1",
+    # 浅色主题：中性浅灰底 + 白色卡片，搭配克制的雾蓝强调色与柔和选中态。
+    "bg": "#F6F7F9", "card": "#FFFFFF", "border": "#E6E8EC", "border_strong": "#CFD4DC",
+    "input": "#FFFFFF", "header": "#F6F7F9",
+    "text": "#1D2126", "muted": "#68707C", "hint": "#959DA8",
+    "accent": "#3F6C9E", "accent_hover": "#335A86", "accent_soft": "#EAF1F8",
     "on_accent": "#FFFFFF",
     "success": "#2F7A55", "warning": "#9A6518", "error": "#B44A3F",
     "success_soft": "#EAF4EE", "warning_soft": "#FAF2E4", "error_soft": "#FBECEA",
-    "sidebar": "#F7F7F8", "sidebar_top": "#F7F7F8", "sidebar_border": "#E5E5E8",
-    "sidebar_text": "#1D1D1F", "sidebar_muted": "#8A8D93",
-    "sidebar_group": "#9A9DA4", "sidebar_footer": "#F0F0F2",
-    "sidebar_hover_text": "#1D1D1F", "sidebar_selected_text": "#1D1D1F",
-    "sidebar_active": "#E4E5E8", "sidebar_hover": "#ECECEF",
-    "sidebar_selected_from": "#ECECEF", "sidebar_selected_to": "#E7E8EB",
-    "sidebar_selected_hover_from": "#E5E6E9", "sidebar_selected_hover_to": "#DFE0E4",
-    "sidebar_selected_border": "transparent",
-    "nav_icon": "#62656B", "nav_icon_active": "#1D1D1F",
-    "theme_icon": "#6E7178", "settings_icon": "#1D1D1F",
-    "tree_alt": "#FAFAFB", "selection": "#ECECEF", "selection_text": "#1D1D1F",
-    "row_hover": "#F3F3F5",
-    "scrollbar": "#D8D8DC", "scrollbar_hover": "#BEBFC5",
-    "nav_scrollbar": "#D8D8DC", "nav_scrollbar_hover": "#BEBFC5",
+    "sidebar": "#F6F7F9", "sidebar_top": "#F6F7F9", "sidebar_border": "#E6E8EC",
+    "sidebar_text": "#1D2126", "sidebar_muted": "#858D99",
+    "sidebar_group": "#9AA1AC", "sidebar_footer": "#F0F2F5",
+    "sidebar_hover_text": "#1D2126", "sidebar_selected_text": "#1D2126",
+    "sidebar_active": "#E2E7EE", "sidebar_hover": "#ECEFF3",
+    "sidebar_selected_from": "#E7EEF7", "sidebar_selected_to": "#E0E9F4",
+    "sidebar_selected_hover_from": "#DFE8F4", "sidebar_selected_hover_to": "#D4E0EE",
+    "sidebar_selected_border": "#7FA3C7",
+    "nav_icon": "#626A76", "nav_icon_active": "#1D2126",
+    "theme_icon": "#68707C", "settings_icon": "#3F6C9E",
+    "tree_alt": "#FBFCFD", "selection": "#E6EEF7", "selection_text": "#1F3A56",
+    "row_hover": "#F2F5F9",
+    "scrollbar": "#D2D6DD", "scrollbar_hover": "#B8BFC9",
+    "nav_scrollbar": "#C9CED7", "nav_scrollbar_hover": "#AEB6C2",
 }
 
 DARK_PALETTE = {
@@ -462,6 +462,7 @@ class ThemeManager:
         QLabel#sidebarTitle {{ color: {pal['sidebar_text']}; font-size: 18px; font-weight: 700; }}
         QLabel#sidebarSub {{ color: {pal['sidebar_muted']}; font-size: 11px; }}
         QLabel#sidebarMuted {{ color: {pal['sidebar_muted']}; font-size: 11px; }}
+        QLabel#sidebarChevron {{ color: {pal['sidebar_muted']}; font-size: 17px; font-weight: 600; padding-bottom: 2px; }}
         QLabel#sidebarGroup {{ color: {pal['sidebar_group']}; font-size: 11px; font-weight: 700; padding: 8px 8px 2px 8px; }}
         QPushButton {{ background: {pal['input']}; color: {pal['text']}; border: 1px solid {pal['border']};
                        border-radius: 9px; padding: 7px 14px; min-height: 18px; font-weight: 500; }}

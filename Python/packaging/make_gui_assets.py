@@ -395,27 +395,27 @@ def _draw_checkbox_indicator(state: str) -> QImage:
     if checked:
         grad = QLinearGradient(0, 2, 0, 34)
         if disabled:
-            grad.setColorAt(0.0, QColor("#D0D1D5"))
-            grad.setColorAt(1.0, QColor("#C0C2C7"))
+            grad.setColorAt(0.0, QColor("#BFCADD"))
+            grad.setColorAt(1.0, QColor("#AFBDD2"))
             p.setPen(Qt.PenStyle.NoPen)
         elif hover:
-            grad.setColorAt(0.0, QColor("#4B515A"))
-            grad.setColorAt(1.0, QColor("#30353B"))
-            p.setPen(QPen(QColor("#24292F"), 1.2))
+            grad.setColorAt(0.0, QColor("#6B96C4"))
+            grad.setColorAt(1.0, QColor("#4A79AB"))
+            p.setPen(QPen(QColor("#35608E"), 1.2))
         else:
-            grad.setColorAt(0.0, QColor("#3E444C"))
-            grad.setColorAt(1.0, QColor("#282D33"))
+            grad.setColorAt(0.0, QColor("#5B86B5"))
+            grad.setColorAt(1.0, QColor("#3F6C9E"))
             p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(QBrush(grad))
         p.drawRoundedRect(rect, 8.0, 8.0)
         _control_check_glyph(p)
     else:
         if disabled:
-            pen_color, fill = "#C7C9CE", QColor(0, 0, 0, 0)
+            pen_color, fill = "#C7CBD3", QColor(0, 0, 0, 0)
         elif hover:
-            pen_color, fill = "#24292F", QColor(36, 41, 47, 22)
+            pen_color, fill = "#3F6C9E", QColor(63, 108, 158, 24)
         else:
-            pen_color, fill = "#8A8D93", QColor(0, 0, 0, 0)
+            pen_color, fill = "#8A909B", QColor(0, 0, 0, 0)
         p.setPen(QPen(QColor(pen_color), 2.6))
         p.setBrush(QBrush(fill))
         p.drawRoundedRect(rect, 8.0, 8.0)
@@ -433,17 +433,17 @@ def _draw_radio_indicator(state: str) -> QImage:
     if checked:
         grad = QLinearGradient(0, 3, 0, 33)
         if disabled:
-            grad.setColorAt(0.0, QColor("#D0D1D5"))
-            grad.setColorAt(1.0, QColor("#C0C2C7"))
-            ring = QColor("#C0C2C7")
+            grad.setColorAt(0.0, QColor("#BFCADD"))
+            grad.setColorAt(1.0, QColor("#AFBDD2"))
+            ring = QColor("#AFBDD2")
         elif hover:
-            grad.setColorAt(0.0, QColor("#4B515A"))
-            grad.setColorAt(1.0, QColor("#30353B"))
-            ring = QColor("#24292F")
+            grad.setColorAt(0.0, QColor("#6B96C4"))
+            grad.setColorAt(1.0, QColor("#4A79AB"))
+            ring = QColor("#35608E")
         else:
-            grad.setColorAt(0.0, QColor("#3E444C"))
-            grad.setColorAt(1.0, QColor("#282D33"))
-            ring = QColor("#282D33")
+            grad.setColorAt(0.0, QColor("#5B86B5"))
+            grad.setColorAt(1.0, QColor("#3F6C9E"))
+            ring = QColor("#3F6C9E")
         p.setPen(QPen(ring, 1.0))
         p.setBrush(QBrush(grad))
         p.drawEllipse(center, 14.2, 14.2)
@@ -452,11 +452,11 @@ def _draw_radio_indicator(state: str) -> QImage:
         p.drawEllipse(center, 5.0, 5.0)
     else:
         if disabled:
-            pen_color, fill = "#C7C9CE", QColor(0, 0, 0, 0)
+            pen_color, fill = "#C7CBD3", QColor(0, 0, 0, 0)
         elif hover:
-            pen_color, fill = "#24292F", QColor(36, 41, 47, 22)
+            pen_color, fill = "#3F6C9E", QColor(63, 108, 158, 24)
         else:
-            pen_color, fill = "#8A8D93", QColor(0, 0, 0, 0)
+            pen_color, fill = "#8A909B", QColor(0, 0, 0, 0)
         p.setPen(QPen(QColor(pen_color), 2.6))
         p.setBrush(QBrush(fill))
         p.drawEllipse(center, 13.8, 13.8)
