@@ -20,7 +20,7 @@ from ..barcode_gen import (
     CODE_KINDS, LinearBarcodeOptions, MatrixBarcodeOptions, generate_code_image,
 )
 from ..qrcode_gen import (
-    COLOR_PALETTE, EYE_SHAPE_OPTIONS, EYE_STYLE_FRAME_BALL, EYE_STYLE_PRESETS,
+    COLOR_PALETTE, EYE_SHAPE_CHOICES, EYE_SHAPE_OPTIONS, EYE_STYLE_FRAME_BALL, EYE_STYLE_PRESETS,
     FOREGROUND_PATTERNS, MODULE_SHAPES, ColorFill, QRCodeStyle, QRGenerateOptions,
     _draw_eye_masks, _draw_module_shapes, _pattern_field, encode_qr, foreground,
     gradient, preset_style, radial_gradient, solid,
@@ -903,7 +903,9 @@ class CodeGenTab(BaseTab):
         # 兼容旧接口：保留隐藏的外框/内点两段式选择，由组合码眼样式同步。
         self.qr_frame = QComboBox()
         self.qr_ball = QComboBox()
-        for label, key in EYE_SHAPE_OPTIONS:
+        # 隐藏兼容下拉框的数据必须是真实形状键（如 circle / rounded_bold），
+        # 不能复用 EYE_SHAPE_OPTIONS（那是 13 种码眼预设键，缺少 circle、rounded 等形状）。
+        for label, key in EYE_SHAPE_CHOICES:
             self.qr_frame.addItem(label, key)
             self.qr_ball.addItem(label, key)
         self.qr_frame.setCurrentIndex(max(0, self.qr_frame.findData("square")))

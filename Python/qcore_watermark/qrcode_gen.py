@@ -68,6 +68,23 @@ EYE_STYLE_PRESETS = [
     ("four_eye", "四码眼", "four_eye", "four_eye"),
 ]
 EYE_SHAPE_OPTIONS = [(label, key) for key, label, _frame, _ball in EYE_STYLE_PRESETS]
+# 码眼外框 / 内点可单独配置的形状选项（与 QCQREyeShape 全部枚举对齐，供高级接口和隐藏兼容下拉框使用）。
+EYE_SHAPE_CHOICES = [
+    ("方正", "square"),
+    ("圆角", "rounded"),
+    ("粗圆角", "rounded_bold"),
+    ("中圆角", "rounded_medium"),
+    ("细圆角", "rounded_thin"),
+    ("圆形", "circle"),
+    ("粗圆形", "circle_bold"),
+    ("细圆形", "circle_thin"),
+    ("菱形", "diamond"),
+    ("星形", "star"),
+    ("气泡", "bubble"),
+    ("眼睛", "eye"),
+    ("单圆角", "single_rounded"),
+    ("四码眼", "four_eye"),
+]
 EYE_STYLE_BY_KEY = {
     key: (label, frame, ball) for key, label, frame, ball in EYE_STYLE_PRESETS
 }

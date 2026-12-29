@@ -515,6 +515,37 @@ class CodeGenGuiTests(unittest.TestCase):
         self.qt_app.processEvents()
         assert_icons_visible()
 
+    def test_09_all_eye_shape_selections_and_presets_apply(self):
+        from qcore_watermark.qrcode_gen import EYE_STYLE_PRESETS, QR_STYLE_PRESETS
+
+        tab = self._tab()
+        tab.kind_combo.setCurrentIndex(tab.kind_combo.findData("qrcode"))
+        tab.content_edit.setPlainText("EYE-SHAPE-APPLY-2026")
+
+        # 逐一在下拉框选择 13 种码眼形状，确认外框/内点真正应用到生成样式，
+        # 而不是因隐藏兼容下拉框缺少 circle / rounded 等真实形状键而静默保持旧值。
+        for key, label, frame, ball in EYE_STYLE_PRESETS:
+            idx = tab.qr_eye.findData(key)
+            self.assertGreaterEqual(idx, 0, key)
+            tab.qr_eye.setCurrentIndex(idx)
+            self.qt_app.processEvents()
+            st = tab._qr_style()
+            self.assertEqual((st.eye_frame_shape, st.eye_ball_shape), (frame, ball), label)
+            self.assertEqual(tab.qr_frame.currentData(), frame, label)
+            self.assertEqual(tab.qr_ball.currentData(), ball, label)
+            self.assertEqual(tab.qr_eye.currentData(), key, label)
+
+        # 内置风格预设的码眼外框/内点同样应完整写入（如 ocean/forest/violet 使用 circle、diamond 等）。
+        for key in ("rounded", "ocean", "sunset", "forest", "violet", "bars", "midnight"):
+            preset = QR_STYLE_PRESETS[key]
+            tab._apply_preset(key)
+            self.qt_app.processEvents()
+            st = tab._qr_style()
+            self.assertEqual((st.eye_frame_shape, st.eye_ball_shape),
+                             (preset.eye_frame_shape, preset.eye_ball_shape), key)
+            self.assertEqual(tab.qr_frame.currentData(), preset.eye_frame_shape, key)
+            self.assertEqual(tab.qr_ball.currentData(), preset.eye_ball_shape, key)
+
     def test_03_error_state_save_and_copy_code(self):
         from unittest import mock
         from qcore_watermark.gui.common import copy_to_clipboard
