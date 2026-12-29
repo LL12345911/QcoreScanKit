@@ -416,6 +416,14 @@ class ThemeManager:
 
     def apply(self) -> None:
         pal = self.palette
+        # 将应用主题同步到系统窗口外观（macOS 原生标题栏 / 窗口控件随浅色、深色主题切换）。
+        try:
+            hints = QGuiApplication.styleHints()
+            scheme = Qt.ColorScheme.Dark if self.name == "dark" else Qt.ColorScheme.Light
+            if hints.colorScheme() != scheme:
+                hints.setColorScheme(scheme)
+        except Exception:  # noqa: BLE001
+            pass
         assets = ASSETS_DIR.resolve().as_posix()
         chev_suffix = "dark" if self.name == "dark" else "light"
         chev_down = f"{assets}/chevron_{chev_suffix}.png"
