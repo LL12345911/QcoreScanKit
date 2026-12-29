@@ -307,6 +307,8 @@ LIGHT_PALETTE = {
     "sidebar_selected_border": "#4B84F3",
     "tree_alt": "#F8FAFD", "selection": "#D9E7FF", "selection_text": "#0F3D91",
     "row_hover": "#F3F7FE",
+    "scrollbar": "#D6DFEC", "scrollbar_hover": "#B7C5D9",
+    "nav_scrollbar": "#2D3F5C", "nav_scrollbar_hover": "#3B5278",
 }
 
 DARK_PALETTE = {
@@ -324,6 +326,8 @@ DARK_PALETTE = {
     "sidebar_selected_border": "#4276E0",
     "tree_alt": "#131A24", "selection": "#2A426B", "selection_text": "#FFFFFF",
     "row_hover": "#1A2435",
+    "scrollbar": "#33425A", "scrollbar_hover": "#46597A",
+    "nav_scrollbar": "#223149", "nav_scrollbar_hover": "#304561",
 }
 
 
@@ -415,6 +419,7 @@ class ThemeManager:
             selection-color: #FFFFFF; }}
         QLineEdit:hover, QComboBox:hover, QSpinBox:hover, QDoubleSpinBox:hover {{ border-color: {pal['border_strong']}; }}
         QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus {{ border: 1px solid {pal['accent']}; }}
+        QLineEdit#dropTarget[dragActive="true"] {{ border: 2px dashed {pal['accent']}; background: {pal['accent_soft']}; }}
         QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled, QDoubleSpinBox:disabled {{ color: {pal['hint']}; background: {pal['bg']}; }}
         QComboBox::drop-down {{ border: none; width: 24px; }}
         QComboBox::down-arrow {{ image: url("{assets}/chevron.png"); width: 11px; height: 11px; }}
@@ -480,12 +485,16 @@ class ThemeManager:
                                border-radius: 5px; }}
         QScrollArea {{ border: none; background: transparent; }}
         QScrollBar:vertical {{ background: transparent; width: 8px; margin: 0; }}
-        QScrollBar::handle:vertical {{ background: {pal['border_strong']}; border-radius: 4px; min-height: 24px; }}
-        QScrollBar::handle:vertical:hover {{ background: {pal['accent']}; }}
+        QScrollBar::handle:vertical {{ background: {pal['scrollbar']}; border-radius: 4px; min-height: 24px; }}
+        QScrollBar::handle:vertical:hover {{ background: {pal['scrollbar_hover']}; }}
         QScrollBar:horizontal {{ background: transparent; height: 8px; margin: 0; }}
-        QScrollBar::handle:horizontal {{ background: {pal['border_strong']}; border-radius: 4px; min-width: 24px; }}
-        QScrollBar::handle:horizontal:hover {{ background: {pal['accent']}; }}
+        QScrollBar::handle:horizontal {{ background: {pal['scrollbar']}; border-radius: 4px; min-width: 24px; }}
+        QScrollBar::handle:horizontal:hover {{ background: {pal['scrollbar_hover']}; }}
         QScrollBar::add-line, QScrollBar::sub-line {{ height: 0; width: 0; }}
+        QScrollArea#navScroll QScrollBar:vertical {{ background: transparent; width: 6px; margin: 2px 0; }}
+        QScrollArea#navScroll QScrollBar::handle:vertical {{ background: {pal['nav_scrollbar']}; border-radius: 3px; min-height: 28px; }}
+        QScrollArea#navScroll QScrollBar::handle:vertical:hover {{ background: {pal['nav_scrollbar_hover']}; }}
+        QScrollArea#navScroll QScrollBar::add-line:vertical, QScrollArea#navScroll QScrollBar::sub-line:vertical {{ height: 0; }}
         QSplitter::handle {{ background: {pal['border']}; }}
         QToolTip {{ background: {pal['sidebar']}; color: {pal['sidebar_text']}; border: 1px solid {pal['sidebar_border']};
                     border-radius: 7px; padding: 6px 8px; }}

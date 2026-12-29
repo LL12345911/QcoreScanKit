@@ -426,6 +426,71 @@ class CodeGenGuiTests(unittest.TestCase):
         tab.generate_preview()
         self.qt_app.processEvents()
 
+    def test_07_palette_click_logo_drop_and_scrollbar_theme(self):
+        from PySide6.QtCore import QMimeData, QPoint, QPointF, Qt, QUrl
+        from PySide6.QtGui import QDragEnterEvent, QDropEvent
+
+        tab = self._tab()
+        tab.kind_combo.setCurrentIndex(tab.kind_combo.findData("qrcode"))
+        tab.content_edit.setPlainText("PALETTE-CLICK-2026")
+        tab.qr_preset.setCurrentIndex(tab.qr_preset.findData("classic"))
+        tab.generate_preview()
+        self.assertEqual(tab.dot_editor.color1_btn.color(), (0, 0, 0, 255))
+
+        # 点击色板中的蓝色色块应真正应用对应颜色，而不是所有色块都落到黑色。
+        target_color = None
+        target_button = None
+        for btn, rgba in tab.dot_editor._palette_buttons:
+            if rgba == (46, 107, 230, 255):  # #2E6BE6
+                target_color = rgba
+                target_button = btn
+                break
+        self.assertIsNotNone(target_button)
+        target_button.click()
+        self.qt_app.processEvents()
+        self.assertEqual(tab.dot_editor.color1_btn.color(), target_color)
+        self.assertEqual(tab.dot_editor.color1_btn.text().upper(), "#2E6BE6")
+        self.assertIn(target_color, tab.dot_editor._recent_colors)
+        # 再次点击另一个色块也应立即生效
+        second_color = (22, 163, 74, 255)  # #16A34A
+        second_button = next(btn for btn, rgba in tab.dot_editor._palette_buttons if rgba == second_color)
+        second_button.click()
+        self.qt_app.processEvents()
+        self.assertEqual(tab.dot_editor.color1_btn.color(), second_color)
+
+        # Logo 图片支持页面级 on_drop_paths 与 Logo 输入框拖拽。
+        logo_path = self.tmp_path / "logo_drop.png"
+        Image.new("RGBA", (96, 96), (30, 120, 220, 255)).save(logo_path)
+        tab.kind_combo.setCurrentIndex(tab.kind_combo.findData("ean13"))
+        self.assertTrue(tab.on_drop_paths([str(logo_path)]))
+        self.assertEqual(tab.kind_combo.currentData(), "qrcode")
+        self.assertEqual(tab.logo_edit.text(), str(logo_path))
+
+        tab.logo_edit.clear()
+        mime = QMimeData()
+        mime.setUrls([QUrl.fromLocalFile(str(logo_path))])
+        enter = QDragEnterEvent(QPoint(6, 6), Qt.DropAction.CopyAction, mime,
+                                Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
+        tab.logo_edit.dragEnterEvent(enter)
+        self.assertTrue(enter.isAccepted())
+        self.assertTrue(bool(tab.logo_edit.property("dragActive")))
+        drop = QDropEvent(QPointF(6, 6), Qt.DropAction.CopyAction, mime,
+                          Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
+        tab.logo_edit.dropEvent(drop)
+        self.assertTrue(drop.isAccepted())
+        self.assertFalse(bool(tab.logo_edit.property("dragActive")))
+        self.assertEqual(tab.logo_edit.text(), str(logo_path))
+
+        # 主题样式应包含柔和的导航栏滚动条与主滚动条配色。
+        qss = self.qt_app.styleSheet()
+        self.assertIn("QScrollArea#navScroll QScrollBar", qss)
+        self.assertIn(self.app.theme.palette["scrollbar"], qss)
+        self.assertIn(self.app.theme.palette["nav_scrollbar"], qss)
+        tab.logo_edit.clear()
+        tab.qr_preset.setCurrentIndex(tab.qr_preset.findData("classic"))
+        tab.generate_preview()
+        self.qt_app.processEvents()
+
     def test_03_error_state_save_and_copy_code(self):
         from unittest import mock
         from qcore_watermark.gui.common import copy_to_clipboard

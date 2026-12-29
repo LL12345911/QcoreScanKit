@@ -26,8 +26,9 @@ from ..qrcode_gen import (
     gradient, preset_style, radial_gradient, solid,
 )
 from .common import (
-    BaseTab, Card, ImagePreview, ResultPanel, copy_to_clipboard, make_button,
-    make_label, make_text_edit, save_image_smart, show_error,
+    BaseTab, Card, ImagePreview, ResultPanel, copy_to_clipboard, is_image_path,
+    make_button, make_label, make_text_edit, parse_drop_paths, save_image_smart,
+    show_error,
 )
 
 QR_PRESETS = [
@@ -49,6 +50,17 @@ MATRIX_KINDS = {"datamatrix", "pdf417", "aztec"}
 
 
 def _rgba(color: Any) -> Tuple[int, int, int, int]:
+    """将 #RRGGBB / #RRGGBBAA 字符串或 RGB/RGBA 序列统一转为 RGBA 元组。"""
+    if isinstance(color, str):
+        value = color.strip().lstrip("#")
+        try:
+            if len(value) == 6:
+                return int(value[0:2], 16), int(value[2:4], 16), int(value[4:6], 16), 255
+            if len(value) == 8:
+                return (int(value[0:2], 16), int(value[2:4], 16),
+                        int(value[4:6], 16), int(value[6:8], 16))
+        except ValueError:
+            return 0, 0, 0, 255
     try:
         values = list(color)
         if len(values) == 3:
@@ -61,6 +73,66 @@ def _rgba(color: Any) -> Tuple[int, int, int, int]:
 def _hex(color: Any) -> str:
     r, g, b, _a = _rgba(color)
     return f"#{r:02X}{g:02X}{b:02X}"
+
+
+class ImageDropLineEdit(QLineEdit):
+    """支持拖入图片文件的路径输入框。"""
+
+    def __init__(self, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self.setAcceptDrops(True)
+        self._drag_paths: list[str] = []
+
+    def _image_paths_from_mime(self, mime: Any) -> list[str]:
+        paths: list[str] = []
+        if mime is None:
+            return paths
+        if mime.hasUrls():
+            paths.extend(url.toLocalFile() for url in mime.urls() if url.isLocalFile())
+        elif mime.hasText():
+            paths.extend(parse_drop_paths(self, mime.text()))
+        return [str(Path(p).expanduser()) for p in paths
+                if p and Path(p).expanduser().is_file() and is_image_path(p)]
+
+    def _set_drag_active(self, active: bool) -> None:
+        if bool(self.property("dragActive")) == active:
+            return
+        self.setProperty("dragActive", active)
+        style = self.style()
+        if style is not None:
+            style.unpolish(self)
+            style.polish(self)
+        self.update()
+
+    def dragEnterEvent(self, event) -> None:  # noqa: N802
+        self._drag_paths = self._image_paths_from_mime(event.mimeData())
+        if self._drag_paths:
+            self._set_drag_active(True)
+            event.acceptProposedAction()
+        else:
+            super().dragEnterEvent(event)
+
+    def dragMoveEvent(self, event) -> None:  # noqa: N802
+        self._drag_paths = self._image_paths_from_mime(event.mimeData())
+        if self._drag_paths:
+            event.acceptProposedAction()
+        else:
+            super().dragMoveEvent(event)
+
+    def dragLeaveEvent(self, event) -> None:  # noqa: N802
+        self._set_drag_active(False)
+        self._drag_paths = []
+        super().dragLeaveEvent(event)
+
+    def dropEvent(self, event) -> None:  # noqa: N802
+        paths = self._image_paths_from_mime(event.mimeData())
+        self._set_drag_active(False)
+        self._drag_paths = []
+        if paths:
+            self.setText(paths[0])
+            event.acceptProposedAction()
+        else:
+            super().dropEvent(event)
 
 
 class ColorButton(QPushButton):
@@ -170,6 +242,7 @@ class FillEditor(QWidget):
         self._custom_image: Any = None
         self._image_path = ""
         self._recent_colors: list[Tuple[int, int, int, int]] = []
+        self._palette_buttons: list[Tuple[QPushButton, Tuple[int, int, int, int]]] = []
 
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
@@ -243,6 +316,7 @@ class FillEditor(QWidget):
             )
             btn.clicked.connect(lambda _checked=False, c=rgba: self._apply_palette_color(c))
             swatch_grid.addWidget(btn, i // 9, i % 9)
+            self._palette_buttons.append((btn, rgba))
         palette_layout.addLayout(swatch_grid)
         recent_row = QHBoxLayout()
         recent_row.setSpacing(4)
@@ -352,6 +426,7 @@ class FillEditor(QWidget):
             self._setting = False
         self._update_visibility()
         self._update_pattern_selection()
+        self._update_palette_selection()
         if notify and callable(self._on_change):
             self._on_change()
 
@@ -396,6 +471,21 @@ class FillEditor(QWidget):
             self.palette_target.setEnabled(True)
         self.palette_target.setVisible(gradient)
 
+    def _update_palette_selection(self) -> None:
+        try:
+            _target, active = self._active_color_target()
+            active_rgba = active.color()
+        except Exception:  # noqa: BLE001
+            return
+        for btn, rgba in self._palette_buttons:
+            selected = tuple(rgba) == tuple(active_rgba)
+            border = "2px solid #2563EB" if selected else "1px solid rgba(100,110,125,0.4)"
+            btn.setStyleSheet(
+                f"QPushButton {{ background: {_hex(rgba)}; border: {border};"
+                " border-radius: 4px; padding: 0; }"
+                "QPushButton:hover { border: 2px solid #60A5FA; }"
+            )
+
     def _update_pattern_selection(self) -> None:
         for i, btn in enumerate(self._pattern_buttons):
             selected = (self._custom_image is None and not self._image_path
@@ -421,6 +511,7 @@ class FillEditor(QWidget):
     def _on_any(self, *_args: Any) -> None:
         if self._setting:
             return
+        self._update_palette_selection()
         if callable(self._on_change):
             self._on_change()
 
@@ -459,6 +550,7 @@ class FillEditor(QWidget):
         _target, btn = self._active_color_target()
         btn.set_color(rgba)
         self._remember_color(rgba)
+        self._update_palette_selection()
         self._on_any()
 
     def _remember_color(self, rgba: Tuple[int, int, int, int]) -> None:
@@ -526,6 +618,7 @@ class CodeGenTab(BaseTab):
         self._preview_timer.setSingleShot(True)
         self._preview_timer.setInterval(180)
         self._preview_timer.timeout.connect(self.generate_preview)
+        self.setAcceptDrops(True)
         self._build_ui()
         self._apply_preset("classic")
         self._on_kind_changed()
@@ -846,8 +939,11 @@ class CodeGenTab(BaseTab):
         logo_row = QHBoxLayout()
         logo_row.setSpacing(8)
         logo_row.addWidget(make_label("Logo 图片", "muted"))
-        self.logo_edit = QLineEdit()
-        self.logo_edit.setPlaceholderText("可选：选择 PNG / JPG / WebP 图片作为中心 Logo")
+        self.logo_edit = ImageDropLineEdit()
+        self.logo_edit.setObjectName("dropTarget")
+        self.logo_edit.setProperty("dragActive", False)
+        self.logo_edit.setPlaceholderText("拖拽图片到此处，或点击“选择”作为中心 Logo")
+        self.logo_edit.setToolTip("支持将 PNG / JPG / WebP 图片直接拖拽到此输入框或本页面")
         self.logo_edit.setMinimumWidth(120)
         self.logo_edit.setClearButtonEnabled(True)
         self.logo_edit.textChanged.connect(self._on_style_edited)
@@ -1097,6 +1193,16 @@ class CodeGenTab(BaseTab):
         self.dot_editor.sync_enabled()
         self.bg_editor.sync_enabled()
 
+    def _set_logo_path(self, path: str) -> bool:
+        """设置 Logo 图片路径；仅接受存在的图片文件。"""
+        target = Path(str(path)).expanduser()
+        if not target.is_file() or not is_image_path(target):
+            return False
+        if self.kind_combo.currentData() != "qrcode":
+            self.kind_combo.setCurrentIndex(max(0, self.kind_combo.findData("qrcode")))
+        self.logo_edit.setText(str(target))
+        return True
+
     def _pick_logo(self) -> None:
         path, _ = QFileDialog.getOpenFileName(
             self, "选择 Logo 图片", self.logo_edit.text().strip(),
@@ -1104,6 +1210,44 @@ class CodeGenTab(BaseTab):
         )
         if path:
             self.logo_edit.setText(path)
+
+    # ---- 拖拽：图片可作为 Logo 直接拖入输入框或页面任意位置
+    def _drop_image_paths(self, mime: Any) -> list[str]:
+        paths: list[str] = []
+        if mime is None:
+            return paths
+        if mime.hasUrls():
+            paths.extend(url.toLocalFile() for url in mime.urls() if url.isLocalFile())
+        elif mime.hasText():
+            paths.extend(parse_drop_paths(self, mime.text()))
+        return [str(Path(p).expanduser()) for p in paths
+                if p and Path(p).expanduser().is_file() and is_image_path(p)]
+
+    def dragEnterEvent(self, event) -> None:  # noqa: N802
+        if self._drop_image_paths(event.mimeData()):
+            event.acceptProposedAction()
+        else:
+            event.ignore()
+
+    def dragMoveEvent(self, event) -> None:  # noqa: N802
+        if self._drop_image_paths(event.mimeData()):
+            event.acceptProposedAction()
+        else:
+            event.ignore()
+
+    def dropEvent(self, event) -> None:  # noqa: N802
+        images = self._drop_image_paths(event.mimeData())
+        if images and self._set_logo_path(images[0]):
+            event.acceptProposedAction()
+        else:
+            event.ignore()
+
+    def on_drop_paths(self, paths: list[str]) -> bool:
+        for raw in paths:
+            target = Path(str(raw)).expanduser()
+            if target.is_file() and is_image_path(target):
+                return self._set_logo_path(str(target))
+        return False
 
     def _schedule_preview(self, *_args: Any) -> None:
         if self._applying:
