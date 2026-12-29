@@ -1231,13 +1231,6 @@ NSArray<QCQRResult *> * _Nullable QCQRDecodeAllData(NSData *data, const QCQROpti
     return res;
 }
 
-/// 按指定花式样式生成 QR Code 位图的内部实现，供 QCQRCreateImage / QCQRCreateStyleImage 复用。
-/// @param text 待编码文本。
-/// @param opts 生成选项；可为 NULL 使用默认选项。
-/// @param style 花式样式。
-/// @param logoImage 样式 2–6 使用的 Logo 位图；经典样式可为 NULL。
-/// @param error 失败时写入错误对象。
-/// @return 新创建的 CGImageRef（调用方需 CGImageRelease）；失败返回 NULL。
 /// 执行文本分段、版本选择、纠错提升、码字交织与掩码选择，返回调用方需 free 的模块矩阵。
 /// @param text 待编码文本（调用方已校验非空）。
 /// @param options 生成选项（已校验纠错等级）。
@@ -1604,6 +1597,7 @@ QCQRColorFill QCQRColorFillSolid(QCQRColor color) {
     fill.startColor = color;
     fill.endColor = color;
     fill.angle = 0.0;
+    fill.patternIndex = -1;
     return fill;
 }
 
@@ -1613,6 +1607,27 @@ QCQRColorFill QCQRColorFillGradient(QCQRColor startColor, QCQRColor endColor, CG
     fill.startColor = startColor;
     fill.endColor = endColor;
     fill.angle = angle;
+    fill.patternIndex = -1;
+    return fill;
+}
+
+QCQRColorFill QCQRColorFillRadialGradient(QCQRColor centerColor, QCQRColor edgeColor) {
+    QCQRColorFill fill;
+    fill.mode = QCQRColorFillModeRadialGradient;
+    fill.startColor = centerColor;
+    fill.endColor = edgeColor;
+    fill.angle = 0.0;
+    fill.patternIndex = -1;
+    return fill;
+}
+
+QCQRColorFill QCQRColorFillImage(NSInteger patternIndex, QCQRColor fallbackColor) {
+    QCQRColorFill fill;
+    fill.mode = QCQRColorFillModeImage;
+    fill.startColor = fallbackColor;
+    fill.endColor = fallbackColor;
+    fill.angle = 0.0;
+    fill.patternIndex = patternIndex;
     return fill;
 }
 
@@ -1706,12 +1721,212 @@ QCQRCodeStyle QCQRCodeStylePreset(NSString * _Nullable name) {
     return style;
 }
 
-/// 以纯色或线性渐变填充指定矩形（调用方负责裁剪区域）。
-static inline void QCQRDrawColorFill(CGContextRef ctx, QCQRColorFill fill, CGRect rect) {
-    if (fill.mode != QCQRColorFillModeLinearGradient ||
-        (fill.startColor.red == fill.endColor.red &&
-         fill.startColor.green == fill.endColor.green &&
-         fill.startColor.blue == fill.endColor.blue)) {
+/// 内部 RGB 浮点颜色，用于内置前景图逐像素生成。
+typedef struct {
+    double r;
+    double g;
+    double b;
+} QCQRRGB;
+
+static inline QCQRRGB QCQRRGBFromHex(uint32_t rgb) {
+    QCQRRGB c;
+    c.r = (double)((rgb >> 16) & 0xFF) / 255.0;
+    c.g = (double)((rgb >> 8) & 0xFF) / 255.0;
+    c.b = (double)(rgb & 0xFF) / 255.0;
+    return c;
+}
+
+static inline double QCQRClamp01Double(double v) {
+    if (v < 0.0) { return 0.0; }
+    if (v > 1.0) { return 1.0; }
+    return v;
+}
+
+static inline double QCQRPosMod(double a, double b) {
+    double r = fmod(a, b);
+    return r < 0.0 ? r + b : r;
+}
+
+static inline QCQRRGB QCQRBlendRGB(QCQRRGB a, QCQRRGB b, double t) {
+    double tt = QCQRClamp01Double(t);
+    QCQRRGB out;
+    out.r = a.r + (b.r - a.r) * tt;
+    out.g = a.g + (b.g - a.g) * tt;
+    out.b = a.b + (b.b - a.b) * tt;
+    return out;
+}
+
+static inline QCQRRGB QCQRThreeRGB(QCQRRGB c1, QCQRRGB c2, QCQRRGB c3, double t) {
+    double tt = QCQRClamp01Double(t);
+    if (tt < 0.5) {
+        return QCQRBlendRGB(c1, c2, tt * 2.0);
+    }
+    return QCQRBlendRGB(c2, c3, tt * 2.0 - 1.0);
+}
+
+/// 14 种内置前景图的归一化像素颜色，公式与 Python `_pattern_field` 保持一致。
+static inline QCQRRGB QCQRPatternRGB(NSInteger index, double u, double v) {
+    NSInteger idx = index % 14;
+    if (idx < 0) { idx += 14; }
+    QCQRRGB out = QCQRRGBFromHex(0xFFFFFF);
+    switch (idx) {
+        case 0: {
+            double d = hypot(u - 0.5, v - 0.48) / 0.62;
+            out = QCQRBlendRGB(QCQRRGBFromHex(0x1E7BFF), QCQRRGBFromHex(0x062B63), d);
+            break;
+        }
+        case 1: {
+            double r = hypot(u - 0.5, v - 0.5);
+            double ang = atan2(v - 0.5, u - 0.5);
+            double t = 0.5 + 0.5 * sin(ang * 3.0 + r * 12.0);
+            out = QCQRBlendRGB(QCQRRGBFromHex(0x061422), QCQRRGBFromHex(0x174A66), t * 0.75);
+            break;
+        }
+        case 2: {
+            double d = fabs(u - 0.5) + fabs(v - 0.5);
+            double band = fmod(floor(d * 9.0), 3.0) / 2.0;
+            out = QCQRThreeRGB(QCQRRGBFromHex(0x0553B8), QCQRRGBFromHex(0x0A84E8),
+                               QCQRRGBFromHex(0x063B86), band);
+            break;
+        }
+        case 3: {
+            double d = hypot(u - 0.5, v - 0.5);
+            double ring = QCQRClamp01Double(1.0 - fabs(d - 0.28) / 0.09);
+            double outer = QCQRClamp01Double(1.0 - fabs(d - 0.47) / 0.025) * 0.55;
+            out = QCQRBlendRGB(QCQRRGBFromHex(0x18406E), QCQRRGBFromHex(0x58AEFF), fmax(ring, outer));
+            break;
+        }
+        case 4: {
+            double t = 0.5 + 0.5 * sin((u * 2.2 + v * 1.1 + 0.14 * sin(v * 9.0)) * 6.283185307 * 1.6);
+            out = QCQRBlendRGB(QCQRRGBFromHex(0x2AA198), QCQRRGBFromHex(0x126B66), t * 0.85 + v * 0.15);
+            break;
+        }
+        case 5: {
+            double t = 0.5 + 0.5 * sin((u * 1.3 - v * 1.1) * 6.283185307 * 2.0 + 0.7);
+            out = QCQRThreeRGB(QCQRRGBFromHex(0x6FC49A), QCQRRGBFromHex(0x2C8C63),
+                               QCQRRGBFromHex(0x164C37), t);
+            break;
+        }
+        case 6: {
+            static const double circles[6][3] = {
+                {0.22, 0.24, 0.20}, {0.64, 0.18, 0.16}, {0.40, 0.56, 0.21},
+                {0.80, 0.62, 0.18}, {0.56, 0.84, 0.14}, {0.12, 0.78, 0.15},
+            };
+            double mask = 0.0;
+            for (int i = 0; i < 6; i++) {
+                double dd = hypot(u - circles[i][0], v - circles[i][1]);
+                double m = QCQRClamp01Double((circles[i][2] - dd) / 0.015);
+                if (m > mask) { mask = m; }
+            }
+            out = QCQRBlendRGB(QCQRRGBFromHex(0x33441A), QCQRRGBFromHex(0x9BB248), mask);
+            break;
+        }
+        case 7: {
+            double d = hypot(u - 0.5, v - 0.48) / 0.62;
+            out = QCQRThreeRGB(QCQRRGBFromHex(0xFFD166), QCQRRGBFromHex(0xFB5607),
+                               QCQRRGBFromHex(0x9D1B1B), d);
+            break;
+        }
+        case 8:
+            out = QCQRBlendRGB(QCQRRGBFromHex(0xFFB703), QCQRRGBFromHex(0xD62828), u * 0.35 + v * 0.65);
+            break;
+        case 9: {
+            double sband = QCQRPosMod(u + v, 0.34) < 0.17 ? 1.0 : 0.0;
+            out = QCQRBlendRGB(QCQRRGBFromHex(0xE76F51), QCQRRGBFromHex(0x2A9D8F), sband);
+            break;
+        }
+        case 10: {
+            double sband = QCQRPosMod(u - v + 1.0, 0.32) < 0.16 ? 1.0 : 0.0;
+            out = QCQRBlendRGB(QCQRRGBFromHex(0xF4A261), QCQRRGBFromHex(0x2A9D8F), sband);
+            break;
+        }
+        case 11:
+            out = QCQRBlendRGB(QCQRRGBFromHex(0xD7263D), QCQRRGBFromHex(0x1B3B8B), (u + v) * 0.5);
+            break;
+        case 12: {
+            double band = fmod(floor((u * 1.3 + v * 0.7) * 6.0), 3.0) / 2.0;
+            out = QCQRThreeRGB(QCQRRGBFromHex(0xC1121F), QCQRRGBFromHex(0xF77F00),
+                               QCQRRGBFromHex(0x6A040F), band);
+            break;
+        }
+        default: {
+            double variation = (sin(u * 48.0) * cos(v * 48.0) + 1.0) * 0.5;
+            out = QCQRBlendRGB(QCQRRGBFromHex(0x0B1F33), QCQRRGBFromHex(0x163A55), variation * 0.65);
+            break;
+        }
+    }
+    return out;
+}
+
+/// 生成 512×512 的内置前景图纹理（调用方需 CGImageRelease）。
+static inline CGImageRef _Nullable QCQRCreatePatternImage(NSInteger index) {
+    const int texSide = 512;
+    size_t bytesPerRow = (size_t)texSide * 4;
+    uint8_t *pixels = (uint8_t *)malloc(bytesPerRow * (size_t)texSide);
+    if (!pixels) { return NULL; }
+    for (int y = 0; y < texSide; y++) {
+        double v = ((double)y + 0.5) / (double)texSide;
+        uint8_t *row = pixels + (size_t)y * bytesPerRow;
+        for (int x = 0; x < texSide; x++) {
+            double u = ((double)x + 0.5) / (double)texSide;
+            QCQRRGB c = QCQRPatternRGB(index, u, v);
+            row[x * 4 + 0] = (uint8_t)lround(QCQRClamp01(c.r) * 255.0);
+            row[x * 4 + 1] = (uint8_t)lround(QCQRClamp01(c.g) * 255.0);
+            row[x * 4 + 2] = (uint8_t)lround(QCQRClamp01(c.b) * 255.0);
+            row[x * 4 + 3] = 255;
+        }
+    }
+    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+    CGContextRef bitmap = CGBitmapContextCreate(pixels, (size_t)texSide, (size_t)texSide, 8,
+                                                bytesPerRow, space,
+                                                ((CGBitmapInfo)kCGImageAlphaPremultipliedLast |
+                                                 (CGBitmapInfo)kCGBitmapByteOrder32Big));
+    CGColorSpaceRelease(space);
+    CGImageRef image = NULL;
+    if (bitmap) {
+        image = CGBitmapContextCreateImage(bitmap);
+        CGContextRelease(bitmap);
+    }
+    free(pixels);
+    return image;
+}
+
+/// 在当前已翻转（左上角为原点）的上下文中正向绘制 CGImage 至指定矩形。
+static inline void QCQRDrawImageUpright(CGContextRef ctx, CGImageRef image, CGRect rect) {
+    if (!image || rect.size.width <= 0.0 || rect.size.height <= 0.0) { return; }
+    CGContextSaveGState(ctx);
+    CGContextTranslateCTM(ctx, CGRectGetMinX(rect), CGRectGetMaxY(rect));
+    CGContextScaleCTM(ctx, 1.0, -1.0);
+    CGContextSetInterpolationQuality(ctx, kCGInterpolationHigh);
+    CGContextSetShouldAntialias(ctx, true);
+    CGContextDrawImage(ctx, CGRectMake(0.0, 0.0, rect.size.width, rect.size.height), image);
+    CGContextRestoreGState(ctx);
+}
+
+/// 以纯色 / 线性渐变 / 径向渐变 / 内置图案 / 自定义前景图填充指定矩形（调用方负责裁剪区域）。
+/// patternImage 为按需生成的内置图案纹理；customImage 为调用方传入的自定义图片（优先于 patternImage）。
+static inline void QCQRDrawColorFillConfigured(CGContextRef ctx, QCQRColorFill fill, CGRect rect,
+                                               CGImageRef _Nullable patternImage,
+                                               CGImageRef _Nullable customImage) {
+    if (fill.mode == QCQRColorFillModeImage) {
+        if (customImage) {
+            QCQRDrawImageUpright(ctx, customImage, rect);
+            return;
+        }
+        if (patternImage) {
+            QCQRDrawImageUpright(ctx, patternImage, rect);
+            return;
+        }
+        CGContextSetRGBFillColor(ctx, fill.startColor.red, fill.startColor.green,
+                                 fill.startColor.blue, fill.startColor.alpha);
+        CGContextFillRect(ctx, rect);
+        return;
+    }
+    BOOL sameColor = (fill.startColor.red == fill.endColor.red &&
+                      fill.startColor.green == fill.endColor.green &&
+                      fill.startColor.blue == fill.endColor.blue);
+    if ((fill.mode != QCQRColorFillModeLinearGradient &&
+         fill.mode != QCQRColorFillModeRadialGradient) || sameColor) {
         CGContextSetRGBFillColor(ctx, fill.startColor.red, fill.startColor.green,
                                  fill.startColor.blue, fill.startColor.alpha);
         CGContextFillRect(ctx, rect);
@@ -1728,25 +1943,129 @@ static inline void QCQRDrawColorFill(CGContextRef ctx, QCQRColorFill fill, CGRec
         fill.startColor.red, fill.startColor.green, fill.startColor.blue, fill.startColor.alpha,
         fill.endColor.red, fill.endColor.green, fill.endColor.blue, fill.endColor.alpha,
     };
-    CGGradientRef gradient = CGGradientCreateWithColorComponents(space, comps, NULL, 2);
+    CGGradientRef grad = CGGradientCreateWithColorComponents(space, comps, NULL, 2);
     CGColorSpaceRelease(space);
-    if (!gradient) {
+    if (!grad) {
         CGContextSetRGBFillColor(ctx, fill.startColor.red, fill.startColor.green,
                                  fill.startColor.blue, fill.startColor.alpha);
         CGContextFillRect(ctx, rect);
         return;
     }
+    CGPoint center = CGPointMake(CGRectGetMidX(rect), CGRectGetMidY(rect));
+    if (fill.mode == QCQRColorFillModeRadialGradient) {
+        CGFloat radius = (CGFloat)hypot((double)rect.size.width * 0.5, (double)rect.size.height * 0.5);
+        CGContextDrawRadialGradient(ctx, grad, center, 0.0, center, radius,
+                                    kCGGradientDrawsBeforeStartLocation | kCGGradientDrawsAfterEndLocation);
+        CGGradientRelease(grad);
+        return;
+    }
     double radians = (double)fill.angle * 3.14159265358979323846 / 180.0;
     CGFloat dx = (CGFloat)cos(radians);
     CGFloat dy = (CGFloat)sin(radians);
-    CGPoint center = CGPointMake(CGRectGetMidX(rect), CGRectGetMidY(rect));
     CGFloat halfProjection = (CGFloat)(fabs((double)dx) * rect.size.width * 0.5 +
                                       fabs((double)dy) * rect.size.height * 0.5);
     CGPoint start = CGPointMake(center.x - dx * halfProjection, center.y - dy * halfProjection);
     CGPoint end = CGPointMake(center.x + dx * halfProjection, center.y + dy * halfProjection);
-    CGContextDrawLinearGradient(ctx, gradient, start, end,
+    CGContextDrawLinearGradient(ctx, grad, start, end,
                                 kCGGradientDrawsBeforeStartLocation | kCGGradientDrawsAfterEndLocation);
-    CGGradientRelease(gradient);
+    CGGradientRelease(grad);
+}
+
+/// 兼容旧调用：纯色 / 线性渐变填充。
+static inline void QCQRDrawColorFill(CGContextRef ctx, QCQRColorFill fill, CGRect rect) {
+    QCQRDrawColorFillConfigured(ctx, fill, rect, NULL, NULL);
+}
+
+/// 向路径追加四角星（24 段幂次凹边多边形），几何与 Python `_draw_star_polygon` 一致。
+static inline void QCQRAddStarSubpath(CGMutablePathRef path, CGFloat cx, CGFloat cy,
+                                      CGFloat radius, double exponent) {
+    const int steps = 24;
+    for (int i = 0; i < steps; i++) {
+        double t = 2.0 * 3.14159265358979323846 * (double)i / (double)steps;
+        double c = cos(t);
+        double s = sin(t);
+        CGFloat x = cx + radius * (CGFloat)(copysign(pow(fabs(c), exponent), c));
+        CGFloat y = cy + radius * (CGFloat)(copysign(pow(fabs(s), exponent), s));
+        if (i == 0) {
+            CGPathMoveToPoint(path, NULL, x, y);
+        } else {
+            CGPathAddLineToPoint(path, NULL, x, y);
+        }
+    }
+    CGPathCloseSubpath(path);
+}
+
+/// 向路径追加可分别指定四角圆角半径的矩形轮廓（与 Python `_rrect_points` 对齐）。
+static inline void QCQRAddRoundedRectSubpath(CGMutablePathRef path, CGRect rect,
+                                             CGFloat rTL, CGFloat rTR, CGFloat rBR, CGFloat rBL) {
+    CGFloat x0 = CGRectGetMinX(rect), y0 = CGRectGetMinY(rect);
+    CGFloat x1 = CGRectGetMaxX(rect), y1 = CGRectGetMaxY(rect);
+    CGFloat limit = MIN(rect.size.width, rect.size.height) * 0.5;
+    if (limit < 0.0) { limit = 0.0; }
+    rTL = MIN(MAX(0.0, rTL), limit);
+    rTR = MIN(MAX(0.0, rTR), limit);
+    rBR = MIN(MAX(0.0, rBR), limit);
+    rBL = MIN(MAX(0.0, rBL), limit);
+    const int steps = 8;
+    struct { CGFloat cx, cy, r, a0, a1; } corners[4] = {
+        {x0 + rTL, y0 + rTL, rTL, 180.0, 270.0},
+        {x1 - rTR, y0 + rTR, rTR, 270.0, 360.0},
+        {x1 - rBR, y1 - rBR, rBR, 0.0, 90.0},
+        {x0 + rBL, y1 - rBL, rBL, 90.0, 180.0},
+    };
+    BOOL first = YES;
+    for (int ci = 0; ci < 4; ci++) {
+        if (corners[ci].r <= 1e-6) {
+            CGPoint p = CGPointMake(corners[ci].cx, corners[ci].cy);
+            if (first) { CGPathMoveToPoint(path, NULL, p.x, p.y); first = NO; }
+            else { CGPathAddLineToPoint(path, NULL, p.x, p.y); }
+            continue;
+        }
+        for (int i = 0; i <= steps; i++) {
+            double ang = (double)(corners[ci].a0 + (corners[ci].a1 - corners[ci].a0) * (double)i / (double)steps)
+                         * 3.14159265358979323846 / 180.0;
+            CGFloat px = corners[ci].cx + corners[ci].r * (CGFloat)cos(ang);
+            CGFloat py = corners[ci].cy + corners[ci].r * (CGFloat)sin(ang);
+            if (first) { CGPathMoveToPoint(path, NULL, px, py); first = NO; }
+            else { CGPathAddLineToPoint(path, NULL, px, py); }
+        }
+    }
+    CGPathCloseSubpath(path);
+}
+
+/// 向路径追加横向透镜（眼睛）轮廓。
+static inline void QCQRAddLensSubpath(CGMutablePathRef path, CGRect rect) {
+    CGFloat x0 = CGRectGetMinX(rect), x1 = CGRectGetMaxX(rect);
+    CGFloat cy = CGRectGetMidY(rect);
+    CGFloat ry = rect.size.height * 0.5;
+    const int steps = 24;
+    BOOL first = YES;
+    for (int i = 0; i <= steps; i++) {
+        double s = (double)i / (double)steps;
+        double taper = pow(sin(3.14159265358979323846 * s), 0.72);
+        CGFloat x = x0 + (x1 - x0) * (CGFloat)s;
+        CGFloat y = cy - ry * (CGFloat)taper;
+        if (first) { CGPathMoveToPoint(path, NULL, x, y); first = NO; }
+        else { CGPathAddLineToPoint(path, NULL, x, y); }
+    }
+    for (int i = steps; i >= 0; i--) {
+        double s = (double)i / (double)steps;
+        double taper = pow(sin(3.14159265358979323846 * s), 0.72);
+        CGFloat x = x0 + (x1 - x0) * (CGFloat)s;
+        CGFloat y = cy + ry * (CGFloat)taper;
+        CGPathAddLineToPoint(path, NULL, x, y);
+    }
+    CGPathCloseSubpath(path);
+}
+
+static inline void QCQRAddDiamondSubpath(CGMutablePathRef path, CGRect rect, CGFloat half) {
+    CGFloat cx = CGRectGetMidX(rect);
+    CGFloat cy = CGRectGetMidY(rect);
+    CGPathMoveToPoint(path, NULL, cx, cy - half);
+    CGPathAddLineToPoint(path, NULL, cx + half, cy);
+    CGPathAddLineToPoint(path, NULL, cx, cy + half);
+    CGPathAddLineToPoint(path, NULL, cx - half, cy);
+    CGPathCloseSubpath(path);
 }
 
 /// 向路径追加单个形状子路径：0 方形、1 圆角、2 圆形、3 菱形。
@@ -1763,13 +2082,8 @@ static inline void QCQRAddShapeSubpath(CGMutablePathRef path, CGRect rect, NSInt
             CGPathAddEllipseInRect(path, NULL, rect);
             break;
         case 3: {
-            CGFloat cx = CGRectGetMidX(rect);
-            CGFloat cy = CGRectGetMidY(rect);
-            CGPathMoveToPoint(path, NULL, cx, CGRectGetMinY(rect));
-            CGPathAddLineToPoint(path, NULL, CGRectGetMaxX(rect), cy);
-            CGPathAddLineToPoint(path, NULL, cx, CGRectGetMaxY(rect));
-            CGPathAddLineToPoint(path, NULL, CGRectGetMinX(rect), cy);
-            CGPathCloseSubpath(path);
+            CGFloat half = MIN(rect.size.width, rect.size.height) * 0.5;
+            QCQRAddDiamondSubpath(path, rect, half);
             break;
         }
         default:
@@ -1778,8 +2092,12 @@ static inline void QCQRAddShapeSubpath(CGMutablePathRef path, CGRect rect, NSInt
     }
 }
 
-/// 向路径追加单个数据码点形状。
-static inline void QCQRAddModuleSubpath(CGMutablePathRef path, CGRect rect, QCQRModuleShape shape, CGFloat cell) {
+/// 向路径追加单个数据码点形状（14 种 + 兼容别名）。
+/// darkRight / darkDown 用于液化、网格等需要读取相邻深色模块的连通形状。
+static inline void QCQRAddModuleSubpath(CGMutablePathRef path, CGRect rect, QCQRModuleShape shape,
+                                        CGFloat cell, int row, int col,
+                                        BOOL darkRight, BOOL darkDown) {
+    CGFloat cx = CGRectGetMidX(rect), cy = CGRectGetMidY(rect);
     switch (shape) {
         case QCQRModuleShapeRounded: {
             CGFloat radius = MAX(1.0, cell * 0.24);
@@ -1789,41 +2107,94 @@ static inline void QCQRAddModuleSubpath(CGMutablePathRef path, CGRect rect, QCQR
             break;
         }
         case QCQRModuleShapeCircle: {
-            CGFloat inset = cell * 0.04;
+            CGFloat inset = cell * 0.08;
             CGPathAddEllipseInRect(path, NULL, CGRectInset(rect, inset, inset));
             break;
         }
+        case QCQRModuleShapeDotSmall: {
+            CGFloat inset = cell * 0.22;
+            CGPathAddEllipseInRect(path, NULL, CGRectInset(rect, inset, inset));
+            break;
+        }
+        case QCQRModuleShapeDotSquare: {
+            CGFloat inset = cell * 0.24;
+            CGPathAddRect(path, NULL, CGRectInset(rect, inset, inset));
+            break;
+        }
         case QCQRModuleShapeDiamond: {
-            CGFloat cx = CGRectGetMidX(rect);
-            CGFloat cy = CGRectGetMidY(rect);
             CGFloat half = cell * 0.5 - MAX(0.5, cell * 0.02);
-            CGPathMoveToPoint(path, NULL, cx, cy - half);
-            CGPathAddLineToPoint(path, NULL, cx + half, cy);
-            CGPathAddLineToPoint(path, NULL, cx, cy + half);
-            CGPathAddLineToPoint(path, NULL, cx - half, cy);
-            CGPathCloseSubpath(path);
+            QCQRAddDiamondSubpath(path, rect, half);
             break;
         }
         case QCQRModuleShapeStar: {
-            CGFloat cx = CGRectGetMidX(rect);
-            CGFloat cy = CGRectGetMidY(rect);
-            CGFloat radius = cell * 0.5;
-            const int steps = 24;
-            const double exponent = 2.5;
-            for (int i = 0; i < steps; i++) {
-                double t = 2.0 * 3.14159265358979323846 * (double)i / (double)steps;
-                double c = cos(t);
-                double s = sin(t);
-                // 2.5 次幂的凹边四角星：保留星形轮廓，同时避免过于纤细的凹角在缩放采样时丢失中心黑点。
-                CGFloat x = cx + radius * (CGFloat)(copysign(pow(fabs(c), exponent), c));
-                CGFloat y = cy + radius * (CGFloat)(copysign(pow(fabs(s), exponent), s));
-                if (i == 0) {
-                    CGPathMoveToPoint(path, NULL, x, y);
+            QCQRAddStarSubpath(path, cx, cy, cell * 0.5, 2.5);
+            break;
+        }
+        case QCQRModuleShapeStarThin: {
+            QCQRAddStarSubpath(path, cx, cy, cell * 0.48, 2.9);
+            break;
+        }
+        case QCQRModuleShapeTile: {
+            CGFloat inset = cell * 0.11;
+            CGRect box = CGRectInset(rect, inset, inset);
+            CGFloat radius = MIN(cell * 0.24, box.size.width * 0.5);
+            CGPathAddRoundedRect(path, NULL, box, radius, radius);
+            break;
+        }
+        case QCQRModuleShapeStripe:
+        case QCQRModuleShapeHStripe:
+        case QCQRModuleShapeVStripe: {
+            BOOL horiz = (shape == QCQRModuleShapeHStripe) ||
+                         (shape == QCQRModuleShapeStripe && ((row * 5 + col * 3) % 3) == 0);
+            CGFloat bw = horiz ? cell * 0.78 : cell * 0.38;
+            CGFloat bh = horiz ? cell * 0.38 : cell * 0.78;
+            CGRect bar = CGRectMake(cx - bw * 0.5, cy - bh * 0.5, bw, bh);
+            CGFloat radius = MIN(bw, bh) * 0.5;
+            CGPathAddRoundedRect(path, NULL, bar, radius, radius);
+            break;
+        }
+        case QCQRModuleShapeLiquid:
+        case QCQRModuleShapeLiquidRound: {
+            CGFloat connectW = cell * 0.62;
+            if (darkRight) {
+                CGRect h = CGRectMake(cx, cy - connectW * 0.5, cell, connectW);
+                CGPathAddRoundedRect(path, NULL, h, connectW * 0.5, connectW * 0.5);
+                CGPathAddEllipseInRect(path, NULL, CGRectMake(cx + cell - connectW * 0.5,
+                                                              cy - connectW * 0.5,
+                                                              connectW, connectW));
+            }
+            if (darkDown) {
+                CGRect v = CGRectMake(cx - connectW * 0.5, cy, connectW, cell);
+                CGPathAddRoundedRect(path, NULL, v, connectW * 0.5, connectW * 0.5);
+                CGPathAddEllipseInRect(path, NULL, CGRectMake(cx - connectW * 0.5,
+                                                              cy + cell - connectW * 0.5,
+                                                              connectW, connectW));
+            }
+            if (shape == QCQRModuleShapeLiquidRound) {
+                CGPathAddEllipseInRect(path, NULL, CGRectInset(rect, -cell * 0.05, -cell * 0.05));
+            } else {
+                int kind = (row * 7 + col * 13) % 3;
+                if (kind == 0) {
+                    CGFloat r = MIN(cell * 0.36, cell * 0.5);
+                    CGPathAddRoundedRect(path, NULL, rect, r, r);
+                } else if (kind == 1) {
+                    CGPathAddEllipseInRect(path, NULL, CGRectInset(rect, cell * 0.04, cell * 0.04));
                 } else {
-                    CGPathAddLineToPoint(path, NULL, x, y);
+                    CGFloat r = MIN(cell * 0.22, cell * 0.5);
+                    CGPathAddRoundedRect(path, NULL, rect, r, r);
                 }
             }
-            CGPathCloseSubpath(path);
+            break;
+        }
+        case QCQRModuleShapeGrid: {
+            CGPathAddRect(path, NULL, rect);
+            CGFloat bar = MAX(1.0, (CGFloat)lround((double)(cell * 0.16)));
+            if (darkRight) {
+                CGPathAddRect(path, NULL, CGRectMake(cx, cy - bar * 0.5, cell, bar));
+            }
+            if (darkDown) {
+                CGPathAddRect(path, NULL, CGRectMake(cx - bar * 0.5, cy, bar, cell));
+            }
             break;
         }
         default:
@@ -1842,65 +2213,117 @@ static inline BOOL QCQRModuleIsEye(int row, int col, int dim) {
 /// 向路径追加一个定位码眼外框（外形状 + 内孔，配合奇偶填充规则）。
 static inline void QCQRAddEyeFrameSubpaths(CGMutablePathRef path, CGFloat x, CGFloat y,
                                            CGFloat cell, QCQREyeShape shape) {
+    CGRect outer = CGRectMake(x, y, 7.0 * cell, 7.0 * cell);
+    CGFloat inset = 1.0 * cell;
     switch (shape) {
-        case QCQREyeShapeRounded: {
-            CGRect outer = CGRectMake(x, y, 7.0 * cell, 7.0 * cell);
-            CGRect inner = CGRectMake(x + cell, y + cell, 5.0 * cell, 5.0 * cell);
+        case QCQREyeShapeRoundedBold: inset = 1.35 * cell; break;
+        case QCQREyeShapeRoundedMedium: inset = 1.05 * cell; break;
+        case QCQREyeShapeRoundedThin: inset = 0.72 * cell; break;
+        case QCQREyeShapeCircleBold: inset = 1.15 * cell; break;
+        case QCQREyeShapeCircleThin: inset = 0.65 * cell; break;
+        case QCQREyeShapeStar: inset = 1.05 * cell; break;
+        case QCQREyeShapeEye: inset = 1.05 * cell; break;
+        default: inset = 1.0 * cell; break;
+    }
+    CGRect inner = CGRectInset(outer, inset, inset);
+    switch (shape) {
+        case QCQREyeShapeRounded:
             CGPathAddRoundedRect(path, NULL, outer, cell * 1.15, cell * 1.15);
             CGPathAddRoundedRect(path, NULL, inner, cell * 0.65, cell * 0.65);
             break;
-        }
-        case QCQREyeShapeCircle: {
-            CGFloat inset = cell * 0.03;
-            CGRect outer = CGRectInset(CGRectMake(x, y, 7.0 * cell, 7.0 * cell), inset, inset);
-            CGRect inner = CGRectInset(CGRectMake(x + cell, y + cell, 5.0 * cell, 5.0 * cell), inset, inset);
+        case QCQREyeShapeRoundedBold:
+            CGPathAddRoundedRect(path, NULL, outer, cell * 1.55, cell * 1.55);
+            CGPathAddRoundedRect(path, NULL, inner, cell * 1.0, cell * 1.0);
+            break;
+        case QCQREyeShapeRoundedMedium:
+            CGPathAddRoundedRect(path, NULL, outer, cell * 1.15, cell * 1.15);
+            CGPathAddRoundedRect(path, NULL, inner, cell * 0.72, cell * 0.72);
+            break;
+        case QCQREyeShapeRoundedThin:
+            CGPathAddRoundedRect(path, NULL, outer, cell * 0.85, cell * 0.85);
+            CGPathAddRoundedRect(path, NULL, inner, cell * 0.5, cell * 0.5);
+            break;
+        case QCQREyeShapeCircle:
+        case QCQREyeShapeCircleBold:
+        case QCQREyeShapeCircleThin:
             CGPathAddEllipseInRect(path, NULL, outer);
             CGPathAddEllipseInRect(path, NULL, inner);
             break;
-        }
-        case QCQREyeShapeDiamond: {
-            CGFloat cx = x + 3.5 * cell;
-            CGFloat cy = y + 3.5 * cell;
-            // 外层菱形顶点精确落在 7×7 码眼区域四边中点，确保解码器还原外方框角点时网格尺度准确。
-            CGFloat half = 3.5 * cell;
-            CGPathMoveToPoint(path, NULL, cx, cy - half);
-            CGPathAddLineToPoint(path, NULL, cx + half, cy);
-            CGPathAddLineToPoint(path, NULL, cx, cy + half);
-            CGPathAddLineToPoint(path, NULL, cx - half, cy);
-            CGPathCloseSubpath(path);
-            CGFloat innerHalf = 2.5 * cell;
-            CGPathMoveToPoint(path, NULL, cx, cy - innerHalf);
-            CGPathAddLineToPoint(path, NULL, cx + innerHalf, cy);
-            CGPathAddLineToPoint(path, NULL, cx, cy + innerHalf);
-            CGPathAddLineToPoint(path, NULL, cx - innerHalf, cy);
-            CGPathCloseSubpath(path);
+        case QCQREyeShapeDiamond:
+            QCQRAddDiamondSubpath(path, outer, 3.5 * cell);
+            QCQRAddDiamondSubpath(path, inner, 2.5 * cell);
+            break;
+        case QCQREyeShapeStar: {
+            CGFloat cx = CGRectGetMidX(outer), cy = CGRectGetMidY(outer);
+            QCQRAddStarSubpath(path, cx, cy, 3.5 * cell, 2.5);
+            QCQRAddStarSubpath(path, cx, cy, inner.size.width * 0.5, 2.5);
             break;
         }
-        default: {
-            CGPathAddRect(path, NULL, CGRectMake(x, y, 7.0 * cell, 7.0 * cell));
-            CGPathAddRect(path, NULL, CGRectMake(x + cell, y + cell, 5.0 * cell, 5.0 * cell));
+        case QCQREyeShapeBubble:
+            QCQRAddRoundedRectSubpath(path, outer, cell * 1.55, cell * 1.55, cell * 0.22, cell * 1.55);
+            QCQRAddRoundedRectSubpath(path, inner, cell * 0.6, cell * 0.6, cell * 0.12, cell * 0.6);
             break;
-        }
+        case QCQREyeShapeEye:
+            QCQRAddLensSubpath(path, outer);
+            QCQRAddLensSubpath(path, inner);
+            break;
+        case QCQREyeShapeSingleRounded:
+            QCQRAddRoundedRectSubpath(path, outer, cell * 1.75, 0.0, 0.0, 0.0);
+            QCQRAddRoundedRectSubpath(path, inner, cell * 0.75, 0.0, 0.0, 0.0);
+            break;
+        default:
+            CGPathAddRect(path, NULL, outer);
+            CGPathAddRect(path, NULL, inner);
+            break;
     }
 }
 
-/// 向路径追加定位码眼内点（3×3 模块）。
+/// 向路径追加定位码眼内点（3×3 模块；四码眼使用更小的 2.4×2.4 模块方点）。
 static inline void QCQRAddEyeBallSubpath(CGMutablePathRef path, CGFloat x, CGFloat y,
                                          CGFloat cell, QCQREyeShape shape) {
-    CGRect ballRect = CGRectMake(x + 2.0 * cell, y + 2.0 * cell, 3.0 * cell, 3.0 * cell);
-    NSInteger shapeCode = 0;
+    BOOL fourEye = (shape == QCQREyeShapeFourEye);
+    CGRect box = fourEye
+        ? CGRectMake(x + 2.3 * cell, y + 2.3 * cell, 2.4 * cell, 2.4 * cell)
+        : CGRectMake(x + 2.0 * cell, y + 2.0 * cell, 3.0 * cell, 3.0 * cell);
     switch (shape) {
-        case QCQREyeShapeRounded: shapeCode = 1; break;
-        case QCQREyeShapeCircle: shapeCode = 2; break;
-        case QCQREyeShapeDiamond: shapeCode = 3; break;
-        default: shapeCode = 0; break;
+        case QCQREyeShapeRounded:
+            CGPathAddRoundedRect(path, NULL, box, cell * 0.22, cell * 0.22);
+            break;
+        case QCQREyeShapeRoundedBold:
+            CGPathAddRoundedRect(path, NULL, box, cell * 0.34, cell * 0.34);
+            break;
+        case QCQREyeShapeRoundedMedium:
+            CGPathAddRoundedRect(path, NULL, box, cell * 0.26, cell * 0.26);
+            break;
+        case QCQREyeShapeRoundedThin:
+            CGPathAddRoundedRect(path, NULL, box, cell * 0.18, cell * 0.18);
+            break;
+        case QCQREyeShapeCircle:
+        case QCQREyeShapeCircleBold:
+        case QCQREyeShapeCircleThin:
+        case QCQREyeShapeBubble:
+        case QCQREyeShapeEye:
+        case QCQREyeShapeSingleRounded:
+            CGPathAddEllipseInRect(path, NULL, box);
+            break;
+        case QCQREyeShapeDiamond:
+            QCQRAddDiamondSubpath(path, box, MIN(box.size.width, box.size.height) * 0.5);
+            break;
+        case QCQREyeShapeStar:
+            QCQRAddStarSubpath(path, CGRectGetMidX(box), CGRectGetMidY(box),
+                               MIN(box.size.width, box.size.height) * 0.5, 2.6);
+            break;
+        default:
+            CGPathAddRect(path, NULL, box);
+            break;
     }
-    QCQRAddShapeSubpath(path, ballRect, shapeCode, shapeCode == 1 ? ballRect.size.width * 0.22 : 0.0);
 }
 
 /// 以指定路径裁剪并填充颜色（evenOdd 为 YES 时使用奇偶规则处理码眼镂空）。
 static inline void QCQRFillPathWithStyle(CGContextRef ctx, CGPathRef path, QCQRColorFill fill,
-                                         CGRect fullRect, BOOL evenOdd) {
+                                         CGRect fullRect, BOOL evenOdd,
+                                         CGImageRef _Nullable patternImage,
+                                         CGImageRef _Nullable customImage) {
     if (CGPathIsEmpty(path)) { return; }
     CGContextSaveGState(ctx);
     CGContextAddPath(ctx, path);
@@ -1909,7 +2332,7 @@ static inline void QCQRFillPathWithStyle(CGContextRef ctx, CGPathRef path, QCQRC
     } else {
         CGContextClip(ctx);
     }
-    QCQRDrawColorFill(ctx, fill, fullRect);
+    QCQRDrawColorFillConfigured(ctx, fill, fullRect, patternImage, customImage);
     CGContextRestoreGState(ctx);
 }
 
@@ -1995,27 +2418,33 @@ static inline BOOL QCQRColorIsFinite(QCQRColor color) {
            isfinite((double)color.blue) && isfinite((double)color.alpha);
 }
 
-/// 将模块矩阵按可配置样式渲染为 RGBA 位图。
-/// @param mat 行优先模块矩阵（true = 深色）。
-/// @param dim 模块矩阵边长。
-/// @param quietZone 静区宽度（模块）。
-/// @param pixelSize 目标输出边长（像素）。
-/// @param style 样式配置。
-/// @param logoImage 可选中心 Logo 位图。
-/// @param error 失败时写入错误对象。
-/// @return 新创建的 CGImageRef（调用方需 CGImageRelease）；失败返回 NULL。
-static inline CGImageRef _Nullable QCQRRenderConfiguredStyleMatrix(const bool *mat, int dim, int quietZone,
-                                                                   int pixelSize, QCQRCodeStyle style,
-                                                                   CGImageRef _Nullable logoImage,
-                                                                   NSError * _Nullable * _Nullable error) CF_RETURNS_RETAINED {
-    if (style.moduleShape < QCQRModuleShapeSquare || style.moduleShape > QCQRModuleShapeBar ||
-        style.eyeFrameShape < QCQREyeShapeSquare || style.eyeFrameShape > QCQREyeShapeDiamond ||
-        style.eyeBallShape < QCQREyeShapeSquare || style.eyeBallShape > QCQREyeShapeDiamond ||
+/// 判断矩阵单元格是否为非码眼深色模块。
+static inline BOOL QCQRMatrixModuleIsDark(const bool *mat, int dim, int row, int col) {
+    if (row < 0 || row >= dim || col < 0 || col >= dim) { return NO; }
+    return mat[row * dim + col] && !QCQRModuleIsEye(row, col, dim);
+}
+
+/// 将模块矩阵按可配置样式渲染为 RGBA 位图（支持自定义前景图 / 背景图）。
+static inline CGImageRef _Nullable QCQRRenderConfiguredStyleMatrixWithFillImages(
+    const bool *mat, int dim, int quietZone, int pixelSize, QCQRCodeStyle style,
+    CGImageRef _Nullable logoImage,
+    CGImageRef _Nullable foregroundImage,
+    CGImageRef _Nullable backgroundImage,
+    NSError * _Nullable * _Nullable error) CF_RETURNS_RETAINED {
+    QCQRColorFillMode fgMode = style.dotFill.mode;
+    QCQRColorFillMode bgMode = style.backgroundFill.mode;
+    if (style.moduleShape < QCQRModuleShapeSquare || style.moduleShape > QCQRModuleShapeDotSquare ||
+        style.eyeFrameShape < QCQREyeShapeSquare || style.eyeFrameShape > QCQREyeShapeFourEye ||
+        style.eyeBallShape < QCQREyeShapeSquare || style.eyeBallShape > QCQREyeShapeFourEye ||
         style.logoShape < QCQRLogoShapeOriginal || style.logoShape > QCQRLogoShapeCircle ||
-        style.dotFill.mode < QCQRColorFillModeSolid || style.dotFill.mode > QCQRColorFillModeLinearGradient ||
-        style.eyeFrameFill.mode < QCQRColorFillModeSolid || style.eyeFrameFill.mode > QCQRColorFillModeLinearGradient ||
-        style.eyeBallFill.mode < QCQRColorFillModeSolid || style.eyeBallFill.mode > QCQRColorFillModeLinearGradient ||
-        style.backgroundFill.mode < QCQRColorFillModeSolid || style.backgroundFill.mode > QCQRColorFillModeLinearGradient ||
+        style.dotFill.mode < QCQRColorFillModeSolid || style.dotFill.mode > QCQRColorFillModeRadialGradient ||
+        style.eyeFrameFill.mode < QCQRColorFillModeSolid || style.eyeFrameFill.mode > QCQRColorFillModeRadialGradient ||
+        style.eyeBallFill.mode < QCQRColorFillModeSolid || style.eyeBallFill.mode > QCQRColorFillModeRadialGradient ||
+        style.backgroundFill.mode < QCQRColorFillModeSolid || style.backgroundFill.mode > QCQRColorFillModeRadialGradient ||
+        style.dotFill.patternIndex < -1 || style.dotFill.patternIndex > 13 ||
+        style.eyeFrameFill.patternIndex < -1 || style.eyeFrameFill.patternIndex > 13 ||
+        style.eyeBallFill.patternIndex < -1 || style.eyeBallFill.patternIndex > 13 ||
+        style.backgroundFill.patternIndex < -1 || style.backgroundFill.patternIndex > 13 ||
         !isfinite((double)style.logoScale) || !isfinite((double)style.logoPadding) ||
         !isfinite((double)style.dotFill.angle) || !isfinite((double)style.eyeFrameFill.angle) ||
         !isfinite((double)style.eyeBallFill.angle) || !isfinite((double)style.backgroundFill.angle) ||
@@ -2029,6 +2458,8 @@ static inline CGImageRef _Nullable QCQRRenderConfiguredStyleMatrix(const bool *m
         }
         return NULL;
     }
+    (void)fgMode;
+    (void)bgMode;
     int totalModules = dim + quietZone * 2;
     int scale = pixelSize / totalModules;
     if (scale < 1) { scale = 1; }
@@ -2060,8 +2491,18 @@ static inline CGImageRef _Nullable QCQRRenderConfiguredStyleMatrix(const bool *m
     CGContextSetShouldAntialias(ctx, true);
     CGRect fullRect = CGRectMake(0.0, 0.0, (CGFloat)side, (CGFloat)side);
 
-    // 1. 背景
-    QCQRDrawColorFill(ctx, style.backgroundFill, fullRect);
+    // 1. 背景（纯色 / 线性渐变 / 径向渐变 / 前景图）
+    // 内置图案与自定义图片互斥：指定 patternIndex >= 0 时优先内置图案，否则使用自定义图片。
+    CGImageRef bgCustomImage = (style.backgroundFill.mode == QCQRColorFillModeImage &&
+                                style.backgroundFill.patternIndex < 0) ? backgroundImage : NULL;
+    CGImageRef dotCustomImage = (style.dotFill.mode == QCQRColorFillModeImage &&
+                                 style.dotFill.patternIndex < 0) ? foregroundImage : NULL;
+    CGImageRef bgPattern = NULL;
+    if (style.backgroundFill.mode == QCQRColorFillModeImage &&
+        style.backgroundFill.patternIndex >= 0) {
+        bgPattern = QCQRCreatePatternImage(style.backgroundFill.patternIndex);
+    }
+    QCQRDrawColorFillConfigured(ctx, style.backgroundFill, fullRect, bgPattern, bgCustomImage);
 
     // 2. 收集数据码点、码眼外框与码眼内点路径
     CGMutablePathRef dotPath = CGPathCreateMutable();
@@ -2071,6 +2512,7 @@ static inline CGImageRef _Nullable QCQRRenderConfiguredStyleMatrix(const bool *m
         if (dotPath) { CGPathRelease(dotPath); }
         if (framePath) { CGPathRelease(framePath); }
         if (ballPath) { CGPathRelease(ballPath); }
+        if (bgPattern) { CGImageRelease(bgPattern); }
         CGContextRelease(ctx);
         free(pixels);
         if (error) { *error = QCQRCodecError(QCoreErrorImageWrite, @"qore: out of memory"); }
@@ -2106,7 +2548,9 @@ static inline CGImageRef _Nullable QCQRRenderConfiguredStyleMatrix(const bool *m
                 if (!mat[row * dim + col] || QCQRModuleIsEye(row, col, dim)) { continue; }
                 CGRect rect = CGRectMake(originX + (CGFloat)col * cell,
                                          originY + (CGFloat)row * cell, cell, cell);
-                QCQRAddModuleSubpath(dotPath, rect, style.moduleShape, cell);
+                BOOL darkRight = QCQRMatrixModuleIsDark(mat, dim, row, col + 1);
+                BOOL darkDown = QCQRMatrixModuleIsDark(mat, dim, row + 1, col);
+                QCQRAddModuleSubpath(dotPath, rect, style.moduleShape, cell, row, col, darkRight, darkDown);
             }
         }
     }
@@ -2120,14 +2564,40 @@ static inline CGImageRef _Nullable QCQRRenderConfiguredStyleMatrix(const bool *m
     }
 
     // 3. 分别按填充配置绘制码点、码眼外框（奇偶镂空）与码眼内点
-    QCQRFillPathWithStyle(ctx, dotPath, style.dotFill, fullRect, NO);
+    CGImageRef dotPattern = NULL;
+    if (style.dotFill.mode == QCQRColorFillModeImage && style.dotFill.patternIndex >= 0) {
+        dotPattern = QCQRCreatePatternImage(style.dotFill.patternIndex);
+    }
+    QCQRFillPathWithStyle(ctx, dotPath, style.dotFill, fullRect, NO, dotPattern, dotCustomImage);
+
     QCQRColorFill frameFill = style.customEyeColors ? style.eyeFrameFill : style.dotFill;
     QCQRColorFill ballFill = style.customEyeColors ? style.eyeBallFill : style.dotFill;
-    QCQRFillPathWithStyle(ctx, framePath, frameFill, fullRect, YES);
-    QCQRFillPathWithStyle(ctx, ballPath, ballFill, fullRect, NO);
+    CGImageRef framePattern = NULL;
+    CGImageRef ballPattern = NULL;
+    CGImageRef frameImage = NULL;
+    CGImageRef ballImage = NULL;
+    if (style.customEyeColors) {
+        if (frameFill.mode == QCQRColorFillModeImage && frameFill.patternIndex >= 0) {
+            framePattern = QCQRCreatePatternImage(frameFill.patternIndex);
+        }
+        if (ballFill.mode == QCQRColorFillModeImage && ballFill.patternIndex >= 0) {
+            ballPattern = QCQRCreatePatternImage(ballFill.patternIndex);
+        }
+    } else {
+        framePattern = (dotPattern != NULL) ? (CGImageRef)CFRetain(dotPattern) : NULL;
+        ballPattern = (dotPattern != NULL) ? (CGImageRef)CFRetain(dotPattern) : NULL;
+        frameImage = dotCustomImage;
+        ballImage = dotCustomImage;
+    }
+    QCQRFillPathWithStyle(ctx, framePath, frameFill, fullRect, YES, framePattern, frameImage);
+    QCQRFillPathWithStyle(ctx, ballPath, ballFill, fullRect, NO, ballPattern, ballImage);
     CGPathRelease(dotPath);
     CGPathRelease(framePath);
     CGPathRelease(ballPath);
+    if (bgPattern) { CGImageRelease(bgPattern); }
+    if (dotPattern) { CGImageRelease(dotPattern); }
+    if (framePattern) { CGImageRelease(framePattern); }
+    if (ballPattern) { CGImageRelease(ballPattern); }
 
     // 4. 中心 Logo
     QCQRDrawConfiguredLogo(ctx, logoImage, style, side);
@@ -2141,6 +2611,15 @@ static inline CGImageRef _Nullable QCQRRenderConfiguredStyleMatrix(const bool *m
     return result;
 }
 
+/// 将模块矩阵按可配置样式渲染为 RGBA 位图（兼容旧接口）。
+static inline CGImageRef _Nullable QCQRRenderConfiguredStyleMatrix(const bool *mat, int dim, int quietZone,
+                                                                   int pixelSize, QCQRCodeStyle style,
+                                                                   CGImageRef _Nullable logoImage,
+                                                                   NSError * _Nullable * _Nullable error) CF_RETURNS_RETAINED {
+    return QCQRRenderConfiguredStyleMatrixWithFillImages(mat, dim, quietZone, pixelSize, style,
+                                                         logoImage, NULL, NULL, error);
+}
+
 /// 根据文本与样式配置生成花式二维码位图。
 /// @param text 待编码文本。
 /// @param opts 生成选项；可为 NULL 使用默认选项。
@@ -2148,11 +2627,14 @@ static inline CGImageRef _Nullable QCQRRenderConfiguredStyleMatrix(const bool *m
 /// @param logoImage 可选中心 Logo 位图。
 /// @param error 失败时写入错误对象。
 /// @return 新创建的 CGImageRef（调用方需 CGImageRelease）；失败返回 NULL。
-CGImageRef _Nullable QCQRCreateConfiguredStyleImage(NSString * _Nonnull text,
-                                                     const QCQRGenerateOptions * _Nullable opts,
-                                                     QCQRCodeStyle style,
-                                                     CGImageRef _Nullable logoImage,
-                                                     NSError * _Nullable * _Nullable error) {
+CGImageRef _Nullable QCQRCreateConfiguredStyleImageWithFillImages(
+    NSString * _Nonnull text,
+    const QCQRGenerateOptions * _Nullable opts,
+    QCQRCodeStyle style,
+    CGImageRef _Nullable logoImage,
+    CGImageRef _Nullable foregroundImage,
+    CGImageRef _Nullable backgroundImage,
+    NSError * _Nullable * _Nullable error) {
     if (text == nil || text.length == 0) {
         if (error) {
             *error = QCQRCodecError(QCoreErrorInvalidArgument, @"qore: text must not be empty");
@@ -2172,10 +2654,19 @@ CGImageRef _Nullable QCQRCreateConfiguredStyleImage(NSString * _Nonnull text,
     if (!matrix) {
         return NULL;
     }
-    CGImageRef image = QCQRRenderConfiguredStyleMatrix(matrix, dim, options.quietZone,
-                                                       options.pixelSize, style, logoImage, error);
+    CGImageRef image = QCQRRenderConfiguredStyleMatrixWithFillImages(matrix, dim, options.quietZone,
+                                                                     options.pixelSize, style, logoImage,
+                                                                     foregroundImage, backgroundImage, error);
     free(matrix);
     return image;
+}
+
+CGImageRef _Nullable QCQRCreateConfiguredStyleImage(NSString * _Nonnull text,
+                                                     const QCQRGenerateOptions * _Nullable opts,
+                                                     QCQRCodeStyle style,
+                                                     CGImageRef _Nullable logoImage,
+                                                     NSError * _Nullable * _Nullable error) {
+    return QCQRCreateConfiguredStyleImageWithFillImages(text, opts, style, logoImage, NULL, NULL, error);
 }
 
 /// 根据文本与内置预设名称生成花式二维码位图。

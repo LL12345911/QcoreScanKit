@@ -660,6 +660,143 @@ static CGImageRef QCTestCreateTransparentLogoImage(void) CF_RETURNS_RETAINED {
     XCTAssertEqual(error.code, QCoreErrorInvalidArgument);
 }
 
+- (void)testConfiguredStyleExtendedShapesFillsAndImages {
+    QCQRGenerateOptions opts = QCQRGenerateOptionsDefault();
+    opts.pixelSize = 480;
+    opts.errorCorrectionLevel = QCQRErrorCorrectionLevelM;
+    NSString *text = @"https://caroltech.cn/styles/extended?x=1";
+    NSArray<NSNumber *> *modules = @[
+        @(QCQRModuleShapeSquare), @(QCQRModuleShapeRounded), @(QCQRModuleShapeLiquid),
+        @(QCQRModuleShapeLiquidRound), @(QCQRModuleShapeStripe), @(QCQRModuleShapeHStripe),
+        @(QCQRModuleShapeVStripe), @(QCQRModuleShapeTile), @(QCQRModuleShapeCircle),
+        @(QCQRModuleShapeDotSmall), @(QCQRModuleShapeStar), @(QCQRModuleShapeStarThin),
+        @(QCQRModuleShapeGrid), @(QCQRModuleShapeDiamond), @(QCQRModuleShapeDotSquare),
+        @(QCQRModuleShapeBar),
+    ];
+    for (NSNumber *num in modules) {
+        QCQRCodeStyle style = QCQRCodeStyleDefault();
+        style.moduleShape = (QCQRModuleShape)num.integerValue;
+        NSError *error = nil;
+        CGImageRef image = QCQRCreateConfiguredStyleImage(text, &opts, style, NULL, &error);
+        XCTAssertTrue(image != NULL, @"module=%ld error=%@", (long)num.integerValue, error);
+        if (image == NULL) { continue; }
+        QCQRResult *result = QCQRDecode(image, NULL, NULL);
+        XCTAssertTrue(result.decoded, @"module=%ld should decode", (long)num.integerValue);
+        XCTAssertEqualObjects(result.text, text, @"module=%ld", (long)num.integerValue);
+        CGImageRelease(image);
+    }
+
+    // 13 种码眼组合（与 Python EYE_STYLE_PRESETS 顺序一致）。
+    NSArray<NSArray<NSNumber *> *> *eyes = @[
+        @[@(QCQREyeShapeSquare), @(QCQREyeShapeSquare)],
+        @[@(QCQREyeShapeRounded), @(QCQREyeShapeCircle)],
+        @[@(QCQREyeShapeRoundedBold), @(QCQREyeShapeRoundedBold)],
+        @[@(QCQREyeShapeRoundedMedium), @(QCQREyeShapeRoundedMedium)],
+        @[@(QCQREyeShapeRoundedThin), @(QCQREyeShapeRoundedThin)],
+        @[@(QCQREyeShapeCircleBold), @(QCQREyeShapeCircleBold)],
+        @[@(QCQREyeShapeCircleThin), @(QCQREyeShapeCircleThin)],
+        @[@(QCQREyeShapeCircleBold), @(QCQREyeShapeDiamond)],
+        @[@(QCQREyeShapeCircleBold), @(QCQREyeShapeStar)],
+        @[@(QCQREyeShapeBubble), @(QCQREyeShapeRoundedBold)],
+        @[@(QCQREyeShapeEye), @(QCQREyeShapeRoundedBold)],
+        @[@(QCQREyeShapeSingleRounded), @(QCQREyeShapeRoundedBold)],
+        @[@(QCQREyeShapeFourEye), @(QCQREyeShapeFourEye)],
+    ];
+    for (NSUInteger i = 0; i < eyes.count; i++) {
+        QCQRCodeStyle style = QCQRCodeStyleDefault();
+        style.eyeFrameShape = (QCQREyeShape)eyes[i][0].integerValue;
+        style.eyeBallShape = (QCQREyeShape)eyes[i][1].integerValue;
+        NSError *error = nil;
+        CGImageRef image = QCQRCreateConfiguredStyleImage(text, &opts, style, NULL, &error);
+        XCTAssertTrue(image != NULL, @"eye=%lu error=%@", (unsigned long)i, error);
+        if (image == NULL) { continue; }
+        QCQRResult *result = QCQRDecode(image, NULL, NULL);
+        XCTAssertTrue(result.decoded, @"eye=%lu should decode", (unsigned long)i);
+        XCTAssertEqualObjects(result.text, text, @"eye=%lu", (unsigned long)i);
+        CGImageRelease(image);
+    }
+
+    // 三种新填充模式：对角渐变、径向渐变、14 个内置前景图、自定义前景/背景图。
+    QCQRCodeStyle style = QCQRCodeStyleDefault();
+    style.moduleShape = QCQRModuleShapeRounded;
+    style.eyeFrameShape = QCQREyeShapeRoundedBold;
+    style.eyeBallShape = QCQREyeShapeCircleBold;
+    style.dotFill = QCQRColorFillGradient(QCQRColorMake(0.0, 0.35, 0.95, 1.0),
+                                          QCQRColorMake(0.92, 0.25, 0.45, 1.0), 135.0);
+    style.backgroundFill = QCQRColorFillSolid(QCQRColorMake(1.0, 1.0, 1.0, 1.0));
+    NSError *error = nil;
+    CGImageRef image = QCQRCreateConfiguredStyleImage(text, &opts, style, NULL, &error);
+    XCTAssertTrue(image != NULL, @"gradient error=%@", error);
+    if (image != NULL) {
+        QCQRResult *result = QCQRDecode(image, NULL, NULL);
+        XCTAssertTrue(result.decoded, @"diagonal gradient should decode");
+        XCTAssertEqualObjects(result.text, text);
+        CGImageRelease(image);
+    }
+
+    style.dotFill = QCQRColorFillRadialGradient(QCQRColorMake(0.95, 0.30, 0.05, 1.0),
+                                                QCQRColorMake(0.15, 0.05, 0.35, 1.0));
+    image = QCQRCreateConfiguredStyleImage(text, &opts, style, NULL, &error);
+    XCTAssertTrue(image != NULL, @"radial error=%@", error);
+    if (image != NULL) {
+        QCQRResult *result = QCQRDecode(image, NULL, NULL);
+        XCTAssertTrue(result.decoded, @"radial gradient should decode");
+        CGImageRelease(image);
+    }
+
+    for (NSInteger pattern = 0; pattern < 14; pattern++) {
+        QCQRCodeStyle pstyle = QCQRCodeStyleDefault();
+        pstyle.dotFill = QCQRColorFillImage(pattern, QCQRColorMake(0.15, 0.25, 0.85, 1.0));
+        pstyle.backgroundFill = QCQRColorFillSolid(QCQRColorMake(1.0, 1.0, 1.0, 1.0));
+        image = QCQRCreateConfiguredStyleImage(text, &opts, pstyle, NULL, &error);
+        XCTAssertTrue(image != NULL, @"pattern=%ld error=%@", (long)pattern, error);
+        if (image == NULL) { continue; }
+        QCQRResult *result = QCQRDecode(image, NULL, NULL);
+        XCTAssertTrue(result.decoded, @"pattern=%ld should decode", (long)pattern);
+        CGImageRelease(image);
+    }
+
+    // 自定义前景图（纯蓝渐变纹理）与自定义背景图。
+    uint8_t buf[64 * 64 * 4];
+    for (int y = 0; y < 64; y++) {
+        for (int x = 0; x < 64; x++) {
+            size_t o = ((size_t)y * 64 + (size_t)x) * 4;
+            buf[o + 0] = (uint8_t)(30 + x * 2);
+            buf[o + 1] = (uint8_t)(70 + y);
+            buf[o + 2] = 210;
+            buf[o + 3] = 255;
+        }
+    }
+    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+    CGContextRef bctx = CGBitmapContextCreate(buf, 64, 64, 8, 64 * 4, space,
+                                              (CGBitmapInfo)kCGImageAlphaPremultipliedLast | (CGBitmapInfo)kCGBitmapByteOrder32Big);
+    CGColorSpaceRelease(space);
+    CGImageRef customFill = bctx ? CGBitmapContextCreateImage(bctx) : NULL;
+    if (bctx) { CGContextRelease(bctx); }
+    XCTAssertTrue(customFill != NULL);
+    if (customFill) {
+        QCQRCodeStyle istyle = QCQRCodeStyleDefault();
+        istyle.dotFill = QCQRColorFillImage(-1, QCQRColorMake(0.2, 0.3, 0.9, 1.0));
+        image = QCQRCreateConfiguredStyleImageWithFillImages(text, &opts, istyle, NULL, customFill, NULL, &error);
+        XCTAssertTrue(image != NULL, @"custom fill error=%@", error);
+        if (image != NULL) {
+            QCQRResult *result = QCQRDecode(image, NULL, NULL);
+            XCTAssertTrue(result.decoded, @"custom fill should decode");
+            CGImageRelease(image);
+        }
+        CGImageRelease(customFill);
+    }
+
+    // 非法内置图案下标返回参数错误。
+    QCQRCodeStyle badStyle = QCQRCodeStyleDefault();
+    badStyle.dotFill = QCQRColorFillImage(14, QCQRColorMake(0, 0, 0, 1));
+    error = nil;
+    image = QCQRCreateConfiguredStyleImage(@"BAD PATTERN", &opts, badStyle, NULL, &error);
+    XCTAssertTrue(image == NULL);
+    if (image != NULL) { CGImageRelease(image); }
+    XCTAssertEqual(error.code, QCoreErrorInvalidArgument);
+}
+
 - (void)testMixedModeEmojiAndLongMixedText {
     NSArray<NSString *> *texts = @[
         @"订单12345678901234567890/ABC-999999999999/😀😃😄",

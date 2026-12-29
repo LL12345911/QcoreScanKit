@@ -106,23 +106,43 @@ typedef struct {
 FOUNDATION_EXPORT QCQRColor QCQRColorMake(CGFloat red, CGFloat green, CGFloat blue, CGFloat alpha)
     NS_SWIFT_NAME(init(red:green:blue:alpha:));
 
-/// 二维码数据码点形状。
+/// 二维码数据码点形状（14 种样式，另保留 rounded/bar 兼容别名）。
 typedef NS_ENUM(NSInteger, QCQRModuleShape) {
-    /// 方形（默认）。
+    /// 方形 / 普通（默认）。
     QCQRModuleShapeSquare = 0,
-    /// 圆角方形。
+    /// 圆角方形（兼容旧样式）。
     QCQRModuleShapeRounded = 1,
-    /// 圆形。
+    /// 大圆点。
     QCQRModuleShapeCircle = 2,
     /// 菱形。
     QCQRModuleShapeDiamond = 3,
-    /// 星形。
+    /// 粗星形。
     QCQRModuleShapeStar = 4,
-    /// 横向胶囊条（按行合并连续深色模块）。
+    /// 横向胶囊条（按行合并连续深色模块，兼容旧样式）。
     QCQRModuleShapeBar = 5,
+    /// 液化（相邻模块粘连的随机圆角块）。
+    QCQRModuleShapeLiquid = 6,
+    /// 圆液化（相邻模块粘连的圆点）。
+    QCQRModuleShapeLiquidRound = 7,
+    /// 条纹（横竖交替的胶囊条）。
+    QCQRModuleShapeStripe = 8,
+    /// 横条纹。
+    QCQRModuleShapeHStripe = 9,
+    /// 竖条纹。
+    QCQRModuleShapeVStripe = 10,
+    /// 瓷砖（小圆角方块）。
+    QCQRModuleShapeTile = 11,
+    /// 小圆点。
+    QCQRModuleShapeDotSmall = 12,
+    /// 细星形。
+    QCQRModuleShapeStarThin = 13,
+    /// 网格（小方块加细连接条）。
+    QCQRModuleShapeGrid = 14,
+    /// 小方点。
+    QCQRModuleShapeDotSquare = 15,
 };
 
-/// 二维码定位码眼（外框 / 内点）形状。
+/// 二维码定位码眼（外框 / 内点）形状（13 种样式，另保留基础形状）。
 typedef NS_ENUM(NSInteger, QCQREyeShape) {
     /// 方形（默认）。
     QCQREyeShapeSquare = 0,
@@ -132,6 +152,26 @@ typedef NS_ENUM(NSInteger, QCQREyeShape) {
     QCQREyeShapeCircle = 2,
     /// 菱形。
     QCQREyeShapeDiamond = 3,
+    /// 粗圆角。
+    QCQREyeShapeRoundedBold = 4,
+    /// 中圆角。
+    QCQREyeShapeRoundedMedium = 5,
+    /// 细圆角。
+    QCQREyeShapeRoundedThin = 6,
+    /// 粗圆形。
+    QCQREyeShapeCircleBold = 7,
+    /// 细圆形。
+    QCQREyeShapeCircleThin = 8,
+    /// 星形。
+    QCQREyeShapeStar = 9,
+    /// 气泡（右下小圆角的圆角方形）。
+    QCQREyeShapeBubble = 10,
+    /// 眼睛（横向透镜形）。
+    QCQREyeShapeEye = 11,
+    /// 单圆角（仅左上圆角）。
+    QCQREyeShapeSingleRounded = 12,
+    /// 四码眼（大小方框组合）。
+    QCQREyeShapeFourEye = 13,
 };
 
 /// 二维码颜色填充模式。
@@ -140,18 +180,24 @@ typedef NS_ENUM(NSInteger, QCQRColorFillMode) {
     QCQRColorFillModeSolid = 0,
     /// 线性渐变。
     QCQRColorFillModeLinearGradient = 1,
+    /// 前景图 / 内置图案填充。
+    QCQRColorFillModeImage = 2,
+    /// 径向渐变（中心 → 边缘）。
+    QCQRColorFillModeRadialGradient = 3,
 };
 
 /// 二维码颜色填充配置。
 typedef struct {
     /// 填充模式。
     QCQRColorFillMode mode;
-    /// 起始颜色（纯色模式仅使用该颜色）。
+    /// 起始颜色（纯色模式仅使用该颜色；前景图模式的回退颜色）。
     QCQRColor startColor;
-    /// 结束颜色（仅渐变模式使用）。
+    /// 结束颜色（渐变模式使用；径向渐变时为边缘颜色）。
     QCQRColor endColor;
     /// 渐变角度（度）：0 为左→右，90 为上→下。
     CGFloat angle;
+    /// 内置前景图下标（0...13）；-1 表示未选择内置图案（使用自定义前景图或回退色）。
+    NSInteger patternIndex;
 } QCQRColorFill;
 
 /// 创建纯色填充。
@@ -161,6 +207,14 @@ FOUNDATION_EXPORT QCQRColorFill QCQRColorFillSolid(QCQRColor color);
 FOUNDATION_EXPORT QCQRColorFill QCQRColorFillGradient(QCQRColor startColor,
                                                         QCQRColor endColor,
                                                         CGFloat angle);
+
+/// 创建径向渐变填充（中心为 startColor，边缘为 endColor）。
+FOUNDATION_EXPORT QCQRColorFill QCQRColorFillRadialGradient(QCQRColor centerColor,
+                                                              QCQRColor edgeColor);
+
+/// 创建内置前景图填充并指定回退颜色；patternIndex 取 0...13。
+FOUNDATION_EXPORT QCQRColorFill QCQRColorFillImage(NSInteger patternIndex,
+                                                     QCQRColor fallbackColor);
 
 /// 中心 Logo 形状。
 typedef NS_ENUM(NSInteger, QCQRLogoShape) {
@@ -261,6 +315,28 @@ FOUNDATION_EXPORT CGImageRef _Nullable QCQRCreateConfiguredStyleImage(NSString *
                                                                       CGImageRef _Nullable logoImage,
                                                                       NSError *_Nullable *_Nullable error) CF_RETURNS_RETAINED
     NS_SWIFT_NAME(makeConfiguredStyleImage(_:options:style:logoImage:error:));
+
+/// 根据文本生成可配置花式样式的 QR Code 位图，并支持自定义前景图 / 背景图填充。
+/// 当 dotFill 为 QCQRColorFillModeImage 且未指定内置 patternIndex 时优先使用 foregroundImage；
+/// 当 backgroundFill 为 QCQRColorFillModeImage 且未指定内置 patternIndex 时优先使用 backgroundImage。
+/// 图片按整张输出边长缩放铺满后裁剪到对应填充路径，与 Python 端行为一致。
+/// @param text 待编码文本，不能为 nil 或空字符串。
+/// @param opts 生成选项；可为 NULL 使用默认选项。
+/// @param style 样式配置。
+/// @param logoImage 可选中心 Logo 位图。
+/// @param foregroundImage 可选自定义前景图（码点填充图片）。
+/// @param backgroundImage 可选自定义背景图。
+/// @param error 失败时写入错误对象。
+/// @return 新创建的 CGImageRef（所有权已转移给调用方，需 CGImageRelease）；失败返回 NULL。
+FOUNDATION_EXPORT CGImageRef _Nullable QCQRCreateConfiguredStyleImageWithFillImages(
+    NSString *text,
+    const QCQRGenerateOptions *_Nullable opts,
+    QCQRCodeStyle style,
+    CGImageRef _Nullable logoImage,
+    CGImageRef _Nullable foregroundImage,
+    CGImageRef _Nullable backgroundImage,
+    NSError *_Nullable *_Nullable error) CF_RETURNS_RETAINED
+    NS_SWIFT_NAME(makeConfiguredStyleImage(_:options:style:logoImage:foregroundImage:backgroundImage:error:));
 
 /// 根据文本与内置预设名称生成花式样式 QR Code 位图。
 /// @param text 待编码文本。
