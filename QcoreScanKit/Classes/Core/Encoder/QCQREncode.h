@@ -2073,10 +2073,15 @@ static inline void QCQRAddDiamondSubpath(CGMutablePathRef path, CGRect rect, CGF
 static inline void QCQRAddShapeSubpath(CGMutablePathRef path, CGRect rect, NSInteger shape, CGFloat roundedRadius) {
     switch (shape) {
         case 1: {
-            CGFloat radius = roundedRadius > 0.0 ? roundedRadius : rect.size.width * 0.22;
+            // 圆角半径为 0 时保持直角；仅对正值做上限收敛，避免把 0 误当作默认圆角。
+            CGFloat radius = (isfinite((double)roundedRadius) && roundedRadius > 0.0) ? roundedRadius : 0.0;
             CGFloat limit = MIN(rect.size.width, rect.size.height) * 0.5;
             if (radius > limit) { radius = limit; }
-            CGPathAddRoundedRect(path, NULL, rect, radius, radius);
+            if (radius <= 0.0) {
+                CGPathAddRect(path, NULL, rect);
+            } else {
+                CGPathAddRoundedRect(path, NULL, rect, radius, radius);
+            }
             break;
         }
         case 2:

@@ -641,28 +641,41 @@ static CGImageRef QCTestCreateTransparentLogoImage(void) CF_RETURNS_RETAINED {
     CGImageRef roundedCorner = QCQRCreateConfiguredStyleImage(text, &opts, style, logo, &error);
     XCTAssertTrue(roundedCorner != NULL, @"error=%@", error);
 
-    if (squareCorner != NULL && roundedCorner != NULL) {
+    error = nil;
+    style.logoCornerRadius = 0.22;
+    CGImageRef softCorner = QCQRCreateConfiguredStyleImage(text, &opts, style, logo, &error);
+    XCTAssertTrue(softCorner != NULL, @"error=%@", error);
+
+    if (squareCorner != NULL && roundedCorner != NULL && softCorner != NULL) {
         XCTAssertEqual(CGImageGetWidth(squareCorner), CGImageGetWidth(roundedCorner));
         XCTAssertEqual(CGImageGetHeight(squareCorner), CGImageGetHeight(roundedCorner));
         CFDataRef dataA = CGDataProviderCopyData(CGImageGetDataProvider(squareCorner));
         CFDataRef dataB = CGDataProviderCopyData(CGImageGetDataProvider(roundedCorner));
-        XCTAssertTrue(dataA != NULL && dataB != NULL);
-        if (dataA != NULL && dataB != NULL) {
+        CFDataRef dataC = CGDataProviderCopyData(CGImageGetDataProvider(softCorner));
+        XCTAssertTrue(dataA != NULL && dataB != NULL && dataC != NULL);
+        if (dataA != NULL && dataB != NULL && dataC != NULL) {
             XCTAssertNotEqual(CFDataGetLength(dataA), (CFIndex)0);
             XCTAssertEqual(CFDataGetLength(dataA), CFDataGetLength(dataB));
+            XCTAssertEqual(CFDataGetLength(dataA), CFDataGetLength(dataC));
             XCTAssertFalse(CFDataGetLength(dataA) == CFDataGetLength(dataB) &&
                            memcmp(CFDataGetBytePtr(dataA), CFDataGetBytePtr(dataB),
                                   (size_t)CFDataGetLength(dataA)) == 0,
                            @"不同圆角比例应产生不同的 Logo 裁切结果");
+            XCTAssertFalse(CFDataGetLength(dataA) == CFDataGetLength(dataC) &&
+                           memcmp(CFDataGetBytePtr(dataA), CFDataGetBytePtr(dataC),
+                                  (size_t)CFDataGetLength(dataA)) == 0,
+                           @"圆角 0 必须为直角，不能回退为默认圆角");
         }
         if (dataA != NULL) { CFRelease(dataA); }
         if (dataB != NULL) { CFRelease(dataB); }
+        if (dataC != NULL) { CFRelease(dataC); }
         QCQRResult *result = QCQRDecode(roundedCorner, NULL, NULL);
         XCTAssertTrue(result.decoded);
         XCTAssertEqualObjects(result.text, text);
     }
     if (squareCorner != NULL) { CGImageRelease(squareCorner); }
     if (roundedCorner != NULL) { CGImageRelease(roundedCorner); }
+    if (softCorner != NULL) { CGImageRelease(softCorner); }
 
     // 非有限圆角值应被参数校验拒绝。
     style.logoCornerRadius = NAN;
