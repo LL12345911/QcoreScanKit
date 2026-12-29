@@ -420,15 +420,16 @@ def register(api):
 
 ```bash
 cd Python
-bash package_all.sh        # 任意一个平台一次生成 macOS + Windows + Linux 三套包
-bash package_macos.sh      # macOS → dist/macos/QcoreWatermark.app + zip
-bash package_linux.sh      # Linux → dist/linux/QcoreWatermark/ + tar.gz（可在 macOS/Windows 交叉组装）
-package_windows.bat        # Windows → dist\windows\QcoreWatermark\ + zip（跨平台用 package.py --target windows）
+bash package_all.sh              # 任意一个平台一次生成 macOS + Windows + Linux 默认架构三套包
+bash package_all.sh --arch all   # 一次生成 macOS/Windows/Linux 的 x64 + arm64 共六套包
+bash package_macos.sh --arch all # macOS → x64/arm64 两套 .app + zip
+bash package_linux.sh --arch all # Linux → x64/arm64 两套 tar.gz（可在 macOS/Windows 交叉组装）
+package_windows.bat --arch all   # Windows → x64/arm64 两套 zip（跨平台用 package.py --target windows --arch all）
 ```
 
-- **单机三平台**：主机平台用 PyInstaller 原生构建；Windows/Linux/macOS 其他平台通过 micromamba 下载目标平台 Python 3.12 + PySide6 + NumPy + Pillow 独立运行时并组装启动器，**无需 Docker / Wine / 目标系统机器**；
+- **单机多平台多 CPU 架构**：支持 macOS/Windows/Linux 的 x64 与 arm64；主机平台且架构匹配时用 PyInstaller 原生构建，其他平台或架构通过 micromamba 下载目标平台 Python 3（一般为 3.12，Windows arm64 为 3.14）+ PySide6 + NumPy + Pillow 独立运行时并组装启动器（Windows arm64 使用 conda-forge Python 3.14/NumPy/Pillow 与 PyPI `win_arm64` PySide6 轮子），**无需 Docker / Wine / 目标系统机器**；
 - 构建机只需有 Python 3.12 和网络；所有运行、测试与原生 PyInstaller 构建共用统一虚拟环境 `Python/.venv`，跨平台目标运行时缓存在 `.package-cache/`；
-- 支持 `--target all|macos|windows|linux`、`--arch`、`--cross-only`、`--python`、`--no-archive`、`--recreate-venv`、`--skip-venv-update`，详见 [`packaging/README.md`](packaging/README.md)；
+- 支持 `--target all|macos|windows|linux`、`--arch auto|all|x64|arm64|x64,arm64`、`--cross-only`、`--python`、`--no-archive`、`--recreate-venv`、`--skip-venv-update`，详见 [`packaging/README.md`](packaging/README.md)；
 - 构建产物 `dist/`、`build/`、`.package-cache/` 与统一虚拟环境 `.venv/` 已加入 `.gitignore`。
 
 ## 与 iOS 端一致性说明
