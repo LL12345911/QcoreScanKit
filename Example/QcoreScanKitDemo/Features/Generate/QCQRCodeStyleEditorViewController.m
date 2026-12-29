@@ -37,7 +37,8 @@ static BOOL QCQRStyleEqual(QCQRCodeStyle a, QCQRCodeStyle b) {
         a.logoShape != b.logoShape) {
         return NO;
     }
-    if (fabs(a.logoScale - b.logoScale) > 0.0005 || fabs(a.logoPadding - b.logoPadding) > 0.0005) {
+    if (fabs(a.logoScale - b.logoScale) > 0.0005 || fabs(a.logoPadding - b.logoPadding) > 0.0005 ||
+        fabs(a.logoCornerRadius - b.logoCornerRadius) > 0.0005) {
         return NO;
     }
     if (!QCQRStyleColorEqual(a.logoBackgroundColor, b.logoBackgroundColor)) {
@@ -1170,6 +1171,8 @@ typedef void (^QCQRFillEditorChangeHandler)(QCQRColorFill fill, UIImage * _Nulla
     UIButton *_logoSelectButton;
     UIButton *_logoDefaultButton;
     UISegmentedControl *_logoShapeControl;
+    UISlider *_logoCornerRadiusSlider;
+    UILabel *_logoCornerRadiusValueLabel;
     UISlider *_logoScaleSlider;
     UILabel *_logoScaleValueLabel;
     UISlider *_logoPaddingSlider;
@@ -1742,6 +1745,13 @@ typedef void (^QCQRFillEditorChangeHandler)(QCQRColorFill fill, UIImage * _Nulla
     _logoShapeControl.accessibilityLabel = @"Logo 形状";
     [_logoShapeControl addTarget:self action:@selector(logoShapeChanged:) forControlEvents:UIControlEventValueChanged];
 
+    _logoCornerRadiusValueLabel = [self makeValueLabel];
+    _logoCornerRadiusSlider = [[UISlider alloc] init];
+    _logoCornerRadiusSlider.minimumValue = 0.0f;
+    _logoCornerRadiusSlider.maximumValue = 0.5f;
+    _logoCornerRadiusSlider.accessibilityLabel = @"Logo 圆角";
+    [_logoCornerRadiusSlider addTarget:self action:@selector(logoCornerRadiusChanged:) forControlEvents:UIControlEventValueChanged];
+
     _logoScaleValueLabel = [self makeValueLabel];
     _logoScaleSlider = [[UISlider alloc] init];
     _logoScaleSlider.minimumValue = 0.06f;
@@ -1763,6 +1773,7 @@ typedef void (^QCQRFillEditorChangeHandler)(QCQRColorFill fill, UIImage * _Nulla
         [self makeRowWithTitle:@"显示 Logo" control:_logoSwitch],
         logoSummaryRow,
         [self makeRowWithTitle:@"Logo 形状" control:_logoShapeControl],
+        [self makeColorRowWithTitle:@"圆角" wells:@[] extras:@[_logoCornerRadiusSlider, _logoCornerRadiusValueLabel]],
         [self makeColorRowWithTitle:@"占比" wells:@[] extras:@[_logoScaleSlider, _logoScaleValueLabel]],
         [self makeColorRowWithTitle:@"留白" wells:@[] extras:@[_logoPaddingSlider, _logoPaddingValueLabel]],
         [self makeColorRowWithTitle:@"Logo 底色" wells:@[_logoBackgroundWell] extras:@[]],
@@ -1838,6 +1849,7 @@ typedef void (^QCQRFillEditorChangeHandler)(QCQRColorFill fill, UIImage * _Nulla
     _logoSwitch.on = (_style.logoScale > 0.0);
     _logoScaleSlider.value = (float)(_style.logoScale > 0.0 ? _style.logoScale : _lastLogoScale);
     _logoPaddingSlider.value = (float)MIN(MAX(0.0, _style.logoPadding), 0.25);
+    _logoCornerRadiusSlider.value = (float)MIN(MAX(0.0, _style.logoCornerRadius), 0.5);
     _logoShapeControl.selectedSegmentIndex = (NSInteger)_style.logoShape;
     _logoBackgroundWell.selectedColor = QCQRUIColorFromColor(_style.logoBackgroundColor);
     _logoImageView.image = [self resolvedLogoImage];
@@ -1862,21 +1874,28 @@ typedef void (^QCQRFillEditorChangeHandler)(QCQRColorFill fill, UIImage * _Nulla
     BOOL visible = (_style.logoScale > 0.0);
     _logoScaleValueLabel.text = visible ? [NSString stringWithFormat:@"%.0f%%", _style.logoScale * 100.0] : @"关闭";
     _logoPaddingValueLabel.text = [NSString stringWithFormat:@"%.0f%%", _style.logoPadding * 100.0];
+    _logoCornerRadiusValueLabel.text = [NSString stringWithFormat:@"%.0f%%",
+                                        MIN(MAX(0.0, _style.logoCornerRadius), 0.5) * 100.0];
 }
 
 - (void)refreshLogoControlsEnabledState {
     BOOL visible = _logoSwitch.isOn;
+    BOOL rounded = (_style.logoShape == QCQRLogoShapeRounded);
     _logoScaleSlider.enabled = visible;
     _logoPaddingSlider.enabled = visible;
+    _logoCornerRadiusSlider.enabled = visible && rounded;
     _logoShapeControl.enabled = visible;
     _logoBackgroundWell.enabled = visible;
     _logoSelectButton.enabled = visible;
     _logoDefaultButton.enabled = visible;
     CGFloat alpha = visible ? 1.0 : 0.4;
+    CGFloat radiusAlpha = (visible && rounded) ? 1.0 : 0.4;
     _logoScaleSlider.alpha = alpha;
     _logoScaleValueLabel.alpha = alpha;
     _logoPaddingSlider.alpha = alpha;
     _logoPaddingValueLabel.alpha = alpha;
+    _logoCornerRadiusSlider.alpha = radiusAlpha;
+    _logoCornerRadiusValueLabel.alpha = radiusAlpha;
     _logoShapeControl.alpha = alpha;
     _logoBackgroundWell.alpha = alpha;
     _logoSelectButton.alpha = alpha;
@@ -2117,6 +2136,15 @@ typedef void (^QCQRFillEditorChangeHandler)(QCQRColorFill fill, UIImage * _Nulla
         return;
     }
     _style.logoShape = (QCQRLogoShape)sender.selectedSegmentIndex;
+    [self refreshLogoControlsEnabledState];
+    [self markStyleCustomized];
+    [self schedulePreview];
+}
+
+- (void)logoCornerRadiusChanged:(UISlider *)sender {
+    CGFloat radius = round(sender.value * 100.0) / 100.0;
+    _style.logoCornerRadius = MIN(MAX(0.0, radius), 0.5);
+    [self refreshLogoValueLabels];
     [self markStyleCustomized];
     [self schedulePreview];
 }

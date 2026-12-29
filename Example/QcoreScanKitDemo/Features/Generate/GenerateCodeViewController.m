@@ -956,6 +956,10 @@
         }
         if (style.logoScale > 0.0) {
             [summary appendFormat:@" · Logo %.0f%%", style.logoScale * 100.0];
+            if (style.logoShape == QCQRLogoShapeRounded) {
+                [summary appendFormat:@"（圆角 %.0f%%）",
+                    MIN(MAX(0.0, style.logoCornerRadius), 0.5) * 100.0];
+            }
         } else {
             [summary appendString:@" · 无 Logo"];
         }
