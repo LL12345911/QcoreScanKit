@@ -491,6 +491,30 @@ class CodeGenGuiTests(unittest.TestCase):
         tab.generate_preview()
         self.qt_app.processEvents()
 
+    def test_08_shape_icons_visible_in_both_themes(self):
+        from PySide6.QtGui import QIcon
+
+        tab = self._tab()
+
+        def assert_icons_visible():
+            for combo_name, combo in (("码点形状", tab.qr_module), ("码眼形状", tab.qr_eye)):
+                self.assertGreater(combo.count(), 0, combo_name)
+                for i in range(combo.count()):
+                    icon = combo.itemIcon(i)
+                    self.assertFalse(icon.isNull(), f"{combo_name} #{i} icon null")
+                    for mode in (QIcon.Mode.Normal, QIcon.Mode.Selected):
+                        img = icon.pixmap(24, 24, mode).toImage()
+                        nonzero = sum(
+                            1 for y in range(img.height()) for x in range(img.width())
+                            if img.pixelColor(x, y).alpha() > 0
+                        )
+                        self.assertGreater(nonzero, 10, f"{combo_name} #{i} mode={mode} blank")
+
+        assert_icons_visible()
+        self.app.toggle_theme()
+        self.qt_app.processEvents()
+        assert_icons_visible()
+
     def test_03_error_state_save_and_copy_code(self):
         from unittest import mock
         from qcore_watermark.gui.common import copy_to_clipboard

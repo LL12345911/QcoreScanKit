@@ -9,9 +9,9 @@ from typing import Any, Optional, Sequence, Tuple
 from PIL import Image
 
 from PySide6.QtCore import QSignalBlocker, QSize, Qt, QTimer
-from PySide6.QtGui import QColor, QIcon, QImage, QPixmap
+from PySide6.QtGui import QColor, QIcon, QImage, QPalette, QPixmap
 from PySide6.QtWidgets import (
-    QCheckBox, QColorDialog, QComboBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout,
+    QApplication, QCheckBox, QColorDialog, QComboBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout,
     QLabel, QLineEdit, QPushButton, QScrollArea, QSizePolicy, QSpinBox, QSplitter,
     QVBoxLayout, QWidget,
 )
@@ -183,31 +183,82 @@ class ColorButton(QPushButton):
             self.set_color((picked.red(), picked.green(), picked.blue(), 255), notify=True)
 
 
-def _pil_to_qicon(img: Image.Image, size: int = 28) -> QIcon:
-    """将 PIL 图片转为 Qt 图标（保持透明通道）。"""
+def _pil_to_pixmap(img: Image.Image, size: int = 28) -> QPixmap:
+    """将 PIL 图片转为指定尺寸的透明 QPixmap。"""
     img = img.convert("RGBA")
     data = img.tobytes("raw", "RGBA")
     qimg = QImage(data, img.width, img.height, img.width * 4, QImage.Format.Format_RGBA8888).copy()
-    pixmap = QPixmap.fromImage(qimg).scaled(
+    return QPixmap.fromImage(qimg).scaled(
         size, size, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation
     )
-    return QIcon(pixmap)
 
 
-def _mask_rgba(mask: Image.Image) -> Image.Image:
-    rgba = Image.new("RGBA", mask.size, (15, 23, 42, 0))
-    rgba.putalpha(mask)
+def _pil_to_qicon(img: Image.Image, size: int = 28) -> QIcon:
+    """将 PIL 图片转为 Qt 图标（保持透明通道）。"""
+    return QIcon(_pil_to_pixmap(img, size))
+
+
+def _shape_icon_color() -> Tuple[int, int, int, int]:
+    """根据当前主题返回码点/码眼示意图形颜色，保证浅色与深色背景都清晰可见。"""
+    app = QApplication.instance()
+    if app is not None:
+        base = app.palette().color(QPalette.ColorRole.Base)
+        if base.lightness() < 128:
+            return (201, 212, 226, 255)
+    return (63, 79, 99, 255)
+
+
+def _mask_rgba(mask: Image.Image, color: Tuple[int, int, int, int]) -> Image.Image:
+    rgba = Image.new("RGBA", mask.size, (color[0], color[1], color[2], 0))
+    if len(color) > 3 and color[3] != 255:
+        alpha = mask.point(lambda v: int(v * color[3] / 255))
+    else:
+        alpha = mask
+    rgba.putalpha(alpha)
     return rgba
 
 
-def _module_shape_icon(shape: str, size: int = 28) -> QIcon:
+def _shape_qicon(mask: Image.Image, size: int, color: Tuple[int, int, int, int]) -> QIcon:
+    """生成带 Normal / Selected 两套配色的形状图标，避免选中行图标看不清。"""
+    icon = QIcon()
+    icon.addPixmap(_pil_to_pixmap(_mask_rgba(mask, color), size), QIcon.Mode.Normal)
+    app = QApplication.instance()
+    selected = (255, 255, 255, 255)
+    if app is not None:
+        c = app.palette().color(QPalette.ColorRole.HighlightedText)
+        selected = (c.red(), c.green(), c.blue(), 255)
+    icon.addPixmap(_pil_to_pixmap(_mask_rgba(mask, selected), size), QIcon.Mode.Selected)
+    return icon
+
+
+def _module_shape_icon(shape: str, size: int = 28,
+                       color: Tuple[int, int, int, int] = (63, 79, 99, 255)) -> QIcon:
+    """绘制单个码点形状图标。
+
+    注意：_draw_module_shapes 通过 _is_eye(r, c, dim) 跳过码眼区域，必须使用
+    正常二维码尺寸（dim>=15）并把示例码点放在非码眼位置，否则图标会全透明。
+    """
     cell = 36
-    mask = Image.new("L", (cell, cell), 0)
-    _draw_module_shapes(mask, [[1]], 1, 0, cell, shape)
-    return _pil_to_qicon(_mask_rgba(mask), size)
+    dim = 15
+    if shape in ("grid", "stripe"):
+        # 网格与条纹需要相邻码点才能表现差异，取中心 2x2 区域。
+        rows = cols = (8, 9)
+        crop_box = (8 * cell, 8 * cell, 10 * cell, 10 * cell)
+    else:
+        rows = cols = (7,)
+        crop_box = (7 * cell, 7 * cell, 8 * cell, 8 * cell)
+    mask = Image.new("L", (dim * cell, dim * cell), 0)
+    matrix = [[0] * dim for _ in range(dim)]
+    for r in rows:
+        for c in cols:
+            matrix[r][c] = 1
+    _draw_module_shapes(mask, matrix, dim, 0, cell, shape)
+    mask = mask.crop(crop_box)
+    return _shape_qicon(mask, size, color)
 
 
-def _eye_shape_icon(frame_shape: str, ball_shape: str, size: int = 28) -> QIcon:
+def _eye_shape_icon(frame_shape: str, ball_shape: str, size: int = 28,
+                    color: Tuple[int, int, int, int] = (63, 79, 99, 255)) -> QIcon:
     cell = 7
     side = cell * 7
     frame = Image.new("L", (side, side), 0)
@@ -216,7 +267,7 @@ def _eye_shape_icon(frame_shape: str, ball_shape: str, size: int = 28) -> QIcon:
     merged = Image.new("L", (side, side), 0)
     merged.paste(frame)
     merged.paste(ball)
-    return _pil_to_qicon(_mask_rgba(merged), size)
+    return _shape_qicon(merged, size, color)
 
 
 def _pattern_icon(index: int, size: int = 36) -> QIcon:
@@ -825,16 +876,30 @@ class CodeGenTab(BaseTab):
         row.addWidget(self.qr_preset_hint, 3)
         return row
 
+    def _refresh_shape_icons(self) -> None:
+        """按当前主题刷新码点与码眼下拉框的形状示意图。"""
+        color = _shape_icon_color()
+        for idx, (_label, key) in enumerate(MODULE_SHAPES):
+            self.qr_module.setItemIcon(idx, _module_shape_icon(key, 16, color))
+        for idx, (_key, _label, frame, ball) in enumerate(EYE_STYLE_PRESETS):
+            self.qr_eye.setItemIcon(idx, _eye_shape_icon(frame, ball, 16, color))
+        for combo in (self.qr_module, self.qr_eye):
+            combo.update()
+            view = combo.view()
+            if view is not None:
+                view.viewport().update()
+
+    def on_theme_changed(self) -> None:
+        if hasattr(self, "qr_module") and hasattr(self, "qr_eye"):
+            self._refresh_shape_icons()
+
     def _build_qr_shape_grid(self) -> QGridLayout:
         grid = self._grid()
         self.qr_module = self._combo(MODULE_SHAPES, "square")
-        for idx, (_label, key) in enumerate(MODULE_SHAPES):
-            self.qr_module.setItemIcon(idx, _module_shape_icon(key, 24))
-        self.qr_module.setIconSize(QSize(24, 24))
         self.qr_eye = self._combo(EYE_SHAPE_OPTIONS, "square")
-        for idx, (key, _label, frame, ball) in enumerate(EYE_STYLE_PRESETS):
-            self.qr_eye.setItemIcon(idx, _eye_shape_icon(frame, ball, 24))
-        self.qr_eye.setIconSize(QSize(24, 24))
+        self._refresh_shape_icons()
+        self.qr_module.setIconSize(QSize(16, 16))
+        self.qr_eye.setIconSize(QSize(16, 16))
         # 兼容旧接口：保留隐藏的外框/内点两段式选择，由组合码眼样式同步。
         self.qr_frame = QComboBox()
         self.qr_ball = QComboBox()

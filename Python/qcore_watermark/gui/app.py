@@ -571,6 +571,13 @@ class WatermarkApp(QMainWindow):
         name = self.theme.toggle()
         self.config.set("theme", name, autosave=True)
         self._update_theme_button()
+        for tab in self.tab_instances.values():
+            handler = getattr(tab, "on_theme_changed", None)
+            if callable(handler):
+                try:
+                    handler()
+                except Exception:  # noqa: BLE001
+                    pass
         self.log(f"已切换到{'深色' if name == 'dark' else '浅色'}主题")
 
     def _update_theme_button(self) -> None:

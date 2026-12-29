@@ -421,8 +421,9 @@ class ThemeManager:
                                    text-align: left; padding: 7px 8px; border-radius: 8px; }}
         QPushButton#sidebarLink:hover {{ color: {pal['sidebar_text']}; background: {pal['sidebar_hover']}; }}
         QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox {{ background: {pal['input']}; color: {pal['text']};
-            border: 1px solid {pal['border']}; border-radius: 9px; padding: 7px 10px; selection-background-color: {pal['accent']};
-            selection-color: {pal['on_accent']}; }}
+            border: 1px solid {pal['border']}; border-radius: 9px; padding: 7px 10px; }}
+        QLineEdit, QSpinBox, QDoubleSpinBox {{ selection-background-color: {pal['accent']}; selection-color: {pal['on_accent']}; }}
+        QComboBox {{ selection-background-color: {pal['selection']}; selection-color: {pal['selection_text']}; }}
         QLineEdit:hover, QComboBox:hover, QSpinBox:hover, QDoubleSpinBox:hover {{ border-color: {pal['border_strong']}; }}
         QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus {{ border: 1px solid {pal['accent']}; }}
         QLineEdit#dropTarget[dragActive="true"] {{ border: 2px dashed {pal['accent']}; background: {pal['accent_soft']}; }}
@@ -444,6 +445,7 @@ class ThemeManager:
         QPlainTextEdit#log {{ font-family: Menlo, Consolas, monospace; font-size: 12px; }}
         QComboBox QAbstractItemView {{ background: {pal['card']}; color: {pal['text']}; border: 1px solid {pal['border']};
             border-radius: 8px; padding: 4px; outline: 0; selection-background-color: {pal['selection']}; selection-color: {pal['selection_text']}; }}
+        QComboBox QAbstractItemView::item {{ padding: 3px 6px; min-height: 22px; }}
         QCheckBox, QRadioButton {{ spacing: 8px; background: transparent; padding: 1px 0; }}
         QCheckBox::indicator, QRadioButton::indicator {{ width: 18px; height: 18px; border: none; background: transparent; }}
         QCheckBox::indicator {{ image: url("{assets}/checkbox_off.png"); }}
@@ -516,8 +518,8 @@ class ThemeManager:
         palette.setColor(QPalette.ColorRole.Text, QColor(pal["text"]))
         palette.setColor(QPalette.ColorRole.Button, QColor(pal["card"]))
         palette.setColor(QPalette.ColorRole.ButtonText, QColor(pal["text"]))
-        palette.setColor(QPalette.ColorRole.Highlight, QColor(pal["accent"]))
-        palette.setColor(QPalette.ColorRole.HighlightedText, QColor(pal["on_accent"]))
+        palette.setColor(QPalette.ColorRole.Highlight, QColor(pal["selection"]))
+        palette.setColor(QPalette.ColorRole.HighlightedText, QColor(pal["selection_text"]))
         palette.setColor(QPalette.ColorRole.HighlightedText, QColor("#FFFFFF"))
         palette.setColor(QPalette.ColorRole.ToolTipBase, QColor(pal["sidebar"]))
         palette.setColor(QPalette.ColorRole.ToolTipText, QColor(pal["sidebar_text"]))
