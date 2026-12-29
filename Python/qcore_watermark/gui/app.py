@@ -22,7 +22,10 @@ from .common import (
     BaseTab, CurrentImageChip, ThemeManager, ToastLabel, asset_icon, asset_path, asset_pixmap,
     copy_to_clipboard, first_image_path, is_image_path, nav_icon, open_path_external, tinted_icon,
 )
-from .config import GuiConfig, normalize_window_min_size, resolve_window_max_size, set_active_config
+from .config import (
+    DEFAULT_MIN_WINDOW_HEIGHT, DEFAULT_MIN_WINDOW_WIDTH, GuiConfig, MIN_WINDOW_HEIGHT_RANGE,
+    MIN_WINDOW_WIDTH_RANGE, normalize_window_min_size, resolve_window_max_size, set_active_config,
+)
 from .plugins import PluginManager
 
 BUILTIN_TABS = [
@@ -176,6 +179,9 @@ class WatermarkApp(QMainWindow):
         self._min_window_width, self._min_window_height = normalize_window_min_size(
             win_cfg.get("min_width"), win_cfg.get("min_height")
         )
+        min_w_limits, min_h_limits = self.window_min_limits()
+        self._min_window_width = max(min_w_limits[0], min(min_w_limits[1], self._min_window_width))
+        self._min_window_height = max(min_h_limits[0], min(min_h_limits[1], self._min_window_height))
         screen_w, screen_h = self._available_screen_max_size()
         self._max_window_width, self._max_window_height = resolve_window_max_size(
             win_cfg.get("max_width"), win_cfg.get("max_height"),
@@ -243,12 +249,22 @@ class WatermarkApp(QMainWindow):
         self._sync_plugin_summary()
 
     def _available_screen_max_size(self) -> tuple[int, int]:
-        """返回当前屏幕可用区域宽高（自动排除菜单栏/Dock），无屏幕信息时返回 (0, 0)。"""
-        screen = QApplication.primaryScreen() or self.screen()
+        """返回窗口所在屏幕（无则主屏）的可用区域宽高，自动排除菜单栏/Dock。"""
+        screen = self.screen() or QApplication.primaryScreen()
         if screen is None:
             return 0, 0
         geo = screen.availableGeometry()
         return max(0, geo.width()), max(0, geo.height())
+
+    def window_min_limits(self) -> tuple[tuple[int, int], tuple[int, int]]:
+        """设置页最小宽高输入框允许的范围：不超过屏幕可用尺寸（离屏等异常场景使用兜底范围）。"""
+        screen_w, screen_h = self._available_screen_max_size()
+        if screen_w >= DEFAULT_MIN_WINDOW_WIDTH and screen_h >= DEFAULT_MIN_WINDOW_HEIGHT:
+            return (
+                (MIN_WINDOW_WIDTH_RANGE[0], min(MIN_WINDOW_WIDTH_RANGE[1], screen_w)),
+                (MIN_WINDOW_HEIGHT_RANGE[0], min(MIN_WINDOW_HEIGHT_RANGE[1], screen_h)),
+            )
+        return MIN_WINDOW_WIDTH_RANGE, MIN_WINDOW_HEIGHT_RANGE
 
     def window_max_limits(self, min_width: int, min_height: int) -> tuple[int, int]:
         """设置页最大宽高输入框允许的上限：屏幕可用尺寸（离屏等异常场景使用兜底上限）。"""
@@ -271,6 +287,9 @@ class WatermarkApp(QMainWindow):
     def apply_window_min_size(self, width: int, height: int, save: bool = True) -> None:
         """应用并持久化窗口最小宽高，供设置页即时调整。"""
         w, h = normalize_window_min_size(width, height)
+        min_w_limits, min_h_limits = self.window_min_limits()
+        w = max(min_w_limits[0], min(min_w_limits[1], w))
+        h = max(min_h_limits[0], min(min_h_limits[1], h))
         mw, mh = self._configured_max_window_size(w, h)
         self._min_window_width, self._min_window_height = w, h
         self._max_window_width, self._max_window_height = mw, mh
@@ -974,7 +993,6 @@ class WatermarkApp(QMainWindow):
             self.config.set("theme", self.theme.name)
             geo = bytes(self.saveGeometry().toHex()).decode("ascii")
             self.config.set("geometry", geo)
-            self.config.save()
         except Exception:  # noqa: BLE001
             pass
         if self.busy:
@@ -991,6 +1009,11 @@ class WatermarkApp(QMainWindow):
                     tab.on_close()
             except Exception:  # noqa: BLE001
                 pass
+        # 必须在各页签 on_close 写入配置后再统一保存，否则生成/批量/接口页参数会丢失。
+        try:
+            self.config.save()
+        except Exception:  # noqa: BLE001
+            pass
         self.close()
 
     def closeEvent(self, event) -> None:  # noqa: N802

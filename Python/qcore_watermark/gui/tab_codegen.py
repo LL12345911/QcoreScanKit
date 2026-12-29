@@ -227,7 +227,7 @@ def _shape_qicon(mask: Image.Image, size: int, color: Tuple[int, int, int, int])
     icon = QIcon()
     normal_rgba = _mask_rgba(mask, color)
     selected_rgba = normal_rgba
-    # 同时提供 1x/2x 位图，避免 Retina 屏上 10×10 微型码阵被放大后发虚。
+    # 同时提供 1x/2x 位图，避免 Retina 屏上 6×6 微型码阵被放大后发虚。
     for dpr in (1, 2):
         for pix, mode in (
             (_pil_to_pixmap(normal_rgba, size * dpr), QIcon.Mode.Normal),
@@ -270,9 +270,9 @@ class _CompactComboItemDelegate(QStyledItemDelegate):
 
 def _module_shape_icon(shape: str, size: int = 28,
                        color: Tuple[int, int, int, int] = (63, 79, 99, 255)) -> QIcon:
-    """按参考图绘制 10×10 微型二维码预览图标。
+    """按参考图绘制 6×6 微型二维码预览图标。
 
-    示例码阵放在 dim=21 矩阵的右下非码眼区域（行列 7..16），再复用真实码点
+    示例码阵放在 dim=21 矩阵的右下非码眼区域（行列 7..12），再复用真实码点
     几何渲染并裁切缩放，保证选择器图标与实际生成效果一致。
     """
     cell = _MODULE_ICON_CELL

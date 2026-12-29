@@ -18,10 +18,7 @@ from .common import (
     BaseTab, Card, PathPicker, make_button, make_label, make_scroll_body, make_text_edit,
     open_path_external,
 )
-from .config import (
-    DEFAULT_MIN_WINDOW_HEIGHT, DEFAULT_MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT_RANGE,
-    MIN_WINDOW_WIDTH_RANGE,
-)
+from .config import DEFAULT_MIN_WINDOW_HEIGHT, DEFAULT_MIN_WINDOW_WIDTH
 from .plugins import EXAMPLE_PLUGIN_SOURCE
 
 ABOUT_TEXT = """QcoreScanKit 图片水印工具（跨平台 Python 版 · PySide6 界面）
@@ -80,15 +77,16 @@ class AboutTab(BaseTab):
         size_row = QHBoxLayout()
         size_row.setSpacing(8)
         size_row.addWidget(make_label("窗口最小宽度", "muted"))
+        min_w_limits, min_h_limits = self.app.window_min_limits()
         self.min_width_spin = QSpinBox()
-        self.min_width_spin.setRange(*MIN_WINDOW_WIDTH_RANGE)
+        self.min_width_spin.setRange(*min_w_limits)
         self.min_width_spin.setSuffix(" px")
         self.min_width_spin.setValue(int(getattr(self.app, "_min_window_width", DEFAULT_MIN_WINDOW_WIDTH)))
         size_row.addWidget(self.min_width_spin)
         size_row.addSpacing(12)
         size_row.addWidget(make_label("窗口最小高度", "muted"))
         self.min_height_spin = QSpinBox()
-        self.min_height_spin.setRange(*MIN_WINDOW_HEIGHT_RANGE)
+        self.min_height_spin.setRange(*min_h_limits)
         self.min_height_spin.setSuffix(" px")
         self.min_height_spin.setValue(int(getattr(self.app, "_min_window_height", DEFAULT_MIN_WINDOW_HEIGHT)))
         size_row.addWidget(self.min_height_spin)

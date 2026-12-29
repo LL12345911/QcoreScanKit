@@ -947,6 +947,59 @@ class GuiFeatureTests(unittest.TestCase):
         self.assertTrue(gen.run_btn.isEnabled())
         self.assertEqual(app.config.get("generate", {}).get("source_mode"), "blank")
 
+    def test_084_close_persists_tab_settings_after_radio_switch(self):
+        from qcore_watermark.gui.config import GuiConfig
+
+        app = self.app
+        app._select_tab("generate")
+        gen = app.tab_instances["generate"]
+        gen.custom_radio.setChecked(True)
+        self.qt_app.processEvents()
+        # 阻止真正关闭窗口，仅验证关闭流程中的配置落盘顺序。
+        with mock.patch.object(app, "close") as close_mock:
+            app._on_close()
+            close_mock.assert_called_once()
+        app._closing = False
+        saved = GuiConfig(app.config.path)
+        self.assertEqual(saved.get("generate", {}).get("source_mode"), "custom")
+        gen.blank_radio.setChecked(True)
+        self.qt_app.processEvents()
+
+    def test_085_window_bounds_respect_current_screen_and_clamp_min(self):
+        from PySide6.QtCore import QSize
+        from qcore_watermark.gui.config import (
+            DEFAULT_MIN_WINDOW_HEIGHT, DEFAULT_MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT_RANGE,
+            MIN_WINDOW_WIDTH_RANGE,
+        )
+
+        app = self.app
+        app._select_tab("about")
+        about = app.tab_instances["about"]
+        # 模拟 1366×728 的可用屏幕：最小宽高不能超过该屏幕尺寸，最大宽高上限也应跟随。
+        with mock.patch.object(app, "_available_screen_max_size", return_value=(1366, 728)):
+            min_w_lim, min_h_lim = app.window_min_limits()
+            self.assertEqual(min_w_lim, (MIN_WINDOW_WIDTH_RANGE[0], 1366))
+            self.assertEqual(min_h_lim, (MIN_WINDOW_HEIGHT_RANGE[0], 728))
+            self.assertEqual(app.window_max_limits(1024, 680), (1366, 728))
+            # 超出屏幕的最小宽高会被夹取到屏幕可用尺寸，且最大宽高同步等于屏幕尺寸。
+            app.apply_window_min_size(1900, 1200, save=True)
+            self.assertEqual(app.minimumSize(), QSize(1366, 728))
+            self.assertEqual(app.maximumSize(), QSize(1366, 728))
+            app.apply_window_max_size(2000, 1300, save=True)
+            self.assertEqual(app.maximumSize(), QSize(1366, 728))
+        # 恢复默认状态，避免影响其他测试。
+        app.apply_window_min_size(DEFAULT_MIN_WINDOW_WIDTH, DEFAULT_MIN_WINDOW_HEIGHT, save=True)
+        app.apply_window_max_size(0, 0, save=True)
+        app.config.update_section("window", max_width=0, max_height=0)
+        app.config.save()
+        about._loading_settings = True
+        try:
+            about.min_width_spin.setValue(DEFAULT_MIN_WINDOW_WIDTH)
+            about.min_height_spin.setValue(DEFAULT_MIN_WINDOW_HEIGHT)
+            about._sync_max_window_controls()
+        finally:
+            about._loading_settings = False
+
 
 if __name__ == "__main__":
     unittest.main()
