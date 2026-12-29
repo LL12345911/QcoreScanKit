@@ -423,15 +423,16 @@ cd Python
 bash package_all.sh              # 任意平台一次生成 macOS + Windows + Linux glibc + Linux musl 默认架构包
 bash package_all.sh --arch all   # macOS/Windows/Linux glibc 各 x64+arm64，以及 Linux musl 七种架构
 bash package_macos.sh --arch all # macOS → x64/arm64 两套 .app + zip
-bash package_linux.sh --arch all # Linux glibc → x64/arm64 两套 tar.gz（默认用 conda 可移植运行时）
-bash package_linux_musl.sh --arch all # Alpine/musl → x64/arm64/armv7/ppc64le/riscv64/s390x/loongarch64
+bash package_linux.sh --arch all # Linux glibc → x64/arm64：tar.gz + .deb + .rpm + .pkg.tar.zst（默认用 conda 可移植运行时）
+bash package_linux_musl.sh --arch all # Alpine/musl → x64/arm64/armv7/ppc64le/riscv64/s390x/loongarch64：tar.gz + .apk
 package_windows.bat --arch all   # Windows → x64/arm64 两套 zip（跨平台用 package.py --target windows --arch all）
 ```
 
 - **单机多平台多 CPU 架构**：支持 macOS/Windows/Linux glibc 的 x64 与 arm64，以及 Linux musl（Alpine）的 x64/arm64/armv7/ppc64le/riscv64/s390x/loongarch64；macOS/Windows 主机且架构匹配时默认用 PyInstaller 原生构建，Linux glibc 默认通过 micromamba 下载 conda-forge 的 glibc 2.17 基线运行时（`--native` 可显式改用 PyInstaller），Linux musl 通过 Alpine 官方 APK 静态组装（纯 Python 下载解压 + ELF 动态库闭包校验），**无需 Docker / Wine / 目标系统机器**；
 - Linux glibc 产物可兼容 Ubuntu / Debian / CentOS / RHEL / Fedora / Arch / openSUSE 等主流 glibc 发行版；Linux musl 产物面向 Alpine 等 musl 系统，两种产物目录、归档名与启动器互相独立；
 - 构建机只需有 Python 3.12 和网络；所有运行、测试与原生 PyInstaller 构建共用统一虚拟环境 `Python/.venv`，跨平台目标运行时缓存在 `.package-cache/`；
-- 支持 `--target all|macos|windows|linux|linux-musl|linux-all`、`--arch auto|all|x64|arm64|armv7|ppc64le|riscv64|s390x|loongarch64|逗号组合`、`--native`、`--cross-only`、`--python`、`--no-archive`、`--recreate-venv`、`--skip-venv-update`，详见 [`packaging/README.md`](packaging/README.md)；
+- 支持 `--target all|macos|windows|linux|linux-musl|linux-all`、`--arch auto|all|x64|arm64|armv7|ppc64le|riscv64|s390x|loongarch64|逗号组合`、`--native`、`--cross-only`、`--python`、`--no-archive`、`--no-installers`、`--recreate-venv`、`--skip-venv-update`，详见 [`packaging/README.md`](packaging/README.md)；
+- Linux 目标除通用 `tar.gz` 外，还会自动生成对应发行版原生安装包：Debian/Ubuntu `.deb`、Fedora/RHEL/openSUSE `.rpm`、Arch `.pkg.tar.zst`、Alpine `.apk`；使用 `--no-installers` 可只保留 `tar.gz`；
 - 构建产物 `dist/`、`build/`、`.package-cache/` 与统一虚拟环境 `.venv/` 已加入 `.gitignore`。
 
 ## 与 iOS 端一致性说明

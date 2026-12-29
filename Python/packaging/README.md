@@ -1,6 +1,6 @@
 # QcoreScanKit 水印工具打包说明
 
-把 `Python/` 下的 **PySide6** 图形界面打包成**自带运行环境的独立桌面应用**：成品内已包含 Python 解释器、PySide6/Qt、NumPy、Pillow 与项目源码，终端用户**无需安装 Python、pip 或任何依赖**，解压即可使用。
+把 `Python/` 下的 **PySide6** 图形界面打包成**自带运行环境的独立桌面应用**：成品内已包含 Python 解释器、PySide6/Qt、NumPy、Pillow 与项目源码，终端用户**无需安装 Python、pip 或任何依赖**，解压即可使用。Linux 目标额外自动生成 `.deb`、`.rpm`、`.apk`、`.pkg.tar.zst` 原生安装包。
 
 ## 一、关键能力：一个平台生成多平台、多 CPU、多 Linux 发行版应用包
 
@@ -78,7 +78,8 @@ python3 packaging/package.py --help
 - `--arch auto|all|...`：目标 CPU 架构，支持 `x64`、`arm64`、`armv7`、`ppc64le`、`riscv64`、`s390x`、`loongarch64` 及逗号组合（如 `x64,arm64`）；macOS 默认跟随主机，Windows/Linux 默认 `x64`（Linux 主机默认跟随主机架构）；`linux`（glibc）仅支持 `x64`/`arm64`，其余 Linux 架构请使用 `--target linux-musl`；
 - `--cross-only`：即使目标等于当前主机也使用独立运行时组装；
 - `--native`：仅在当前主机且架构匹配时使用 PyInstaller 原生构建；与 `--cross-only` 互斥，不支持 `linux-musl`；Linux glibc 主机如需原生 PyInstaller 请显式加此参数；
-- `--no-archive`：只生成应用目录，不压缩；
+- `--no-archive`：只生成应用目录，不压缩也不生成安装包；
+- `--no-installers`：Linux 目标跳过 `.deb`/`.rpm`/`.pkg.tar.*`/`.apk` 原生安装包，只保留通用 `tar.gz` 归档；
 - `--python PATH`：指定本机原生构建使用的 Python 解释器；
 - `--recreate-venv` / `--skip-venv-update`：重建或复用统一虚拟环境 `Python/.venv`。
 
@@ -129,6 +130,12 @@ dist/linux/QcoreWatermark/          # 单架构构建；多架构时为 dist/lin
 └── app/
 dist/linux/QcoreWatermark-linux-x64.tar.gz
 dist/linux/QcoreWatermark-linux-arm64.tar.gz
+dist/linux/qcore-watermark_1.2.0_amd64.deb       # Debian/Ubuntu
+dist/linux/qcore-watermark_1.2.0_arm64.deb
+dist/linux/qcore-watermark-1.2.0-1.x86_64.rpm     # Fedora/RHEL/openSUSE
+dist/linux/qcore-watermark-1.2.0-1.aarch64.rpm
+dist/linux/qcore-watermark-1.2.0-1-x86_64.pkg.tar.zst  # Arch Linux
+dist/linux/qcore-watermark-1.2.0-1-aarch64.pkg.tar.zst
 ```
 
 ### Linux musl 发行版（Alpine 等）
@@ -153,6 +160,13 @@ dist/linux-musl/QcoreWatermark-linux-musl-ppc64le.tar.gz
 dist/linux-musl/QcoreWatermark-linux-musl-riscv64.tar.gz
 dist/linux-musl/QcoreWatermark-linux-musl-s390x.tar.gz
 dist/linux-musl/QcoreWatermark-linux-musl-loongarch64.tar.gz
+dist/linux-musl/qcore-watermark-1.2.0-r0.x86_64.apk     # Alpine Linux
+dist/linux-musl/qcore-watermark-1.2.0-r0.aarch64.apk
+dist/linux-musl/qcore-watermark-1.2.0-r0.armv7.apk
+dist/linux-musl/qcore-watermark-1.2.0-r0.ppc64le.apk
+dist/linux-musl/qcore-watermark-1.2.0-r0.riscv64.apk
+dist/linux-musl/qcore-watermark-1.2.0-r0.s390x.apk
+dist/linux-musl/qcore-watermark-1.2.0-r0.loongarch64.apk
 ```
 
 > 多 CPU 架构构建时，应用目录位于 `dist/<target>/<arch>/`，压缩包统一位于 `dist/<target>/`。例如 `bash package_linux_musl.sh --arch all` 生成 `dist/linux-musl/{x64,arm64,...}/QcoreWatermark` 与 `dist/linux-musl/QcoreWatermark-linux-musl-*.tar.gz`。
@@ -169,9 +183,29 @@ dist/linux-musl/QcoreWatermark-linux-musl-loongarch64.tar.gz
 - **Windows 杀毒误报**：自解压的独立运行时可能被杀毒软件提示，可添加信任；不依赖目标机器 Python。
 - **统一环境**：运行、测试与原生 PyInstaller 构建全部使用 `Python/.venv`；入口脚本会自动优先选择 `.venv/bin/python`（Windows 为 `.venv\Scripts\python.exe`）。
 - **构建缓存**：`.package-cache/`、`build/`、`dist/` 与 `.venv/` 均不提交 Git；Alpine 包与 APKINDEX 缓存位于 `.package-cache/alpine/`。
-- **CI**：`.github/workflows/package-desktop.yml` 已按 `macos-14`、`windows-latest`、`ubuntu-22.04` 构建 macOS/Windows/Linux glibc 的 x64 与 arm64，以及 Linux musl（Alpine）的 x64 与 arm64 共八套产物；本地单机可执行 `bash package_all.sh --arch all` 或 `bash package_linux_musl.sh --arch all` 生成全部架构。
+- **CI**：`.github/workflows/package-desktop.yml` 已按 `macos-14`、`windows-latest`、`ubuntu-22.04` 构建 macOS/Windows/Linux glibc 的 x64 与 arm64，以及 Linux musl（Alpine）的 x64 与 arm64 共八套产物，并同时上传 Linux 通用归档与 `.deb`/`.rpm`/`.pkg.tar.zst`/`.apk` 原生安装包；本地单机可执行 `bash package_all.sh --arch all` 或 `bash package_linux_musl.sh --arch all` 生成全部架构。
 
-## 五、打包脚本组成
+## 五、Linux 原生安装包
+
+除通用 `tar.gz` 归档外，`--target linux` 与 `--target linux-musl` 还会在 `dist/linux/` 或 `dist/linux-musl/` 自动生成对应发行版的原生安装包，安装布局统一为 `/opt/qcore-watermark/` 应用目录 + `/usr/bin/qcore-watermark` 启动命令 + `.desktop` 桌面入口 + 应用图标与许可证文件：
+
+| 目标发行版 | 产物示例（x64） | 安装命令 |
+| --- | --- | --- |
+| Debian / Ubuntu | `dist/linux/qcore-watermark_1.2.0_amd64.deb` | `sudo apt install ./qcore-watermark_1.2.0_amd64.deb` |
+| Fedora / RHEL / openSUSE | `dist/linux/qcore-watermark-1.2.0-1.x86_64.rpm` | `sudo dnf install ./qcore-watermark-1.2.0-1.x86_64.rpm` 或 `sudo zypper install ./qcore-watermark-1.2.0-1.x86_64.rpm` |
+| Alpine Linux | `dist/linux-musl/qcore-watermark-1.2.0-r0.x86_64.apk` | `sudo apk add --allow-untrusted ./qcore-watermark-1.2.0-r0.x86_64.apk` |
+| Arch Linux / Arch Linux ARM | `dist/linux/qcore-watermark-1.2.0-1-x86_64.pkg.tar.zst` | `sudo pacman -U ./qcore-watermark-1.2.0-1-x86_64.pkg.tar.zst` |
+
+说明：
+
+- 以上安装包全部由纯 Python 生成，**不依赖 Docker、dpkg-deb、rpmbuild、fpm 或对应发行版环境**，可在 macOS/Windows/Linux 构建机上直接交叉产出；
+- `--target linux` 每次产出 4 个产物：`tar.gz` + `.deb` + `.rpm` + `.pkg.tar.zst`；`--target linux-musl` 每次产出 2 个产物：`tar.gz` + `.apk`；
+- Arch 包优先用 `zstd` 生成 `.pkg.tar.zst`；构建机没有 `zstd` 时自动回退 `xz`（`.pkg.tar.xz`），再回退 gzip（`.pkg.tar.gz`）；
+- 本地自建的 `.apk` 未做 Alpine 官方签名，安装时需加 `--allow-untrusted`；正式分发时建议再使用发行版工具签名；
+- 安装包依赖目标系统的基础桌面库（Debian/Ubuntu 已写入 `Recommends`，Fedora 等系统可先安装 X11/xcb 与字体相关运行库）；应用主体与 Python/Qt 运行时已全部打包在 `/opt/qcore-watermark/` 内；
+- 如只需通用压缩包、不生成原生安装包，追加 `--no-installers`；`--no-archive` 仍表示只生成应用目录。
+
+## 六、打包脚本组成
 
 ```text
 Python/
