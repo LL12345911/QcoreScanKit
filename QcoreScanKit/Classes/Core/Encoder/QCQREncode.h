@@ -2211,8 +2211,24 @@ static inline BOOL QCQRModuleIsEye(int row, int col, int dim) {
 }
 
 /// 向路径追加一个定位码眼外框（外形状 + 内孔，配合奇偶填充规则）。
+/// 按码眼方位镜像四角圆角半径：右列水平翻转、下行垂直翻转（基准为左上码眼朝向）。
+static inline void QCQRMirrorEyeRadii(CGFloat *rTL, CGFloat *rTR, CGFloat *rBR, CGFloat *rBL,
+                                      BOOL mirrorH, BOOL mirrorV) {
+    CGFloat tl = *rTL, tr = *rTR, br = *rBR, bl = *rBL;
+    if (mirrorH) {
+        CGFloat t = tl; tl = tr; tr = t;
+        t = bl; bl = br; br = t;
+    }
+    if (mirrorV) {
+        CGFloat t = tl; tl = bl; bl = t;
+        t = tr; tr = br; br = t;
+    }
+    *rTL = tl; *rTR = tr; *rBR = br; *rBL = bl;
+}
+
 static inline void QCQRAddEyeFrameSubpaths(CGMutablePathRef path, CGFloat x, CGFloat y,
-                                           CGFloat cell, QCQREyeShape shape) {
+                                           CGFloat cell, QCQREyeShape shape,
+                                           BOOL mirrorH, BOOL mirrorV) {
     CGRect outer = CGRectMake(x, y, 7.0 * cell, 7.0 * cell);
     CGFloat inset = 1.0 * cell;
     switch (shape) {
@@ -2222,7 +2238,6 @@ static inline void QCQRAddEyeFrameSubpaths(CGMutablePathRef path, CGFloat x, CGF
         case QCQREyeShapeCircleBold: inset = 1.15 * cell; break;
         case QCQREyeShapeCircleThin: inset = 0.65 * cell; break;
         case QCQREyeShapeStar: inset = 1.05 * cell; break;
-        case QCQREyeShapeEye: inset = 1.05 * cell; break;
         default: inset = 1.0 * cell; break;
     }
     CGRect inner = CGRectInset(outer, inset, inset);
@@ -2259,18 +2274,33 @@ static inline void QCQRAddEyeFrameSubpaths(CGMutablePathRef path, CGFloat x, CGF
             QCQRAddStarSubpath(path, cx, cy, inner.size.width * 0.5, 2.5);
             break;
         }
-        case QCQREyeShapeBubble:
-            QCQRAddRoundedRectSubpath(path, outer, cell * 1.55, cell * 1.55, cell * 0.22, cell * 1.55);
-            QCQRAddRoundedRectSubpath(path, inner, cell * 0.6, cell * 0.6, cell * 0.12, cell * 0.6);
+        case QCQREyeShapeBubble: {
+            CGFloat tl = cell * 1.85, tr = cell * 0.15, br = cell * 1.85, bl = cell * 1.85;
+            QCQRMirrorEyeRadii(&tl, &tr, &br, &bl, mirrorH, mirrorV);
+            QCQRAddRoundedRectSubpath(path, outer, tl, tr, br, bl);
+            tl = cell * 1.0; tr = cell * 0.10; br = cell * 1.0; bl = cell * 1.0;
+            QCQRMirrorEyeRadii(&tl, &tr, &br, &bl, mirrorH, mirrorV);
+            QCQRAddRoundedRectSubpath(path, inner, tl, tr, br, bl);
             break;
-        case QCQREyeShapeEye:
-            QCQRAddLensSubpath(path, outer);
-            QCQRAddLensSubpath(path, inner);
+        }
+        case QCQREyeShapeEye: {
+            CGFloat tl = 0.0, tr = cell * 1.85, br = 0.0, bl = cell * 1.85;
+            QCQRMirrorEyeRadii(&tl, &tr, &br, &bl, mirrorH, mirrorV);
+            QCQRAddRoundedRectSubpath(path, outer, tl, tr, br, bl);
+            tl = 0.0; tr = cell * 1.0; br = 0.0; bl = cell * 1.0;
+            QCQRMirrorEyeRadii(&tl, &tr, &br, &bl, mirrorH, mirrorV);
+            QCQRAddRoundedRectSubpath(path, inner, tl, tr, br, bl);
             break;
-        case QCQREyeShapeSingleRounded:
-            QCQRAddRoundedRectSubpath(path, outer, cell * 1.75, 0.0, 0.0, 0.0);
-            QCQRAddRoundedRectSubpath(path, inner, cell * 0.75, 0.0, 0.0, 0.0);
+        }
+        case QCQREyeShapeSingleRounded: {
+            CGFloat tl = cell * 1.85, tr = 0.0, br = 0.0, bl = 0.0;
+            QCQRMirrorEyeRadii(&tl, &tr, &br, &bl, mirrorH, mirrorV);
+            QCQRAddRoundedRectSubpath(path, outer, tl, tr, br, bl);
+            tl = cell * 1.0; tr = 0.0; br = 0.0; bl = 0.0;
+            QCQRMirrorEyeRadii(&tl, &tr, &br, &bl, mirrorH, mirrorV);
+            QCQRAddRoundedRectSubpath(path, inner, tl, tr, br, bl);
             break;
+        }
         default:
             CGPathAddRect(path, NULL, outer);
             CGPathAddRect(path, NULL, inner);
@@ -2280,7 +2310,8 @@ static inline void QCQRAddEyeFrameSubpaths(CGMutablePathRef path, CGFloat x, CGF
 
 /// 向路径追加定位码眼内点（3×3 模块；四码眼使用更小的 2.4×2.4 模块方点）。
 static inline void QCQRAddEyeBallSubpath(CGMutablePathRef path, CGFloat x, CGFloat y,
-                                         CGFloat cell, QCQREyeShape shape) {
+                                         CGFloat cell, QCQREyeShape shape,
+                                         BOOL mirrorH, BOOL mirrorV) {
     BOOL fourEye = (shape == QCQREyeShapeFourEye);
     CGRect box = fourEye
         ? CGRectMake(x + 2.3 * cell, y + 2.3 * cell, 2.4 * cell, 2.4 * cell)
@@ -2301,11 +2332,26 @@ static inline void QCQRAddEyeBallSubpath(CGMutablePathRef path, CGFloat x, CGFlo
         case QCQREyeShapeCircle:
         case QCQREyeShapeCircleBold:
         case QCQREyeShapeCircleThin:
-        case QCQREyeShapeBubble:
-        case QCQREyeShapeEye:
-        case QCQREyeShapeSingleRounded:
             CGPathAddEllipseInRect(path, NULL, box);
             break;
+        case QCQREyeShapeBubble: {
+            CGFloat tl = cell * 0.90, tr = cell * 0.18, br = cell * 0.90, bl = cell * 0.90;
+            QCQRMirrorEyeRadii(&tl, &tr, &br, &bl, mirrorH, mirrorV);
+            QCQRAddRoundedRectSubpath(path, box, tl, tr, br, bl);
+            break;
+        }
+        case QCQREyeShapeEye: {
+            CGFloat tl = 0.0, tr = cell * 0.90, br = 0.0, bl = cell * 0.90;
+            QCQRMirrorEyeRadii(&tl, &tr, &br, &bl, mirrorH, mirrorV);
+            QCQRAddRoundedRectSubpath(path, box, tl, tr, br, bl);
+            break;
+        }
+        case QCQREyeShapeSingleRounded: {
+            CGFloat tl = cell * 0.90, tr = 0.0, br = 0.0, bl = 0.0;
+            QCQRMirrorEyeRadii(&tl, &tr, &br, &bl, mirrorH, mirrorV);
+            QCQRAddRoundedRectSubpath(path, box, tl, tr, br, bl);
+            break;
+        }
         case QCQREyeShapeDiamond:
             QCQRAddDiamondSubpath(path, box, MIN(box.size.width, box.size.height) * 0.5);
             break;
@@ -2559,8 +2605,10 @@ static inline CGImageRef _Nullable QCQRRenderConfiguredStyleMatrixWithFillImages
     for (int i = 0; i < 3; i++) {
         CGFloat x = originX + (CGFloat)eyeCols[i] * cell;
         CGFloat y = originY + (CGFloat)eyeRows[i] * cell;
-        QCQRAddEyeFrameSubpaths(framePath, x, y, cell, style.eyeFrameShape);
-        QCQRAddEyeBallSubpath(ballPath, x, y, cell, style.eyeBallShape);
+        QCQRAddEyeFrameSubpaths(framePath, x, y, cell, style.eyeFrameShape,
+                                eyeCols[i] > 0, eyeRows[i] > 0);
+        QCQRAddEyeBallSubpath(ballPath, x, y, cell, style.eyeBallShape,
+                              eyeCols[i] > 0, eyeRows[i] > 0);
     }
 
     // 3. 分别按填充配置绘制码点、码眼外框（奇偶镂空）与码眼内点

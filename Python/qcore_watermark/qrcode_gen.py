@@ -62,9 +62,9 @@ EYE_STYLE_PRESETS = [
     ("circle_thin", "细圆形", "circle_thin", "circle_thin"),
     ("diamond", "菱形", "circle_bold", "diamond"),
     ("star", "星形", "circle_bold", "star"),
-    ("bubble", "气泡", "bubble", "rounded_bold"),
-    ("eye", "眼睛", "eye", "rounded_bold"),
-    ("single_rounded", "单圆角", "single_rounded", "rounded_bold"),
+    ("bubble", "气泡", "bubble", "bubble"),
+    ("eye", "眼睛", "eye", "eye"),
+    ("single_rounded", "单圆角", "single_rounded", "single_rounded"),
     ("four_eye", "四码眼", "four_eye", "four_eye"),
 ]
 EYE_SHAPE_OPTIONS = [(label, key) for key, label, _frame, _ball in EYE_STYLE_PRESETS]
@@ -1186,18 +1186,16 @@ def _rrect_points(x0: float, y0: float, x1: float, y1: float,
     return pts
 
 
-def _eye_lens_points(x0: float, y0: float, x1: float, y1: float, steps: int = 24):
-    cy = (y0 + y1) / 2.0
-    ry = (y1 - y0) / 2.0
-    top = []
-    bottom = []
-    for i in range(steps + 1):
-        s = i / steps
-        x = x0 + (x1 - x0) * s
-        taper = math.sin(math.pi * s) ** 0.72
-        top.append((x, cy - ry * taper))
-        bottom.append((x, cy + ry * taper))
-    return top + list(reversed(bottom))
+def _orient_eye_radii(radii, mirror_h: bool, mirror_v: bool):
+    """码眼按方位镜像：右列水平翻转、下行垂直翻转（基准为左上码眼朝向）。"""
+    tl, tr, br, bl = radii
+    if mirror_h:
+        tl, tr = tr, tl
+        bl, br = br, bl
+    if mirror_v:
+        tl, bl = bl, tl
+        tr, br = br, tr
+    return tl, tr, br, bl
 
 
 def _rrect_draw(draw: ImageDraw.ImageDraw, box, radii, fill: int = 255):
@@ -1219,8 +1217,9 @@ def _shape_paths(draw: ImageDraw.ImageDraw, shape: str, x0, y0, x1, y1, fill=255
         draw.rectangle([x0, y0, x1, y1], fill=fill)
 
 
-def _draw_eye_shape(draw: ImageDraw.ImageDraw, shape: str, box, fill: int = 255):
-    """绘制码眼内点（3×3 或四码眼小方点）。"""
+def _draw_eye_shape(draw: ImageDraw.ImageDraw, shape: str, box, fill: int = 255,
+                    mirror_h: bool = False, mirror_v: bool = False):
+    """绘制码眼内点（3×3 或四码眼小方点）；气泡/眼睛/单圆角按码眼方位镜像。"""
     x0, y0, x1, y1 = box
     w, h = x1 - x0, y1 - y0
     c = min(w, h)
@@ -1234,8 +1233,17 @@ def _draw_eye_shape(draw: ImageDraw.ImageDraw, shape: str, box, fill: int = 255)
         _rrect_draw(draw, box, (c * 0.26,) * 4, fill)
     elif shape == "rounded_thin":
         _rrect_draw(draw, box, (c * 0.18,) * 4, fill)
-    elif shape in ("circle", "circle_bold", "circle_thin", "bubble", "eye", "single_rounded"):
+    elif shape in ("circle", "circle_bold", "circle_thin"):
         draw.ellipse(box, fill=fill)
+    elif shape == "bubble":
+        radii = _orient_eye_radii((c * 0.30, c * 0.06, c * 0.30, c * 0.30), mirror_h, mirror_v)
+        _rrect_draw(draw, box, radii, fill)
+    elif shape == "eye":
+        radii = _orient_eye_radii((0.0, c * 0.30, 0.0, c * 0.30), mirror_h, mirror_v)
+        _rrect_draw(draw, box, radii, fill)
+    elif shape == "single_rounded":
+        radii = _orient_eye_radii((c * 0.30, 0.0, 0.0, 0.0), mirror_h, mirror_v)
+        _rrect_draw(draw, box, radii, fill)
     elif shape == "diamond":
         cx, cy = (x0 + x1) / 2.0, (y0 + y1) / 2.0
         draw.polygon([(cx, y0), (x1, cy), (cx, y1), (x0, cy)], fill=fill)
@@ -1252,6 +1260,8 @@ def _draw_eye_masks(frame_mask: Image.Image, ball_mask: Image.Image, er: int, ec
     """绘制码眼外框（outer - inner 镂空）与内点。"""
     ox = (quiet + ec) * cell
     oy = (quiet + er) * cell
+    mirror_h = ec > 0
+    mirror_v = er > 0
     fdraw = ImageDraw.Draw(frame_mask)
     bdraw = ImageDraw.Draw(ball_mask)
     outer = (ox, oy, ox + 7 * cell - 1, oy + 7 * cell - 1)
@@ -1283,12 +1293,15 @@ def _draw_eye_masks(frame_mask: Image.Image, ball_mask: Image.Image, er: int, ec
         elif shape == "star":
             _draw_star_polygon(fdraw, cx, cy, w / 2.0, fill=fill, exponent=2.5)
         elif shape == "bubble":
-            fdraw.polygon(_rrect_points(x0, y0, x1, y1, cell * 1.55, cell * 1.55,
-                                        cell * 0.22, cell * 1.55), fill=fill)
+            radii = _orient_eye_radii((cell * 1.85, cell * 0.15, cell * 1.85, cell * 1.85),
+                                      mirror_h, mirror_v)
+            fdraw.polygon(_rrect_points(x0, y0, x1, y1, *radii), fill=fill)
         elif shape == "eye":
-            fdraw.polygon(_eye_lens_points(x0, y0, x1, y1), fill=fill)
+            radii = _orient_eye_radii((0.0, cell * 1.85, 0.0, cell * 1.85), mirror_h, mirror_v)
+            fdraw.polygon(_rrect_points(x0, y0, x1, y1, *radii), fill=fill)
         elif shape == "single_rounded":
-            fdraw.polygon(_rrect_points(x0, y0, x1, y1, cell * 1.75, 0.0, 0.0, 0.0), fill=fill)
+            radii = _orient_eye_radii((cell * 1.85, 0.0, 0.0, 0.0), mirror_h, mirror_v)
+            fdraw.polygon(_rrect_points(x0, y0, x1, y1, *radii), fill=fill)
         else:
             fdraw.rectangle(box, fill=fill)
 
@@ -1328,12 +1341,15 @@ def _draw_eye_masks(frame_mask: Image.Image, ball_mask: Image.Image, er: int, ec
         _draw_star_polygon(fdraw, (ix0 + ix1) / 2.0, (iy0 + iy1) / 2.0,
                            (ix1 - ix0) / 2.0, fill=0, exponent=2.5)
     elif frame_shape == "bubble":
-        fdraw.polygon(_rrect_points(ix0, iy0, ix1, iy1, cell * 0.6, cell * 0.6,
-                                    cell * 0.12, cell * 0.6), fill=0)
+        radii = _orient_eye_radii((cell * 1.0, cell * 0.10, cell * 1.0, cell * 1.0),
+                                  mirror_h, mirror_v)
+        fdraw.polygon(_rrect_points(ix0, iy0, ix1, iy1, *radii), fill=0)
     elif frame_shape == "eye":
-        fdraw.polygon(_eye_lens_points(ix0, iy0, ix1, iy1), fill=0)
+        radii = _orient_eye_radii((0.0, cell * 1.0, 0.0, cell * 1.0), mirror_h, mirror_v)
+        fdraw.polygon(_rrect_points(ix0, iy0, ix1, iy1, *radii), fill=0)
     elif frame_shape == "single_rounded":
-        fdraw.polygon(_rrect_points(ix0, iy0, ix1, iy1, cell * 0.75, 0.0, 0.0, 0.0), fill=0)
+        radii = _orient_eye_radii((cell * 1.0, 0.0, 0.0, 0.0), mirror_h, mirror_v)
+        fdraw.polygon(_rrect_points(ix0, iy0, ix1, iy1, *radii), fill=0)
     else:
         fdraw.rectangle(inner_box, fill=0)
 
@@ -1341,7 +1357,7 @@ def _draw_eye_masks(frame_mask: Image.Image, ball_mask: Image.Image, er: int, ec
     ball_box = (ox + 2 * cell, oy + 2 * cell, ox + 5 * cell - 1, oy + 5 * cell - 1)
     if ball_shape == "four_eye":
         ball_box = (ox + 2.3 * cell, oy + 2.3 * cell, ox + 4.7 * cell - 1, oy + 4.7 * cell - 1)
-    _draw_eye_shape(bdraw, ball_shape, ball_box, 255)
+    _draw_eye_shape(bdraw, ball_shape, ball_box, 255, mirror_h=mirror_h, mirror_v=mirror_v)
 
 
 def render_qr_image(

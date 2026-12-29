@@ -697,9 +697,9 @@ static CGImageRef QCTestCreateTransparentLogoImage(void) CF_RETURNS_RETAINED {
         @[@(QCQREyeShapeCircleThin), @(QCQREyeShapeCircleThin)],
         @[@(QCQREyeShapeCircleBold), @(QCQREyeShapeDiamond)],
         @[@(QCQREyeShapeCircleBold), @(QCQREyeShapeStar)],
-        @[@(QCQREyeShapeBubble), @(QCQREyeShapeRoundedBold)],
-        @[@(QCQREyeShapeEye), @(QCQREyeShapeRoundedBold)],
-        @[@(QCQREyeShapeSingleRounded), @(QCQREyeShapeRoundedBold)],
+        @[@(QCQREyeShapeBubble), @(QCQREyeShapeBubble)],
+        @[@(QCQREyeShapeEye), @(QCQREyeShapeEye)],
+        @[@(QCQREyeShapeSingleRounded), @(QCQREyeShapeSingleRounded)],
         @[@(QCQREyeShapeFourEye), @(QCQREyeShapeFourEye)],
     ];
     for (NSUInteger i = 0; i < eyes.count; i++) {
@@ -810,6 +810,89 @@ static CGImageRef QCTestCreateTransparentLogoImage(void) CF_RETURNS_RETAINED {
         QCQRResult *result = [self roundTripText:text options:&opts];
         XCTAssertNotNil(result, @"text=%@", text);
         XCTAssertEqualObjects(result.text, text, @"text=%@", text);
+    }
+}
+
+
+- (void)testConfiguredStyleEyeCornerOrientationMatchesReference {
+    QCQRGenerateOptions opts = QCQRGenerateOptionsDefault();
+    opts.version = 1;
+    opts.quietZone = 0;
+    opts.pixelSize = 588; // 21 模块 × 28 px，无画布偏移
+    opts.errorCorrectionLevel = QCQRErrorCorrectionLevelM;
+    const int cell = 28;
+    const int dim = 21;
+
+    NSDictionary<NSString *, NSArray<NSNumber *> *> *shapes = @{
+        @"eye": @[@(QCQREyeShapeEye), @(QCQREyeShapeEye)],
+        @"bubble": @[@(QCQREyeShapeBubble), @(QCQREyeShapeBubble)],
+        @"single": @[@(QCQREyeShapeSingleRounded), @(QCQREyeShapeSingleRounded)],
+    };
+    NSDictionary<NSString *, NSDictionary<NSString *, NSArray<NSNumber *> *> *> *expectations = @{
+        // 每个码眼从左到右、从上到下检查四角是否尖角（1=尖角，0=圆角）。
+        @"eye": @{
+            @"0,0": @[@1, @0, @1, @0],
+            [NSString stringWithFormat:@"0,%d", dim - 7]: @[@0, @1, @0, @1],
+            [NSString stringWithFormat:@"%d,0", dim - 7]: @[@0, @1, @0, @1],
+        },
+        @"bubble": @{
+            @"0,0": @[@0, @1, @0, @0],
+            [NSString stringWithFormat:@"0,%d", dim - 7]: @[@1, @0, @0, @0],
+            [NSString stringWithFormat:@"%d,0", dim - 7]: @[@0, @0, @1, @0],
+        },
+        @"single": @{
+            @"0,0": @[@0, @1, @1, @1],
+            [NSString stringWithFormat:@"0,%d", dim - 7]: @[@1, @0, @1, @1],
+            [NSString stringWithFormat:@"%d,0", dim - 7]: @[@1, @1, @1, @0],
+        },
+    };
+    NSArray<NSString *> *cornerNames = @[@"TL", @"TR", @"BR", @"BL"];
+
+    for (NSString *key in shapes) {
+        QCQRCodeStyle style = QCQRCodeStyleDefault();
+        style.moduleShape = QCQRModuleShapeSquare;
+        style.eyeFrameShape = (QCQREyeShape)shapes[key][0].integerValue;
+        style.eyeBallShape = (QCQREyeShape)shapes[key][1].integerValue;
+        NSError *error = nil;
+        CGImageRef image = QCQRCreateConfiguredStyleImage(@"HELLO", &opts, style, NULL, &error);
+        XCTAssertTrue(image != NULL, @"%@ error=%@", key, error);
+        if (image == NULL) { continue; }
+        size_t stride = CGImageGetBytesPerRow(image);
+        CFDataRef data = CGDataProviderCopyData(CGImageGetDataProvider(image));
+        XCTAssertTrue(data != NULL, @"%@ data", key);
+        if (data != NULL) {
+            const unsigned char *buf = CFDataGetBytePtr(data);
+            CGSize eyeDims[3] = {CGSizeMake(0, 0), CGSizeMake(0, dim - 7), CGSizeMake(dim - 7, 0)};
+            for (int e = 0; e < 3; e++) {
+                int ec = (int)eyeDims[e].width, er = (int)eyeDims[e].height;
+                int x0 = ec * cell, y0 = er * cell, side = 7 * cell;
+                NSArray<NSNumber *> *expected = expectations[key]
+                    [[NSString stringWithFormat:@"%d,%d", er, ec]];
+                XCTAssertNotNil(expected, @"%@ eye %d,%d", key, er, ec);
+                for (int c = 0; c < 4; c++) {
+                    BOOL sharp = YES;
+                    int gapA = side, gapB = side;
+                    for (int axis = 0; axis < 2; axis++) {
+                        int gap = side;
+                        for (int i = 0; i < side; i++) {
+                            int px = x0, py = y0;
+                            if (c == 0) { px = x0 + (axis == 0 ? i : 0); py = y0 + (axis == 1 ? i : 0); }
+                            else if (c == 1) { px = x0 + side - 1 - (axis == 0 ? i : 0); py = y0 + (axis == 1 ? i : 0); }
+                            else if (c == 2) { px = x0 + side - 1 - (axis == 0 ? i : 0); py = y0 + side - 1 - (axis == 1 ? i : 0); }
+                            else { px = x0 + (axis == 0 ? i : 0); py = y0 + side - 1 - (axis == 1 ? i : 0); }
+                            const unsigned char *p = buf + (size_t)py * stride + (size_t)px * 4;
+                            if (p[0] < 200) { gap = i; break; }
+                        }
+                        if (axis == 0) { gapA = gap; } else { gapB = gap; }
+                        if (gap > 2) { sharp = NO; }
+                    }
+                    XCTAssertEqual(sharp, expected[c].boolValue, @"%@ eye=%d,%d corner=%@ gaps=%d,%d",
+                                   key, er, ec, cornerNames[c], gapA, gapB);
+                }
+            }
+            CFRelease(data);
+        }
+        CGImageRelease(image);
     }
 }
 

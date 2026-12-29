@@ -278,6 +278,78 @@ class CodeGenAlgorithmTests(unittest.TestCase):
                 barcode_gen.generate_code_image(kind, text)
 
 
+    def test_10_eye_shapes_orient_by_eye_corner(self):
+        from qcore_watermark.qrcode_gen import (
+            EYE_STYLE_PRESETS, QRCodeStyle, QRGenerateOptions,
+            encode_qr, render_qr_image,
+        )
+
+        presets = {key: (frame, ball) for key, _label, frame, ball in EYE_STYLE_PRESETS}
+        for key in ("eye", "bubble", "single_rounded"):
+            frame, ball = presets[key]
+            self.assertEqual(frame, ball, key)
+
+        opts = QRGenerateOptions(pixel_size=294, quiet_zone=0, ec_level="M")
+        dim = encode_qr("HELLO", opts)["dim"]
+        cell = 14
+
+        def rendered(key):
+            frame, ball = presets[key]
+            style = QRCodeStyle(module_shape="square",
+                                eye_frame_shape=frame, eye_ball_shape=ball)
+            return render_qr_image("HELLO", opts=opts, style=style).convert("L")
+
+        def corner_is_sharp(img, er, ec, corner):
+            x0, y0 = ec * cell, er * cell
+            side = 7 * cell
+
+            def first_dark(seq):
+                for i, value in enumerate(seq):
+                    if value < 128:
+                        return i
+                return len(seq)
+
+            if corner == "TL":
+                a = [img.getpixel((x0 + i, y0)) for i in range(side)]
+                b = [img.getpixel((x0, y0 + i)) for i in range(side)]
+            elif corner == "TR":
+                a = [img.getpixel((x0 + side - 1 - i, y0)) for i in range(side)]
+                b = [img.getpixel((x0 + side - 1, y0 + i)) for i in range(side)]
+            elif corner == "BR":
+                a = [img.getpixel((x0 + side - 1 - i, y0 + side - 1)) for i in range(side)]
+                b = [img.getpixel((x0 + side - 1, y0 + side - 1 - i)) for i in range(side)]
+            else:
+                a = [img.getpixel((x0 + i, y0 + side - 1)) for i in range(side)]
+                b = [img.getpixel((x0, y0 + side - 1 - i)) for i in range(side)]
+            return first_dark(a) <= 2 and first_dark(b) <= 2
+
+        # 左上是基准朝向：眼睛=对角线两角尖角，气泡=右上尖角，单圆角=左上圆角；
+        # 右上码眼水平镜像，左下码眼垂直镜像。
+        expectations = {
+            "eye": {
+                (0, 0): {"TL": True, "TR": False, "BR": True, "BL": False},
+                (0, dim - 7): {"TL": False, "TR": True, "BR": False, "BL": True},
+                (dim - 7, 0): {"TL": False, "TR": True, "BR": False, "BL": True},
+            },
+            "bubble": {
+                (0, 0): {"TL": False, "TR": True, "BR": False, "BL": False},
+                (0, dim - 7): {"TL": True, "TR": False, "BR": False, "BL": False},
+                (dim - 7, 0): {"TL": False, "TR": False, "BR": True, "BL": False},
+            },
+            "single_rounded": {
+                (0, 0): {"TL": False, "TR": True, "BR": True, "BL": True},
+                (0, dim - 7): {"TL": True, "TR": False, "BR": True, "BL": True},
+                (dim - 7, 0): {"TL": True, "TR": True, "BR": True, "BL": False},
+            },
+        }
+        for key, eye_map in expectations.items():
+            img = rendered(key)
+            for (er, ec), corner_map in eye_map.items():
+                for corner, sharp in corner_map.items():
+                    self.assertEqual(corner_is_sharp(img, er, ec, corner), sharp,
+                                     f"{key} eye=({er},{ec}) corner={corner}")
+
+
 @unittest.skipUnless(qt_available(), "当前环境未安装 PySide6")
 class CodeGenGuiTests(unittest.TestCase):
     @classmethod
