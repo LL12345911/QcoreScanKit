@@ -254,6 +254,35 @@ def _block_vote_weight(block: np.ndarray, value: np.ndarray) -> np.ndarray:
 # 块级嵌入 / 提取（批量，严格复刻 C 单块运算顺序）
 # ---------------------------------------------------------------------------
 
+# 可见性优化时奇异值量化保留的判决安全余量（相对于 0.5 判决边界，单位为量化步长的比例）。
+# 原实现总是量化到 0.25/0.75 量化中心；优化后已位于正确侧的块保持不变，未位于正确侧的块
+# 仅移动到 0.5±0.08 的安全边界，显著减小不必要的低频谱扰动；0.08 为兼顾旋转/缩放恢复的实测平衡值。
+BLIND_VISIBILITY_DECISION_MARGIN = 0.08
+
+
+# 仅对低细节平滑块启用可见性优化：高频纹理/照片区域继续使用居中量化，保持几何恢复与重编码鲁棒性。
+BLIND_VISIBILITY_SMOOTH_DETAIL_LIMIT = 4.0
+
+
+def _block_detail_for_visibility(original: np.ndarray) -> np.ndarray:
+    """original: (N,4,4)，返回相邻 cA 系数平均绝对差（与 iOS 端逐项一致的顺序）。"""
+    dx = np.mean(np.abs(original[:, :, 1:] - original[:, :, :-1]), axis=(1, 2))
+    dy = np.mean(np.abs(original[:, 1:, :] - original[:, :-1, :]), axis=(1, 2))
+    return (dx + dy) * 0.5
+
+
+def _quantize_sigma_visibility(sigma: np.ndarray, d: np.ndarray, bits: np.ndarray) -> np.ndarray:
+    """在保证提取端判决正确的前提下最小化奇异值改动量（与 iOS 端逐项一致）。"""
+    b = bits.astype(np.float64)
+    q = sigma / d
+    base = np.floor(q)
+    rem = q - base
+    keep = np.where(b > 0.5, rem >= 0.5 + BLIND_VISIBILITY_DECISION_MARGIN,
+                    rem <= 0.5 - BLIND_VISIBILITY_DECISION_MARGIN)
+    target = (base + 0.5 + BLIND_VISIBILITY_DECISION_MARGIN * (2.0 * b - 1.0)) * d
+    return np.where(keep, sigma, target)
+
+
 def _embed_blocks(original: np.ndarray, block_indices: np.ndarray, bits: np.ndarray,
                   opts: BlindWatermarkOptions, strength_scales: np.ndarray) -> np.ndarray:
     """original: (N,4,4) float64；返回 delta (N,4,4) float64。"""
@@ -272,14 +301,26 @@ def _embed_blocks(original: np.ndarray, block_indices: np.ndarray, bits: np.ndar
     u, sigma, v = svd4_batch(shuffled)
     d1 = opts.d1 * strength_scales
     d2 = opts.d2 * strength_scales
-    base = np.floor(sigma[:, 0] / d1)
-    new0 = (base + 0.25 + 0.5 * bits.astype(np.float64)) * d1
+    bit_values = bits.astype(np.float64)
+    optimize_mask = None
+    if opts.visibility_optimized:
+        detail = _block_detail_for_visibility(original)
+        optimize_mask = detail < BLIND_VISIBILITY_SMOOTH_DETAIL_LIMIT
+    base0_legacy = np.floor(sigma[:, 0] / d1)
+    new0 = (base0_legacy + 0.25 + 0.5 * bit_values) * d1
+    if optimize_mask is not None:
+        new0_vis = _quantize_sigma_visibility(sigma[:, 0], d1, bits)
+        new0 = np.where(optimize_mask, new0_vis, new0)
     modified = shuffled + (new0 - sigma[:, 0])[:, None, None] * u[:, :, 0][:, :, None] * v[:, :, 0][:, None, :]
     if not opts.fast_mode and np.any(d2 > 0.0):
         use_second = d2 > 0.0
         if np.any(use_second):
-            base1 = np.floor(sigma[:, 1] / np.where(use_second, d2, 1.0))
-            new1 = (base1 + 0.25 + 0.5 * bits.astype(np.float64)) * d2
+            d2_safe = np.where(use_second, d2, 1.0)
+            base1 = np.floor(sigma[:, 1] / d2_safe)
+            new1 = (base1 + 0.25 + 0.5 * bit_values) * d2
+            if optimize_mask is not None:
+                new1_vis = _quantize_sigma_visibility(sigma[:, 1], d2_safe, bits)
+                new1 = np.where(optimize_mask, new1_vis, new1)
             delta1 = np.where(use_second, new1 - sigma[:, 1], 0.0)
             modified = modified + delta1[:, None, None] * u[:, :, 1][:, :, None] * v[:, :, 1][:, None, :]
     if opts.fast_mode:
@@ -533,7 +574,8 @@ def _accumulate_frame_votes(rgba: np.ndarray, opts: BlindWatermarkOptions,
                 continue
             idx = ((block_indices * multiplier + offset) % frame_bits).astype(np.int64)
             if weighted:
-                weights = _block_vote_weight(merged, values.T.reshape(-1)).reshape(block_cols, channel_count).T
+                weight_blocks = merged.reshape(block_cols * channel_count, 4, 4)
+                weights = _block_vote_weight(weight_blocks, values.T.reshape(-1)).reshape(block_cols, channel_count).T
             for c in range(channel_count):
                 np.add.at(sums, idx, values[c])
                 np.add.at(counts, idx, 1)

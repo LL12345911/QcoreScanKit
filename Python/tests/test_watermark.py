@@ -59,6 +59,56 @@ class WatermarkTests(unittest.TestCase):
         out = blind.extract_watermark_image(img, 4, 3)
         self.assertEqual(out.size, (4, 3))
 
+    def test_visibility_optimized_smooth_samples_quality(self):
+        """上传链路默认开启可见性优化：平滑区画质应明显提升，同时直接/JPEG 提取不受影响。"""
+        self.assertFalse(blind.default_options().visibility_optimized)
+        self.assertTrue(watermark._make_blind_options(24.0).visibility_optimized)
+        self.assertFalse(watermark._make_extended_blind_options(24.0).visibility_optimized)
+        payload = "W1:AbCdEfGhIjKlMnOpQrStUv"
+        for kind in range(3):
+            yy, xx = np.mgrid[0:450, 0:800]
+            arr = np.zeros((450, 800, 3), dtype=np.float64)
+            if kind == 0:
+                t = yy / 449.0
+                arr[:, :, 0] = 120.0 + 80.0 * t
+                arr[:, :, 1] = 145.0 + 70.0 * t
+                arr[:, :, 2] = 190.0 + 45.0 * t
+            elif kind == 1:
+                arr[:] = 215.0
+            else:
+                arr[:] = 140.0 + (((xx * 37 + yy * 91) % 7 - 3) * 0.6)[:, :, None]
+            src = Image.fromarray(np.clip(np.rint(arr), 0, 255).astype(np.uint8), "RGB").convert("RGBA")
+            dst = watermark.embed_image(src, payload, watermark.WatermarkOptions(algorithm=1, strength=24.0, luma_only=True))
+            s = np.asarray(src, dtype=np.float64)
+            d = np.asarray(dst, dtype=np.float64)
+            l1 = 0.299 * s[:, :, 0] + 0.587 * s[:, :, 1] + 0.114 * s[:, :, 2]
+            l2 = 0.299 * d[:, :, 0] + 0.587 * d[:, :, 1] + 0.114 * d[:, :, 2]
+            diff = l2 - l1
+            mse = float(np.mean((d[:, :, :3] - s[:, :, :3]) ** 2))
+            psnr = 10.0 * math.log10(255.0 * 255.0 / mse) if mse > 0 else 99.0
+            shifts = []
+            seams = []
+            for by in range(450 // 8):
+                for bx in range(800 // 8):
+                    blk = l1[by * 8:by * 8 + 8, bx * 8:bx * 8 + 8]
+                    if blk.max() - blk.min() > 10.0:
+                        continue
+                    dl = diff[by * 8:by * 8 + 8, bx * 8:bx * 8 + 8]
+                    shifts.append(abs(float(dl.mean())))
+                    if bx > 0:
+                        seams.extend(np.abs(dl[:, 0] - diff[by * 8:by * 8 + 8, bx * 8 - 1]).tolist())
+                    if by > 0:
+                        seams.extend(np.abs(dl[0, :] - diff[by * 8 - 1, bx * 8:bx * 8 + 8]).tolist())
+            self.assertEqual(len(shifts), 100 * 56)
+            self.assertGreater(psnr, 42.8, f"kind={kind}")
+            self.assertLess(float(np.mean(shifts)), 1.3, f"kind={kind}")
+            self.assertLessEqual(float(np.max(shifts)), 3.2, f"kind={kind}")
+            self.assertLess(float(np.mean(seams)), 1.65, f"kind={kind}")
+            self.assertEqual(watermark.extract(dst).text, payload)
+            buf = io.BytesIO()
+            dst.convert("RGB").save(buf, format="JPEG", quality=85)
+            self.assertEqual(watermark.extract(buf.getvalue()).text, payload)
+
     def test_core_robust_frame(self):
         payload = "REC-" + "K" * 70
         img = watermark.create_carrier_image(payload, 600, 600, watermark.WatermarkOptions(algorithm=1))

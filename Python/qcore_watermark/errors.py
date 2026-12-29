@@ -81,6 +81,10 @@ class BlindWatermarkOptions:
     fast_mode: bool = False
     luma_only: bool = False
     adaptive_strength: bool = False
+    # 可见性优化：仅对低细节平滑块，在保证判决结果正确的前提下把奇异值量化到最接近的判决安全边界，
+    # 已落在正确安全区间的分块保持不动，从而减少平滑区域的块均值偏移与块边界接缝；纹理块仍用居中量化。
+    # 不改变提取端量化规则，默认关闭以兼容旧的 raw blind 行为；上传水印链路默认开启。
+    visibility_optimized: bool = False
 
 
 @dataclass

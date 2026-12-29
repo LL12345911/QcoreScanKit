@@ -231,13 +231,17 @@ def _validate_size(width: int, height: int, required_bits: int) -> None:
 # ---------------------------------------------------------------------------
 
 def _make_blind_options(strength: float) -> BlindWatermarkOptions:
-    return BlindWatermarkOptions(d1=strength * 1.5, d2=strength * (5.0 / 6.0))
+    # 可见性优化：保持提取端量化规则不变，平滑区仅做最小必要改动，降低上传图片可见块痕。
+    return BlindWatermarkOptions(d1=strength * 1.5, d2=strength * (5.0 / 6.0),
+                                 visibility_optimized=True)
 
 
 def _make_extended_blind_options(strength: float) -> BlindWatermarkOptions:
     opts = _make_blind_options(strength)
     opts.luma_only = True
     opts.adaptive_strength = False
+    # 扩展自由水印依赖较强的低强度信号做裁剪/透视模板恢复，保持居中量化避免削弱恢复得分。
+    opts.visibility_optimized = False
     return opts
 
 
