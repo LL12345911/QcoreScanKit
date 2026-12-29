@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   package:
-    name: Package ${{ matrix.target }} (${{ matrix.os }})
+    name: Package ${{ matrix.target }}-${{ matrix.arch }} (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -19,10 +19,28 @@ jobs:
         include:
           - os: macos-14
             target: macos
+            arch: arm64
+            args: ""
+          - os: macos-14
+            target: macos
+            arch: x64
+            args: "--arch x64"
           - os: windows-latest
             target: windows
+            arch: x64
+            args: ""
+          - os: windows-latest
+            target: windows
+            arch: arm64
+            args: "--arch arm64"
           - os: ubuntu-22.04
             target: linux
+            arch: x64
+            args: ""
+          - os: ubuntu-22.04
+            target: linux
+            arch: arm64
+            args: "--arch arm64"
     defaults:
       run:
         working-directory: Python
@@ -45,19 +63,19 @@ jobs:
       - name: Build macOS app
         if: matrix.target == 'macos'
         shell: bash
-        run: bash package_macos.sh
+        run: bash package_macos.sh ${{ matrix.args }}
 
       - name: Build Linux app
         if: matrix.target == 'linux'
         shell: bash
-        run: bash package_linux.sh
+        run: bash package_linux.sh ${{ matrix.args }}
 
       - name: Build Windows app
         if: matrix.target == 'windows'
         shell: cmd
         env:
           QCORE_NO_PAUSE: "1"
-        run: package_windows.bat
+        run: package_windows.bat ${{ matrix.args }}
 
       - name: Verify artifact exists
         shell: bash
@@ -72,7 +90,7 @@ jobs:
       - name: Upload desktop package
         uses: actions/upload-artifact@v4
         with:
-          name: QcoreWatermark-${{ matrix.target }}
+          name: QcoreWatermark-${{ matrix.target }}-${{ matrix.arch }}
           path: |
             Python/dist/${{ matrix.target }}/*.zip
             Python/dist/${{ matrix.target }}/*.tar.gz

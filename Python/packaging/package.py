@@ -3,21 +3,25 @@
 
 支持三种使用方式：
 1. 在 macOS / Windows / Linux 上直接构建本机平台（PyInstaller，生成 .app / .exe / 可执行目录）；
-2. 在同一台主机上通过 micromamba 下载目标平台 Python 3.12 + PySide6 + NumPy + Pillow 运行时，
-   交叉组装 Windows / Linux / macOS 独立应用目录，目标机器无需安装 Python 或任何依赖；
-3. `--target all` 一次生成 macOS、Windows、Linux 三套产物（当前主机平台优先使用原生 PyInstaller）。
+2. 在同一台主机上通过 micromamba 下载目标平台 Python 3 + PySide6 + NumPy + Pillow 运行时
+   （一般为 3.12，Windows arm64 为 3.14），交叉组装 Windows / Linux / macOS 独立应用目录，目标机器无需安装 Python 或任何依赖；
+3. `--arch all` 一次构建 x64 与 arm64 两个 CPU 架构产物；配合 `--target all` 生成六套产物。
 
 用法：
     python3 packaging/package.py --target all
-    python3 packaging/package.py --target windows
-    python3 packaging/package.py --target linux --arch x64
+    python3 packaging/package.py --target all --arch all
+    python3 packaging/package.py --target windows --arch arm64
+    python3 packaging/package.py --target linux --arch x64,arm64
     python3 packaging/package.py --target macos --no-archive
     python3 packaging/package.py --target all --cross-only
 
 说明：
-- 原生 PyInstaller 仅能构建当前主机；其他平台走“独立运行时 + 启动器”方案（不依赖 Docker / Wine）。
-- 跨平台运行时来自 conda-forge（micromamba --platform），Qt/PySide6 与全部依赖均打包在应用目录内。
-- 首次交叉打包会下载 micromamba 与目标平台 conda 包，缓存在 .package-cache/ 下。
+- 原生 PyInstaller 仅能构建当前主机且架构匹配时使用；其他平台或架构走“独立运行时 + 启动器”方案（不依赖 Docker / Wine）。
+- 支持 CPU 架构：macOS x64/arm64、Windows x64/arm64、Linux x64/arm64。
+- macOS/Linux/Windows x64 的运行时来自 conda-forge（micromamba --platform）；Windows arm64 的 Python/Qt 依赖中
+  conda-forge 暂未提供 PySide6，运行时使用 conda-forge Python/NumPy/Pillow，并从 PyPI 安装 win_arm64 PySide6 轮子。
+- 多架构构建时各架构应用目录输出到 dist/<target>/<arch>/，压缩包统一输出到 dist/<target>/。
+- 首次交叉打包会下载 micromamba 与目标平台包，缓存在 .package-cache/ 下。
 """
 
 from __future__ import annotations
@@ -41,6 +45,37 @@ BUILD_DIR = ROOT / "build" / "pyinstaller"
 DIST_ROOT = ROOT / "dist"
 CACHE_DIR = ROOT / ".package-cache"
 PYTHON_VERSION = "3.12"
+PYSIDE6_VERSION = "6.12.1"
+# conda-forge 的 Windows arm64 运行时目前从 Python 3.14 起提供，其余平台/架构固定 3.12。
+PYTHON_VERSIONS_BY_TARGET_ARCH = {
+    ("windows", "arm64"): "3.14",
+}
+
+# 各平台可打包的 CPU 架构；未列出的架构（如 ppc64le/riscv64）缺少 PySide6/Qt 官方运行时。
+SUPPORTED_ARCHES_BY_TARGET = {
+    "macos": ("x64", "arm64"),
+    "windows": ("x64", "arm64"),
+    "linux": ("x64", "arm64"),
+}
+ARCH_ALIASES = {
+    "x64": "x64",
+    "x86_64": "x64",
+    "amd64": "x64",
+    "arm64": "arm64",
+    "aarch64": "arm64",
+    "arm": "arm64",
+}
+# conda-forge 提供 PySide6 的平台/架构组合；其余组合通过 PyPI 目标平台轮子补齐。
+CONDA_PYSIDE6_PLATFORMS = {
+    ("macos", "x64"),
+    ("macos", "arm64"),
+    ("linux", "x64"),
+    ("linux", "arm64"),
+    ("windows", "x64"),
+}
+PIP_PYSIDE6_PLATFORMS = {
+    ("windows", "arm64"): "win_arm64",
+}
 
 
 def current_target() -> str:
@@ -56,17 +91,49 @@ HOST_TARGET = current_target()
 
 def host_arch() -> str:
     machine = platform.machine().lower()
-    if machine in ("x86_64", "amd64"):
-        return "x64"
-    if machine in ("arm64", "aarch64"):
-        return "arm64"
-    return machine or "unknown"
+    return ARCH_ALIASES.get(machine, machine or "unknown")
+
+
+def normalize_arch(value: str) -> str:
+    key = value.strip().lower()
+    if key not in ARCH_ALIASES:
+        supported = "、".join(ARCH_ALIASES.keys())
+        raise SystemExit(f"不支持的 CPU 架构：{value}（可选：{supported}）")
+    return ARCH_ALIASES[key]
 
 
 def default_arch(target: str) -> str:
     if target == "macos":
         return host_arch() if HOST_TARGET == "macos" else "arm64"
     return "x64"
+
+
+def resolve_arches(requested: str, target: str) -> list[str]:
+    """解析单个目标的架构列表，支持 auto / all / x64 / arm64 / 逗号组合。"""
+    supported = SUPPORTED_ARCHES_BY_TARGET[target]
+    key = (requested or "auto").strip().lower()
+    if key == "auto":
+        arch = default_arch(target)
+        if arch not in supported:
+            raise SystemExit(f"目标 {target} 不支持默认架构 {arch}（支持：{', '.join(supported)}）")
+        return [arch]
+    if key == "all":
+        return list(supported)
+    arches: list[str] = []
+    for part in key.split(","):
+        arch = normalize_arch(part)
+        if arch not in supported:
+            raise SystemExit(
+                f"目标 {target} 暂不支持 CPU 架构 {arch}（支持：auto / all / {', '.join(supported)}）；"
+                "ppc64le/riscv64 等架构缺少 PySide6/Qt 官方运行时"
+            )
+        if arch not in arches:
+            arches.append(arch)
+    return arches
+
+
+def runtime_python_version(target: str, arch: str) -> str:
+    return PYTHON_VERSIONS_BY_TARGET_ARCH.get((target, arch), PYTHON_VERSION)
 
 
 def conda_platform(target: str, arch: str) -> str:
@@ -219,13 +286,16 @@ def pyinstaller_env() -> dict[str, str]:
     return env
 
 
-def build_native(py: Path, target: str, arch: str) -> Path:
-    """使用 PyInstaller 构建当前主机平台的独立应用。"""
-    out_dir = DIST_ROOT / target
-    work_dir = BUILD_DIR / target
-    if out_dir.exists():
-        log(f"清理旧产物：{out_dir}")
-        shutil.rmtree(out_dir, ignore_errors=True)
+def build_native(py: Path, target: str, arch: str, out_base: Path) -> Path:
+    """使用 PyInstaller 构建当前主机与架构匹配的独立应用。"""
+    out_dir = out_base
+    work_dir = BUILD_DIR / f"{target}-{arch}"
+    artifact_name = "QcoreWatermark.app" if target == "macos" else "QcoreWatermark"
+    # 只清理当前架构产物，保留同目录下其他架构的压缩包/目录
+    stale_artifact = out_dir / artifact_name
+    if stale_artifact.exists():
+        log(f"清理旧产物：{stale_artifact}")
+        shutil.rmtree(stale_artifact, ignore_errors=True)
     if work_dir.exists():
         shutil.rmtree(work_dir, ignore_errors=True)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -342,28 +412,58 @@ def install_runtime_env(target: str, arch: str, runtime_dir: Path) -> None:
     mm = ensure_micromamba()
     env = _micromamba_env(target)
     runtime_dir.parent.mkdir(parents=True, exist_ok=True)
-    spec_file = CACHE_DIR / "runtime-spec.txt"
+    spec_file = CACHE_DIR / f"runtime-spec-{target}-{arch}.txt"
     spec_file.parent.mkdir(parents=True, exist_ok=True)
-    spec_file.write_text(
-        "\n".join([
-            f"python={PYTHON_VERSION}",
-            "pyside6",
-            "numpy",
-            "pillow",
-        ]) + "\n",
-        encoding="utf-8",
-    )
-    log(f"创建目标平台运行时（{plat}，Python {PYTHON_VERSION} + PySide6 + NumPy + Pillow）")
+    wheel_pyside = (target, arch) in PIP_PYSIDE6_PLATFORMS
+    if (target, arch) not in CONDA_PYSIDE6_PLATFORMS and not wheel_pyside:
+        raise SystemExit(f"当前未找到 {target}/{arch} 的 PySide6 运行时来源")
+    py_version = runtime_python_version(target, arch)
+    specs = [f"python={py_version}"]
+    if not wheel_pyside:
+        specs.append("pyside6")
+    specs.extend(["numpy", "pillow"])
+    if wheel_pyside:
+        specs.append("pip")
+    spec_file.write_text("\n".join(specs) + "\n", encoding="utf-8")
+    log(f"创建目标平台运行时（{plat}，Python {py_version} + PySide6 + NumPy + Pillow）")
     run([
         str(mm), "create", "--yes", "--no-rc", "--platform", plat,
         "--prefix", str(runtime_dir), "-c", "conda-forge",
         "--file", str(spec_file),
     ], env=env)
+    if wheel_pyside:
+        _install_pypi_pyside(target, arch, runtime_dir)
     # 清理 conda 元数据与缓存，只保留运行所需文件
     for rel in ("conda-meta", "pkgs", "conda_env"):
         item = runtime_dir / rel
         if item.exists():
             shutil.rmtree(item, ignore_errors=True)
+
+
+def _install_pypi_pyside(target: str, arch: str, runtime_dir: Path) -> None:
+    """conda-forge 未提供 PySide6 的架构（当前为 Windows arm64）从 PyPI 安装目标平台轮子。"""
+    key = (target, arch)
+    pip_platform = PIP_PYSIDE6_PLATFORMS.get(key)
+    if pip_platform is None:
+        raise SystemExit(f"不支持的 PyPI PySide6 平台：{target}/{arch}")
+    site_packages = _runtime_site_packages(runtime_dir)
+    if site_packages is None:
+        raise SystemExit(f"运行时中未找到 site-packages，无法安装 PySide6：{runtime_dir}")
+    py_version = runtime_python_version(target, arch)
+    abi = f"cp{py_version.replace('.', '')}"
+    log(f"从 PyPI 安装 PySide6-Essentials {PYSIDE6_VERSION}（{pip_platform} / {abi}）")
+    run([
+        sys.executable, "-m", "pip", "install",
+        "--disable-pip-version-check", "--no-warn-script-location", "--upgrade",
+        "--target", str(site_packages),
+        "--platform", pip_platform,
+        "--python-version", py_version,
+        "--implementation", "cp",
+        "--abi", abi,
+        "--only-binary=:all:",
+        # GUI 只使用 QtCore/QtGui/QtWidgets，安装 Essentials 即可，避免带入体积很大的 Addons/WebEngine
+        f"PySide6-Essentials=={PYSIDE6_VERSION}",
+    ])
 
 
 def _copy_project(source: Path, dest: Path) -> None:
@@ -478,14 +578,15 @@ def _clone_runtime(source: Path, destination: Path) -> None:
     shutil.copytree(source, destination, symlinks=True, copy_function=_link_or_copy)
 
 
-def build_cross(target: str, arch: str) -> Path:
+def build_cross(target: str, arch: str, out_base: Path) -> Path:
     """使用独立 Python/Qt 运行时组装目标平台应用（无需目标系统或 Docker）。"""
     plat = conda_platform(target, arch)
-    out_dir = DIST_ROOT / target
-    bundle = out_dir / "QcoreWatermark"
-    if out_dir.exists():
-        log(f"清理旧产物：{out_dir}")
-        shutil.rmtree(out_dir, ignore_errors=True)
+    out_dir = out_base
+    # macOS 直接产出 QcoreWatermark.app；Windows/Linux 产出 QcoreWatermark 目录
+    stale_artifact = out_dir / ("QcoreWatermark.app" if target == "macos" else "QcoreWatermark")
+    if stale_artifact.exists():
+        log(f"清理旧产物：{stale_artifact}")
+        shutil.rmtree(stale_artifact, ignore_errors=True)
     out_dir.mkdir(parents=True, exist_ok=True)
     staging = CACHE_DIR / "runtime-build" / f"{target}-{arch}"
     runtime_dir = staging / "runtime"
@@ -506,7 +607,7 @@ def build_cross(target: str, arch: str) -> Path:
         (staging / ".runtime-ready").write_text("ok\n", encoding="utf-8")
 
     if target == "macos":
-        app = bundle / "QcoreWatermark.app"
+        app = out_dir / "QcoreWatermark.app"
         contents = app / "Contents"
         macos_dir = contents / "MacOS"
         resources = contents / "Resources"
@@ -523,6 +624,7 @@ def build_cross(target: str, arch: str) -> Path:
         artifact = app
         # macOS .app 内部需要保留符号链接，使用 ditto；非 macOS 主机用 tar 兜底打包 zip 时保留链接
     else:
+        bundle = out_dir / "QcoreWatermark"
         _clone_runtime(runtime_dir, bundle / "runtime")
         _prepare_app_payload(bundle / "app")
         if target == "windows":
@@ -562,7 +664,9 @@ def verify_cross_bundle(target: str, artifact: Path, arch: str) -> None:
         bundle / "app" / "qcore_watermark" / "gui" / "app.py",
     ]
     if target == "windows":
-        required += [bundle / "runtime" / "QcoreWatermark.exe", bundle / "runtime" / "python312.dll"]
+        required.append(bundle / "runtime" / "QcoreWatermark.exe")
+        if not any((bundle / "runtime").glob("python3*.dll")):
+            required.append(bundle / "runtime" / "python3*.dll")
         site = bundle / "runtime" / "Lib" / "site-packages"
     else:
         required += [bundle / "runtime" / "bin" / "python3"]
@@ -572,21 +676,23 @@ def verify_cross_bundle(target: str, artifact: Path, arch: str) -> None:
     missing = [str(p) for p in required if not p.exists()]
     if missing:
         raise SystemExit("跨平台产物校验失败，缺少：\n  " + "\n  ".join(missing))
-    if not (site / "PySide6" / "Qt" / "plugins").exists() and not (site / "PySide6" / "plugins").exists():
-        # conda-forge 的 Qt 插件可能位于 runtime/plugins、lib/qt6/plugins 或 Windows 的 Library/lib/qt6/plugins
-        candidates = [
-            bundle / "runtime" / "plugins",
-            bundle / "runtime" / "lib" / "qt6" / "plugins",
-            bundle / "runtime" / "Library" / "plugins",
-            bundle / "runtime" / "Library" / "lib" / "qt6" / "plugins",
-            bundle / "runtime" / "Library" / "bin" / "plugins",
-        ]
-        plugin_roots = [p for p in candidates if p.exists()]
-        if not plugin_roots:
-            raise SystemExit("跨平台产物缺少 Qt 平台插件目录")
-        platform_name = "qwindows.dll" if target == "windows" else "libqxcb.so"
-        if not any((root / "platforms" / platform_name).exists() for root in plugin_roots):
-            raise SystemExit(f"跨平台产物缺少 Qt 平台插件 platforms/{platform_name}")
+    # Qt 插件可能位于 PySide6 轮子内的 PySide6/plugins、PySide6/Qt/plugins，
+    # 或 conda-forge 的 runtime/plugins、lib/qt6/plugins、Windows Library/lib/qt6/plugins。
+    plugin_candidates = [
+        site / "PySide6" / "plugins",
+        site / "PySide6" / "Qt" / "plugins",
+        bundle / "runtime" / "plugins",
+        bundle / "runtime" / "lib" / "qt6" / "plugins",
+        bundle / "runtime" / "Library" / "plugins",
+        bundle / "runtime" / "Library" / "lib" / "qt6" / "plugins",
+        bundle / "runtime" / "Library" / "bin" / "plugins",
+    ]
+    plugin_roots = [p for p in plugin_candidates if p.exists()]
+    if not plugin_roots:
+        raise SystemExit("跨平台产物缺少 Qt 平台插件目录")
+    platform_name = "qwindows.dll" if target == "windows" else "libqxcb.so"
+    if not any((root / "platforms" / platform_name).exists() for root in plugin_roots):
+        raise SystemExit(f"跨平台产物缺少 Qt 平台插件 platforms/{platform_name}")
     log(f"静态校验通过：{artifact.name}（目标 {target}/{arch}）")
 
 
@@ -662,8 +768,9 @@ def main(argv: list[str] | None = None) -> int:
         description="打包 QcoreScanKit 水印图形界面为独立应用（支持单机生成 macOS / Windows / Linux 三平台产物）")
     parser.add_argument("--target", default="auto",
                         help="目标平台：auto（当前主机）/ all（三平台）/ macos / windows / linux")
-    parser.add_argument("--arch", default="auto", choices=["auto", "x64", "arm64"],
-                        help="目标架构：auto（macOS 跟随主机，Windows/Linux 默认 x64）")
+    parser.add_argument("--arch", default="auto",
+                        help="目标 CPU 架构：auto（macOS 跟随主机，Windows/Linux 默认 x64）/ all（x64+arm64）/ "
+                             "x64 / arm64，也支持 x64,arm64 逗号组合")
     parser.add_argument("--cross-only", action="store_true",
                         help="即使目标平台等于当前主机也使用独立运行时组装，而不使用 PyInstaller")
     parser.add_argument("--python", default=None, help="本机原生构建使用的 Python 解释器路径")
@@ -673,30 +780,34 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     targets = resolve_targets(args.target)
-    log(f"主机平台：{HOST_TARGET}/{host_arch()}；目标：{', '.join(targets)}")
-    results: list[tuple[str, Path, Path | None]] = []
-    for target in targets:
-        arch = default_arch(target) if args.arch == "auto" else args.arch
-        use_native = (target == HOST_TARGET) and not args.cross_only
-        log(f"===== 构建 {target}/{arch}（{'PyInstaller 原生' if use_native else '独立运行时组装'}）=====")
-        if use_native:
-            python_cmd = select_build_python(args.python)
-            build_py = ensure_build_venv(python_cmd, target, arch, args.recreate_venv,
-                                         skip_update=args.skip_venv_update)
-            ensure_icons(build_py)
-            artifact = build_native(build_py, target, arch)
-        else:
-            artifact = build_cross(target, arch)
-        archive_path = None
-        if not args.no_archive:
-            archive_path = archive_artifact(target, artifact, arch)
-        results.append((target, artifact, archive_path))
+    plan = [(target, resolve_arches(args.arch, target)) for target in targets]
+    log(f"主机平台：{HOST_TARGET}/{host_arch()}；目标：" +
+        ", ".join(f"{target}[{','.join(arches)}]" for target, arches in plan))
+    results: list[tuple[str, str, Path, Path | None]] = []
+    for target, arches in plan:
+        multi_arch = len(arches) > 1
+        for arch in arches:
+            out_base = DIST_ROOT / target / arch if multi_arch else DIST_ROOT / target
+            use_native = (target == HOST_TARGET and arch == host_arch() and not args.cross_only)
+            log(f"===== 构建 {target}/{arch}（{'PyInstaller 原生' if use_native else '独立运行时组装'}）=====")
+            if use_native:
+                python_cmd = select_build_python(args.python)
+                build_py = ensure_build_venv(python_cmd, target, arch, args.recreate_venv,
+                                             skip_update=args.skip_venv_update)
+                ensure_icons(build_py)
+                artifact = build_native(build_py, target, arch, out_base)
+            else:
+                artifact = build_cross(target, arch, out_base)
+            archive_path = None
+            if not args.no_archive:
+                archive_path = archive_artifact(target, artifact, arch)
+            results.append((target, arch, artifact, archive_path))
 
     log("全部完成。最终产物：")
-    for target, artifact, archive_path in results:
-        print(f"  [{target}] 应用：{artifact}")
+    for target, arch, artifact, archive_path in results:
+        print(f"  [{target}/{arch}] 应用：{artifact}")
         if archive_path:
-            print(f"  [{target}] 压缩包：{archive_path}")
+            print(f"  [{target}/{arch}] 压缩包：{archive_path}")
     return 0
 
 

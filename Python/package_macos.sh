@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 构建 macOS 独立应用（自带 Python + PySide6 运行环境）。
 # 可在 macOS 上原生构建（PyInstaller），也可在 Windows/Linux 上交叉组装 .app。
-# 用法：bash package_macos.sh [--arch arm64|x64] [--no-archive] [--cross-only]
+# 用法：bash package_macos.sh [--arch auto|all|x64|arm64|x64,arm64] [--no-archive] [--cross-only]
 set -euo pipefail
 cd "$(dirname "$0")"
 PY="${PACKAGE_PYTHON:-}"

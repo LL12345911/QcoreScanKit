@@ -1,7 +1,7 @@
 @echo off
 rem 构建 Windows 独立应用（自带 Python + PySide6 运行环境）。
 rem 支持在 Windows 原生构建，也可在 macOS/Linux 上交叉组装（运行 package_all.sh 或 python3 packaging/package.py --target windows）。
-rem 用法：package_windows.bat [--arch x64] [--no-archive] [--cross-only]
+rem 用法：package_windows.bat [--arch auto|all|x64|arm64|x64,arm64] [--no-archive] [--cross-only]
 setlocal
 chcp 65001 >nul
 cd /d "%~dp0"
