@@ -274,6 +274,26 @@ UIImage * _Nullable QCDemoGenerateConfiguredQRImageWithPayload(NSString *payload
                                                                QCQRCodeStyle style,
                                                                UIImage * _Nullable logoImage,
                                                                NSError * _Nullable * _Nullable error) {
+    return QCDemoGenerateConfiguredQRImageWithPayloadAndFillImages(payload, ecLevel, pixelSize,
+                                                                   quietZone, version, maskPattern,
+                                                                   boostErrorCorrection, style,
+                                                                   logoImage, nil, nil, error);
+}
+
+/// 按可配置二维码样式与自定义填充图片生成图片。
+static UIImage * _Nullable QCDemoGenerateConfiguredQRImageWithFillImagesInternal(
+    NSString *payload,
+    QCQRErrorCorrectionLevel ecLevel,
+    NSInteger pixelSize,
+    NSInteger quietZone,
+    NSInteger version,
+    NSInteger maskPattern,
+    BOOL boostErrorCorrection,
+    QCQRCodeStyle style,
+    UIImage * _Nullable logoImage,
+    UIImage * _Nullable foregroundImage,
+    UIImage * _Nullable backgroundImage,
+    NSError * _Nullable * _Nullable error) {
     QCQRGenerateOptions options = QCQRGenerateOptionsDefault();
     options.errorCorrectionLevel = ecLevel;
     options.pixelSize = (int)MAX(1, pixelSize);
@@ -297,7 +317,16 @@ UIImage * _Nullable QCDemoGenerateConfiguredQRImageWithPayload(NSString *payload
         // ARC 下强引用局部 UIImage 可能在最后一次使用后被提前释放，这里显式持有 CGImage 直到生成结束。
         logoCGImage = CGImageRetain(rawLogoImage);
     }
-    CGImageRef cgImage = QCQRCreateConfiguredStyleImage(payload, &options, style, logoCGImage, error);
+    CGImageRef foregroundCGImage = foregroundImage.CGImage != NULL ? CGImageRetain(foregroundImage.CGImage) : NULL;
+    CGImageRef backgroundCGImage = backgroundImage.CGImage != NULL ? CGImageRetain(backgroundImage.CGImage) : NULL;
+    CGImageRef cgImage = QCQRCreateConfiguredStyleImageWithFillImages(payload, &options, style, logoCGImage,
+                                                                      foregroundCGImage, backgroundCGImage, error);
+    if (foregroundCGImage != NULL) {
+        CGImageRelease(foregroundCGImage);
+    }
+    if (backgroundCGImage != NULL) {
+        CGImageRelease(backgroundCGImage);
+    }
     if (logoCGImage != NULL) {
         CGImageRelease(logoCGImage);
     }
@@ -307,6 +336,25 @@ UIImage * _Nullable QCDemoGenerateConfiguredQRImageWithPayload(NSString *payload
     UIImage *image = [[UIImage alloc] initWithCGImage:cgImage scale:1.0 orientation:UIImageOrientationUp];
     CGImageRelease(cgImage);
     return image;
+}
+
+UIImage * _Nullable QCDemoGenerateConfiguredQRImageWithPayloadAndFillImages(
+    NSString *payload,
+    QCQRErrorCorrectionLevel ecLevel,
+    NSInteger pixelSize,
+    NSInteger quietZone,
+    NSInteger version,
+    NSInteger maskPattern,
+    BOOL boostErrorCorrection,
+    QCQRCodeStyle style,
+    UIImage * _Nullable logoImage,
+    UIImage * _Nullable foregroundImage,
+    UIImage * _Nullable backgroundImage,
+    NSError * _Nullable * _Nullable error) {
+    return QCDemoGenerateConfiguredQRImageWithFillImagesInternal(payload, ecLevel, pixelSize, quietZone,
+                                                                 version, maskPattern, boostErrorCorrection,
+                                                                 style, logoImage, foregroundImage,
+                                                                 backgroundImage, error);
 }
 
 /// 按码类调用对应的图片生成 API。

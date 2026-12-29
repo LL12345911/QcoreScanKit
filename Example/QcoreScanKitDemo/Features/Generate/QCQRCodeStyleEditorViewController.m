@@ -2,84 +2,16 @@
 //  QCQRCodeStyleEditorViewController.m
 //  QcoreScanKitDemo
 //
-//  QR 可配置样式编辑器实现：所有控件使用 Auto Layout + 纵向滚动，窄屏无裁切。
+//  QR 可配置样式编辑器实现：预设模板、14 种码点、13 种码眼、纯色/渐变/前景图填充、
+//  色板与最近使用、自定义前景/背景图上传、Logo、静区与版本；所有控件 Auto Layout + 纵向滚动。
 //
 
 #import "QCQRCodeStyleEditorViewController.h"
 #import "QCDemoGenerateSupport.h"
 #import <PhotosUI/PhotosUI.h>
+#import <math.h>
 
-@interface QCQRCodeStyleEditorViewController () <PHPickerViewControllerDelegate>
-@end
-
-@implementation QCQRCodeStyleEditorViewController {
-    NSString *_payload;
-    QCQRCodeStyle _style;
-    UIImage *_logoImage;
-    QCQRGenerateOptions _baseOptions;
-    QCQRCodeStyleEditorApplyHandler _applyHandler;
-    NSInteger _quietZone;
-    NSInteger _version;
-    CGFloat _lastLogoScale;
-    NSString *_activePresetKey;
-
-    UIScrollView *_scrollView;
-    UIStackView *_contentStack;
-    UIImageView *_previewImageView;
-    UILabel *_previewPlaceholderLabel;
-    UILabel *_statusLabel;
-    NSArray<UIButton *> *_presetButtons;
-    UISegmentedControl *_moduleShapeControl;
-    UISegmentedControl *_eyeFrameControl;
-    UISegmentedControl *_eyeBallControl;
-    UISegmentedControl *_dotFillModeControl;
-    UIColorWell *_dotStartWell;
-    UIColorWell *_dotEndWell;
-    UISlider *_angleSlider;
-    UILabel *_angleValueLabel;
-    UISwitch *_customEyeSwitch;
-    UIColorWell *_eyeFrameWell;
-    UIColorWell *_eyeBallWell;
-    UIColorWell *_backgroundWell;
-    UISwitch *_logoSwitch;
-    UIImageView *_logoImageView;
-    UIButton *_logoSelectButton;
-    UIButton *_logoDefaultButton;
-    UISegmentedControl *_logoShapeControl;
-    UISlider *_logoScaleSlider;
-    UILabel *_logoScaleValueLabel;
-    UISlider *_logoPaddingSlider;
-    UILabel *_logoPaddingValueLabel;
-    UIColorWell *_logoBackgroundWell;
-    UIStepper *_quietZoneStepper;
-    UILabel *_quietZoneValueLabel;
-    UIStepper *_versionStepper;
-    UILabel *_versionValueLabel;
-}
-
-#pragma mark - Life Cycle
-
-- (instancetype)initWithPayload:(NSString *)payload
-                          style:(QCQRCodeStyle)style
-                      logoImage:(nullable UIImage *)logoImage
-                         options:(QCQRGenerateOptions)options
-                   applyHandler:(QCQRCodeStyleEditorApplyHandler)applyHandler {
-    self = [super initWithNibName:nil bundle:nil];
-    if (self) {
-        _payload = [payload copy] ?: @"";
-        _style = style;
-        _logoImage = logoImage;
-        _baseOptions = options;
-        _applyHandler = [applyHandler copy];
-        _quietZone = MIN(MAX(0, options.quietZone), 32);
-        _version = MIN(MAX(0, options.version), 40);
-        _lastLogoScale = (style.logoScale > 0.0) ? MIN(MAX(0.06, style.logoScale), 0.35) : 0.22;
-        _activePresetKey = [self matchedPresetKeyForStyle:style];
-    }
-    return self;
-}
-
-#pragma mark - Style Helpers
+#pragma mark - Color / Style Helpers
 
 static BOOL QCQRStyleColorEqual(QCQRColor a, QCQRColor b) {
     return fabs(a.red - b.red) < 0.0005 && fabs(a.green - b.green) < 0.0005 &&
@@ -87,14 +19,14 @@ static BOOL QCQRStyleColorEqual(QCQRColor a, QCQRColor b) {
 }
 
 static BOOL QCQRStyleFillEqual(QCQRColorFill a, QCQRColorFill b) {
-    if (a.mode != b.mode) {
-        return NO;
-    }
-    if (!QCQRStyleColorEqual(a.startColor, b.startColor)) {
-        return NO;
-    }
+    if (a.mode != b.mode) { return NO; }
+    if (a.patternIndex != b.patternIndex) { return NO; }
+    if (!QCQRStyleColorEqual(a.startColor, b.startColor)) { return NO; }
     if (a.mode == QCQRColorFillModeLinearGradient) {
         return QCQRStyleColorEqual(a.endColor, b.endColor) && fabs(a.angle - b.angle) < 0.05;
+    }
+    if (a.mode == QCQRColorFillModeRadialGradient) {
+        return QCQRStyleColorEqual(a.endColor, b.endColor);
     }
     return YES;
 }
@@ -129,9 +61,7 @@ static UIColor *QCQRUIColorFromColor(QCQRColor color) {
 }
 
 static QCQRColor QCQRColorFromUIColor(UIColor *color) {
-    if (color == nil) {
-        return QCQRColorMake(0.0, 0.0, 0.0, 1.0);
-    }
+    if (color == nil) { return QCQRColorMake(0.0, 0.0, 0.0, 1.0); }
     CGFloat r = 0.0, g = 0.0, b = 0.0, a = 1.0;
     if ([color getRed:&r green:&g blue:&b alpha:&a]) {
         return QCQRColorMake(r, g, b, a);
@@ -152,6 +82,1083 @@ static QCQRColor QCQRColorFromUIColor(UIColor *color) {
     return QCQRColorMake(0.0, 0.0, 0.0, 1.0);
 }
 
+static UIColor *QCQRColorFromHex(NSString *hex) {
+    NSString *value = [hex stringByReplacingOccurrencesOfString:@"#" withString:@""];
+    unsigned int number = 0;
+    NSScanner *scanner = [NSScanner scannerWithString:value];
+    [scanner scanHexInt:&number];
+    return [UIColor colorWithRed:(CGFloat)((number >> 16) & 0xFF) / 255.0
+                           green:(CGFloat)((number >> 8) & 0xFF) / 255.0
+                            blue:(CGFloat)(number & 0xFF) / 255.0
+                           alpha:1.0];
+}
+
+static NSString *QCQRColorKey(UIColor *color) {
+    QCQRColor c = QCQRColorFromUIColor(color);
+    return [NSString stringWithFormat:@"%d-%d-%d",
+            (int)lround(c.red * 255.0), (int)lround(c.green * 255.0), (int)lround(c.blue * 255.0)];
+}
+
+/// 与 Python `COLOR_PALETTE` 一致的 25 色常用色板。
+static NSArray<NSString *> *QCQRStylePaletteHexes(void) {
+    static NSArray<NSString *> *hexes;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        hexes = @[@"#000000", @"#1F2A44", @"#1B4DB1", @"#2E6BE6", @"#3B82F6", @"#60A5FA",
+                  @"#0F766E", @"#0D9488", @"#16A34A", @"#65A30D", @"#334155", @"#6B7280",
+                  @"#7C2D12", @"#EA580C", @"#F97316", @"#991B1B", @"#B91C1C", @"#E11D48",
+                  @"#F43F5E", @"#F59E0B", @"#92400E", @"#78350F", @"#9CA3AF", @"#E5E7EB",
+                  @"#FFFFFF"];
+    });
+    return hexes;
+}
+
+static NSArray<NSString *> *QCQRStylePatternNames(void) {
+    return @[@"蓝色光晕", @"深蓝旋涡", @"蓝色菱形", @"蓝色圆环", @"青色波浪", @"绿色曲线",
+             @"橄榄圆点", @"落日光晕", @"橙红渐变", @"橙青斜纹", @"绿橙斜纹", @"红蓝对角",
+             @"红色几何", @"深蓝纹理"];
+}
+
+/// 与内置前景图一一对应的二维码缩略图（首次使用时生成一次）。
+static NSArray<UIImage *> *QCQRStylePatternThumbnails(void) {
+    static NSArray<UIImage *> *images;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        NSMutableArray<UIImage *> *array = [NSMutableArray arrayWithCapacity:14];
+        QCQRGenerateOptions opts = QCQRGenerateOptionsDefault();
+        opts.pixelSize = 84;
+        opts.quietZone = 0;
+        opts.errorCorrectionLevel = QCQRErrorCorrectionLevelM;
+        QCQRColor fallback = QCQRColorMake(0.16, 0.28, 0.86, 1.0);
+        for (NSInteger i = 0; i < 14; i++) {
+            QCQRCodeStyle style = QCQRCodeStyleDefault();
+            style.dotFill = QCQRColorFillImage(i, fallback);
+            style.backgroundFill = QCQRColorFillSolid(QCQRColorMake(1.0, 1.0, 1.0, 1.0));
+            NSError *error = nil;
+            CGImageRef cgImage = QCQRCreateConfiguredStyleImage(@"A", &opts, style, NULL, &error);
+            if (cgImage != NULL) {
+                UIImage *image = [[UIImage alloc] initWithCGImage:cgImage scale:2.0 orientation:UIImageOrientationUp];
+                [array addObject:image];
+                CGImageRelease(cgImage);
+            } else {
+                [array addObject:[UIImage new]];
+            }
+        }
+        images = [array copy];
+    });
+    return images;
+}
+
+#pragma mark - Icon Drawing Helpers
+
+static CGPathRef QCQRIconCreateStarPath(CGPoint center, CGFloat radius, double exponent) CF_RETURNS_RETAINED {
+    CGMutablePathRef path = CGPathCreateMutable();
+    const int steps = 24;
+    for (int i = 0; i < steps; i++) {
+        double t = 2.0 * M_PI * (double)i / (double)steps;
+        double c = cos(t), s = sin(t);
+        CGFloat x = center.x + radius * (CGFloat)(copysign(pow(fabs(c), exponent), c));
+        CGFloat y = center.y + radius * (CGFloat)(copysign(pow(fabs(s), exponent), s));
+        if (i == 0) { CGPathMoveToPoint(path, NULL, x, y); }
+        else { CGPathAddLineToPoint(path, NULL, x, y); }
+    }
+    CGPathCloseSubpath(path);
+    return path;
+}
+
+static void QCQRIconAddDiamond(CGMutablePathRef path, CGRect rect) {
+    CGFloat cx = CGRectGetMidX(rect), cy = CGRectGetMidY(rect);
+    CGFloat half = MIN(rect.size.width, rect.size.height) * 0.5;
+    CGPathMoveToPoint(path, NULL, cx, cy - half);
+    CGPathAddLineToPoint(path, NULL, cx + half, cy);
+    CGPathAddLineToPoint(path, NULL, cx, cy + half);
+    CGPathAddLineToPoint(path, NULL, cx - half, cy);
+    CGPathCloseSubpath(path);
+}
+
+static void QCQRIconAddRoundedRect(CGMutablePathRef path, CGRect rect, CGFloat radius) {
+    CGFloat r = MIN(radius, MIN(rect.size.width, rect.size.height) * 0.5);
+    CGPathAddRoundedRect(path, NULL, rect, r, r);
+}
+
+static void QCQRIconAddLens(CGMutablePathRef path, CGRect rect) {
+    CGFloat x0 = CGRectGetMinX(rect), x1 = CGRectGetMaxX(rect);
+    CGFloat cy = CGRectGetMidY(rect), ry = rect.size.height * 0.5;
+    const int steps = 18;
+    for (int i = 0; i <= steps; i++) {
+        double s = (double)i / (double)steps;
+        double taper = pow(sin(M_PI * s), 0.72);
+        CGFloat x = x0 + (x1 - x0) * (CGFloat)s;
+        CGFloat y = cy - ry * (CGFloat)taper;
+        if (i == 0) { CGPathMoveToPoint(path, NULL, x, y); }
+        else { CGPathAddLineToPoint(path, NULL, x, y); }
+    }
+    for (int i = steps; i >= 0; i--) {
+        double s = (double)i / (double)steps;
+        double taper = pow(sin(M_PI * s), 0.72);
+        CGFloat x = x0 + (x1 - x0) * (CGFloat)s;
+        CGFloat y = cy + ry * (CGFloat)taper;
+        CGPathAddLineToPoint(path, NULL, x, y);
+    }
+    CGPathCloseSubpath(path);
+}
+
+static UIImage *QCQRStyleIconImage(CGSize size, void (^draw)(CGContextRef ctx, CGRect rect)) {
+    UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
+    format.opaque = NO;
+    format.scale = 0.0;
+    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:size format:format];
+    return [renderer imageWithActions:^(UIGraphicsImageRendererContext * _Nonnull context) {
+        CGContextRef ctx = context.CGContext;
+        CGContextSetFillColorWithColor(ctx, [UIColor labelColor].CGColor);
+        draw(ctx, CGRectMake(0.0, 0.0, size.width, size.height));
+    }];
+}
+
+static void QCQRDrawModuleGlyph(CGContextRef ctx, CGRect rect, QCQRModuleShape shape) {
+    CGFloat side = MIN(rect.size.width, rect.size.height);
+    CGRect box = CGRectMake(CGRectGetMidX(rect) - side * 0.36, CGRectGetMidY(rect) - side * 0.36,
+                            side * 0.72, side * 0.72);
+    CGFloat cell = box.size.width;
+    CGPoint center = CGPointMake(CGRectGetMidX(box), CGRectGetMidY(box));
+    switch (shape) {
+        case QCQRModuleShapeSquare:
+            CGContextFillRect(ctx, box);
+            break;
+        case QCQRModuleShapeRounded:
+        case QCQRModuleShapeTile: {
+            CGFloat inset = (shape == QCQRModuleShapeTile) ? cell * 0.10 : 0.0;
+            CGMutablePathRef p = CGPathCreateMutable();
+            QCQRIconAddRoundedRect(p, CGRectInset(box, inset, inset), cell * 0.24);
+            CGContextAddPath(ctx, p); CGContextFillPath(ctx); CGPathRelease(p);
+            break;
+        }
+        case QCQRModuleShapeCircle:
+        case QCQRModuleShapeDotSmall: {
+            CGFloat inset = (shape == QCQRModuleShapeCircle) ? cell * 0.08 : cell * 0.22;
+            CGContextFillEllipseInRect(ctx, CGRectInset(box, inset, inset));
+            break;
+        }
+        case QCQRModuleShapeDotSquare:
+            CGContextFillRect(ctx, CGRectInset(box, cell * 0.24, cell * 0.24));
+            break;
+        case QCQRModuleShapeDiamond: {
+            CGMutablePathRef p = CGPathCreateMutable();
+            QCQRIconAddDiamond(p, box);
+            CGContextAddPath(ctx, p); CGContextFillPath(ctx); CGPathRelease(p);
+            break;
+        }
+        case QCQRModuleShapeStar:
+        case QCQRModuleShapeStarThin: {
+            CGFloat radius = (shape == QCQRModuleShapeStar) ? cell * 0.5 : cell * 0.48;
+            double exp = (shape == QCQRModuleShapeStar) ? 2.5 : 2.9;
+            CGPathRef p = QCQRIconCreateStarPath(center, radius, exp);
+            CGContextAddPath(ctx, p); CGContextFillPath(ctx); CGPathRelease(p);
+            break;
+        }
+        case QCQRModuleShapeStripe:
+        case QCQRModuleShapeHStripe:
+        case QCQRModuleShapeVStripe: {
+            BOOL horiz = (shape == QCQRModuleShapeHStripe) ||
+                         (shape == QCQRModuleShapeStripe && ((0 * 5 + 0 * 3) % 3) == 0);
+            if (shape == QCQRModuleShapeStripe) horiz = YES;
+            CGFloat bw = horiz ? cell * 0.78 : cell * 0.32;
+            CGFloat bh = horiz ? cell * 0.32 : cell * 0.78;
+            if (shape == QCQRModuleShapeStripe) {
+                // 条纹图标用一横一竖两颗胶囊示意横竖交替。
+                CGMutablePathRef p = CGPathCreateMutable();
+                QCQRIconAddRoundedRect(p, CGRectMake(center.x - cell * 0.42, center.y - cell * 0.38, cell * 0.84, cell * 0.26), cell * 0.13);
+                QCQRIconAddRoundedRect(p, CGRectMake(center.x - cell * 0.44, center.y - cell * 0.42, cell * 0.26, cell * 0.84), cell * 0.13);
+                CGContextAddPath(ctx, p); CGContextFillPath(ctx); CGPathRelease(p);
+            } else {
+                CGMutablePathRef p = CGPathCreateMutable();
+                QCQRIconAddRoundedRect(p, CGRectMake(center.x - bw * 0.5, center.y - bh * 0.5, bw, bh), MIN(bw, bh) * 0.5);
+                CGContextAddPath(ctx, p); CGContextFillPath(ctx); CGPathRelease(p);
+            }
+            break;
+        }
+        case QCQRModuleShapeLiquid:
+        case QCQRModuleShapeLiquidRound: {
+            CGMutablePathRef p = CGPathCreateMutable();
+            if (shape == QCQRModuleShapeLiquidRound) {
+                CGPathAddEllipseInRect(p, NULL, CGRectMake(center.x - cell * 0.44, center.y - cell * 0.40, cell * 0.48, cell * 0.48));
+                CGPathAddEllipseInRect(p, NULL, CGRectMake(center.x - cell * 0.04, center.y - cell * 0.04, cell * 0.48, cell * 0.48));
+                QCQRIconAddRoundedRect(p, CGRectMake(center.x - cell * 0.20, center.y - cell * 0.18, cell * 0.34, cell * 0.30), cell * 0.14);
+            } else {
+                QCQRIconAddRoundedRect(p, CGRectMake(center.x - cell * 0.42, center.y - cell * 0.42, cell * 0.50, cell * 0.50), cell * 0.18);
+                CGPathAddEllipseInRect(p, NULL, CGRectMake(center.x - cell * 0.02, center.y - cell * 0.28, cell * 0.42, cell * 0.42));
+                QCQRIconAddRoundedRect(p, CGRectMake(center.x - cell * 0.30, center.y + cell * 0.02, cell * 0.36, cell * 0.36), cell * 0.10);
+            }
+            CGContextAddPath(ctx, p); CGContextFillPath(ctx); CGPathRelease(p);
+            break;
+        }
+        case QCQRModuleShapeGrid: {
+            CGMutablePathRef p = CGPathCreateMutable();
+            CGFloat half = cell * 0.40;
+            QCQRIconAddRoundedRect(p, CGRectMake(center.x - half, center.y - half, half * 0.72, cell * 0.18), cell * 0.04);
+            QCQRIconAddRoundedRect(p, CGRectMake(center.x + half - half * 0.72, center.y - half, half * 0.72, cell * 0.18), cell * 0.04);
+            QCQRIconAddRoundedRect(p, CGRectMake(center.x - half, center.y + half - cell * 0.18, half * 0.72, cell * 0.18), cell * 0.04);
+            QCQRIconAddRoundedRect(p, CGRectMake(center.x + half - half * 0.72, center.y + half - cell * 0.18, half * 0.72, cell * 0.18), cell * 0.04);
+            QCQRIconAddRoundedRect(p, CGRectMake(center.x - half + cell * 0.28, center.y - half, cell * 0.16, cell * 0.80), cell * 0.04);
+            QCQRIconAddRoundedRect(p, CGRectMake(center.x + half - cell * 0.44, center.y - half, cell * 0.16, cell * 0.80), cell * 0.04);
+            CGContextAddPath(ctx, p); CGContextFillPath(ctx); CGPathRelease(p);
+            break;
+        }
+        case QCQRModuleShapeBar: {
+            for (int i = 0; i < 3; i++) {
+                CGRect r = CGRectMake(CGRectGetMinX(box), CGRectGetMinY(box) + (CGFloat)i * cell * 0.30,
+                                      cell, cell * 0.18);
+                CGMutablePathRef p = CGPathCreateMutable();
+                QCQRIconAddRoundedRect(p, r, cell * 0.09);
+                CGContextAddPath(ctx, p); CGContextFillPath(ctx); CGPathRelease(p);
+            }
+            break;
+        }
+        default:
+            CGContextFillRect(ctx, box);
+            break;
+    }
+}
+
+static void QCQRDrawEyeGlyph(CGContextRef ctx, CGRect rect, QCQREyeShape frame, QCQREyeShape ball) {
+    CGFloat side = MIN(rect.size.width, rect.size.height);
+    CGFloat cell = side * 0.78;
+    CGRect outer = CGRectMake(CGRectGetMidX(rect) - cell * 0.5, CGRectGetMidY(rect) - cell * 0.5, cell, cell);
+    CGFloat insetFactor = 1.0 / 7.0;
+    switch (frame) {
+        case QCQREyeShapeRoundedBold: insetFactor = 1.35 / 7.0; break;
+        case QCQREyeShapeRoundedMedium: insetFactor = 1.05 / 7.0; break;
+        case QCQREyeShapeRoundedThin: insetFactor = 0.72 / 7.0; break;
+        case QCQREyeShapeCircleBold: insetFactor = 1.15 / 7.0; break;
+        case QCQREyeShapeCircleThin: insetFactor = 0.65 / 7.0; break;
+        case QCQREyeShapeStar: insetFactor = 1.05 / 7.0; break;
+        case QCQREyeShapeEye: insetFactor = 1.05 / 7.0; break;
+        default: insetFactor = 1.0 / 7.0; break;
+    }
+    CGRect inner = CGRectInset(outer, cell * insetFactor, cell * insetFactor);
+    CGMutablePathRef ring = CGPathCreateMutable();
+    switch (frame) {
+        case QCQREyeShapeRounded:
+        case QCQREyeShapeRoundedBold:
+        case QCQREyeShapeRoundedMedium:
+        case QCQREyeShapeRoundedThin:
+            QCQRIconAddRoundedRect(ring, outer, cell * 0.2);
+            QCQRIconAddRoundedRect(ring, inner, cell * 0.13);
+            break;
+        case QCQREyeShapeCircle:
+        case QCQREyeShapeCircleBold:
+        case QCQREyeShapeCircleThin:
+            CGPathAddEllipseInRect(ring, NULL, outer);
+            CGPathAddEllipseInRect(ring, NULL, inner);
+            break;
+        case QCQREyeShapeDiamond:
+            QCQRIconAddDiamond(ring, outer);
+            QCQRIconAddDiamond(ring, inner);
+            break;
+        case QCQREyeShapeStar: {
+            CGPoint c = CGPointMake(CGRectGetMidX(outer), CGRectGetMidY(outer));
+            CGPathRef po = QCQRIconCreateStarPath(c, cell * 0.5, 2.5);
+            CGPathRef pi = QCQRIconCreateStarPath(c, inner.size.width * 0.5, 2.5);
+            CGPathAddPath(ring, NULL, po);
+            CGPathAddPath(ring, NULL, pi);
+            CGPathRelease(po); CGPathRelease(pi);
+            break;
+        }
+        case QCQREyeShapeBubble: {
+            UIBezierPath *bo = [UIBezierPath bezierPathWithRoundedRect:outer
+                                                         cornerRadius:cell * 0.16];
+            CGPathAddPath(ring, NULL, bo.CGPath);
+            UIBezierPath *bi = [UIBezierPath bezierPathWithRoundedRect:inner
+                                                         cornerRadius:cell * 0.11];
+            CGPathAddPath(ring, NULL, bi.CGPath);
+            break;
+        }
+        case QCQREyeShapeEye:
+            QCQRIconAddLens(ring, outer);
+            QCQRIconAddLens(ring, inner);
+            break;
+        case QCQREyeShapeSingleRounded: {
+            UIBezierPath *bo = [UIBezierPath bezierPathWithRoundedRect:outer
+                                                      byRoundingCorners:UIRectCornerTopLeft
+                                                            cornerRadii:CGSizeMake(cell * 0.34, cell * 0.34)];
+            CGPathAddPath(ring, NULL, bo.CGPath);
+            UIBezierPath *bi = [UIBezierPath bezierPathWithRoundedRect:inner
+                                                      byRoundingCorners:UIRectCornerTopLeft
+                                                            cornerRadii:CGSizeMake(cell * 0.16, cell * 0.16)];
+            CGPathAddPath(ring, NULL, bi.CGPath);
+            break;
+        }
+        default:
+            CGPathAddRect(ring, NULL, outer);
+            CGPathAddRect(ring, NULL, inner);
+            break;
+    }
+    CGContextAddPath(ctx, ring);
+    CGContextEOFillPath(ctx);
+    CGPathRelease(ring);
+
+    BOOL fourEye = (ball == QCQREyeShapeFourEye);
+    CGFloat ballSize = fourEye ? cell * (2.4 / 7.0) : cell * (3.0 / 7.0);
+    CGRect ballBox = CGRectMake(CGRectGetMidX(outer) - ballSize * 0.5,
+                                CGRectGetMidY(outer) - ballSize * 0.5, ballSize, ballSize);
+    CGMutablePathRef bp = CGPathCreateMutable();
+    switch (ball) {
+        case QCQREyeShapeSquare:
+        case QCQREyeShapeFourEye:
+            CGPathAddRect(bp, NULL, ballBox);
+            break;
+        case QCQREyeShapeRounded:
+        case QCQREyeShapeRoundedBold:
+        case QCQREyeShapeRoundedMedium:
+        case QCQREyeShapeRoundedThin:
+            QCQRIconAddRoundedRect(bp, ballBox, ballSize * 0.24);
+            break;
+        case QCQREyeShapeCircle:
+        case QCQREyeShapeCircleBold:
+        case QCQREyeShapeCircleThin:
+        case QCQREyeShapeBubble:
+        case QCQREyeShapeEye:
+        case QCQREyeShapeSingleRounded:
+            CGPathAddEllipseInRect(bp, NULL, ballBox);
+            break;
+        case QCQREyeShapeDiamond:
+            QCQRIconAddDiamond(bp, ballBox);
+            break;
+        case QCQREyeShapeStar: {
+            CGPathRef sp = QCQRIconCreateStarPath(CGPointMake(CGRectGetMidX(ballBox), CGRectGetMidY(ballBox)),
+                                                  ballSize * 0.5, 2.6);
+            CGPathAddPath(bp, NULL, sp);
+            CGPathRelease(sp);
+            break;
+        }
+        default:
+            CGPathAddRect(bp, NULL, ballBox);
+            break;
+    }
+    CGContextAddPath(ctx, bp);
+    CGContextFillPath(ctx);
+    CGPathRelease(bp);
+}
+
+#pragma mark - Choice View
+
+/// 带图标与标题的形状选择按钮。
+@interface QCQRStyleChoiceView : UIControl
+@property (nonatomic, strong) UIImageView *iconView;
+@property (nonatomic, strong) UILabel *titleLabel;
+@property (nonatomic, assign, getter=isChosen) BOOL chosen;
+@end
+
+@implementation QCQRStyleChoiceView
+
+- (instancetype)initWithTitle:(NSString *)title image:(UIImage *)image {
+    self = [super initWithFrame:CGRectZero];
+    if (self) {
+        self.translatesAutoresizingMaskIntoConstraints = NO;
+        self.layer.cornerRadius = 9.0;
+        self.layer.borderWidth = 1.0;
+        self.layer.borderColor = [UIColor clearColor].CGColor;
+        self.backgroundColor = [UIColor clearColor];
+
+        _iconView = [[UIImageView alloc] initWithImage:image];
+        _iconView.translatesAutoresizingMaskIntoConstraints = NO;
+        _iconView.contentMode = UIViewContentModeScaleAspectFit;
+        _iconView.userInteractionEnabled = NO;
+
+        _titleLabel = [[UILabel alloc] init];
+        _titleLabel.translatesAutoresizingMaskIntoConstraints = NO;
+        _titleLabel.text = title;
+        _titleLabel.font = [UIFont systemFontOfSize:10.0 weight:UIFontWeightMedium];
+        _titleLabel.textAlignment = NSTextAlignmentCenter;
+        _titleLabel.numberOfLines = 1;
+        _titleLabel.adjustsFontSizeToFitWidth = YES;
+        _titleLabel.minimumScaleFactor = 0.75;
+        _titleLabel.userInteractionEnabled = NO;
+
+        UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[_iconView, _titleLabel]];
+        stack.translatesAutoresizingMaskIntoConstraints = NO;
+        stack.axis = UILayoutConstraintAxisVertical;
+        stack.alignment = UIStackViewAlignmentCenter;
+        stack.spacing = 2.0;
+        stack.userInteractionEnabled = NO;
+        [self addSubview:stack];
+        [NSLayoutConstraint activateConstraints:@[
+            [stack.centerXAnchor constraintEqualToAnchor:self.centerXAnchor],
+            [stack.centerYAnchor constraintEqualToAnchor:self.centerYAnchor],
+            [stack.leadingAnchor constraintGreaterThanOrEqualToAnchor:self.leadingAnchor constant:2.0],
+            [stack.trailingAnchor constraintLessThanOrEqualToAnchor:self.trailingAnchor constant:-2.0],
+            [_iconView.widthAnchor constraintEqualToConstant:26.0],
+            [_iconView.heightAnchor constraintEqualToConstant:26.0],
+            [self.heightAnchor constraintEqualToConstant:52.0],
+        ]];
+        self.isAccessibilityElement = YES;
+        self.accessibilityLabel = title;
+        self.accessibilityTraits = UIAccessibilityTraitButton;
+    }
+    return self;
+}
+
+- (void)setChosen:(BOOL)chosen {
+    _chosen = chosen;
+    self.selected = chosen;
+    self.layer.borderColor = (chosen ? [UIColor systemBlueColor] : [UIColor clearColor]).CGColor;
+    self.backgroundColor = chosen ? [[UIColor systemBlueColor] colorWithAlphaComponent:0.12] : [UIColor clearColor];
+    self.titleLabel.textColor = chosen ? [UIColor systemBlueColor] : [UIColor labelColor];
+    self.iconView.alpha = chosen ? 1.0 : 0.88;
+    self.accessibilityTraits = chosen ? (UIAccessibilityTraitButton | UIAccessibilityTraitSelected)
+                                      : UIAccessibilityTraitButton;
+}
+
+@end
+
+#pragma mark - Fill Editor View
+
+typedef void (^QCQRFillEditorChangeHandler)(QCQRColorFill fill, UIImage * _Nullable customImage);
+
+@interface QCQRFillEditorView : UIView <PHPickerViewControllerDelegate>
+@property (nonatomic, copy) QCQRFillEditorChangeHandler onChange;
+@property (nonatomic, weak, nullable) UIViewController *hostViewController;
+@property (nonatomic, assign) QCQRColorFill fill;
+@property (nonatomic, strong, nullable) UIImage *customImage;
+- (instancetype)initWithTitle:(NSString *)title
+                         fill:(QCQRColorFill)fill
+                  customImage:(nullable UIImage *)customImage
+                     onChange:(QCQRFillEditorChangeHandler)onChange;
+- (void)configureWithFill:(QCQRColorFill)fill customImage:(nullable UIImage *)customImage;
+@end
+
+@implementation QCQRFillEditorView {
+    UILabel *_titleLabel;
+    UISegmentedControl *_modeControl;
+    UIStackView *_color1Row;
+    UIStackView *_color2Row;
+    UIStackView *_directionRow;
+    UIStackView *_angleRow;
+    UIStackView *_targetRow;
+    UIStackView *_paletteStack;
+    UIStackView *_recentStack;
+    UIStackView *_imageStack;
+    UIColorWell *_color1Well;
+    UIColorWell *_color2Well;
+    UISegmentedControl *_directionControl;
+    UISlider *_angleSlider;
+    UILabel *_angleValueLabel;
+    UISegmentedControl *_targetControl;
+    UIButton *_uploadButton;
+    NSArray<UIButton *> *_patternButtons;
+    NSMutableArray<UIColor *> *_recentColors;
+    BOOL _isSyncing;
+}
+
+- (instancetype)initWithTitle:(NSString *)title
+                         fill:(QCQRColorFill)fill
+                  customImage:(nullable UIImage *)customImage
+                     onChange:(QCQRFillEditorChangeHandler)onChange {
+    self = [super initWithFrame:CGRectZero];
+    if (self) {
+        self.translatesAutoresizingMaskIntoConstraints = NO;
+        _onChange = [onChange copy];
+        _recentColors = [NSMutableArray array];
+        _fill = fill;
+        _customImage = customImage;
+        [self buildUIWithTitle:title];
+        [self configureWithFill:fill customImage:customImage];
+    }
+    return self;
+}
+
+- (UILabel *)makeTitleLabel:(NSString *)text width:(CGFloat)width bold:(BOOL)bold {
+    UILabel *label = [[UILabel alloc] init];
+    label.translatesAutoresizingMaskIntoConstraints = NO;
+    label.text = text;
+    label.font = [UIFont systemFontOfSize:bold ? 14.0 : 13.0 weight:bold ? UIFontWeightSemibold : UIFontWeightRegular];
+    label.textColor = bold ? [UIColor labelColor] : [UIColor secondaryLabelColor];
+    [label.widthAnchor constraintEqualToConstant:width].active = YES;
+    [label setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    return label;
+}
+
+- (UIColorWell *)makeWellWithLabel:(NSString *)label action:(SEL)action {
+    UIColorWell *well = [[UIColorWell alloc] init];
+    well.translatesAutoresizingMaskIntoConstraints = NO;
+    well.supportsAlpha = NO;
+    [well.widthAnchor constraintEqualToConstant:32.0].active = YES;
+    [well.heightAnchor constraintEqualToConstant:32.0].active = YES;
+    well.accessibilityLabel = label;
+    [well addTarget:self action:action forControlEvents:UIControlEventValueChanged];
+    return well;
+}
+
+- (UIStackView *)makeRowTitle:(NSString *)title control:(UIView *)control {
+    UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[[self makeTitleLabel:title width:64.0 bold:NO], control]];
+    row.axis = UILayoutConstraintAxisHorizontal;
+    row.alignment = UIStackViewAlignmentCenter;
+    row.spacing = 8.0;
+    return row;
+}
+
+- (void)buildUIWithTitle:(NSString *)title {
+    UIStackView *root = [[UIStackView alloc] init];
+    root.translatesAutoresizingMaskIntoConstraints = NO;
+    root.axis = UILayoutConstraintAxisVertical;
+    root.alignment = UIStackViewAlignmentFill;
+    root.spacing = 8.0;
+    [self addSubview:root];
+    [NSLayoutConstraint activateConstraints:@[
+        [root.topAnchor constraintEqualToAnchor:self.topAnchor],
+        [root.leadingAnchor constraintEqualToAnchor:self.leadingAnchor],
+        [root.trailingAnchor constraintEqualToAnchor:self.trailingAnchor],
+        [root.bottomAnchor constraintEqualToAnchor:self.bottomAnchor],
+    ]];
+
+    _titleLabel = [self makeTitleLabel:title width:64.0 bold:YES];
+    _titleLabel.translatesAutoresizingMaskIntoConstraints = YES;
+    _modeControl = [[UISegmentedControl alloc] initWithItems:@[@"纯色", @"渐变色", @"前景图"]];
+    _modeControl.accessibilityLabel = [NSString stringWithFormat:@"%@填充方式", title];
+    [_modeControl addTarget:self action:@selector(modeChanged:) forControlEvents:UIControlEventValueChanged];
+    UIStackView *modeRow = [self makeRowTitle:title control:_modeControl];
+    [root addArrangedSubview:modeRow];
+
+    _color1Well = [self makeWellWithLabel:@"颜色1" action:@selector(colorWellChanged:)];
+    _color2Well = [self makeWellWithLabel:@"颜色2" action:@selector(colorWellChanged:)];
+    UILabel *customHint1 = [[UILabel alloc] init];
+    customHint1.text = @"自定义颜色";
+    customHint1.font = [UIFont systemFontOfSize:11.0];
+    customHint1.textColor = [UIColor systemBlueColor];
+    customHint1.userInteractionEnabled = NO;
+    _color1Row = [[UIStackView alloc] initWithArrangedSubviews:@[
+        [self makeTitleLabel:@"颜色 1" width:64.0 bold:NO], _color1Well, customHint1
+    ]];
+    _color1Row.axis = UILayoutConstraintAxisHorizontal;
+    _color1Row.alignment = UIStackViewAlignmentCenter;
+    _color1Row.spacing = 8.0;
+    [root addArrangedSubview:_color1Row];
+
+    _color2Row = [[UIStackView alloc] initWithArrangedSubviews:@[
+        [self makeTitleLabel:@"颜色 2" width:64.0 bold:NO], _color2Well, [self makeColor2Hint]
+    ]];
+    _color2Row.axis = UILayoutConstraintAxisHorizontal;
+    _color2Row.alignment = UIStackViewAlignmentCenter;
+    _color2Row.spacing = 8.0;
+    [root addArrangedSubview:_color2Row];
+
+    _directionControl = [[UISegmentedControl alloc] initWithItems:@[@"垂直", @"水平", @"对角", @"中心"]];
+    _directionControl.accessibilityLabel = @"渐变方向";
+    [_directionControl addTarget:self action:@selector(directionChanged:) forControlEvents:UIControlEventValueChanged];
+    _directionRow = [self makeRowTitle:@"渐变方向" control:_directionControl];
+    [root addArrangedSubview:_directionRow];
+
+    _angleValueLabel = [[UILabel alloc] init];
+    _angleValueLabel.font = [UIFont monospacedDigitSystemFontOfSize:12.0 weight:UIFontWeightRegular];
+    _angleValueLabel.textColor = [UIColor secondaryLabelColor];
+    _angleValueLabel.textAlignment = NSTextAlignmentRight;
+    _angleValueLabel.translatesAutoresizingMaskIntoConstraints = NO;
+    [_angleValueLabel.widthAnchor constraintEqualToConstant:42.0].active = YES;
+    _angleSlider = [[UISlider alloc] init];
+    _angleSlider.minimumValue = 0.0;
+    _angleSlider.maximumValue = 360.0;
+    _angleSlider.accessibilityLabel = @"渐变角度";
+    [_angleSlider addTarget:self action:@selector(angleChanged:) forControlEvents:UIControlEventValueChanged];
+    _angleRow = [[UIStackView alloc] initWithArrangedSubviews:@[
+        [self makeTitleLabel:@"角度" width:64.0 bold:NO], _angleSlider, _angleValueLabel
+    ]];
+    _angleRow.axis = UILayoutConstraintAxisHorizontal;
+    _angleRow.alignment = UIStackViewAlignmentCenter;
+    _angleRow.spacing = 8.0;
+    [root addArrangedSubview:_angleRow];
+
+    _targetControl = [[UISegmentedControl alloc] initWithItems:@[@"颜色 1", @"颜色 2"]];
+    _targetControl.selectedSegmentIndex = 0;
+    _targetControl.accessibilityLabel = @"色板应用目标";
+    _targetRow = [self makeRowTitle:@"色板应用" control:_targetControl];
+    [root addArrangedSubview:_targetRow];
+
+    _paletteStack = [self makePaletteGrid];
+    [root addArrangedSubview:_paletteStack];
+
+    _recentStack = [[UIStackView alloc] init];
+    _recentStack.axis = UILayoutConstraintAxisVertical;
+    _recentStack.spacing = 4.0;
+    [root addArrangedSubview:_recentStack];
+
+    _imageStack = [self makeImagePanel];
+    [root addArrangedSubview:_imageStack];
+}
+
+- (UILabel *)makeColor2Hint {
+    UILabel *hint = [[UILabel alloc] init];
+    hint.text = @"自定义颜色";
+    hint.font = [UIFont systemFontOfSize:11.0];
+    hint.textColor = [UIColor systemBlueColor];
+    hint.userInteractionEnabled = NO;
+    return hint;
+}
+
+- (UIStackView *)makePaletteGrid {
+    NSArray<NSString *> *hexes = QCQRStylePaletteHexes();
+    UIStackView *grid = [[UIStackView alloc] init];
+    grid.axis = UILayoutConstraintAxisVertical;
+    grid.spacing = 4.0;
+    NSMutableArray<UIButton *> *buttons = [NSMutableArray array];
+    for (NSUInteger i = 0; i < hexes.count; i++) {
+        UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
+        button.translatesAutoresizingMaskIntoConstraints = NO;
+        button.tag = (NSInteger)i;
+        button.backgroundColor = QCQRColorFromHex(hexes[i]);
+        button.layer.cornerRadius = 4.0;
+        button.layer.borderWidth = 1.0;
+        button.layer.borderColor = [[UIColor separatorColor] colorWithAlphaComponent:0.55].CGColor;
+        button.accessibilityLabel = [NSString stringWithFormat:@"色板颜色 %@", hexes[i]];
+        [button.heightAnchor constraintEqualToConstant:24.0].active = YES;
+        [button addTarget:self action:@selector(paletteTapped:) forControlEvents:UIControlEventTouchUpInside];
+        [buttons addObject:button];
+    }
+    const NSInteger columns = 9;
+    for (NSUInteger start = 0; start < buttons.count; start += (NSUInteger)columns) {
+        UIStackView *row = [[UIStackView alloc] init];
+        row.axis = UILayoutConstraintAxisHorizontal;
+        row.distribution = UIStackViewDistributionFillEqually;
+        row.spacing = 4.0;
+        for (NSInteger col = 0; col < columns; col++) {
+            NSUInteger index = start + (NSUInteger)col;
+            if (index < buttons.count) {
+                [row addArrangedSubview:buttons[index]];
+            } else {
+                UIView *spacer = [[UIView alloc] init];
+                [spacer.heightAnchor constraintEqualToConstant:24.0].active = YES;
+                [row addArrangedSubview:spacer];
+            }
+        }
+        [grid addArrangedSubview:row];
+    }
+    return grid;
+}
+
+- (UIStackView *)makeImagePanel {
+    UIStackView *panel = [[UIStackView alloc] init];
+    panel.axis = UILayoutConstraintAxisVertical;
+    panel.spacing = 6.0;
+    NSArray<UIImage *> *thumbs = QCQRStylePatternThumbnails();
+    NSArray<NSString *> *names = QCQRStylePatternNames();
+
+    _uploadButton = [UIButton buttonWithType:UIButtonTypeCustom];
+    _uploadButton.translatesAutoresizingMaskIntoConstraints = NO;
+    [_uploadButton setTitle:@"上传" forState:UIControlStateNormal];
+    [_uploadButton setTitleColor:[UIColor systemBlueColor] forState:UIControlStateNormal];
+    _uploadButton.titleLabel.font = [UIFont systemFontOfSize:11.0 weight:UIFontWeightMedium];
+    _uploadButton.backgroundColor = [UIColor tertiarySystemFillColor];
+    _uploadButton.layer.cornerRadius = 8.0;
+    _uploadButton.layer.borderWidth = 1.0;
+    _uploadButton.layer.borderColor = [UIColor clearColor].CGColor;
+    _uploadButton.clipsToBounds = YES;
+    _uploadButton.accessibilityLabel = @"上传自定义前景图";
+    [_uploadButton.heightAnchor constraintEqualToConstant:52.0].active = YES;
+    [_uploadButton addTarget:self action:@selector(uploadTapped) forControlEvents:UIControlEventTouchUpInside];
+
+    NSMutableArray<UIButton *> *patButtons = [NSMutableArray arrayWithCapacity:thumbs.count];
+    for (NSUInteger i = 0; i < thumbs.count; i++) {
+        UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
+        button.translatesAutoresizingMaskIntoConstraints = NO;
+        button.tag = (NSInteger)i;
+        button.backgroundColor = [UIColor tertiarySystemFillColor];
+        button.layer.cornerRadius = 8.0;
+        button.layer.borderWidth = 2.0;
+        button.layer.borderColor = [UIColor clearColor].CGColor;
+        button.clipsToBounds = YES;
+        [button setImage:thumbs[i] forState:UIControlStateNormal];
+        button.imageView.contentMode = UIViewContentModeScaleAspectFit;
+        button.accessibilityLabel = [NSString stringWithFormat:@"内置图案 %@", names[i]];
+        [button.heightAnchor constraintEqualToConstant:52.0].active = YES;
+        [button addTarget:self action:@selector(patternTapped:) forControlEvents:UIControlEventTouchUpInside];
+        [patButtons addObject:button];
+    }
+    _patternButtons = [patButtons copy];
+
+    NSMutableArray<UIView *> *items = [NSMutableArray arrayWithObject:_uploadButton];
+    [items addObjectsFromArray:patButtons];
+    const NSInteger columns = 5;
+    for (NSUInteger start = 0; start < items.count; start += (NSUInteger)columns) {
+        UIStackView *row = [[UIStackView alloc] init];
+        row.axis = UILayoutConstraintAxisHorizontal;
+        row.distribution = UIStackViewDistributionFillEqually;
+        row.spacing = 6.0;
+        for (NSInteger col = 0; col < columns; col++) {
+            NSUInteger index = start + (NSUInteger)col;
+            if (index < items.count) {
+                [row addArrangedSubview:items[index]];
+            } else {
+                UIView *spacer = [[UIView alloc] init];
+                [spacer.heightAnchor constraintEqualToConstant:52.0].active = YES;
+                [row addArrangedSubview:spacer];
+            }
+        }
+        [panel addArrangedSubview:row];
+    }
+    return panel;
+}
+
+- (void)configureWithFill:(QCQRColorFill)fill customImage:(nullable UIImage *)customImage {
+    _fill = fill;
+    _customImage = customImage;
+    if (_fill.mode == QCQRColorFillModeImage && _fill.patternIndex < 0 && _customImage == nil) {
+        _fill.patternIndex = 0;
+    }
+    [self refreshUI];
+}
+
+- (void)refreshUI {
+    _isSyncing = YES;
+    QCQRColorFill fill = _fill;
+    BOOL isImage = (fill.mode == QCQRColorFillModeImage);
+    BOOL isSolid = (fill.mode == QCQRColorFillModeSolid);
+    BOOL isRadial = (fill.mode == QCQRColorFillModeRadialGradient);
+    NSInteger modeIndex = isImage ? 2 : (isSolid ? 0 : 1);
+    _modeControl.selectedSegmentIndex = modeIndex;
+
+    _color1Well.selectedColor = QCQRUIColorFromColor(fill.startColor);
+    _color2Well.selectedColor = QCQRUIColorFromColor(isSolid ? fill.startColor : fill.endColor);
+
+    CGFloat normalizedAngle = fmod(fill.angle, 360.0);
+    if (normalizedAngle < 0.0) { normalizedAngle += 360.0; }
+    NSInteger dirIndex = 0;
+    if (isRadial) {
+        dirIndex = 3;
+    } else if (fabs(normalizedAngle - 90.0) <= 22.5) {
+        dirIndex = 0;
+    } else if (normalizedAngle <= 22.5 || normalizedAngle >= 337.5 ||
+               fabs(normalizedAngle - 180.0) <= 22.5) {
+        dirIndex = 1;
+    } else {
+        dirIndex = 2;
+    }
+    _directionControl.selectedSegmentIndex = dirIndex;
+    _angleSlider.value = isRadial ? (float)_angleSlider.value : (float)normalizedAngle;
+    _angleSlider.enabled = !isRadial;
+    _angleValueLabel.text = isRadial ? @"中心" : [NSString stringWithFormat:@"%.0f°", normalizedAngle];
+
+    _color1Row.hidden = isImage;
+    _color2Row.hidden = isImage || isSolid;
+    _directionRow.hidden = isImage || isSolid;
+    _angleRow.hidden = isImage || isSolid || isRadial;
+    _targetRow.hidden = isImage || isSolid;
+    _paletteStack.hidden = isImage;
+    _recentStack.hidden = isImage;
+    _imageStack.hidden = !isImage;
+
+    [self refreshPatternSelection];
+    [self rebuildRecentRow];
+    _isSyncing = NO;
+}
+
+- (void)refreshPatternSelection {
+    BOOL isImage = (_fill.mode == QCQRColorFillModeImage);
+    for (UIButton *button in _patternButtons) {
+        BOOL selected = isImage && _fill.patternIndex == button.tag;
+        button.layer.borderColor = (selected ? [UIColor systemBlueColor] : [UIColor clearColor]).CGColor;
+    }
+    BOOL customSelected = isImage && _fill.patternIndex < 0 && _customImage != nil;
+    _uploadButton.layer.borderColor = (customSelected ? [UIColor systemBlueColor] : [UIColor clearColor]).CGColor;
+    if (_customImage != nil) {
+        [_uploadButton setTitle:@"" forState:UIControlStateNormal];
+        [_uploadButton setBackgroundImage:_customImage forState:UIControlStateNormal];
+        _uploadButton.backgroundColor = [UIColor tertiarySystemFillColor];
+        _uploadButton.accessibilityLabel = @"已上传自定义图片，点按更换";
+    } else {
+        [_uploadButton setBackgroundImage:nil forState:UIControlStateNormal];
+        [_uploadButton setTitle:@"上传" forState:UIControlStateNormal];
+        _uploadButton.backgroundColor = [UIColor tertiarySystemFillColor];
+        _uploadButton.accessibilityLabel = @"上传自定义图片";
+    }
+}
+
+- (void)rebuildRecentRow {
+    for (UIView *view in [_recentStack.arrangedSubviews copy]) {
+        [_recentStack removeArrangedSubview:view];
+        [view removeFromSuperview];
+    }
+    UILabel *title = [self makeTitleLabel:@"最近使用" width:64.0 bold:NO];
+    title.translatesAutoresizingMaskIntoConstraints = YES;
+    UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[title]];
+    row.axis = UILayoutConstraintAxisHorizontal;
+    row.alignment = UIStackViewAlignmentCenter;
+    row.spacing = 5.0;
+    if (_recentColors.count == 0) {
+        UILabel *empty = [[UILabel alloc] init];
+        empty.text = @"暂无";
+        empty.font = [UIFont systemFontOfSize:11.0];
+        empty.textColor = [UIColor tertiaryLabelColor];
+        [row addArrangedSubview:empty];
+    } else {
+        for (NSUInteger i = 0; i < _recentColors.count && i < 7; i++) {
+            UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
+            button.translatesAutoresizingMaskIntoConstraints = NO;
+            button.tag = (NSInteger)i;
+            button.backgroundColor = _recentColors[i];
+            button.layer.cornerRadius = 4.0;
+            button.layer.borderWidth = 1.0;
+            button.layer.borderColor = [[UIColor separatorColor] colorWithAlphaComponent:0.55].CGColor;
+            [button.widthAnchor constraintEqualToConstant:24.0].active = YES;
+            [button.heightAnchor constraintEqualToConstant:22.0].active = YES;
+            button.accessibilityLabel = @"最近使用颜色";
+            [button addTarget:self action:@selector(recentColorTapped:) forControlEvents:UIControlEventTouchUpInside];
+            [row addArrangedSubview:button];
+        }
+    }
+    [row addArrangedSubview:[[UIView alloc] init]];
+    [_recentStack addArrangedSubview:row];
+}
+
+- (void)addRecentColor:(UIColor *)color {
+    if (color == nil) { return; }
+    NSString *key = QCQRColorKey(color);
+    NSIndexSet *matches = [_recentColors indexesOfObjectsPassingTest:^BOOL(UIColor *obj, NSUInteger idx, BOOL *stop) {
+        return [QCQRColorKey(obj) isEqualToString:key];
+    }];
+    if (matches.count > 0) {
+        [_recentColors removeObjectsAtIndexes:matches];
+    }
+    [_recentColors insertObject:color atIndex:0];
+    while (_recentColors.count > 7) {
+        [_recentColors removeLastObject];
+    }
+}
+
+- (void)notifyChange {
+    if (self.onChange) {
+        self.onChange(_fill, _customImage);
+    }
+}
+
+#pragma mark Fill Actions
+
+- (void)modeChanged:(UISegmentedControl *)sender {
+    if (_isSyncing) { return; }
+    UIColor *c1 = _color1Well.selectedColor ?: [UIColor blackColor];
+    UIColor *c2 = _color2Well.selectedColor ?: c1;
+    if (sender.selectedSegmentIndex == 0) {
+        _fill = QCQRColorFillSolid(QCQRColorFromUIColor(c1));
+    } else if (sender.selectedSegmentIndex == 1) {
+        if (QCQRStyleColorEqual(QCQRColorFromUIColor(c1), QCQRColorFromUIColor(c2))) {
+            c2 = [UIColor colorWithRed:0.0 green:0.42 blue:0.88 alpha:1.0];
+            _color2Well.selectedColor = c2;
+        }
+        if (_directionControl.selectedSegmentIndex == 3 || _fill.mode == QCQRColorFillModeRadialGradient) {
+            _fill = QCQRColorFillRadialGradient(QCQRColorFromUIColor(c1), QCQRColorFromUIColor(c2));
+        } else {
+            CGFloat angle = _fill.mode == QCQRColorFillModeLinearGradient ? _fill.angle : 45.0;
+            _fill = QCQRColorFillGradient(QCQRColorFromUIColor(c1), QCQRColorFromUIColor(c2), angle);
+        }
+    } else {
+        NSInteger pattern = _fill.patternIndex;
+        if (_customImage != nil && pattern < 0) {
+            _fill = QCQRColorFillImage(-1, QCQRColorFromUIColor(c1));
+        } else {
+            _fill = QCQRColorFillImage(pattern >= 0 ? pattern : 0, QCQRColorFromUIColor(c1));
+        }
+    }
+    [self refreshUI];
+    [self notifyChange];
+}
+
+- (void)colorWellChanged:(UIColorWell *)sender {
+    if (_isSyncing) { return; }
+    UIColor *color = sender.selectedColor ?: [UIColor blackColor];
+    if (sender == _color1Well) {
+        _fill.startColor = QCQRColorFromUIColor(color);
+        if (_fill.mode == QCQRColorFillModeSolid) {
+            _fill.endColor = _fill.startColor;
+        }
+    } else {
+        _fill.endColor = QCQRColorFromUIColor(color);
+    }
+    [self addRecentColor:color];
+    [self refreshUI];
+    [self notifyChange];
+}
+
+- (void)applyPaletteColor:(UIColor *)color {
+    if (color == nil) { return; }
+    BOOL useColor2 = (_fill.mode == QCQRColorFillModeLinearGradient ||
+                      _fill.mode == QCQRColorFillModeRadialGradient) &&
+                     _targetControl.selectedSegmentIndex == 1;
+    if (useColor2) {
+        _color2Well.selectedColor = color;
+        _fill.endColor = QCQRColorFromUIColor(color);
+    } else {
+        _color1Well.selectedColor = color;
+        _fill.startColor = QCQRColorFromUIColor(color);
+        if (_fill.mode == QCQRColorFillModeSolid) {
+            _fill.endColor = _fill.startColor;
+        }
+    }
+    [self addRecentColor:color];
+    [self refreshUI];
+    [self notifyChange];
+}
+
+- (void)paletteTapped:(UIButton *)sender {
+    NSArray<NSString *> *hexes = QCQRStylePaletteHexes();
+    if (sender.tag < 0 || (NSUInteger)sender.tag >= hexes.count) { return; }
+    [self applyPaletteColor:QCQRColorFromHex(hexes[(NSUInteger)sender.tag])];
+}
+
+- (void)recentColorTapped:(UIButton *)sender {
+    if (sender.tag < 0 || (NSUInteger)sender.tag >= _recentColors.count) { return; }
+    [self applyPaletteColor:_recentColors[(NSUInteger)sender.tag]];
+}
+
+- (void)directionChanged:(UISegmentedControl *)sender {
+    if (_isSyncing) { return; }
+    UIColor *c1 = _color1Well.selectedColor ?: [UIColor blackColor];
+    UIColor *c2 = _color2Well.selectedColor ?: c1;
+    if (sender.selectedSegmentIndex == 3) {
+        if (QCQRStyleColorEqual(QCQRColorFromUIColor(c1), QCQRColorFromUIColor(c2))) {
+            c2 = [UIColor colorWithRed:0.0 green:0.42 blue:0.88 alpha:1.0];
+            _color2Well.selectedColor = c2;
+        }
+        _fill = QCQRColorFillRadialGradient(QCQRColorFromUIColor(c1), QCQRColorFromUIColor(c2));
+    } else {
+        static const CGFloat angles[3] = {90.0, 0.0, 45.0};
+        NSInteger index = MIN(MAX(0, sender.selectedSegmentIndex), 2);
+        _fill.mode = QCQRColorFillModeLinearGradient;
+        _fill.startColor = QCQRColorFromUIColor(c1);
+        _fill.endColor = QCQRColorFromUIColor(c2);
+        _fill.angle = angles[index];
+        _fill.patternIndex = -1;
+    }
+    [self refreshUI];
+    [self notifyChange];
+}
+
+- (void)angleChanged:(UISlider *)sender {
+    if (_isSyncing) { return; }
+    CGFloat angle = round(sender.value / 5.0) * 5.0;
+    if (angle >= 360.0) { angle = 0.0; }
+    sender.value = (float)angle;
+    _fill.mode = QCQRColorFillModeLinearGradient;
+    _fill.angle = angle;
+    _fill.patternIndex = -1;
+    [self refreshUI];
+    [self notifyChange];
+}
+
+- (void)patternTapped:(UIButton *)sender {
+    _fill = QCQRColorFillImage(sender.tag, _fill.startColor);
+    [self refreshUI];
+    [self notifyChange];
+}
+
+- (void)uploadTapped {
+    PHPickerConfiguration *configuration = [[PHPickerConfiguration alloc] init];
+    configuration.filter = [PHPickerFilter imagesFilter];
+    configuration.selectionLimit = 1;
+    PHPickerViewController *picker = [[PHPickerViewController alloc] initWithConfiguration:configuration];
+    picker.delegate = self;
+    UIViewController *presenter = self.hostViewController;
+    if (presenter != nil) {
+        [presenter presentViewController:picker animated:YES completion:nil];
+    }
+}
+
+- (void)picker:(PHPickerViewController *)picker didFinishPicking:(NSArray<PHPickerResult *> *)results {
+    [picker dismissViewControllerAnimated:YES completion:nil];
+    PHPickerResult *first = results.firstObject;
+    if (!first) { return; }
+    NSItemProvider *provider = first.itemProvider;
+    if (![provider canLoadObjectOfClass:[UIImage class]]) { return; }
+    __weak typeof(self) weakSelf = self;
+    [provider loadObjectOfClass:[UIImage class] completionHandler:^(__kindof id<NSItemProviderReading> _Nullable object,
+                                                                    NSError * _Nullable error) {
+        (void)error;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            __strong typeof(weakSelf) strongSelf = weakSelf;
+            if (!strongSelf || ![object isKindOfClass:[UIImage class]]) { return; }
+            strongSelf->_customImage = (UIImage *)object;
+            strongSelf->_fill = QCQRColorFillImage(-1, strongSelf->_fill.startColor);
+            if (strongSelf->_fill.mode != QCQRColorFillModeImage) {
+                strongSelf->_fill.mode = QCQRColorFillModeImage;
+            }
+            [strongSelf refreshUI];
+            [strongSelf notifyChange];
+        });
+    }];
+}
+
+@end
+
+#pragma mark - Editor View Controller
+
+@interface QCQRCodeStyleEditorViewController () <PHPickerViewControllerDelegate>
+@end
+
+@implementation QCQRCodeStyleEditorViewController {
+    NSString *_payload;
+    QCQRCodeStyle _style;
+    UIImage *_logoImage;
+    UIImage *_foregroundImage;
+    UIImage *_backgroundImage;
+    QCQRGenerateOptions _baseOptions;
+    QCQRCodeStyleEditorApplyHandler _applyHandler;
+    NSInteger _quietZone;
+    NSInteger _version;
+    CGFloat _lastLogoScale;
+    NSString *_activePresetKey;
+
+    UIScrollView *_scrollView;
+    UIStackView *_contentStack;
+    UIImageView *_previewImageView;
+    UILabel *_previewPlaceholderLabel;
+    UILabel *_statusLabel;
+    NSArray<UIButton *> *_presetButtons;
+    NSArray<QCQRStyleChoiceView *> *_moduleChoices;
+    NSArray<QCQRStyleChoiceView *> *_eyeChoices;
+    QCQRFillEditorView *_dotFillEditor;
+    QCQRFillEditorView *_backgroundFillEditor;
+    UISwitch *_customEyeSwitch;
+    UIColorWell *_eyeFrameWell;
+    UIColorWell *_eyeBallWell;
+    UISwitch *_logoSwitch;
+    UIImageView *_logoImageView;
+    UIButton *_logoSelectButton;
+    UIButton *_logoDefaultButton;
+    UISegmentedControl *_logoShapeControl;
+    UISlider *_logoScaleSlider;
+    UILabel *_logoScaleValueLabel;
+    UISlider *_logoPaddingSlider;
+    UILabel *_logoPaddingValueLabel;
+    UIColorWell *_logoBackgroundWell;
+    UIStepper *_quietZoneStepper;
+    UILabel *_quietZoneValueLabel;
+    UIStepper *_versionStepper;
+    UILabel *_versionValueLabel;
+}
+
+#pragma mark - Life Cycle
+
+- (instancetype)initWithPayload:(NSString *)payload
+                          style:(QCQRCodeStyle)style
+                      logoImage:(nullable UIImage *)logoImage
+                foregroundImage:(nullable UIImage *)foregroundImage
+                backgroundImage:(nullable UIImage *)backgroundImage
+                        options:(QCQRGenerateOptions)options
+                   applyHandler:(QCQRCodeStyleEditorApplyHandler)applyHandler {
+    self = [super initWithNibName:nil bundle:nil];
+    if (self) {
+        _payload = [payload copy] ?: @"";
+        _style = style;
+        _logoImage = logoImage;
+        _foregroundImage = foregroundImage;
+        _backgroundImage = backgroundImage;
+        _baseOptions = options;
+        _applyHandler = [applyHandler copy];
+        _quietZone = MIN(MAX(0, options.quietZone), 32);
+        _version = MIN(MAX(0, options.version), 40);
+        _lastLogoScale = (style.logoScale > 0.0) ? MIN(MAX(0.06, style.logoScale), 0.35) : 0.22;
+        _activePresetKey = [self matchedPresetKeyForStyle:style];
+    }
+    return self;
+}
+
 - (NSArray<NSDictionary<NSString *, NSString *> *> *)presetDefinitions {
     return @[
         @{ @"key": @"classic", @"title": @"经典" },
@@ -165,6 +1172,43 @@ static QCQRColor QCQRColorFromUIColor(UIColor *color) {
     ];
 }
 
+- (NSArray<NSDictionary<NSString *, id> *> *)moduleShapeDefinitions {
+    return @[
+        @{ @"title": @"普通", @"shape": @(QCQRModuleShapeSquare) },
+        @{ @"title": @"液化", @"shape": @(QCQRModuleShapeLiquid) },
+        @{ @"title": @"圆液化", @"shape": @(QCQRModuleShapeLiquidRound) },
+        @{ @"title": @"条纹", @"shape": @(QCQRModuleShapeStripe) },
+        @{ @"title": @"横条纹", @"shape": @(QCQRModuleShapeHStripe) },
+        @{ @"title": @"竖条纹", @"shape": @(QCQRModuleShapeVStripe) },
+        @{ @"title": @"瓷砖", @"shape": @(QCQRModuleShapeTile) },
+        @{ @"title": @"大圆点", @"shape": @(QCQRModuleShapeCircle) },
+        @{ @"title": @"小圆点", @"shape": @(QCQRModuleShapeDotSmall) },
+        @{ @"title": @"粗星形", @"shape": @(QCQRModuleShapeStar) },
+        @{ @"title": @"细星形", @"shape": @(QCQRModuleShapeStarThin) },
+        @{ @"title": @"网格", @"shape": @(QCQRModuleShapeGrid) },
+        @{ @"title": @"菱形", @"shape": @(QCQRModuleShapeDiamond) },
+        @{ @"title": @"小方点", @"shape": @(QCQRModuleShapeDotSquare) },
+    ];
+}
+
+- (NSArray<NSDictionary<NSString *, id> *> *)eyeStyleDefinitions {
+    return @[
+        @{ @"title": @"方正", @"frame": @(QCQREyeShapeSquare), @"ball": @(QCQREyeShapeSquare) },
+        @{ @"title": @"圆角", @"frame": @(QCQREyeShapeRounded), @"ball": @(QCQREyeShapeCircle) },
+        @{ @"title": @"粗圆角", @"frame": @(QCQREyeShapeRoundedBold), @"ball": @(QCQREyeShapeRoundedBold) },
+        @{ @"title": @"中圆角", @"frame": @(QCQREyeShapeRoundedMedium), @"ball": @(QCQREyeShapeRoundedMedium) },
+        @{ @"title": @"细圆角", @"frame": @(QCQREyeShapeRoundedThin), @"ball": @(QCQREyeShapeRoundedThin) },
+        @{ @"title": @"粗圆形", @"frame": @(QCQREyeShapeCircleBold), @"ball": @(QCQREyeShapeCircleBold) },
+        @{ @"title": @"细圆形", @"frame": @(QCQREyeShapeCircleThin), @"ball": @(QCQREyeShapeCircleThin) },
+        @{ @"title": @"菱形", @"frame": @(QCQREyeShapeCircleBold), @"ball": @(QCQREyeShapeDiamond) },
+        @{ @"title": @"星形", @"frame": @(QCQREyeShapeCircleBold), @"ball": @(QCQREyeShapeStar) },
+        @{ @"title": @"气泡", @"frame": @(QCQREyeShapeBubble), @"ball": @(QCQREyeShapeRoundedBold) },
+        @{ @"title": @"眼睛", @"frame": @(QCQREyeShapeEye), @"ball": @(QCQREyeShapeRoundedBold) },
+        @{ @"title": @"单圆角", @"frame": @(QCQREyeShapeSingleRounded), @"ball": @(QCQREyeShapeRoundedBold) },
+        @{ @"title": @"四码眼", @"frame": @(QCQREyeShapeFourEye), @"ball": @(QCQREyeShapeFourEye) },
+    ];
+}
+
 - (nullable NSString *)matchedPresetKeyForStyle:(QCQRCodeStyle)style {
     for (NSDictionary<NSString *, NSString *> *preset in [self presetDefinitions]) {
         QCQRCodeStyle candidate = QCQRCodeStylePreset(preset[@"key"]);
@@ -175,7 +1219,6 @@ static QCQRColor QCQRColorFromUIColor(UIColor *color) {
     return nil;
 }
 
-/// 当前用于预览/生成的 Logo：选择过相册图片则用相册图片，否则回退内置默认 Logo。
 - (UIImage *)resolvedLogoImage {
     return _logoImage ?: QCDemoGenerateDefaultQRLogoImage();
 }
@@ -246,7 +1289,6 @@ static QCQRColor QCQRColorFromUIColor(UIColor *color) {
     stackWidth.priority = UILayoutPriorityDefaultHigh;
     stackWidth.active = YES;
 
-    // 顶部实时预览
     UIView *previewContainer = [[UIView alloc] init];
     previewContainer.backgroundColor = [UIColor whiteColor];
     previewContainer.layer.cornerRadius = 16.0;
@@ -360,6 +1402,38 @@ static QCQRColor QCQRColorFromUIColor(UIColor *color) {
     return card;
 }
 
+- (UIView *)makeDivider {
+    UIView *view = [[UIView alloc] init];
+    view.translatesAutoresizingMaskIntoConstraints = NO;
+    view.backgroundColor = [UIColor separatorColor];
+    [view.heightAnchor constraintEqualToConstant:1.0 / UIScreen.mainScreen.scale].active = YES;
+    return view;
+}
+
+- (UIStackView *)makeChoiceGrid:(NSArray<UIView *> *)choices columns:(NSInteger)columns {
+    UIStackView *grid = [[UIStackView alloc] init];
+    grid.axis = UILayoutConstraintAxisVertical;
+    grid.spacing = 4.0;
+    for (NSUInteger start = 0; start < choices.count; start += (NSUInteger)MAX(1, columns)) {
+        UIStackView *row = [[UIStackView alloc] init];
+        row.axis = UILayoutConstraintAxisHorizontal;
+        row.distribution = UIStackViewDistributionFillEqually;
+        row.spacing = 4.0;
+        for (NSInteger col = 0; col < columns; col++) {
+            NSUInteger index = start + (NSUInteger)col;
+            if (index < choices.count) {
+                [row addArrangedSubview:choices[index]];
+            } else {
+                UIView *spacer = [[UIView alloc] init];
+                [spacer.heightAnchor constraintEqualToConstant:52.0].active = YES;
+                [row addArrangedSubview:spacer];
+            }
+        }
+        [grid addArrangedSubview:row];
+    }
+    return grid;
+}
+
 - (void)buildPresetSection {
     UIScrollView *presetScroll = [[UIScrollView alloc] init];
     presetScroll.showsHorizontalScrollIndicator = NO;
@@ -402,21 +1476,43 @@ static QCQRColor QCQRColorFromUIColor(UIColor *color) {
 }
 
 - (void)buildShapeSection {
-    _moduleShapeControl = [[UISegmentedControl alloc] initWithItems:@[@"方形", @"圆角", @"圆形", @"菱形", @"星形", @"横条"]];
-    _moduleShapeControl.accessibilityLabel = @"码点形状";
-    [_moduleShapeControl addTarget:self action:@selector(moduleShapeChanged:) forControlEvents:UIControlEventValueChanged];
-    _eyeFrameControl = [[UISegmentedControl alloc] initWithItems:@[@"方形", @"圆角", @"圆形", @"菱形"]];
-    _eyeFrameControl.accessibilityLabel = @"码眼外框形状";
-    [_eyeFrameControl addTarget:self action:@selector(eyeFrameChanged:) forControlEvents:UIControlEventValueChanged];
-    _eyeBallControl = [[UISegmentedControl alloc] initWithItems:@[@"方形", @"圆角", @"圆形", @"菱形"]];
-    _eyeBallControl.accessibilityLabel = @"码眼内点形状";
-    [_eyeBallControl addTarget:self action:@selector(eyeBallChanged:) forControlEvents:UIControlEventValueChanged];
+    NSArray<NSDictionary<NSString *, id> *> *moduleDefs = [self moduleShapeDefinitions];
+    NSMutableArray<QCQRStyleChoiceView *> *moduleChoices = [NSMutableArray array];
+    for (NSUInteger i = 0; i < moduleDefs.count; i++) {
+        QCQRModuleShape shape = (QCQRModuleShape)[moduleDefs[i][@"shape"] integerValue];
+        UIImage *icon = QCQRStyleIconImage(CGSizeMake(28.0, 28.0), ^(CGContextRef ctx, CGRect rect) {
+            QCQRDrawModuleGlyph(ctx, rect, shape);
+        });
+        QCQRStyleChoiceView *choice = [[QCQRStyleChoiceView alloc] initWithTitle:moduleDefs[i][@"title"] image:icon];
+        choice.tag = (NSInteger)i;
+        [choice addTarget:self action:@selector(moduleChoiceTapped:) forControlEvents:UIControlEventTouchUpInside];
+        [moduleChoices addObject:choice];
+    }
+    _moduleChoices = [moduleChoices copy];
 
+    NSArray<NSDictionary<NSString *, id> *> *eyeDefs = [self eyeStyleDefinitions];
+    NSMutableArray<QCQRStyleChoiceView *> *eyeChoices = [NSMutableArray array];
+    for (NSUInteger i = 0; i < eyeDefs.count; i++) {
+        QCQREyeShape frame = (QCQREyeShape)[eyeDefs[i][@"frame"] integerValue];
+        QCQREyeShape ball = (QCQREyeShape)[eyeDefs[i][@"ball"] integerValue];
+        UIImage *icon = QCQRStyleIconImage(CGSizeMake(28.0, 28.0), ^(CGContextRef ctx, CGRect rect) {
+            QCQRDrawEyeGlyph(ctx, rect, frame, ball);
+        });
+        QCQRStyleChoiceView *choice = [[QCQRStyleChoiceView alloc] initWithTitle:eyeDefs[i][@"title"] image:icon];
+        choice.tag = (NSInteger)i;
+        [choice addTarget:self action:@selector(eyeChoiceTapped:) forControlEvents:UIControlEventTouchUpInside];
+        [eyeChoices addObject:choice];
+    }
+    _eyeChoices = [eyeChoices copy];
+
+    UILabel *moduleTitle = [self makeRowTitle:@"码点形状"];
+    UILabel *eyeTitle = [self makeRowTitle:@"码眼形状"];
     UIView *card = [self makeCardWithViews:@[
         [self makeGroupTitle:@"码点与码眼形状"],
-        [self makeRowWithTitle:@"码点" control:_moduleShapeControl],
-        [self makeRowWithTitle:@"码眼外框" control:_eyeFrameControl],
-        [self makeRowWithTitle:@"码眼内点" control:_eyeBallControl],
+        moduleTitle,
+        [self makeChoiceGrid:moduleChoices columns:7],
+        eyeTitle,
+        [self makeChoiceGrid:eyeChoices columns:7],
     ]];
     [_contentStack addArrangedSubview:card];
 }
@@ -440,6 +1536,7 @@ static QCQRColor QCQRColorFromUIColor(UIColor *color) {
     row.alignment = UIStackViewAlignmentCenter;
     row.spacing = 10.0;
     UILabel *label = [self makeRowTitle:title];
+    [label.widthAnchor constraintGreaterThanOrEqualToConstant:78.0].active = YES;
     [row addArrangedSubview:label];
     for (UIView *view in wells) {
         [row addArrangedSubview:view];
@@ -451,50 +1548,53 @@ static QCQRColor QCQRColorFromUIColor(UIColor *color) {
 }
 
 - (void)buildColorSection {
-    _dotFillModeControl = [[UISegmentedControl alloc] initWithItems:@[@"纯色", @"线性渐变"]];
-    _dotFillModeControl.accessibilityLabel = @"码点填充方式";
-    [_dotFillModeControl addTarget:self action:@selector(dotFillModeChanged:) forControlEvents:UIControlEventValueChanged];
+    __weak typeof(self) weakSelf = self;
+    _dotFillEditor = [[QCQRFillEditorView alloc] initWithTitle:@"码颜色"
+                                                         fill:_style.dotFill
+                                                  customImage:_foregroundImage
+                                                     onChange:^(QCQRColorFill fill, UIImage * _Nullable customImage) {
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (!strongSelf) { return; }
+        strongSelf->_style.dotFill = fill;
+        if (fill.mode == QCQRColorFillModeImage) {
+            strongSelf->_foregroundImage = customImage;
+        }
+        [strongSelf markStyleCustomized];
+        [strongSelf schedulePreview];
+    }];
+    _dotFillEditor.hostViewController = self;
 
-    _dotStartWell = [self makeColorWellWithAccessibilityLabel:@"码点起始颜色" action:@selector(dotStartColorChanged:)];
-    _dotEndWell = [self makeColorWellWithAccessibilityLabel:@"码点结束颜色" action:@selector(dotEndColorChanged:)];
-
-    UILabel *arrowLabel = [[UILabel alloc] init];
-    arrowLabel.text = @"→";
-    arrowLabel.textColor = [UIColor tertiaryLabelColor];
-    arrowLabel.font = [UIFont systemFontOfSize:14.0];
-    [arrowLabel setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
-
-    _angleValueLabel = [[UILabel alloc] init];
-    _angleValueLabel.font = [UIFont monospacedDigitSystemFontOfSize:12.0 weight:UIFontWeightRegular];
-    _angleValueLabel.textColor = [UIColor secondaryLabelColor];
-    _angleValueLabel.textAlignment = NSTextAlignmentRight;
-    _angleValueLabel.translatesAutoresizingMaskIntoConstraints = NO;
-    [_angleValueLabel.widthAnchor constraintEqualToConstant:46.0].active = YES;
-
-    _angleSlider = [[UISlider alloc] init];
-    _angleSlider.minimumValue = 0.0;
-    _angleSlider.maximumValue = 360.0;
-    _angleSlider.accessibilityLabel = @"渐变角度";
-    [_angleSlider addTarget:self action:@selector(angleChanged:) forControlEvents:UIControlEventValueChanged];
+    _backgroundFillEditor = [[QCQRFillEditorView alloc] initWithTitle:@"码背景色"
+                                                                fill:_style.backgroundFill
+                                                         customImage:_backgroundImage
+                                                            onChange:^(QCQRColorFill fill, UIImage * _Nullable customImage) {
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (!strongSelf) { return; }
+        strongSelf->_style.backgroundFill = fill;
+        if (fill.mode == QCQRColorFillModeImage) {
+            strongSelf->_backgroundImage = customImage;
+        }
+        [strongSelf markStyleCustomized];
+        [strongSelf schedulePreview];
+    }];
+    _backgroundFillEditor.hostViewController = self;
 
     _customEyeSwitch = [[UISwitch alloc] init];
     _customEyeSwitch.accessibilityLabel = @"自定义码眼颜色";
     [_customEyeSwitch addTarget:self action:@selector(customEyeSwitchChanged:) forControlEvents:UIControlEventValueChanged];
+    _eyeFrameWell = [self makeColorWellWithAccessibilityLabel:@"码外眼颜色" action:@selector(eyeFrameColorChanged:)];
+    _eyeBallWell = [self makeColorWellWithAccessibilityLabel:@"码内眼颜色" action:@selector(eyeBallColorChanged:)];
 
-    _eyeFrameWell = [self makeColorWellWithAccessibilityLabel:@"码眼外框颜色" action:@selector(eyeFrameColorChanged:)];
-    _eyeBallWell = [self makeColorWellWithAccessibilityLabel:@"码眼内点颜色" action:@selector(eyeBallColorChanged:)];
-    _backgroundWell = [self makeColorWellWithAccessibilityLabel:@"背景颜色" action:@selector(backgroundChanged:)];
-
-    NSArray<UIView *> *dotColorCard = @[
-        [self makeGroupTitle:@"颜色"],
-        [self makeRowWithTitle:@"码点填充" control:_dotFillModeControl],
-        [self makeColorRowWithTitle:@"码点颜色" wells:@[_dotStartWell, arrowLabel, _dotEndWell] extras:@[]],
-        [self makeColorRowWithTitle:@"渐变角度" wells:@[] extras:@[_angleSlider, _angleValueLabel]],
-        [self makeRowWithTitle:@"自定义码眼" control:_customEyeSwitch],
-        [self makeColorRowWithTitle:@"外框 / 内点" wells:@[_eyeFrameWell, _eyeBallWell] extras:@[]],
-        [self makeColorRowWithTitle:@"背景颜色" wells:@[_backgroundWell] extras:@[]],
-    ];
-    UIView *card = [self makeCardWithViews:dotColorCard];
+    UIView *card = [self makeCardWithViews:@[
+        [self makeGroupTitle:@"颜色与填充"],
+        _dotFillEditor,
+        [self makeDivider],
+        _backgroundFillEditor,
+        [self makeDivider],
+        [self makeRowWithTitle:@"自定义码眼颜色" control:_customEyeSwitch],
+        [self makeColorRowWithTitle:@"码外眼颜色" wells:@[_eyeFrameWell] extras:@[]],
+        [self makeColorRowWithTitle:@"码内眼颜色" wells:@[_eyeBallWell] extras:@[]],
+    ]];
     [_contentStack addArrangedSubview:card];
 }
 
@@ -620,20 +1720,23 @@ static QCQRColor QCQRColorFromUIColor(UIColor *color) {
 #pragma mark - Control Sync
 
 - (void)syncControlsFromStyle {
-    _moduleShapeControl.selectedSegmentIndex = (NSInteger)_style.moduleShape;
-    _eyeFrameControl.selectedSegmentIndex = (NSInteger)_style.eyeFrameShape;
-    _eyeBallControl.selectedSegmentIndex = (NSInteger)_style.eyeBallShape;
-    _dotFillModeControl.selectedSegmentIndex = (_style.dotFill.mode == QCQRColorFillModeLinearGradient) ? 1 : 0;
-    _dotStartWell.selectedColor = QCQRUIColorFromColor(_style.dotFill.startColor);
-    _dotEndWell.selectedColor = QCQRUIColorFromColor(_style.dotFill.mode == QCQRColorFillModeLinearGradient
-                                                     ? _style.dotFill.endColor : _style.dotFill.startColor);
-    _angleSlider.value = (float)_style.dotFill.angle;
-    _angleValueLabel.text = [NSString stringWithFormat:@"%.0f°", _style.dotFill.angle];
+    NSArray<NSDictionary<NSString *, id> *> *moduleDefs = [self moduleShapeDefinitions];
+    for (NSUInteger i = 0; i < _moduleChoices.count && i < moduleDefs.count; i++) {
+        _moduleChoices[i].chosen = ((QCQRModuleShape)[moduleDefs[i][@"shape"] integerValue] == _style.moduleShape);
+    }
+    NSArray<NSDictionary<NSString *, id> *> *eyeDefs = [self eyeStyleDefinitions];
+    for (NSUInteger i = 0; i < _eyeChoices.count && i < eyeDefs.count; i++) {
+        QCQREyeShape frame = (QCQREyeShape)[eyeDefs[i][@"frame"] integerValue];
+        QCQREyeShape ball = (QCQREyeShape)[eyeDefs[i][@"ball"] integerValue];
+        _eyeChoices[i].chosen = (frame == _style.eyeFrameShape && ball == _style.eyeBallShape);
+    }
+
+    [_dotFillEditor configureWithFill:_style.dotFill customImage:_foregroundImage];
+    [_backgroundFillEditor configureWithFill:_style.backgroundFill customImage:_backgroundImage];
 
     _customEyeSwitch.on = _style.customEyeColors;
     _eyeFrameWell.selectedColor = QCQRUIColorFromColor(_style.eyeFrameFill.startColor);
     _eyeBallWell.selectedColor = QCQRUIColorFromColor(_style.eyeBallFill.startColor);
-    _backgroundWell.selectedColor = QCQRUIColorFromColor(_style.backgroundFill.startColor);
     [self refreshColorControlsEnabledState];
 
     _logoSwitch.on = (_style.logoScale > 0.0);
@@ -652,20 +1755,11 @@ static QCQRColor QCQRColorFromUIColor(UIColor *color) {
 }
 
 - (void)refreshColorControlsEnabledState {
-    BOOL gradient = (_dotFillModeControl.selectedSegmentIndex == 1);
-    _dotEndWell.enabled = gradient;
-    _dotEndWell.alpha = gradient ? 1.0 : 0.35;
-    _angleSlider.enabled = gradient;
-    _angleSlider.alpha = gradient ? 1.0 : 0.35;
-    _angleValueLabel.alpha = gradient ? 1.0 : 0.35;
-
     BOOL customEye = _customEyeSwitch.isOn;
     _eyeFrameWell.enabled = customEye;
     _eyeFrameWell.alpha = customEye ? 1.0 : 0.35;
     _eyeBallWell.enabled = customEye;
     _eyeBallWell.alpha = customEye ? 1.0 : 0.35;
-    _eyeFrameControl.enabled = YES;
-    _eyeBallControl.enabled = YES;
 }
 
 - (void)refreshLogoValueLabels {
@@ -726,16 +1820,18 @@ static QCQRColor QCQRColorFromUIColor(UIColor *color) {
         return;
     }
     NSError *error = nil;
-    UIImage *image = QCDemoGenerateConfiguredQRImageWithPayload(_payload,
-                                                                _baseOptions.errorCorrectionLevel,
-                                                                360,
-                                                                _quietZone,
-                                                                _version,
-                                                                _baseOptions.maskPattern,
-                                                                _baseOptions.boostErrorCorrection,
-                                                                _style,
-                                                                [self resolvedLogoImage],
-                                                                &error);
+    UIImage *image = QCDemoGenerateConfiguredQRImageWithPayloadAndFillImages(_payload,
+                                                                             _baseOptions.errorCorrectionLevel,
+                                                                             360,
+                                                                             _quietZone,
+                                                                             _version,
+                                                                             _baseOptions.maskPattern,
+                                                                             _baseOptions.boostErrorCorrection,
+                                                                             _style,
+                                                                             [self resolvedLogoImage],
+                                                                             _foregroundImage,
+                                                                             _backgroundImage,
+                                                                             &error);
     if (image != nil) {
         _previewImageView.image = image;
         _previewPlaceholderLabel.hidden = YES;
@@ -754,11 +1850,11 @@ static QCQRColor QCQRColorFromUIColor(UIColor *color) {
 
 - (void)presetTapped:(UIButton *)sender {
     NSArray<NSDictionary<NSString *, NSString *> *> *defs = [self presetDefinitions];
-    if (sender.tag < 0 || (NSUInteger)sender.tag >= defs.count) {
-        return;
-    }
+    if (sender.tag < 0 || (NSUInteger)sender.tag >= defs.count) { return; }
     NSString *key = defs[(NSUInteger)sender.tag][@"key"];
     _style = QCQRCodeStylePreset(key);
+    _foregroundImage = nil;
+    _backgroundImage = nil;
     _activePresetKey = key;
     _lastLogoScale = (_style.logoScale > 0.0) ? MIN(MAX(0.06, _style.logoScale), 0.35) : _lastLogoScale;
     [self syncControlsFromStyle];
@@ -766,75 +1862,37 @@ static QCQRColor QCQRColorFromUIColor(UIColor *color) {
     [self refreshPreviewNow];
 }
 
-- (void)moduleShapeChanged:(UISegmentedControl *)sender {
-    if (sender.selectedSegmentIndex < QCQRModuleShapeSquare || sender.selectedSegmentIndex > QCQRModuleShapeBar) {
-        return;
-    }
-    _style.moduleShape = (QCQRModuleShape)sender.selectedSegmentIndex;
-    [self markStyleCustomized];
-    [self schedulePreview];
-}
-
-- (void)eyeFrameChanged:(UISegmentedControl *)sender {
-    if (sender.selectedSegmentIndex < QCQREyeShapeSquare || sender.selectedSegmentIndex > QCQREyeShapeDiamond) {
-        return;
-    }
-    _style.eyeFrameShape = (QCQREyeShape)sender.selectedSegmentIndex;
-    [self markStyleCustomized];
-    [self schedulePreview];
-}
-
-- (void)eyeBallChanged:(UISegmentedControl *)sender {
-    if (sender.selectedSegmentIndex < QCQREyeShapeSquare || sender.selectedSegmentIndex > QCQREyeShapeDiamond) {
-        return;
-    }
-    _style.eyeBallShape = (QCQREyeShape)sender.selectedSegmentIndex;
-    [self markStyleCustomized];
-    [self schedulePreview];
-}
-
-- (void)dotFillModeChanged:(UISegmentedControl *)sender {
-    BOOL gradient = (sender.selectedSegmentIndex == 1);
-    if (gradient) {
-        QCQRColor start = _style.dotFill.startColor;
-        QCQRColor end = _style.dotFill.endColor;
-        if (QCQRStyleColorEqual(start, end)) {
-            end = QCQRColorMake(0.0, 0.42, 0.88, 1.0);
-        }
-        _style.dotFill = QCQRColorFillGradient(start, end, fabs(_style.dotFill.angle) < 0.5 ? 45.0 : _style.dotFill.angle);
-    } else {
-        _style.dotFill = QCQRColorFillSolid(_style.dotFill.startColor);
-    }
-    [self syncControlsFromStyle];
-    [self markStyleCustomized];
-    [self refreshPreviewNow];
-}
-
-- (void)dotStartColorChanged:(UIColorWell *)sender {
-    _style.dotFill.startColor = QCQRColorFromUIColor(sender.selectedColor);
-    if (_style.dotFill.mode == QCQRColorFillModeSolid) {
-        _style.dotFill.endColor = _style.dotFill.startColor;
+- (void)moduleChoiceTapped:(QCQRStyleChoiceView *)sender {
+    NSArray<NSDictionary<NSString *, id> *> *defs = [self moduleShapeDefinitions];
+    if (sender.tag < 0 || (NSUInteger)sender.tag >= defs.count) { return; }
+    _style.moduleShape = (QCQRModuleShape)[defs[(NSUInteger)sender.tag][@"shape"] integerValue];
+    for (QCQRStyleChoiceView *choice in _moduleChoices) {
+        choice.chosen = (choice == sender);
     }
     [self markStyleCustomized];
     [self schedulePreview];
 }
 
-- (void)dotEndColorChanged:(UIColorWell *)sender {
-    _style.dotFill.endColor = QCQRColorFromUIColor(sender.selectedColor);
-    [self markStyleCustomized];
-    [self schedulePreview];
-}
-
-- (void)angleChanged:(UISlider *)sender {
-    CGFloat angle = round(sender.value / 5.0) * 5.0;
-    sender.value = (float)angle;
-    _style.dotFill.angle = angle;
-    _angleValueLabel.text = [NSString stringWithFormat:@"%.0f°", angle];
+- (void)eyeChoiceTapped:(QCQRStyleChoiceView *)sender {
+    NSArray<NSDictionary<NSString *, id> *> *defs = [self eyeStyleDefinitions];
+    if (sender.tag < 0 || (NSUInteger)sender.tag >= defs.count) { return; }
+    _style.eyeFrameShape = (QCQREyeShape)[defs[(NSUInteger)sender.tag][@"frame"] integerValue];
+    _style.eyeBallShape = (QCQREyeShape)[defs[(NSUInteger)sender.tag][@"ball"] integerValue];
+    for (QCQRStyleChoiceView *choice in _eyeChoices) {
+        choice.chosen = (choice == sender);
+    }
     [self markStyleCustomized];
     [self schedulePreview];
 }
 
 - (void)customEyeSwitchChanged:(UISwitch *)sender {
+    if (sender.isOn && !_style.customEyeColors) {
+        QCQRColor color = _style.dotFill.startColor;
+        _style.eyeFrameFill = QCQRColorFillSolid(color);
+        _style.eyeBallFill = QCQRColorFillSolid(color);
+        _eyeFrameWell.selectedColor = QCQRUIColorFromColor(color);
+        _eyeBallWell.selectedColor = QCQRUIColorFromColor(color);
+    }
     _style.customEyeColors = sender.isOn;
     [self refreshColorControlsEnabledState];
     [self markStyleCustomized];
@@ -853,19 +1911,11 @@ static QCQRColor QCQRColorFromUIColor(UIColor *color) {
     [self schedulePreview];
 }
 
-- (void)backgroundChanged:(UIColorWell *)sender {
-    _style.backgroundFill = QCQRColorFillSolid(QCQRColorFromUIColor(sender.selectedColor));
-    [self markStyleCustomized];
-    [self schedulePreview];
-}
-
 - (void)logoSwitchChanged:(UISwitch *)sender {
     if (sender.isOn) {
         _style.logoScale = MIN(MAX(0.06, _lastLogoScale), 0.35);
     } else {
-        if (_style.logoScale > 0.0) {
-            _lastLogoScale = _style.logoScale;
-        }
+        if (_style.logoScale > 0.0) { _lastLogoScale = _style.logoScale; }
         _style.logoScale = 0.0;
     }
     [self refreshLogoValueLabels];
@@ -891,24 +1941,19 @@ static QCQRColor QCQRColorFromUIColor(UIColor *color) {
 }
 
 - (void)picker:(PHPickerViewController *)picker didFinishPicking:(NSArray<PHPickerResult *> *)results {
+    // 该代理只用于 Logo；自定义填充图的 PHPicker 由 QCQRFillEditorView 自行处理。
     [picker dismissViewControllerAnimated:YES completion:nil];
     PHPickerResult *first = results.firstObject;
-    if (!first) {
-        return;
-    }
+    if (!first) { return; }
     NSItemProvider *provider = first.itemProvider;
-    if (![provider canLoadObjectOfClass:[UIImage class]]) {
-        return;
-    }
+    if (![provider canLoadObjectOfClass:[UIImage class]]) { return; }
     __weak typeof(self) weakSelf = self;
     [provider loadObjectOfClass:[UIImage class] completionHandler:^(__kindof id<NSItemProviderReading> _Nullable object,
                                                                     NSError * _Nullable error) {
         (void)error;
         dispatch_async(dispatch_get_main_queue(), ^{
             __strong typeof(weakSelf) strongSelf = weakSelf;
-            if (!strongSelf || ![object isKindOfClass:[UIImage class]]) {
-                return;
-            }
+            if (!strongSelf || ![object isKindOfClass:[UIImage class]]) { return; }
             strongSelf->_logoImage = (UIImage *)object;
             strongSelf->_logoImageView.image = [strongSelf resolvedLogoImage];
             if (strongSelf->_style.logoScale <= 0.0) {
@@ -973,7 +2018,7 @@ static QCQRColor QCQRColorFromUIColor(UIColor *color) {
 - (void)applyTapped {
     [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(refreshPreviewNow) object:nil];
     if (_applyHandler != nil) {
-        _applyHandler(_style, _logoImage, _quietZone, _version);
+        _applyHandler(_style, _logoImage, _foregroundImage, _backgroundImage, _quietZone, _version);
     }
     [self dismissViewControllerAnimated:YES completion:nil];
 }

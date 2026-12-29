@@ -90,6 +90,10 @@
 @property (nonatomic, strong) UILabel *qrLogoNameLabel;
 /// 用户从相册选择的 Logo；为空时使用 Demo 内置默认 Logo。
 @property (nonatomic, strong, nullable) UIImage *selectedLogoImage;
+/// 样式编辑器选择的自定义前景图（码点填充图片）。
+@property (nonatomic, strong, nullable) UIImage *selectedForegroundFillImage;
+/// 样式编辑器选择的自定义背景图。
+@property (nonatomic, strong, nullable) UIImage *selectedBackgroundFillImage;
 /// 非旧版花式样式时用户选择的纠错等级索引，切换到旧版花式样式时暂存以便恢复。
 @property (nonatomic, assign) NSInteger classicECLevelIndex;
 /// 生成/保存状态提示。
@@ -805,14 +809,18 @@
 
 /// 字符串化码点形状名称。
 - (NSString *)moduleShapeDisplayName:(QCQRModuleShape)shape {
-    NSArray<NSString *> *names = @[@"方形", @"圆角", @"圆形", @"菱形", @"星形", @"横条"];
+    NSArray<NSString *> *names = @[@"方形", @"圆角", @"圆形", @"菱形", @"星形", @"横条",
+                                   @"液化", @"圆液化", @"条纹", @"横条纹", @"竖条纹", @"瓷砖",
+                                   @"小圆点", @"细星形", @"网格", @"小方点"];
     NSInteger index = (NSInteger)shape;
     return (index >= 0 && index < (NSInteger)names.count) ? names[(NSUInteger)index] : @"方形";
 }
 
 /// 字符串化码眼形状名称。
 - (NSString *)eyeShapeDisplayName:(QCQREyeShape)shape {
-    NSArray<NSString *> *names = @[@"方形", @"圆角", @"圆形", @"菱形"];
+    NSArray<NSString *> *names = @[@"方形", @"圆角", @"圆形", @"菱形", @"粗圆角", @"中圆角",
+                                   @"细圆角", @"粗圆形", @"细圆形", @"星形", @"气泡", @"眼睛",
+                                   @"单圆角", @"四码眼"];
     NSInteger index = (NSInteger)shape;
     return (index >= 0 && index < (NSInteger)names.count) ? names[(NSUInteger)index] : @"方形";
 }
@@ -868,9 +876,14 @@
     } else {
         QCQRCodeStyle style = self.qrCodeStyle;
         NSString *prefix = [self activePresetTitle] ?: @"自定义";
-        NSString *fillText = (style.dotFill.mode == QCQRColorFillModeLinearGradient)
-            ? [NSString stringWithFormat:@"渐变 %.0f°", style.dotFill.angle]
-            : @"纯色";
+        NSString *fillText = @"纯色";
+        if (style.dotFill.mode == QCQRColorFillModeLinearGradient) {
+            fillText = [NSString stringWithFormat:@"渐变 %.0f°", style.dotFill.angle];
+        } else if (style.dotFill.mode == QCQRColorFillModeRadialGradient) {
+            fillText = @"径向渐变";
+        } else if (style.dotFill.mode == QCQRColorFillModeImage) {
+            fillText = (style.dotFill.patternIndex >= 0) ? @"前景图" : @"自定义前景图";
+        }
         NSMutableString *summary = [NSMutableString stringWithFormat:@"%@ · 码点%@ · 码眼%@/%@ · %@ · 静区 %ld",
                                     prefix,
                                     [self moduleShapeDisplayName:style.moduleShape],
@@ -1049,6 +1062,8 @@
         self.selectedLegacyStyle = QCQRImageStyleClassic;
         self.activeQRPresetKey = key;
         self.qrCodeStyle = QCQRCodeStylePreset(key);
+        self.selectedForegroundFillImage = nil;
+        self.selectedBackgroundFillImage = nil;
     }
     [self applyQRStyleAppearance];
     [self regeneratePreviewIfPossible];
@@ -1061,6 +1076,8 @@
     __weak typeof(self) weakSelf = self;
     QCQRCodeStyleEditorApplyHandler handler = ^(QCQRCodeStyle style,
                                                  UIImage * _Nullable logoImage,
+                                                 UIImage * _Nullable foregroundImage,
+                                                 UIImage * _Nullable backgroundImage,
                                                  NSInteger quietZone,
                                                  NSInteger version) {
         __strong typeof(weakSelf) strongSelf = weakSelf;
@@ -1071,6 +1088,8 @@
         strongSelf.selectedLegacyStyle = QCQRImageStyleClassic;
         strongSelf.activeQRPresetKey = nil;
         strongSelf.selectedLogoImage = logoImage;
+        strongSelf.selectedForegroundFillImage = foregroundImage;
+        strongSelf.selectedBackgroundFillImage = backgroundImage;
         strongSelf.qrQuietZone = quietZone;
         strongSelf.qrVersion = version;
         [strongSelf applyQRStyleAppearance];
@@ -1080,8 +1099,10 @@
         [[QCQRCodeStyleEditorViewController alloc] initWithPayload:[self trimmedPayloadText]
                                                              style:self.qrCodeStyle
                                                          logoImage:self.selectedLogoImage
-                                                            options:options
-                                                      applyHandler:handler];
+                                                   foregroundImage:self.selectedForegroundFillImage
+                                                   backgroundImage:self.selectedBackgroundFillImage
+                                                           options:options
+                                                     applyHandler:handler];
     UINavigationController *navigation = [[UINavigationController alloc] initWithRootViewController:editor];
     [self presentViewController:navigation animated:YES completion:nil];
 }
@@ -1489,16 +1510,18 @@
                                                           self.selectedLogoImage,
                                                           error);
         }
-        return QCDemoGenerateConfiguredQRImageWithPayload(payload,
-                                                          [self selectedECLevel],
-                                                          [self selectedPixelSize],
-                                                          self.qrQuietZone,
-                                                          self.qrVersion,
-                                                          [self selectedMaskPattern],
-                                                          [self selectedBoostErrorCorrection],
-                                                          self.qrCodeStyle,
-                                                          self.selectedLogoImage,
-                                                          error);
+        return QCDemoGenerateConfiguredQRImageWithPayloadAndFillImages(payload,
+                                                                       [self selectedECLevel],
+                                                                       [self selectedPixelSize],
+                                                                       self.qrQuietZone,
+                                                                       self.qrVersion,
+                                                                       [self selectedMaskPattern],
+                                                                       [self selectedBoostErrorCorrection],
+                                                                       self.qrCodeStyle,
+                                                                       self.selectedLogoImage,
+                                                                       self.selectedForegroundFillImage,
+                                                                       self.selectedBackgroundFillImage,
+                                                                       error);
     }
     return QCDemoGenerateImageWithPayload(payload,
                                           (QCDemoGenerateSymbology)self.selectedSymbologyIndex,
