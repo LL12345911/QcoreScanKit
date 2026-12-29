@@ -425,7 +425,7 @@ class GuiFeatureTests(unittest.TestCase):
             self.assertTrue(asset_path(name).is_file(), name)
         sheet = self.qt_app.styleSheet()
         for token in ("checkbox_on.png", "radio_on.png", "QPushButton#sidebarButton:checked",
-                      "#2E4874", "#4B84F3", "border-left: 4px solid", "QSlider::handle:horizontal"):
+                      "#45617E", "#86A9CA", "border-left: 4px solid", "QSlider::handle:horizontal"):
             self.assertIn(token, sheet)
         self.assertEqual(app.nav_buttons["generate"].styleSheet(), "")
         app.show()

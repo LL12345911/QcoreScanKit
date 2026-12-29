@@ -293,41 +293,43 @@ def load_preview(image_source: Any, max_size: tuple[int, int] = (1400, 1400)) ->
 
 # ---------------------------------------------------------------------------- 主题
 LIGHT_PALETTE = {
-    "bg": "#F2F5FA", "card": "#FFFFFF", "border": "#E1E8F2", "border_strong": "#CBD7E7",
+    "bg": "#F4F5F7", "card": "#FFFFFF", "border": "#E2E6EC", "border_strong": "#C9D1DC",
     "input": "#FFFFFF", "header": "#FFFFFF",
-    "text": "#17212F", "muted": "#5F6F85", "hint": "#8695AA",
-    "accent": "#2F6FED", "accent_hover": "#245BD0", "accent_soft": "#EAF1FF",
-    "success": "#138A55", "warning": "#B26A00", "error": "#C0392B",
-    "success_soft": "#E6F7EF", "warning_soft": "#FFF3DD", "error_soft": "#FDECEA",
-    "sidebar": "#0E1624", "sidebar_top": "#13203A", "sidebar_border": "#24324A",
-    "sidebar_text": "#F4F7FC", "sidebar_muted": "#8E9FBA",
-    "sidebar_active": "#233658", "sidebar_hover": "#1A283E",
-    "sidebar_selected_from": "#2E4874", "sidebar_selected_to": "#233A5E",
-    "sidebar_selected_hover_from": "#385582", "sidebar_selected_hover_to": "#2B446B",
-    "sidebar_selected_border": "#4B84F3",
-    "tree_alt": "#F8FAFD", "selection": "#D9E7FF", "selection_text": "#0F3D91",
-    "row_hover": "#F3F7FE",
-    "scrollbar": "#D6DFEC", "scrollbar_hover": "#B7C5D9",
-    "nav_scrollbar": "#2D3F5C", "nav_scrollbar_hover": "#3B5278",
+    "text": "#1F2937", "muted": "#627083", "hint": "#8A95A3",
+    "accent": "#3F6C9E", "accent_hover": "#345A85", "accent_soft": "#EDF2F7",
+    "on_accent": "#FFFFFF",
+    "success": "#2E7D5F", "warning": "#A5661F", "error": "#B4483D",
+    "success_soft": "#E9F4EF", "warning_soft": "#FAF1E3", "error_soft": "#FBEDEA",
+    "sidebar": "#1D2530", "sidebar_top": "#26303C", "sidebar_border": "#394555",
+    "sidebar_text": "#F5F6F8", "sidebar_muted": "#A0ABB8",
+    "sidebar_active": "#334050", "sidebar_hover": "#2A3442",
+    "sidebar_selected_from": "#45617E", "sidebar_selected_to": "#39526E",
+    "sidebar_selected_hover_from": "#506D8B", "sidebar_selected_hover_to": "#425D7A",
+    "sidebar_selected_border": "#86A9CA",
+    "tree_alt": "#F8F9FB", "selection": "#DCE6F1", "selection_text": "#2C4864",
+    "row_hover": "#F1F4F8",
+    "scrollbar": "#CDD5DF", "scrollbar_hover": "#AEBAC8",
+    "nav_scrollbar": "#3F4D5E", "nav_scrollbar_hover": "#526275",
 }
 
 DARK_PALETTE = {
-    "bg": "#0D121B", "card": "#161E2C", "border": "#263247", "border_strong": "#3A4A64",
-    "input": "#0F1622", "header": "#111825",
-    "text": "#EDF3FB", "muted": "#A2B0C4", "hint": "#7F8EA5",
-    "accent": "#6B9BFF", "accent_hover": "#85ACFF", "accent_soft": "#1C2C49",
-    "success": "#42C98A", "warning": "#E3A34B", "error": "#F07167",
-    "success_soft": "#153A2B", "warning_soft": "#3A2C15", "error_soft": "#3D1F1E",
-    "sidebar": "#080D15", "sidebar_top": "#0F192B", "sidebar_border": "#1F2B40",
-    "sidebar_text": "#F4F7FC", "sidebar_muted": "#8493A9",
-    "sidebar_active": "#1E3152", "sidebar_hover": "#141F31",
-    "sidebar_selected_from": "#273F66", "sidebar_selected_to": "#1F3253",
-    "sidebar_selected_hover_from": "#304A75", "sidebar_selected_hover_to": "#263C61",
-    "sidebar_selected_border": "#4276E0",
-    "tree_alt": "#131A24", "selection": "#2A426B", "selection_text": "#FFFFFF",
-    "row_hover": "#1A2435",
-    "scrollbar": "#33425A", "scrollbar_hover": "#46597A",
-    "nav_scrollbar": "#223149", "nav_scrollbar_hover": "#304561",
+    "bg": "#12161D", "card": "#1A2028", "border": "#2B3441", "border_strong": "#3D4958",
+    "input": "#141A21", "header": "#161C24",
+    "text": "#ECF0F4", "muted": "#A3AFBC", "hint": "#808D9B",
+    "accent": "#86A8CF", "accent_hover": "#9CBADB", "accent_soft": "#273646",
+    "on_accent": "#12161D",
+    "success": "#5DB893", "warning": "#D6A264", "error": "#DC8178",
+    "success_soft": "#1B3229", "warning_soft": "#352A1B", "error_soft": "#382322",
+    "sidebar": "#141A21", "sidebar_top": "#1D2530", "sidebar_border": "#2E3946",
+    "sidebar_text": "#F2F5F8", "sidebar_muted": "#8F9BA9",
+    "sidebar_active": "#2D3A49", "sidebar_hover": "#222C38",
+    "sidebar_selected_from": "#3D566F", "sidebar_selected_to": "#32485F",
+    "sidebar_selected_hover_from": "#47617C", "sidebar_selected_hover_to": "#3B526A",
+    "sidebar_selected_border": "#7D9BB8",
+    "tree_alt": "#171D25", "selection": "#34495F", "selection_text": "#F4F7FA",
+    "row_hover": "#202934",
+    "scrollbar": "#465364", "scrollbar_hover": "#5A697C",
+    "nav_scrollbar": "#364352", "nav_scrollbar_hover": "#465669",
 }
 
 
@@ -394,7 +396,7 @@ class ThemeManager:
         QPushButton:focus {{ border: 1px solid {pal['accent']}; }}
         QPushButton:disabled {{ color: {pal['hint']}; background: {pal['bg']}; border-color: {pal['border']}; }}
         QPushButton#primary {{ background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 {pal['accent_hover']}, stop:1 {pal['accent']});
-                              color: #FFFFFF; border: none; font-weight: 700; padding: 9px 18px; }}
+                              color: {pal['on_accent']}; border: none; font-weight: 700; padding: 9px 18px; }}
         QPushButton#primary:hover {{ background: {pal['accent_hover']}; }}
         QPushButton#primary:pressed {{ background: {pal['accent']}; }}
         QPushButton#primary:disabled {{ background: {pal['border']}; color: {pal['hint']}; }}
@@ -416,7 +418,7 @@ class ThemeManager:
         QPushButton#sidebarLink:hover {{ color: {pal['sidebar_text']}; background: {pal['sidebar_hover']}; }}
         QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox {{ background: {pal['input']}; color: {pal['text']};
             border: 1px solid {pal['border']}; border-radius: 9px; padding: 7px 10px; selection-background-color: {pal['accent']};
-            selection-color: #FFFFFF; }}
+            selection-color: {pal['on_accent']}; }}
         QLineEdit:hover, QComboBox:hover, QSpinBox:hover, QDoubleSpinBox:hover {{ border-color: {pal['border_strong']}; }}
         QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus {{ border: 1px solid {pal['accent']}; }}
         QLineEdit#dropTarget[dragActive="true"] {{ border: 2px dashed {pal['accent']}; background: {pal['accent_soft']}; }}
@@ -432,7 +434,7 @@ class ThemeManager:
         QSpinBox::up-arrow, QDoubleSpinBox::up-arrow {{ image: url("{assets}/chevron_up.png"); width: 9px; height: 9px; }}
         QSpinBox::down-arrow, QDoubleSpinBox::down-arrow {{ image: url("{assets}/chevron.png"); width: 9px; height: 9px; }}
         QPlainTextEdit, QTextEdit {{ background: {pal['input']}; color: {pal['text']}; border: 1px solid {pal['border']};
-            border-radius: 10px; padding: 9px; selection-background-color: {pal['accent']}; selection-color: #FFFFFF; }}
+            border-radius: 10px; padding: 9px; selection-background-color: {pal['accent']}; selection-color: {pal['on_accent']}; }}
         QPlainTextEdit:focus, QTextEdit:focus {{ border: 1px solid {pal['accent']}; }}
         QPlainTextEdit#code {{ font-family: Menlo, Consolas, monospace; font-size: 12px; }}
         QPlainTextEdit#log {{ font-family: Menlo, Consolas, monospace; font-size: 12px; }}
@@ -511,6 +513,7 @@ class ThemeManager:
         palette.setColor(QPalette.ColorRole.Button, QColor(pal["card"]))
         palette.setColor(QPalette.ColorRole.ButtonText, QColor(pal["text"]))
         palette.setColor(QPalette.ColorRole.Highlight, QColor(pal["accent"]))
+        palette.setColor(QPalette.ColorRole.HighlightedText, QColor(pal["on_accent"]))
         palette.setColor(QPalette.ColorRole.HighlightedText, QColor("#FFFFFF"))
         palette.setColor(QPalette.ColorRole.ToolTipBase, QColor(pal["sidebar"]))
         palette.setColor(QPalette.ColorRole.ToolTipText, QColor(pal["sidebar_text"]))
