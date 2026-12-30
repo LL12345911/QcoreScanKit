@@ -310,6 +310,39 @@ def check_p7_saturation_headroom(harness: Path, workdir: Path) -> None:
     _log(f"[通过] P7 饱和块余量压缩双端对照（棋盘格嵌入像素差={max_diff}≤16、双向提取）")
 
 
+def check_p8_highlight_headroom(harness: Path, workdir: Path) -> None:
+    """阶段C 高光余量软拐点双端对照：高亮渐变样本嵌入像素差 ≤16 + 双向提取。"""
+    width, height = 600, 600
+    yy, xx = np.mgrid[0:height, 0:width]
+    base = np.clip(150.0 + 0.35 * xx + 0.15 * yy, 0, 255)
+    rgb = np.stack([base, np.clip(base - 10.0, 0, 255), np.clip(base - 20.0, 0, 255)], axis=-1).astype(np.uint8)
+    bright = Image.fromarray(rgb).convert("RGBA")
+    bright_path = workdir / "bright.png"
+    bright.save(bright_path, format="PNG")
+    payload = "Qcore-P8-高光余量-提亮"
+    expected = payload.encode("utf-8")
+    payload_path = _write_payload(workdir, "p8_highlight", payload)
+    ios_path = workdir / "ios_p8_highlight.png"
+    # luma=0 frameEcc=1 saturationHeadroom=0 highlightHeadroom=1
+    _run([str(harness), "bembed", str(bright_path), str(payload_path), str(ios_path), "0", "1", "0", "1"])
+    py_img = blind.embed_image(bright, payload, BlindWatermarkOptions(frame_ecc=True, highlight_headroom=True))
+    a = np.asarray(Image.open(ios_path).convert("RGBA"), dtype=np.int16)
+    b = np.asarray(py_img.convert("RGBA"), dtype=np.int16)
+    max_diff = int(np.max(np.abs(a - b))) if a.shape == b.shape else 999
+    if max_diff > 16:
+        raise AssertionError(f"P8 高光余量开启态双端像素差超限: {max_diff}")
+    r = blind.extract(Image.open(ios_path))
+    if r is None or r.payload_data != expected:
+        raise AssertionError("P8 高光余量 iOS→Python 提取失败")
+    if _ios_bextract(harness, ios_path) != expected:
+        raise AssertionError("P8 高光余量 iOS 自提取失败")
+    py_path = workdir / "py_p8_highlight.png"
+    py_img.save(py_path, format="PNG")
+    if _ios_bextract(harness, py_path) != expected:
+        raise AssertionError("P8 高光余量 Python→iOS 提取失败")
+    _log(f"[通过] P8 高光余量软拐点双端对照（高亮样本像素差={max_diff}≤16、双向提取）")
+
+
 def check_jpeg_cross(harness: Path, workdir: Path) -> None:
     payload = "Qcore-盲水印-JPEG-跨端"
     expected = payload.encode("utf-8")
@@ -357,6 +390,7 @@ def main() -> int:
         check_p5_on_state(harness, workdir)
         check_p6_frame_ecc(harness, workdir)
         check_p7_saturation_headroom(harness, workdir)
+        check_p8_highlight_headroom(harness, workdir)
         check_jpeg_cross(harness, workdir)
         _log(f"全部跨端一致性验证通过，用时 {time.time() - started:.1f}s")
         return 0

@@ -73,9 +73,14 @@ typedef struct {
     /// 极端块因饱和导致水印被削掉的失败；提取端无需开启。画质代价为饱和区域对比度轻微下降（PSNR 约 32..37dB），
     /// 默认关闭时位流与旧版逐字节一致。与 Python BlindWatermarkOptions.saturation_headroom 对齐。
     BOOL saturationHeadroom;
+    /// 高光余量软拐点（默认 NO）：嵌入前把任一通道 > 200 的值按 200 + (v - 200) * 0.10 压缩到约 205.5，
+    /// 为提亮类攻击（亮度 +20%）留出不被 255 截断的余量；提取端无需开启。
+    /// 画质代价明显（大面积高光区域 PSNR 约 15..25dB），仅极端提亮场景开启；默认关闭时位流与旧版逐字节一致。
+    /// 与 Python BlindWatermarkOptions.highlight_headroom 对齐。
+    BOOL highlightHeadroom;
 } QCBlindWatermarkOptions;
 
-/// 默认抗攻击盲水印选项：d1 = 36、d2 = 20、passwordImage = 1、passwordWatermark = 1、fastMode = NO、lumaOnly = NO、adaptiveStrength = NO、visibilityOptimized = NO、textureVisibility = NO、frameEcc = NO、saturationHeadroom = NO。
+/// 默认抗攻击盲水印选项：d1 = 36、d2 = 20、passwordImage = 1、passwordWatermark = 1、fastMode = NO、lumaOnly = NO、adaptiveStrength = NO、visibilityOptimized = NO、textureVisibility = NO、frameEcc = NO、saturationHeadroom = NO、highlightHeadroom = NO。
 /// @return 返回初始化后的选项结构体。
 FOUNDATION_EXPORT QCBlindWatermarkOptions QCBlindWatermarkOptionsDefault(void);
 

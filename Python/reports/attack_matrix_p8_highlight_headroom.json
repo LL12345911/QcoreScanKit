@@ -1,0 +1,66 @@
+{
+  "baseline(vis+ecc)": {
+    "near_white": {
+      "psnr": 42.35,
+      "attacks": {
+        "jpeg_q70": true,
+        "jpeg_q90": true,
+        "bright_+20%": false,
+        "bright_-20%": true,
+        "jpeg70+bright1.1": false
+      }
+    },
+    "photo_like": {
+      "psnr": 38.15,
+      "attacks": {
+        "jpeg_q70": true,
+        "jpeg_q90": true,
+        "bright_+20%": false,
+        "bright_-20%": false,
+        "jpeg70+bright1.1": false
+      }
+    },
+    "smooth": {
+      "psnr": 41.98,
+      "attacks": {
+        "jpeg_q70": true,
+        "jpeg_q90": true,
+        "bright_+20%": true,
+        "bright_-20%": true,
+        "jpeg70+bright1.1": false
+      }
+    }
+  },
+  "+highlight_headroom": {
+    "near_white": {
+      "psnr": 14.74,
+      "attacks": {
+        "jpeg_q70": true,
+        "jpeg_q90": true,
+        "bright_+20%": true,
+        "bright_-20%": true,
+        "jpeg70+bright1.1": false
+      }
+    },
+    "photo_like": {
+      "psnr": 27.82,
+      "attacks": {
+        "jpeg_q70": true,
+        "jpeg_q90": true,
+        "bright_+20%": true,
+        "bright_-20%": false,
+        "jpeg70+bright1.1": false
+      }
+    },
+    "smooth": {
+      "psnr": 25.68,
+      "attacks": {
+        "jpeg_q70": true,
+        "jpeg_q90": true,
+        "bright_+20%": true,
+        "bright_-20%": true,
+        "jpeg70+bright1.1": false
+      }
+    }
+  }
+}

@@ -62,6 +62,28 @@ static const double QCBlindSaturationHeadroomLow = 16.0;
 static const double QCBlindSaturationHeadroomHigh = 239.0;
 static const double QCBlindSaturationHeadroomScale = 0.95;
 
+/// 高光余量软拐点常量（highlightHeadroom）：通道值 > Threshold 时按 Threshold + (v - Threshold) * Scale 压缩。
+/// 与 Python blind.BLIND_HIGHLIGHT_HEADROOM_* 对齐。
+static const double QCBlindHighlightHeadroomThreshold = 200.0;
+static const double QCBlindHighlightHeadroomScale = 0.10;
+
+/// 高光余量软拐点：就地压缩 8×8 瓦片三个通道中超过阈值的高光值，为提亮类攻击留出不被 255 截断的余量。
+/// 与 Python _apply_highlight_headroom 对齐。
+/// @param channels 3 通道 8×8 瓦片值（float，YUV 空间），就地修改。
+static void QCBlindApplyHighlightHeadroom(float channels[QCBlindChannelCount][8][8]) {
+    for (int c = 0; c < QCBlindChannelCount; c++) {
+        for (int ty = 0; ty < 8; ty++) {
+            for (int tx = 0; tx < 8; tx++) {
+                double v = (double)channels[c][ty][tx];
+                if (v > QCBlindHighlightHeadroomThreshold) {
+                    channels[c][ty][tx] = (float)(QCBlindHighlightHeadroomThreshold +
+                                                  (v - QCBlindHighlightHeadroomThreshold) * QCBlindHighlightHeadroomScale);
+                }
+            }
+        }
+    }
+}
+
 /// 饱和块余量压缩：就地修改 8×8 瓦片的三个通道。
 /// 对任一通道 min < Low 或 max > High 的瓦片，将该通道全部值按 128 + (v - 128) * Scale 收缩（float 舍入），
 /// 为嵌入留出不被 0/255 截断的余量。与 Python _apply_saturation_headroom 对齐。
@@ -1404,6 +1426,10 @@ static BOOL QCBlindEmbedProcessBand(QCBlindBandReader *reader,
             }
         }
         if (hasBlock) {
+            if (opts->highlightHeadroom) {
+                // 嵌入前先做高光余量软拐点压缩（抗提亮类攻击；提取端无需开启）。
+                QCBlindApplyHighlightHeadroom(channels);
+            }
             if (opts->saturationHeadroom) {
                 // 嵌入前对饱和瓦片做余量压缩，避免变化量被 0/255 截断（提取端无需开启）。
                 QCBlindApplySaturationHeadroom(channels);
@@ -2485,6 +2511,7 @@ QCBlindWatermarkOptions QCBlindWatermarkOptionsDefault(void) {
     options.textureVisibility = NO;
     options.frameEcc = NO;
     options.saturationHeadroom = NO;
+    options.highlightHeadroom = NO;
     options.visibilityOptimized = NO;
     return options;
 }

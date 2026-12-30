@@ -70,6 +70,9 @@ typedef struct {
     /// （嵌入前压缩饱和 8×8 瓦片，避免棋盘格/高频条纹/近纯白块在重编码后丢帧）。
     /// 与 Python WatermarkOptions.saturation_headroom 对齐；关闭时位流与旧版逐字节一致。
     BOOL saturationHeadroom;
+    /// 高光余量软拐点（默认 NO）：仅盲水印算法生效，映射到 QCBlindWatermarkOptions.highlightHeadroom
+    /// （嵌入前压缩 >200 的通道值以抵抗提亮类截断攻击）。与 Python WatermarkOptions.highlight_headroom 对齐。
+    BOOL highlightHeadroom;
 } QCWatermarkOptions;
 
 /// 默认水印嵌入选项：strength = 24、algorithm = QCWatermarkAlgorithmDCTDifferential、lumaOnly = NO。

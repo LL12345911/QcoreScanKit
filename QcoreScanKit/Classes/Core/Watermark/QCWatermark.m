@@ -1442,6 +1442,7 @@ QCWatermarkOptions QCWatermarkOptionsDefault(void) {
     options.textureVisibility = NO;
     options.frameEcc = NO;
     options.saturationHeadroom = NO;
+    options.highlightHeadroom = NO;
     return options;
 }
 
@@ -1650,6 +1651,7 @@ CGImageRef QCWatermarkEmbedImage(CGImageRef image,
         blindOptions.textureVisibility = opts ? opts->textureVisibility : NO;
         blindOptions.frameEcc = opts ? opts->frameEcc : NO;
         blindOptions.saturationHeadroom = opts ? opts->saturationHeadroom : NO;
+        blindOptions.highlightHeadroom = opts ? opts->highlightHeadroom : NO;
         return QCBlindWatermarkEmbedImage(image, payload, &blindOptions, error);
     }
     size_t width = CGImageGetWidth(image);
@@ -1736,6 +1738,7 @@ CGImageRef QCWatermarkCreateCarrierImage(NSString *payload,
         blindOptions.textureVisibility = opts ? opts->textureVisibility : NO;
         blindOptions.frameEcc = opts ? opts->frameEcc : NO;
         blindOptions.saturationHeadroom = opts ? opts->saturationHeadroom : NO;
+        blindOptions.highlightHeadroom = opts ? opts->highlightHeadroom : NO;
         return QCBlindWatermarkCreateCarrierImage(payload, width, height, &blindOptions, error);
     }
     (void)strength;

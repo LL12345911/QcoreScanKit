@@ -336,6 +336,22 @@ def _apply_saturation_headroom(tiles: np.ndarray) -> None:
     np.copyto(tiles, np.where(mask, compressed, tiles))
 
 
+# 高光余量软拐点（highlight_headroom 开启时）：任一通道值 > 200 时按 200 + (v - 200) * 0.10 压缩，
+# 最大约 205.5，为提亮类攻击留出不被 255 截断的余量。与 iOS QCBlindHighlightHeadroomThreshold/Scale 对齐。
+BLIND_HIGHLIGHT_HEADROOM_THRESHOLD = 200.0
+BLIND_HIGHLIGHT_HEADROOM_SCALE = 0.10
+
+
+def _apply_highlight_headroom(tiles: np.ndarray) -> None:
+    """tiles: (..., 3, 8, 8) float32，就地修改：高光通道值按软拐点向 200 压缩（与 iOS QCBlindApplyHighlightHeadroom 一致）。"""
+    mask = tiles > BLIND_HIGHLIGHT_HEADROOM_THRESHOLD
+    if not np.any(mask):
+        return
+    knee = (BLIND_HIGHLIGHT_HEADROOM_THRESHOLD +
+            (tiles.astype(np.float64) - BLIND_HIGHLIGHT_HEADROOM_THRESHOLD) * BLIND_HIGHLIGHT_HEADROOM_SCALE).astype(np.float32)
+    np.copyto(tiles, np.where(mask, knee, tiles))
+
+
 # 嵌入批处理的大带分组条带数：32 个 8 行条带合并为 256 行大带，
 # 瓦片平铺/回写与 YUV/cA 等逐元素运算按大带批处理，摊薄 numpy 调度开销；
 # 块级嵌入（dct4/SVD）保持与逐条带实现完全相同的每批形状与调用顺序，
@@ -506,6 +522,9 @@ def _embed_bits_pixels(rgba: np.ndarray, wm_bits: np.ndarray, bit_count: int,
         g_valid = min(group_bands, max(0, block_rows - group_start))
         if g_valid > 0 and valid_cols > 0:
             valid_tiles = channels[:g_valid, :valid_cols]  # (G,V,3,8,8) 视图
+            if opts.highlight_headroom:
+                # 嵌入前先做高光余量软拐点压缩（抗提亮类攻击）。
+                _apply_highlight_headroom(valid_tiles)
             if opts.saturation_headroom:
                 # 嵌入前先对饱和瓦片做余量压缩，避免 delta 被 0/255 截断（不改提取端逻辑）。
                 _apply_saturation_headroom(valid_tiles)

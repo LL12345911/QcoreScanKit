@@ -57,6 +57,9 @@ class WatermarkOptions:
     # 饱和块余量压缩（默认关闭）：仅盲水印算法生效，映射到 BlindWatermarkOptions.saturation_headroom；
     # 与 iOS QCWatermarkOptions.saturationHeadroom 对齐。
     saturation_headroom: bool = False
+    # 高光余量软拐点（默认关闭）：仅盲水印算法生效，映射到 BlindWatermarkOptions.highlight_headroom；
+    # 与 iOS QCWatermarkOptions.highlightHeadroom 对齐。
+    highlight_headroom: bool = False
 
 
 @dataclass
@@ -112,6 +115,11 @@ class BlindWatermarkOptions:
     # 极端块因饱和导致水印被削掉的问题）。提取端无需开启；画质代价为对比度轻微下降，默认关闭。
     # 与 iOS QCBlindWatermarkOptions.saturationHeadroom 对齐。
     saturation_headroom: bool = False
+    # 高光余量软拐点（默认关闭）：嵌入前把任一通道中 > 200 的值按 200 + (v - 200) * 0.10 压缩到约 205.5，
+    # 为提取端亮度 +20% 类提亮攻击留出不被 255 截断的余量（photo_like/near_white bright_+20% 可恢复）。
+    # 画质代价明显：高光大面积区域（近纯白/高亮）对比度显著下降(PSNR 可低至约 15..25 dB)，仅极端提亮场景开启。
+    # 与 iOS QCBlindWatermarkOptions.highlightHeadroom 对齐。
+    highlight_headroom: bool = False
 
 
 @dataclass

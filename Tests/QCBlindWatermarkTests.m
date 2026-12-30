@@ -949,4 +949,38 @@ static void QCImageReleaseSafe(CGImageRef image) {
     CGImageRelease(checker);
 }
 
+
+- (void)testP8HighlightHeadroom {
+    // 阶段C：高光余量软拐点（默认关闭）；开启后 +20% 提亮类攻击仍可提取。
+    QCBlindWatermarkOptions off = QCBlindWatermarkOptionsDefault();
+    XCTAssertFalse(off.highlightHeadroom);
+    NSString *payload = @"Qcore-P8-高光余量-提亮";
+    NSError *error = nil;
+    CGImageRef base = QCBlindWatermarkCreateCarrierImage(payload, 600, 600, &off, &error);
+    XCTAssertNotEqual(base, NULL, @"%@", error);
+    QCBlindWatermarkOptions on = off;
+    on.frameEcc = YES;
+    on.highlightHeadroom = YES;
+    error = nil;
+    CGImageRef carrier = base ? QCBlindWatermarkEmbedImage(base, payload, &on, &error) : NULL;
+    XCTAssertNotEqual(carrier, NULL, @"%@", error);
+    if (carrier) {
+        QCBlindWatermarkResult *clean = QCBlindWatermarkExtract(carrier, NULL, &error);
+        XCTAssertNotNil(clean, @"%@", error);
+        XCTAssertEqualObjects(clean.text, payload);
+        CGImageRef bright = QCBlindTestScaleBrightness(carrier, 1.2);
+        XCTAssertNotEqual(bright, NULL);
+        if (bright) {
+            QCBlindWatermarkResult *brighter = QCBlindWatermarkExtract(bright, NULL, &error);
+            XCTAssertNotNil(brighter, @"高光余量开启后 +20%% 提亮应可提取：%@", error);
+            XCTAssertEqualObjects(brighter.text, payload);
+            CGImageRelease(bright);
+        }
+        CGImageRelease(carrier);
+    }
+    if (base) {
+        CGImageRelease(base);
+    }
+}
+
 @end
