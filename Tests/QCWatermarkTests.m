@@ -1615,4 +1615,28 @@ static CGImageRef QCWatermarkTestNullImage(void) {
     CGImageRelease(carrier);
 }
 
+
+- (void)testP5DCTAdaptiveStrength {
+    // P5 画质开关：默认关闭位流不变；开启后纹理区强度提升，提取端符号判决不受影响。
+    NSString *payload = @"p5-dct-adaptive-2026";
+    NSError *error = nil;
+    QCWatermarkOptions off = QCWatermarkOptionsDefault();
+    XCTAssertFalse(off.adaptiveStrength);
+    XCTAssertFalse(off.textureVisibility);
+    NSData *offPNG = QCWatermarkGeneratePNGData(payload, 600, 600, &off, &error);
+    XCTAssertNotNil(offPNG, @"%@", error);
+    QCWatermarkOptions on = off;
+    on.adaptiveStrength = YES;
+    error = nil;
+    NSData *onPNG = QCWatermarkGeneratePNGData(payload, 600, 600, &on, &error);
+    XCTAssertNotNil(onPNG, @"%@", error);
+    XCTAssertFalse([offPNG isEqualToData:onPNG], @"载体为确定性渲染，自适应强度应改变嵌入像素");
+    CGImageRef onImage = QCWatermarkTestImageFromData(onPNG);
+    XCTAssertTrue(onImage != NULL);
+    QCWatermarkResult *result = QCWatermarkExtract(onImage, &error);
+    XCTAssertNotNil(result, @"自适应强度开启态提取失败：%@", error);
+    XCTAssertEqualObjects(result.text, payload);
+    CGImageRelease(onImage);
+}
+
 @end

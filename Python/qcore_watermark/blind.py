@@ -259,6 +259,12 @@ def _block_vote_weight(block: np.ndarray, value: np.ndarray) -> np.ndarray:
 # 仅移动到 0.5±0.08 的安全边界，显著减小不必要的低频谱扰动；0.08 为兼顾旋转/缩放恢复的实测平衡值。
 BLIND_VISIBILITY_DECISION_MARGIN = 0.08
 
+# P5 纹理块可见性优化判决余量（texture_visibility 开启时 detail>=4 的块使用）。
+# 实测（reports/attack_matrix_p5_quality.md）：纹理区 PSNR +1.2..1.6dB，但安全边界 0.35/0.65
+# 的噪声容限低于居中量化 0.25/0.75，强 JPEG/复合攻击下成功率可能下降——画质优先场景才开启，
+# 默认关闭。与 iOS 端 QCBlindVisibilityTextureDecisionMarginInternal 对齐。
+BLIND_VISIBILITY_TEXTURE_DECISION_MARGIN = 0.15
+
 # 软投票固定阈值/k-means 均失败后的回退阈值序列：几何恢复/重编码后分布整体偏移时依次尝试，
 # 依靠帧头、版本与 CRC16 严格校验避免误识别。与 iOS 端 QCBlindDecodeFallbackThresholdsInternal 逐项对齐。
 BLIND_DECODE_FALLBACK_THRESHOLDS = (0.45, 0.55, 0.4, 0.6, 0.35, 0.65)
@@ -286,15 +292,18 @@ def _block_detail_for_visibility(original: np.ndarray) -> np.ndarray:
     return (dx + dy) * 0.5
 
 
-def _quantize_sigma_visibility(sigma: np.ndarray, d: np.ndarray, bits: np.ndarray) -> np.ndarray:
-    """在保证提取端判决正确的前提下，将奇异值对齐到当前量化周期内 0.5±margin 的安全边界；判定分支和常量与 iOS 端一致。"""
+def _quantize_sigma_visibility(sigma: np.ndarray, d: np.ndarray, bits: np.ndarray,
+                               margin=BLIND_VISIBILITY_DECISION_MARGIN) -> np.ndarray:
+    """在保证提取端判决正确的前提下，将奇异值对齐到当前量化周期内 0.5±margin 的安全边界；判定分支和常量与 iOS 端一致。
+
+    :param margin: 标量或逐块数组（纹理块可见性优化时平滑/纹理使用不同余量）。
+    """
     b = bits.astype(np.float64)
     q = sigma / d
     base = np.floor(q)
     rem = q - base
-    keep = np.where(b > 0.5, rem >= 0.5 + BLIND_VISIBILITY_DECISION_MARGIN,
-                    rem <= 0.5 - BLIND_VISIBILITY_DECISION_MARGIN)
-    target = (base + 0.5 + BLIND_VISIBILITY_DECISION_MARGIN * (2.0 * b - 1.0)) * d
+    keep = np.where(b > 0.5, rem >= 0.5 + margin, rem <= 0.5 - margin)
+    target = (base + 0.5 + margin * (2.0 * b - 1.0)) * d
     return np.where(keep, sigma, target)
 
 
@@ -318,13 +327,21 @@ def _embed_blocks(original: np.ndarray, block_indices: np.ndarray, bits: np.ndar
     d2 = opts.d2 * strength_scales
     bit_values = bits.astype(np.float64)
     optimize_mask = None
+    visibility_margin = BLIND_VISIBILITY_DECISION_MARGIN
     if opts.visibility_optimized:
         detail = _block_detail_for_visibility(original)
-        optimize_mask = detail < BLIND_VISIBILITY_SMOOTH_DETAIL_LIMIT
+        smooth_mask = detail < BLIND_VISIBILITY_SMOOTH_DETAIL_LIMIT
+        if opts.texture_visibility:
+            # P5：纹理块也做安全边界量化，但用更保守余量保留重编码容限。
+            optimize_mask = np.ones(n, dtype=bool)
+            visibility_margin = np.where(smooth_mask, BLIND_VISIBILITY_DECISION_MARGIN,
+                                         BLIND_VISIBILITY_TEXTURE_DECISION_MARGIN)
+        else:
+            optimize_mask = smooth_mask
     base0_legacy = np.floor(sigma[:, 0] / d1)
     new0 = (base0_legacy + 0.25 + 0.5 * bit_values) * d1
     if optimize_mask is not None:
-        new0_vis = _quantize_sigma_visibility(sigma[:, 0], d1, bits)
+        new0_vis = _quantize_sigma_visibility(sigma[:, 0], d1, bits, visibility_margin)
         new0 = np.where(optimize_mask, new0_vis, new0)
     modified = shuffled + (new0 - sigma[:, 0])[:, None, None] * u[:, :, 0][:, :, None] * v[:, :, 0][:, None, :]
     if not opts.fast_mode and np.any(d2 > 0.0):
@@ -334,7 +351,7 @@ def _embed_blocks(original: np.ndarray, block_indices: np.ndarray, bits: np.ndar
             base1 = np.floor(sigma[:, 1] / d2_safe)
             new1 = (base1 + 0.25 + 0.5 * bit_values) * d2
             if optimize_mask is not None:
-                new1_vis = _quantize_sigma_visibility(sigma[:, 1], d2_safe, bits)
+                new1_vis = _quantize_sigma_visibility(sigma[:, 1], d2_safe, bits, visibility_margin)
                 new1 = np.where(optimize_mask, new1_vis, new1)
             delta1 = np.where(use_second, new1 - sigma[:, 1], 0.0)
             modified = modified + delta1[:, None, None] * u[:, :, 1][:, :, None] * v[:, :, 1][:, None, :]

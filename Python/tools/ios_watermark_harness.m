@@ -115,6 +115,9 @@ int main(int argc, const char *argv[]) {
             QCWatermarkOptions opts = QCWatermarkOptionsDefault();
             opts.algorithm = (QCWatermarkAlgorithm)algo;
             opts.lumaOnly = luma ? YES : NO;
+            // P5 可选开关（缺省关闭）：argv[8]=adaptiveStrength argv[9]=textureVisibility
+            if (argc >= 9) opts.adaptiveStrength = atoi(argv[8]) ? YES : NO;
+            if (argc >= 10) opts.textureVisibility = atoi(argv[9]) ? YES : NO;
             NSError *err = nil;
             CGImageRef img = QCWatermarkCreateCarrierImage(payload, w, h, &opts, &err);
             if (!img) {
@@ -155,6 +158,10 @@ int main(int argc, const char *argv[]) {
             if (!payload) return 1;
             QCBlindWatermarkOptions opts = QCBlindWatermarkOptionsDefault();
             opts.lumaOnly = luma ? YES : NO;
+            // P5 可选开关（缺省关闭）：argv[7]=visibilityOptimized argv[8]=adaptiveStrength argv[9]=textureVisibility
+            if (argc >= 8) opts.visibilityOptimized = atoi(argv[7]) ? YES : NO;
+            if (argc >= 9) opts.adaptiveStrength = atoi(argv[8]) ? YES : NO;
+            if (argc >= 10) opts.textureVisibility = atoi(argv[9]) ? YES : NO;
             NSError *err = nil;
             CGImageRef img = QCBlindWatermarkCreateCarrierImage(payload, w, h, &opts, &err);
             if (!img) {

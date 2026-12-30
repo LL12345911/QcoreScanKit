@@ -115,20 +115,22 @@ def check_carrier_parity(harness: Path, workdir: Path) -> None:
 
 
 def _ios_wgen(harness: Path, workdir: Path, name: str, payload: str,
-              width: int, height: int, algorithm: int, luma: int = 0) -> Path:
+              width: int, height: int, algorithm: int, luma: int = 0,
+              adaptive: int = 0, texture_vis: int = 0) -> Path:
     payload_path = _write_payload(workdir, name, payload)
     out_path = workdir / f"ios_{name}.png"
     _run([str(harness), "wgen", str(payload_path), str(out_path),
-          str(width), str(height), str(algorithm), str(luma)])
+          str(width), str(height), str(algorithm), str(luma), str(adaptive), str(texture_vis)])
     return out_path
 
 
 def _ios_bgen(harness: Path, workdir: Path, name: str, payload: str,
-              width: int, height: int, luma: int = 0) -> Path:
+              width: int, height: int, luma: int = 0,
+              visibility: int = 0, adaptive: int = 0, texture_vis: int = 0) -> Path:
     payload_path = _write_payload(workdir, name, payload)
     out_path = workdir / f"ios_{name}.png"
     _run([str(harness), "bgen", str(payload_path), str(out_path),
-          str(width), str(height), str(luma)])
+          str(width), str(height), str(luma), str(visibility), str(adaptive), str(texture_vis)])
     return out_path
 
 
@@ -203,6 +205,47 @@ def check_blind_extended_cross(harness: Path, workdir: Path) -> None:
     _log("[通过] 盲水印扩展自由帧双端双向生成/提取（中文 JSON，>58 字节）")
 
 
+def check_p5_on_state(harness: Path, workdir: Path) -> None:
+    """P5 画质开关开启态双端对照：DCT 自适应强度逐字节一致；盲水印纹理可见性 ≤16 容差。"""
+    import numpy as np
+
+    # 1) 标准 DCT + adaptiveStrength：开启态载体像素必须逐字节一致。
+    payload = "Qcore-P5-自适应强度"
+    ios_path = _ios_wgen(harness, workdir, "p5_dct_adaptive", payload, 600, 600, 0,
+                         adaptive=1)
+    py_img = watermark.create_carrier_image(payload, 600, 600, WatermarkOptions(adaptive_strength=True))
+    py_path = workdir / "py_p5_dct_adaptive.png"
+    py_img.save(py_path, format="PNG")
+    a = np.asarray(Image.open(ios_path).convert("RGBA"), dtype=np.int16)
+    b = np.asarray(py_img.convert("RGBA"), dtype=np.int16)
+    if a.shape != b.shape or not np.array_equal(a, b):
+        raise AssertionError("P5 DCT 自适应强度开启态双端载体像素不一致")
+    if watermark.extract(Image.open(ios_path)).text != payload:
+        raise AssertionError("P5 DCT 自适应强度 iOS→Python 提取失败")
+    if _ios_wextract(harness, py_path) != payload.encode("utf-8"):
+        raise AssertionError("P5 DCT 自适应强度 Python→iOS 提取失败")
+
+    # 2) 盲水印 visibilityOptimized + textureVisibility：开启态像素差 ≤16（float32 舍入容差）。
+    payload2 = "Qcore-P5-纹理可见性"
+    ios_path2 = _ios_bgen(harness, workdir, "p5_blind_texvis", payload2, 600, 600,
+                          visibility=1, texture_vis=1)
+    py_img2 = blind.create_carrier_image(payload2, 600, 600,
+                                         BlindWatermarkOptions(visibility_optimized=True, texture_visibility=True))
+    py_path2 = workdir / "py_p5_blind_texvis.png"
+    py_img2.save(py_path2, format="PNG")
+    c = np.asarray(Image.open(ios_path2).convert("RGBA"), dtype=np.int16)
+    d = np.asarray(py_img2.convert("RGBA"), dtype=np.int16)
+    max_diff = int(np.max(np.abs(c - d))) if c.shape == d.shape else 999
+    if max_diff > 16:
+        raise AssertionError(f"P5 盲水印纹理可见性开启态双端像素差超限: {max_diff}")
+    r1 = blind.extract(Image.open(ios_path2))
+    if r1 is None or r1.payload_data != payload2.encode("utf-8"):
+        raise AssertionError("P5 盲水印纹理可见性 iOS→Python 提取失败")
+    if _ios_bextract(harness, py_path2) != payload2.encode("utf-8"):
+        raise AssertionError("P5 盲水印纹理可见性 Python→iOS 提取失败")
+    _log(f"[通过] P5 画质开关开启态双端对照（DCT 自适应逐字节一致；盲水印纹理可见性最大差={max_diff}≤16）")
+
+
 def check_jpeg_cross(harness: Path, workdir: Path) -> None:
     payload = "Qcore-盲水印-JPEG-跨端"
     expected = payload.encode("utf-8")
@@ -247,6 +290,7 @@ def main() -> int:
         check_dct_cross(harness, workdir)
         check_blind_fixed_cross(harness, workdir)
         check_blind_extended_cross(harness, workdir)
+        check_p5_on_state(harness, workdir)
         check_jpeg_cross(harness, workdir)
         _log(f"全部跨端一致性验证通过，用时 {time.time() - started:.1f}s")
         return 0

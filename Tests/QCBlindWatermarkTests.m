@@ -845,4 +845,30 @@ static void QCImageReleaseSafe(CGImageRef image) {
     CGImageRelease(carrier);
 }
 
+
+- (void)testP5TextureVisibility {
+    // P5 画质开关：纹理区可见性优化默认关闭；开启后仍可提取（双端像素对照见 parity）。
+    NSString *payload = @"p5-texture-visibility-2026";
+    QCBlindWatermarkOptions off = QCBlindWatermarkOptionsDefault();
+    XCTAssertFalse(off.textureVisibility);
+    off.visibilityOptimized = YES;
+    NSError *error = nil;
+    CGImageRef offCarrier = QCBlindWatermarkCreateCarrierImage(payload, 600, 600, &off, &error);
+    XCTAssertNotEqual(offCarrier, NULL, @"%@", error);
+    QCBlindWatermarkOptions on = off;
+    on.textureVisibility = YES;
+    error = nil;
+    CGImageRef onCarrier = QCBlindWatermarkCreateCarrierImage(payload, 600, 600, &on, &error);
+    XCTAssertNotEqual(onCarrier, NULL, @"%@", error);
+    if (onCarrier) {
+        QCBlindWatermarkResult *result = QCBlindWatermarkExtract(onCarrier, NULL, &error);
+        XCTAssertNotNil(result, @"纹理可见性开启态提取失败：%@", error);
+        XCTAssertEqualObjects(result.text, payload);
+        CGImageRelease(onCarrier);
+    }
+    if (offCarrier) {
+        CGImageRelease(offCarrier);
+    }
+}
+
 @end

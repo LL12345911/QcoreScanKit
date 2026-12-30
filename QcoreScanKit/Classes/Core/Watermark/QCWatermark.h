@@ -55,6 +55,13 @@ typedef struct {
     /// 需要短载荷时可配合不超过 26 字节的紧凑载荷与 strength = 24 使用，降低平滑区域块状痕迹；
     /// 提取端自动兼容仅亮度固定帧与旧版三通道固定帧，无需指定。
     BOOL lumaOnly;
+    /// P5 画质开关（默认 NO）：标准 DCT 路径按 8×8 亮度纹理自适应提升差分强度（纹理区最高 34/28 倍，平滑区不降低），
+    /// 仅改幅度不改符号，提取端符号判决不受影响；选择盲水印算法时同步映射到 QCBlindWatermarkOptions.adaptiveStrength。
+    /// 与 Python WatermarkOptions.adaptive_strength 对齐；关闭时位流与旧版逐字节一致。
+    BOOL adaptiveStrength;
+    /// P5 画质开关（默认 NO）：盲水印可见性优化扩展到纹理块（0.15 判决余量，纹理区 PSNR 提升但强攻击下可能退化），仅盲水印算法生效；
+    /// 映射到 QCBlindWatermarkOptions.textureVisibility。与 Python WatermarkOptions.texture_visibility 对齐。
+    BOOL textureVisibility;
 } QCWatermarkOptions;
 
 /// 默认水印嵌入选项：strength = 24、algorithm = QCWatermarkAlgorithmDCTDifferential、lumaOnly = NO。

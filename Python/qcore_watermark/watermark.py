@@ -802,7 +802,31 @@ def compact_payload_data_fitting_capacity(metadata: Dict[str, Any],
 # 标准 8×8 DCT 嵌入与提取
 # ---------------------------------------------------------------------------
 
-def _embed_dct(rgba: np.ndarray, frame: bytes, frame_bits: int, strength: float) -> np.ndarray:
+def _dct_adaptive_scales(blocks: np.ndarray, strength: float) -> np.ndarray:
+    """P5 标准 DCT 自适应强度缩放（blocks: (N,8,8) float64 亮度）。
+
+    纹理度量与盲水印 _adaptive_strength_scale 同公式，但归约顺序严格复刻 iOS
+    QCWatermarkDCTAdaptiveScale 的 br/bc 行优先逐项链加，保证开启时双端逐字节一致。
+    """
+    a = blocks[:, 0::2, 0::2]
+    b = blocks[:, 0::2, 1::2]
+    c = blocks[:, 1::2, 0::2]
+    d = blocks[:, 1::2, 1::2]
+    terms = (np.abs(a - b) + np.abs(c - d) + np.abs(a - c) + np.abs(b - d)) * 0.25
+    flat = terms.reshape(blocks.shape[0], 16)
+    detail_sum = np.zeros(blocks.shape[0], dtype=np.float64)
+    for k in range(16):
+        detail_sum += flat[:, k]
+    metric = detail_sum / 16.0
+    t = np.clip((metric - 2.0) / 22.0, 0.0, 1.0)
+    base = float(strength)
+    high = 34.0 if base < 34.0 else base * (34.0 / 28.0)
+    target = base + (high - base) * t
+    return np.clip(target / base, 1.0, 1.5)
+
+
+def _embed_dct(rgba: np.ndarray, frame: bytes, frame_bits: int, strength: float,
+               adaptive_strength: bool = False) -> np.ndarray:
     height, width = rgba.shape[:2]
     _validate_size(width, height, frame_bits)
     cols = width // BLOCK_SIZE
@@ -819,8 +843,13 @@ def _embed_dct(rgba: np.ndarray, frame: bytes, frame_bits: int, strength: float)
     a = coef[:, 2, 3]
     b = coef[:, 3, 2]
     diff = a - b
-    target = np.where(bits.astype(bool), float(strength), -float(strength))
-    need_change = np.where(bits.astype(bool), diff < strength, diff > -strength)
+    if adaptive_strength:
+        # 仅提升幅度不改符号，提取端符号判决不受影响。
+        strength_arr = float(strength) * _dct_adaptive_scales(blocks, strength)
+    else:
+        strength_arr = np.full(total, float(strength), dtype=np.float64)
+    target = np.where(bits.astype(bool), strength_arr, -strength_arr)
+    need_change = np.where(bits.astype(bool), diff < strength_arr, diff > -strength_arr)
     new_a = (a + b + target) * 0.5
     new_b = (a + b - target) * 0.5
     delta_coef = np.zeros_like(coef)
@@ -1090,11 +1119,14 @@ def embed_image(image, payload: str, opts: Optional[WatermarkOptions] = None) ->
 
     frame, frame_bits = _build_frame(payload)
     strength, algorithm, luma_only = _resolve_options(opts)
+    resolved = opts if opts is not None else WatermarkOptions()
     if algorithm == ALGO_BLIND:
         blind_opts = _make_blind_options(strength)
         blind_opts.luma_only = luma_only
+        blind_opts.adaptive_strength = bool(resolved.adaptive_strength)
+        blind_opts.texture_visibility = bool(resolved.texture_visibility)
         return blind.embed_image(image, payload, blind_opts)
-    return create_image(_embed_dct(rgba, frame, frame_bits, strength))
+    return create_image(_embed_dct(rgba, frame, frame_bits, strength, bool(resolved.adaptive_strength)))
 
 
 def create_carrier_image(payload: str, width: int = 0, height: int = 0,
@@ -1114,9 +1146,12 @@ def create_carrier_image(payload: str, width: int = 0, height: int = 0,
 
     frame, frame_bits = _build_frame(payload)
     strength, algorithm, luma_only = _resolve_options(opts)
+    resolved = opts if opts is not None else WatermarkOptions()
     if algorithm == ALGO_BLIND:
         blind_opts = _make_blind_options(strength)
         blind_opts.luma_only = luma_only
+        blind_opts.adaptive_strength = bool(resolved.adaptive_strength)
+        blind_opts.texture_visibility = bool(resolved.texture_visibility)
         return blind.create_carrier_image(payload, width, height, blind_opts)
     resolved_width = DEFAULT_CARRIER_SIZE if width == 0 else width
     resolved_height = DEFAULT_CARRIER_SIZE if height == 0 else height
@@ -1124,7 +1159,8 @@ def create_carrier_image(payload: str, width: int = 0, height: int = 0,
         raise _error(ERR_INVALID_ARGUMENT, "水印载体生成失败：尺寸需在 1..4096。")
     _validate_size(resolved_width, resolved_height, frame_bits)
     carrier = _create_dct_carrier_pixels(resolved_width, resolved_height)
-    rgba = _embed_dct(np.asarray(carrier, dtype=np.uint8), frame, frame_bits, strength)
+    rgba = _embed_dct(np.asarray(carrier, dtype=np.uint8), frame, frame_bits, strength,
+                      bool(resolved.adaptive_strength))
     return create_image(rgba)
 
 

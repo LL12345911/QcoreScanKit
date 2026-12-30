@@ -58,6 +58,11 @@ typedef struct {
     /// 减少块均值偏移与块边界接缝；纹理块仍用居中量化。
     /// 不改变提取端量化规则，默认 NO（保持 raw blind 旧行为）；上传水印链路默认开启，旧图仍可直接提取。
     BOOL visibilityOptimized;
+    /// P5 画质开关（默认 NO）：可见性优化扩展到纹理块（detail>=4），纹理块使用 0.15 判决余量
+    /// （QCBlindVisibilityTextureDecisionMarginInternal）：纹理区 PSNR +1.2..1.6dB，但噪声容限低于居中量化，
+    /// 强 JPEG/复合攻击下成功率可能下降，仅画质优先场景开启；需 visibilityOptimized 同时开启。
+    /// 与 Python BlindWatermarkOptions.texture_visibility 对齐；关闭时位流与旧版逐字节一致。
+    BOOL textureVisibility;
 } QCBlindWatermarkOptions;
 
 /// 默认抗攻击盲水印选项：d1 = 36、d2 = 20、passwordImage = 1、passwordWatermark = 1、fastMode = NO、lumaOnly = NO、adaptiveStrength = NO、visibilityOptimized = NO。

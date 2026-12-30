@@ -731,6 +731,10 @@ BOOL QCBlindEmbedParallelEnabledInternal = YES;
 
 /// 可见性优化量化判决安全余量（声明见 QCBlindWatermarkInternal.h，与 Python 端对齐）。
 const double QCBlindVisibilityDecisionMarginInternal = 0.08;
+/// P5 纹理块可见性优化判决余量（textureVisibility 开启时 detail>=4 的块使用）。
+/// 纹理区 PSNR 提升但噪声容限低于居中量化，强攻击下可能退化；默认关闭。
+/// 与 Python blind.BLIND_VISIBILITY_TEXTURE_DECISION_MARGIN 对齐。
+const double QCBlindVisibilityTextureDecisionMarginInternal = 0.15;
 /// 软投票回退阈值序列（声明见 QCBlindWatermarkInternal.h，与 Python 端逐项对齐）。
 const double QCBlindDecodeFallbackThresholdsInternal[] = {0.45, 0.55, 0.4, 0.6, 0.35, 0.65};
 const NSUInteger QCBlindDecodeFallbackThresholdCountInternal =
@@ -742,8 +746,7 @@ const NSUInteger QCBlindDecodeFallbackThresholdCountInternal =
 /// @param d 量化步长，需大于 0。
 /// @param bit 目标比特（0 或 1）。
 /// @return 返回对齐后的奇异值；margin=0.08 与 Python 端 BLIND_VISIBILITY_DECISION_MARGIN 对齐。
-static double QCBlindQuantizeSigmaVisibility(double sigma, double d, int bit) {
-    const double margin = QCBlindVisibilityDecisionMarginInternal;
+static double QCBlindQuantizeSigmaVisibility(double sigma, double d, int bit, double margin) {
     double base = floor(sigma / d);
     double rem = sigma / d - base;
     if (bit & 1) {
@@ -1204,18 +1207,26 @@ static void QCBlindEmbedBlock64(const double original[4][4],
 
     double d1 = opts->d1 * strengthScale;
     double d2 = opts->d2 * strengthScale;
-    BOOL smoothVisibility = NO;
+    BOOL useVisibility = NO;
+    double visibilityMargin = QCBlindVisibilityDecisionMarginInternal;
     if (opts->visibilityOptimized) {
-        smoothVisibility = (QCBlindBlockDetailForVisibility(original) < 4.0);
+        BOOL smooth = (QCBlindBlockDetailForVisibility(original) < 4.0);
+        if (smooth) {
+            useVisibility = YES;
+        } else if (opts->textureVisibility) {
+            // P5：纹理块也做安全边界量化，用更保守余量保留重编码容限。
+            useVisibility = YES;
+            visibilityMargin = QCBlindVisibilityTextureDecisionMarginInternal;
+        }
     }
-    double newSigma0 = smoothVisibility
-        ? QCBlindQuantizeSigmaVisibility(sigma[0], d1, bit)
+    double newSigma0 = useVisibility
+        ? QCBlindQuantizeSigmaVisibility(sigma[0], d1, bit, visibilityMargin)
         : QCBlindQuantizeSigma(sigma[0], d1, bit);
     double newSigma1 = sigma[1];
     BOOL useSecond = (!opts->fastMode && d2 > 0.0);
     if (useSecond) {
-        newSigma1 = smoothVisibility
-            ? QCBlindQuantizeSigmaVisibility(sigma[1], d2, bit)
+        newSigma1 = useVisibility
+            ? QCBlindQuantizeSigmaVisibility(sigma[1], d2, bit, visibilityMargin)
             : QCBlindQuantizeSigma(sigma[1], d2, bit);
     }
     double modified[4][4];
@@ -2375,6 +2386,7 @@ QCBlindWatermarkOptions QCBlindWatermarkOptionsDefault(void) {
     options.fastMode = NO;
     options.lumaOnly = NO;
     options.adaptiveStrength = NO;
+    options.textureVisibility = NO;
     options.visibilityOptimized = NO;
     return options;
 }

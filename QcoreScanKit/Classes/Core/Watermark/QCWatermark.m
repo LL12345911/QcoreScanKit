@@ -1438,7 +1438,48 @@ QCWatermarkOptions QCWatermarkOptionsDefault(void) {
     options.strength = 24.0;
     options.algorithm = QCWatermarkAlgorithmDCTDifferential;
     options.lumaOnly = NO;
+    options.adaptiveStrength = NO;
+    options.textureVisibility = NO;
     return options;
+}
+
+/// P5 标准 DCT 自适应强度缩放：按 8×8 亮度瓦片 2×2 内高频纹理度量提升强度。
+/// 公式与盲水印 QCBlindAdaptiveStrengthScaleFromTile 一致（baseStrength 改为 DCT strength）；
+/// 归约顺序为 br/bc 行优先逐项链加，Python _dct_adaptive_scales 严格复刻此顺序。
+/// @param tile 8×8 亮度块（double，BT.601）。
+/// @param strength 基础差分强度（8..64）。
+/// @return 返回 [1.0, 1.5] 的强度缩放系数。
+static double QCWatermarkDCTAdaptiveScale(const double tile[8][8], double strength) {
+    double baseStrength = strength;
+    if (baseStrength <= 0.0) {
+        return 1.0;
+    }
+    double detailSum = 0.0;
+    for (int br = 0; br < 4; br++) {
+        for (int bc = 0; bc < 4; bc++) {
+            double a = tile[br * 2][bc * 2];
+            double b = tile[br * 2][bc * 2 + 1];
+            double c = tile[br * 2 + 1][bc * 2];
+            double d = tile[br * 2 + 1][bc * 2 + 1];
+            detailSum += (fabs(a - b) + fabs(c - d) + fabs(a - c) + fabs(b - d)) * 0.25;
+        }
+    }
+    double metric = detailSum / 16.0;
+    double t = (metric - 2.0) / 22.0;
+    if (t < 0.0) {
+        t = 0.0;
+    } else if (t > 1.0) {
+        t = 1.0;
+    }
+    double highStrength = baseStrength < 34.0 ? 34.0 : baseStrength * (34.0 / 28.0);
+    double target = baseStrength + (highStrength - baseStrength) * t;
+    double scale = target / baseStrength;
+    if (scale < 1.0) {
+        scale = 1.0;
+    } else if (scale > 1.5) {
+        scale = 1.5;
+    }
+    return scale;
 }
 
 /// 标准 DCT 像素级嵌入内核：直接在 RGBA8 缓冲上按 8×8 分块嵌入帧比特。
@@ -1458,7 +1499,8 @@ static void QCWatermarkEmbedDCTBlock(uint8_t *pixels,
                                      long long blockIndex,
                                      const uint8_t *bits,
                                      int frameBits,
-                                     double strength) {
+                                     double strength,
+                                     BOOL adaptiveStrength) {
     int bitIndex = (int)(blockIndex % frameBits);
     int bit = bits[bitIndex];
 
@@ -1472,11 +1514,13 @@ static void QCWatermarkEmbedDCTBlock(uint8_t *pixels,
     double coef[8][8];
     QCWatermarkDCT(block, coef);
 
+    // P5：自适应强度仅提升幅度不改符号，提取端符号判决不受影响；关闭时与旧实现逐字节一致。
+    double blockStrength = adaptiveStrength ? strength * QCWatermarkDCTAdaptiveScale(block, strength) : strength;
     double a = coef[2][3];
     double b = coef[3][2];
-    double target = bit ? strength : -strength;
+    double target = bit ? blockStrength : -blockStrength;
     double diff = a - b;
-    if ((bit && diff >= strength) || (!bit && diff <= -strength)) {
+    if ((bit && diff >= blockStrength) || (!bit && diff <= -blockStrength)) {
         return;
     }
     double newA = (a + b + target) * 0.5;
@@ -1505,7 +1549,8 @@ static void QCWatermarkEmbedDCTPixels(uint8_t *pixels,
                                       size_t height,
                                       const uint8_t *bits,
                                       int frameBits,
-                                      double strength) {
+                                      double strength,
+                                      BOOL adaptiveStrength) {
     int cols = (int)(width / QCWatermarkBlockSize);
     int rows = (int)(height / QCWatermarkBlockSize);
     QCWatermarkInitBasis();
@@ -1527,7 +1572,7 @@ static void QCWatermarkEmbedDCTPixels(uint8_t *pixels,
         for (int row = rowBegin; row < rowEnd; row++) {
             for (int col = 0; col < cols; col++) {
                 long long blockIndex = (long long)row * cols + col;
-                QCWatermarkEmbedDCTBlock(pixels, width, col, row, blockIndex, bits, frameBits, strength);
+                QCWatermarkEmbedDCTBlock(pixels, width, col, row, blockIndex, bits, frameBits, strength, adaptiveStrength);
             }
         }
     });
@@ -1599,6 +1644,8 @@ CGImageRef QCWatermarkEmbedImage(CGImageRef image,
     if (algorithm == QCWatermarkAlgorithmBlindDWT) {
         QCBlindWatermarkOptions blindOptions = QCWatermarkMakeBlindOptions(strength);
         blindOptions.lumaOnly = opts ? opts->lumaOnly : NO;
+        blindOptions.adaptiveStrength = opts ? opts->adaptiveStrength : NO;
+        blindOptions.textureVisibility = opts ? opts->textureVisibility : NO;
         return QCBlindWatermarkEmbedImage(image, payload, &blindOptions, error);
     }
     size_t width = CGImageGetWidth(image);
@@ -1613,7 +1660,7 @@ CGImageRef QCWatermarkEmbedImage(CGImageRef image,
     uint8_t bits[QCWatermarkFrameBits];
     memset(bits, 0, sizeof(bits));
     QCWatermarkFrameToBits(frame, frameBits / 8, bits);
-    QCWatermarkEmbedDCTPixels(pixels, width, height, bits, frameBits, strength);
+    QCWatermarkEmbedDCTPixels(pixels, width, height, bits, frameBits, strength, opts ? opts->adaptiveStrength : NO);
 
     CGImageRef result = QCWatermarkCreateImageFromPixels(pixels, width, height, error);
     free(pixels);
@@ -1681,6 +1728,8 @@ CGImageRef QCWatermarkCreateCarrierImage(NSString *payload,
     if (algorithm == QCWatermarkAlgorithmBlindDWT) {
         QCBlindWatermarkOptions blindOptions = QCWatermarkMakeBlindOptions(strength);
         blindOptions.lumaOnly = opts ? opts->lumaOnly : NO;
+        blindOptions.adaptiveStrength = opts ? opts->adaptiveStrength : NO;
+        blindOptions.textureVisibility = opts ? opts->textureVisibility : NO;
         return QCBlindWatermarkCreateCarrierImage(payload, width, height, &blindOptions, error);
     }
     (void)strength;
@@ -1711,7 +1760,8 @@ CGImageRef QCWatermarkCreateCarrierImage(NSString *payload,
     uint8_t bits[QCWatermarkFrameBits];
     memset(bits, 0, sizeof(bits));
     QCWatermarkFrameToBits(frame, frameBits / 8, bits);
-    QCWatermarkEmbedDCTPixels(pixels, (size_t)resolvedWidth, (size_t)resolvedHeight, bits, frameBits, strength);
+    QCWatermarkEmbedDCTPixels(pixels, (size_t)resolvedWidth, (size_t)resolvedHeight, bits, frameBits, strength,
+                              opts ? opts->adaptiveStrength : NO);
     CGImageRef embedded = QCWatermarkCreateImageFromPixels(pixels, (size_t)resolvedWidth, (size_t)resolvedHeight, error);
     free(pixels);
     return embedded;

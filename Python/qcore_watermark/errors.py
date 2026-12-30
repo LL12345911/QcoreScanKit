@@ -44,6 +44,13 @@ class WatermarkOptions:
     strength: float = 24.0
     algorithm: int = 0
     luma_only: bool = False
+    # P5 画质开关（默认关闭，关闭时位流与旧版逐字节一致）：
+    # adaptive_strength：标准 DCT 路径按 8×8 亮度纹理自适应提升差分强度（纹理区最高 34/28 倍），
+    # 与 iOS QCWatermarkOptions.adaptiveStrength 对齐；选择盲水印算法时同步映射到 BlindWatermarkOptions。
+    adaptive_strength: bool = False
+    # texture_visibility：盲水印可见性优化扩展到纹理块（detail>=4），使用更保守的 0.15 判决余量；
+    # 与 iOS QCWatermarkOptions.textureVisibility 对齐，仅盲水印算法生效。
+    texture_visibility: bool = False
 
 
 @dataclass
@@ -86,6 +93,10 @@ class BlindWatermarkOptions:
     # 的块均值偏移与块边界接缝；纹理块仍用居中量化。
     # 不改变提取端量化规则，默认关闭以兼容旧的 raw blind 行为；上传水印链路默认开启。
     visibility_optimized: bool = False
+    # P5 画质开关（默认关闭）：可见性优化扩展到纹理块（detail>=BLIND_VISIBILITY_SMOOTH_DETAIL_LIMIT），
+    # 纹理块使用 BLIND_VISIBILITY_TEXTURE_DECISION_MARGIN 判决余量；需 visibility_optimized 同时开启。
+    # 与 iOS QCBlindWatermarkOptions.textureVisibility 对齐。
+    texture_visibility: bool = False
 
 
 @dataclass

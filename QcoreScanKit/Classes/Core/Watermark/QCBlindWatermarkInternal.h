@@ -22,6 +22,10 @@ NS_ASSUME_NONNULL_BEGIN
 /// 与 Python 端 blind.BLIND_VISIBILITY_DECISION_MARGIN 对齐。
 FOUNDATION_EXPORT const double QCBlindVisibilityDecisionMarginInternal;
 
+/// P5 纹理块可见性优化判决余量（textureVisibility 开启时 detail>=4 的块使用）。
+/// 与 Python blind.BLIND_VISIBILITY_TEXTURE_DECISION_MARGIN 对齐。
+FOUNDATION_EXPORT const double QCBlindVisibilityTextureDecisionMarginInternal;
+
 /// 软投票固定阈值/k-means 均失败后的回退阈值序列个数。
 FOUNDATION_EXPORT const NSUInteger QCBlindDecodeFallbackThresholdCountInternal;
 
