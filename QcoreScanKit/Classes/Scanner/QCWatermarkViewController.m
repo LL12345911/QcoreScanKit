@@ -466,7 +466,11 @@ static NSString *QCWatermarkAlgorithmDisplayName(QCWatermarkAlgorithm algorithm)
 }
 
 /// 根据输入文本生成带隐藏水印的载体图并显示预览。
+/// 嵌入与 PNG 编码在后台队列执行，避免阻塞主线程；结果回主线程刷新 UI。
 - (void)qc_generateWatermarkImage {
+    if (self.extracting) {
+        return;
+    }
     [self.view endEditing:YES];
     NSString *payload = [self.payloadTextField.text stringByTrimmingCharactersInSet:
                          [NSCharacterSet whitespaceAndNewlineCharacterSet]];
@@ -483,37 +487,50 @@ static NSString *QCWatermarkAlgorithmDisplayName(QCWatermarkAlgorithm algorithm)
     QCWatermarkOptions options = QCWatermarkOptionsDefault();
     BOOL usesBlind = (self.algorithmSegmentedControl.selectedSegmentIndex == 1);
     options.algorithm = usesBlind ? QCWatermarkAlgorithmBlindDWT : QCWatermarkAlgorithmDCTDifferential;
-    NSData *pngData = QCWatermarkGeneratePNGData(payload, 0, 0, &options, &error);
-    if (!pngData) {
-        self.resultTextView.text = [NSString stringWithFormat:@"生成失败：%@",
-                                    error.localizedDescription ?: @"未知错误"];
-        [self qc_setSaveButtonEnabled:NO];
-        return;
-    }
-    UIImage *image = [UIImage imageWithData:pngData];
-    if (!image) {
-        self.resultTextView.text = @"生成失败：生成的 PNG 数据无法解析。";
-        [self qc_setSaveButtonEnabled:NO];
-        return;
-    }
-    self.generatedPNGData = pngData;
-    self.generatedImage = image;
-    [self qc_showPreviewImage:image];
-    [self qc_setSaveButtonEnabled:YES];
-    NSUInteger payloadBytes = [payload lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
-    BOOL extended = usesBlind && payloadBytes > (NSUInteger)QCWatermarkMaxPayloadBytes;
-    NSString *algorithmName = usesBlind
-        ? (extended ? @"抗攻击盲水印·扩展自由水印" : QCWatermarkAlgorithmDisplayName(options.algorithm))
-        : QCWatermarkAlgorithmDisplayName(options.algorithm);
-    NSUInteger limit = usesBlind ? QCWatermarkExtendedMaxPayloadBytes(0, 0) : (NSUInteger)QCWatermarkMaxPayloadBytes;
-    NSString *robustNote = usesBlind
-        ? (extended ? @"扩展自由水印容量更大（600×600 最多 600 字节），适合原尺寸图片提取；请保留原图尺寸并避免大幅缩放。"
-                    : @"抗攻击盲水印支持旋转、缩放、压缩、裁剪、遮挡等干扰后的提取。")
-        : @"标准 DCT 水印适合无损原图提取，请避免缩放或重压缩。";
-    self.resultTextView.text = [NSString stringWithFormat:
-                                @"已生成 600×600 水印图\n算法：%@\n隐藏文本：%@（%lu/%lu 字节）\n数据大小：%.1f KB\n可点击“相册提取”或“拍照提取”验证提取。\n%@",
-                                algorithmName, payload, (unsigned long)payloadBytes, (unsigned long)limit,
-                                (double)pngData.length / 1024.0, robustNote];
+    [self qc_setExtracting:YES];
+    self.resultTextView.text = @"正在后台生成水印图，请稍候…";
+    __weak typeof(self) weakSelf = self;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSError *generateError = nil;
+        NSData *pngData = QCWatermarkGeneratePNGData(payload, 0, 0, &options, &generateError);
+        UIImage *image = pngData ? [UIImage imageWithData:pngData] : nil;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            __strong typeof(weakSelf) strongSelf = weakSelf;
+            if (!strongSelf) {
+                return;
+            }
+            [strongSelf qc_setExtracting:NO];
+            if (!pngData) {
+                strongSelf.resultTextView.text = [NSString stringWithFormat:@"生成失败：%@",
+                                                  generateError.localizedDescription ?: @"未知错误"];
+                [strongSelf qc_setSaveButtonEnabled:NO];
+                return;
+            }
+            if (!image) {
+                strongSelf.resultTextView.text = @"生成失败：生成的 PNG 数据无法解析。";
+                [strongSelf qc_setSaveButtonEnabled:NO];
+                return;
+            }
+            strongSelf.generatedPNGData = pngData;
+            strongSelf.generatedImage = image;
+            [strongSelf qc_showPreviewImage:image];
+            [strongSelf qc_setSaveButtonEnabled:YES];
+            NSUInteger payloadBytes = [payload lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
+            BOOL extended = usesBlind && payloadBytes > (NSUInteger)QCWatermarkMaxPayloadBytes;
+            NSString *algorithmName = usesBlind
+                ? (extended ? @"抗攻击盲水印·扩展自由水印" : QCWatermarkAlgorithmDisplayName(options.algorithm))
+                : QCWatermarkAlgorithmDisplayName(options.algorithm);
+            NSUInteger limit = usesBlind ? QCWatermarkExtendedMaxPayloadBytes(0, 0) : (NSUInteger)QCWatermarkMaxPayloadBytes;
+            NSString *robustNote = usesBlind
+                ? (extended ? @"扩展自由水印容量更大（600×600 最多 600 字节），适合原尺寸图片提取；请保留原图尺寸并避免大幅缩放。"
+                            : @"抗攻击盲水印支持旋转、缩放、压缩、裁剪、遮挡等干扰后的提取。")
+                : @"标准 DCT 水印适合无损原图提取，请避免缩放或重压缩。";
+            strongSelf.resultTextView.text = [NSString stringWithFormat:
+                                              @"已生成 600×600 水印图\n算法：%@\n隐藏文本：%@（%lu/%lu 字节）\n数据大小：%.1f KB\n可点击“相册提取”或“拍照提取”验证提取。\n%@",
+                                              algorithmName, payload, (unsigned long)payloadBytes, (unsigned long)limit,
+                                              (double)pngData.length / 1024.0, robustNote];
+        });
+    });
 }
 
 /// 将生成的水印图保存到系统相册。
