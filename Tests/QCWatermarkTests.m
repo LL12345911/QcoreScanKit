@@ -11,6 +11,7 @@
 #import <CommonCrypto/CommonDigest.h>
 #import <string.h>
 #import "QCWatermark.h"
+#import "QCWatermarkInternal.h"
 #import "QCBlindWatermark.h"
 
 /// 校验 PNG 文件头。
@@ -1587,6 +1588,31 @@ static CGImageRef QCWatermarkTestNullImage(void) {
     XCTAssertTrue(QCWatermarkEmbedImage(source, @"", NULL, &error) == NULL);
     XCTAssertEqual(error.code, QCWatermarkErrorInvalidPayload);
     CGImageRelease(source);
+}
+
+/// 提取时间预算/取消：过期 deadline 或取消回调在阶段边界短路返回 nil 且不设置 error；
+/// 默认（deadline=0、cancel=nil）与公开 QCWatermarkExtract 行为一致。
+- (void)testExtractRunControlDeadlineAndCancel {
+    NSError *error = nil;
+    CGImageRef plain = QCWatermarkTestCreateSolidImage(320, 320, 128);
+    // 过期时间预算：无水印图片在旋转回退边界短路，返回 nil 且不设置 error。
+    XCTAssertNil(QCWatermarkExtractWithRunControl(plain, CFAbsoluteTimeGetCurrent() - 1.0, nil, &error));
+    XCTAssertNil(error);
+    // 取消回调：同样短路且不设置 error。
+    XCTAssertNil(QCWatermarkExtractWithRunControl(plain, 0.0, ^BOOL{ return YES; }, &error));
+    XCTAssertNil(error);
+    CGImageRelease(plain);
+
+    // 含水印载体：不限时与未来 deadline 均正常提取，结果与公开入口一致。
+    CGImageRef carrier = QCWatermarkCreateCarrierImage(@"Qcore-RunControl", 600, 600, NULL, &error);
+    XCTAssertTrue(carrier != NULL);
+    QCWatermarkResult *baseline = QCWatermarkExtract(carrier, &error);
+    XCTAssertEqualObjects(baseline.text, @"Qcore-RunControl");
+    QCWatermarkResult *unlimited = QCWatermarkExtractWithRunControl(carrier, 0.0, nil, &error);
+    XCTAssertEqualObjects(unlimited.text, @"Qcore-RunControl");
+    QCWatermarkResult *future = QCWatermarkExtractWithRunControl(carrier, CFAbsoluteTimeGetCurrent() + 60.0, nil, &error);
+    XCTAssertEqualObjects(future.text, @"Qcore-RunControl");
+    CGImageRelease(carrier);
 }
 
 @end

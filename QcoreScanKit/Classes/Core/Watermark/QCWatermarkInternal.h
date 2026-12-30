@@ -40,6 +40,16 @@ FOUNDATION_EXPORT const double QCWatermarkDCTFallbackScalesInternal[];
 /// 置 NO 可强制串行回退，用于排查并行相关问题；并行与串行输出必须逐字节一致。
 FOUNDATION_EXPORT BOOL QCWatermarkEmbedParallelEnabledInternal;
 
+/// 带时间预算/取消回调的提取入口（回退链在阶段边界检查并短路返回 nil）。
+/// @param image 输入图像。
+/// @param deadline CFAbsoluteTime 绝对截止时间；0 表示不限时（与公开 QCWatermarkExtract 行为一致）。
+/// @param cancelCheck 返回 YES 时在下一阶段边界中止提取；nil 表示不取消。
+/// @param error 失败时写入错误对象；主动取消/超时返回 nil 且不设置 error。
+FOUNDATION_EXPORT QCWatermarkResult *_Nullable QCWatermarkExtractWithRunControl(CGImageRef image,
+                                                                                CFAbsoluteTime deadline,
+                                                                                BOOL (^_Nullable cancelCheck)(void),
+                                                                                NSError *_Nullable *_Nullable error);
+
 /// 高鲁棒核心重复帧嵌入/提取使用的盲水印标准强度（对应 d1 = 42、d2 = 28 × 5/6、仅亮度通道）。
 FOUNDATION_EXPORT const double QCWatermarkCoreBlindStrengthInternal;
 

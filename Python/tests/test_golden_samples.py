@@ -91,6 +91,18 @@ class ExtractProgressTests(unittest.TestCase):
         self.assertIsNone(result)
         self.assertLess(time.perf_counter() - started, 0.5, "立即取消不应继续跑完整条回退链")
 
+    def test_deadline_in_past_returns_none(self):
+        image, _payload = self._watermarked()
+        started = time.perf_counter()
+        result = watermark.extract(image, deadline=time.monotonic() - 1.0)
+        self.assertIsNone(result)
+        self.assertLess(time.perf_counter() - started, 0.5, "已过期时间预算不应继续跑完整条回退链")
+
+    def test_deadline_none_or_future_keeps_extract(self):
+        image, payload = self._watermarked()
+        self.assertEqual(watermark.extract(image, deadline=None).text, payload)
+        self.assertEqual(watermark.extract(image, deadline=time.monotonic() + 60.0).text, payload)
+
     def test_progress_callback_exception_does_not_break_extract(self):
         image, payload = self._watermarked()
 

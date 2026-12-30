@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import math
 import threading
+import time
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
@@ -49,14 +50,16 @@ _progress_ctx = threading.local()
 
 
 class _ProgressState:
-    """单次 extract() 调用的进度/取消状态。"""
+    """单次 extract() 调用的进度/取消/时间预算状态。"""
 
-    __slots__ = ("callback", "cancel", "cancelled")
+    __slots__ = ("callback", "cancel", "cancelled", "deadline")
 
-    def __init__(self, callback: Optional[ProgressCallback], cancel: Optional[CancelCheck]) -> None:
+    def __init__(self, callback: Optional[ProgressCallback], cancel: Optional[CancelCheck],
+                 deadline: Optional[float] = None) -> None:
         self.callback = callback
         self.cancel = cancel
         self.cancelled = False
+        self.deadline = deadline
 
 
 def _report_progress(stage: str, fraction: float) -> None:
@@ -71,10 +74,20 @@ def _report_progress(stage: str, fraction: float) -> None:
 
 
 def _is_cancelled() -> bool:
-    """检查调用方是否请求取消；只返回 True 不抛异常。"""
+    """检查调用方是否请求取消或已超出时间预算；只返回 True 不抛异常。
+
+    deadline 为 time.monotonic() 绝对秒值；到达后与主动取消同样在阶段边界短路返回 None。
+    """
     state = getattr(_progress_ctx, "state", None)
-    if state is None or state.cancel is None or state.cancelled:
-        return state is not None and state.cancelled
+    if state is None:
+        return False
+    if state.cancelled:
+        return True
+    if state.deadline is not None and time.monotonic() >= state.deadline:
+        state.cancelled = True
+        return True
+    if state.cancel is None:
+        return False
     try:
         if state.cancel():
             state.cancelled = True
@@ -1106,13 +1119,16 @@ def write_png_data_to_file(payload: str, file_path: str, width: int = 0, height:
 
 def extract(image, error_on_failure: bool = False,
             progress: Optional[ProgressCallback] = None,
-            cancel: Optional[CancelCheck] = None) -> Optional[WatermarkResult]:
+            cancel: Optional[CancelCheck] = None,
+            deadline: Optional[float] = None) -> Optional[WatermarkResult]:
     """从图片提取隐藏水印（标准 DCT 优先，再回退盲水印/扩展自由水印）。
 
     :param image: PIL Image 或 RGBA ndarray。
     :param error_on_failure: 为 True 时未检测到水印抛出异常，否则返回 None。
     :param progress: 可选回调 ``(stage, fraction)``，fraction 为 0..1；回调异常不影响提取。
     :param cancel: 可选回调，返回 True 时在下一阶段边界中止提取并返回 None。
+    :param deadline: 可选时间预算，``time.monotonic()`` 绝对秒值；到达后在下一阶段边界
+        中止提取并返回 None。默认 None 不限时，保持旧行为。
     :return: 返回提取结果；未检测到时按 error_on_failure 返回 None 或抛出异常。
     """
     if image is None:
@@ -1121,7 +1137,7 @@ def extract(image, error_on_failure: bool = False,
     height, width = rgba.shape[:2]
     _validate_size(width, height, LEGACY_FRAME_BITS)
     previous = getattr(_progress_ctx, "state", None)
-    _progress_ctx.state = _ProgressState(progress, cancel)
+    _progress_ctx.state = _ProgressState(progress, cancel, deadline)
     try:
         return _extract_with_context(rgba, error_on_failure)
     finally:
@@ -1140,6 +1156,8 @@ def _extract_with_context(rgba: np.ndarray, error_on_failure: bool) -> Optional[
             frame_bits = LEGACY_FRAME_BITS if payload_bytes <= LEGACY_PAYLOAD_BYTES else FRAME_BITS
             return WatermarkResult(text=text, confidence=confidence, block_count=blocks,
                                    algorithm=ALGO_DCT, frame_bits=frame_bits, extended=False)
+        if _is_cancelled():
+            return None
         result = _extract_blind_fallback(rgba)
         if result is not None:
             return result
@@ -1181,6 +1199,8 @@ def _extract_with_context(rgba: np.ndarray, error_on_failure: bool) -> Optional[
             for turns in range(4):
                 if processed_blocks + candidate_blocks > block_budget:
                     break
+                if _is_cancelled():
+                    return None
                 rotated = rotate_quarter_rgba(scaled, turns) if turns else scaled
                 processed_blocks += candidate_blocks
                 found_text, confidence, total_blocks = _decode_dct_pixels(rotated)
@@ -1188,6 +1208,8 @@ def _extract_with_context(rgba: np.ndarray, error_on_failure: bool) -> Optional[
                     break
     # 4) 盲水印/扩展回退
     if not found_text:
+        if _is_cancelled():
+            return None
         result = _extract_blind_fallback(rgba)
         if result is not None:
             return result

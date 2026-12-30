@@ -2624,6 +2624,31 @@ static QCWatermarkResult *QCWatermarkResultFromBlindResult(QCBlindWatermarkResul
 /// 尝试抗攻击盲水印固定帧提取：先兼容旧版三通道固定帧，再尝试仅亮度固定帧（新上传紧凑模式）。
 /// @param image 输入图像，不能为 NULL。
 /// @return 校验通过返回固定帧结果；均未命中返回 nil。
+/// 当前线程提取运行的时间预算/取消状态键（threadDictionary，仅单次提取调用期间存在）。
+static NSString *const QCWatermarkExtractRunStateKey = @"QCWatermarkExtractRunState";
+
+/// 检查调用方是否请求取消或已超出时间预算；命中后记录 cancelled，后续阶段边界直接短路。
+static BOOL QCWatermarkExtractCancelled(void) {
+    NSMutableDictionary *state = [NSThread currentThread].threadDictionary[QCWatermarkExtractRunStateKey];
+    if (!state) {
+        return NO;
+    }
+    if ([state[@"cancelled"] boolValue]) {
+        return YES;
+    }
+    NSNumber *deadline = state[@"deadline"];
+    if (deadline && deadline.doubleValue > 0.0 && CFAbsoluteTimeGetCurrent() >= deadline.doubleValue) {
+        state[@"cancelled"] = @YES;
+        return YES;
+    }
+    BOOL (^cancelCheck)(void) = state[@"cancel"];
+    if (cancelCheck && cancelCheck()) {
+        state[@"cancelled"] = @YES;
+        return YES;
+    }
+    return NO;
+}
+
 static QCBlindWatermarkResult *QCWatermarkExtractFixedBlind(CGImageRef image) {
     QCBlindWatermarkOptions legacyOptions = QCBlindWatermarkOptionsDefault();
     QCBlindWatermarkResult *result = QCBlindWatermarkExtract(image, &legacyOptions, NULL);
@@ -2644,6 +2669,9 @@ static QCBlindWatermarkResult *QCWatermarkExtractFixedBlind(CGImageRef image) {
 /// @param image 输入图像，不能为 NULL。
 /// @return 命中返回结果对象；未命中返回 nil。
 static QCWatermarkResult *QCWatermarkExtractBlindFallback(CGImageRef image) {
+    if (QCWatermarkExtractCancelled()) {
+        return nil;
+    }
     double pixelCount = (double)CGImageGetWidth(image) * (double)CGImageGetHeight(image);
     QCBlindWatermarkResult *blindResult = QCWatermarkExtractFixedBlind(image);
     if (blindResult.valid) {
@@ -2651,6 +2679,9 @@ static QCWatermarkResult *QCWatermarkExtractBlindFallback(CGImageRef image) {
     }
     if (pixelCount <= 4200000.0) {
         for (int turns = 1; turns < 4 && !blindResult.valid; turns++) {
+            if (QCWatermarkExtractCancelled()) {
+                return nil;
+            }
             CGImageRef rotated = QCWatermarkCreateRotatedImage(image, turns);
             if (!rotated) {
                 continue;
@@ -2661,7 +2692,13 @@ static QCWatermarkResult *QCWatermarkExtractBlindFallback(CGImageRef image) {
         if (blindResult.valid) {
             return QCWatermarkResultFromBlindResult(blindResult);
         }
+        if (QCWatermarkExtractCancelled()) {
+            return nil;
+        }
         return QCWatermarkExtractExtended(image);
+    }
+    if (QCWatermarkExtractCancelled()) {
+        return nil;
     }
     QCWatermarkResult *extendedResult = QCWatermarkExtractExtended(image);
     if (extendedResult) {
@@ -2669,6 +2706,9 @@ static QCWatermarkResult *QCWatermarkExtractBlindFallback(CGImageRef image) {
     }
     if (pixelCount <= 64000000.0) {
         for (int turns = 1; turns < 4 && !blindResult.valid; turns++) {
+            if (QCWatermarkExtractCancelled()) {
+                return nil;
+            }
             CGImageRef rotated = QCWatermarkCreateRotatedImage(image, turns);
             if (!rotated) {
                 continue;
@@ -2683,7 +2723,8 @@ static QCWatermarkResult *QCWatermarkExtractBlindFallback(CGImageRef image) {
     return nil;
 }
 
-QCWatermarkResult *QCWatermarkExtract(CGImageRef image, NSError **error) {
+/// 提取主实现；时间预算/取消状态由 QCWatermarkExtractWithRunControl 注入当前线程。
+static QCWatermarkResult *QCWatermarkExtractImpl(CGImageRef image, NSError **error) {
     if (error) {
         *error = nil;
     }
@@ -2718,9 +2759,15 @@ QCWatermarkResult *QCWatermarkExtract(CGImageRef image, NSError **error) {
                                                 frameBits:bandFrameBits
                                                  extended:NO];
         }
+        if (QCWatermarkExtractCancelled()) {
+            return nil;
+        }
         QCWatermarkResult *blindOrExtended = QCWatermarkExtractBlindFallback(image);
         if (blindOrExtended) {
             return blindOrExtended;
+        }
+        if (QCWatermarkExtractCancelled()) {
+            return nil;
         }
         if (error) {
             BOOL beyondBlindSize = width > 16384u || height > 16384u || pixelCount > 200000000.0;
@@ -2750,6 +2797,10 @@ QCWatermarkResult *QCWatermarkExtract(CGImageRef image, NSError **error) {
                                         (long long)(height / QCWatermarkBlockSize);
             if (processedBlocks + candidateBlocks > blockBudget) {
                 break;
+            }
+            if (QCWatermarkExtractCancelled()) {
+                free(pixels);
+                return nil;
             }
             size_t rotatedWidth = 0;
             size_t rotatedHeight = 0;
@@ -2785,6 +2836,11 @@ QCWatermarkResult *QCWatermarkExtract(CGImageRef image, NSError **error) {
                 if (processedBlocks + candidateBlocks > blockBudget) {
                     break;
                 }
+                if (QCWatermarkExtractCancelled()) {
+                    free(scaled);
+                    free(pixels);
+                    return nil;
+                }
                 size_t rotatedWidth = 0;
                 size_t rotatedHeight = 0;
                 uint8_t *rotated = QCWatermarkRotateRGBA(scaled, targetWidth, targetHeight, turns,
@@ -2803,9 +2859,15 @@ QCWatermarkResult *QCWatermarkExtract(CGImageRef image, NSError **error) {
     free(pixels);
     if (!foundText) {
         // 4) 抗攻击盲水印/扩展自由水印回退。
+        if (QCWatermarkExtractCancelled()) {
+            return nil;
+        }
         QCWatermarkResult *blindOrExtended = QCWatermarkExtractBlindFallback(image);
         if (blindOrExtended) {
             return blindOrExtended;
+        }
+        if (QCWatermarkExtractCancelled()) {
+            return nil;
         }
         if (error) {
             *error = QCWatermarkMakeError(QCWatermarkErrorNotDetected,
@@ -2823,4 +2885,33 @@ QCWatermarkResult *QCWatermarkExtract(CGImageRef image, NSError **error) {
                                         algorithm:QCWatermarkAlgorithmDCTDifferential
                                         frameBits:frameBits
                                         extended:NO];
+}
+
+QCWatermarkResult *QCWatermarkExtract(CGImageRef image, NSError **error) {
+    return QCWatermarkExtractWithRunControl(image, 0.0, nil, error);
+}
+
+QCWatermarkResult *QCWatermarkExtractWithRunControl(CGImageRef image,
+                                                    CFAbsoluteTime deadline,
+                                                    BOOL (^cancelCheck)(void),
+                                                    NSError **error) {
+    NSMutableDictionary<NSString *, id> *threadDict = [NSThread currentThread].threadDictionary;
+    id previous = threadDict[QCWatermarkExtractRunStateKey];
+    NSMutableDictionary *state = [NSMutableDictionary dictionary];
+    if (deadline > 0.0) {
+        state[@"deadline"] = @(deadline);
+    }
+    if (cancelCheck) {
+        state[@"cancel"] = [cancelCheck copy];
+    }
+    threadDict[QCWatermarkExtractRunStateKey] = state;
+    @try {
+        return QCWatermarkExtractImpl(image, error);
+    } @finally {
+        if (previous) {
+            threadDict[QCWatermarkExtractRunStateKey] = previous;
+        } else {
+            [threadDict removeObjectForKey:QCWatermarkExtractRunStateKey];
+        }
+    }
 }
