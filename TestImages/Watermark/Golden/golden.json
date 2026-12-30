@@ -11,6 +11,7 @@
       "png": "dct_256_600.png",
       "pixel_sha256": "7d9924dcd207c88cd4a903097d38593d6be0c071b4983d74f0da9535ba1e208f",
       "pixel_strict": true,
+      "options": {},
       "attacks": []
     },
     {
@@ -23,6 +24,7 @@
       "png": "dct_512_600.png",
       "pixel_sha256": "2f8981c38840543f02918d12c6c99da82376566b02df7ae0d24d6d1d28fc8395",
       "pixel_strict": true,
+      "options": {},
       "attacks": []
     },
     {
@@ -35,6 +37,7 @@
       "png": "dct_odd_257.png",
       "pixel_sha256": "676b5e5afcd18f1cb004d22930c72b91ac94addc579b5c578615e31a1ca37015",
       "pixel_strict": true,
+      "options": {},
       "attacks": []
     },
     {
@@ -47,6 +50,7 @@
       "png": "blind_256_600.png",
       "pixel_sha256": "9b4972b8d96d6e0d1d84b153bacd4c83e600a26ed7505397b149527ab0ff7694",
       "pixel_strict": false,
+      "options": {},
       "attacks": [
         {
           "name": "jpeg90",
@@ -84,6 +88,7 @@
       "png": "blind_luma_600.png",
       "pixel_sha256": "4be57786ac191997b3dbfd99072941b4e0c940b12c586094db5122dc1a9bcd30",
       "pixel_strict": false,
+      "options": {},
       "attacks": [
         {
           "name": "jpeg90",
@@ -108,6 +113,127 @@
         {
           "name": "rotate90",
           "png": "blind_luma_600_rotate90.png"
+        }
+      ]
+    },
+    {
+      "name": "blind_ecc_600",
+      "algorithm": "blind",
+      "width": 600,
+      "height": 600,
+      "luma_only": false,
+      "payload": "Qcore-golden-blind-ecc-v3",
+      "png": "blind_ecc_600.png",
+      "pixel_sha256": "60d27ef45c4db221fbef23e342fb9b5ed7ab57fc1751d0620cf862570a55e982",
+      "pixel_strict": false,
+      "options": {
+        "frame_ecc": true
+      },
+      "attacks": [
+        {
+          "name": "jpeg90",
+          "png": "blind_ecc_600_jpeg90.png"
+        },
+        {
+          "name": "jpeg70",
+          "png": "blind_ecc_600_jpeg70.png"
+        },
+        {
+          "name": "bright108",
+          "png": "blind_ecc_600_bright108.png"
+        },
+        {
+          "name": "salt1pct",
+          "png": "blind_ecc_600_salt1pct.png"
+        },
+        {
+          "name": "shelter10",
+          "png": "blind_ecc_600_shelter10.png"
+        },
+        {
+          "name": "rotate90",
+          "png": "blind_ecc_600_rotate90.png"
+        }
+      ]
+    },
+    {
+      "name": "blind_headroom_600",
+      "algorithm": "blind",
+      "width": 600,
+      "height": 600,
+      "luma_only": false,
+      "payload": "Qcore-golden-blind-headroom",
+      "png": "blind_headroom_600.png",
+      "pixel_sha256": "107895e9a367e7c0f6228e0e03104beef4602ab3b99267ff2334fdfc0c302512",
+      "pixel_strict": false,
+      "options": {
+        "saturation_headroom": true
+      },
+      "attacks": [
+        {
+          "name": "jpeg90",
+          "png": "blind_headroom_600_jpeg90.png"
+        },
+        {
+          "name": "jpeg70",
+          "png": "blind_headroom_600_jpeg70.png"
+        },
+        {
+          "name": "bright108",
+          "png": "blind_headroom_600_bright108.png"
+        },
+        {
+          "name": "salt1pct",
+          "png": "blind_headroom_600_salt1pct.png"
+        },
+        {
+          "name": "shelter10",
+          "png": "blind_headroom_600_shelter10.png"
+        },
+        {
+          "name": "rotate90",
+          "png": "blind_headroom_600_rotate90.png"
+        }
+      ]
+    },
+    {
+      "name": "blind_ecc_headroom_600",
+      "algorithm": "blind",
+      "width": 600,
+      "height": 600,
+      "luma_only": false,
+      "payload": "Qcore-golden-blind-ecc+headroom",
+      "png": "blind_ecc_headroom_600.png",
+      "pixel_sha256": "5d5174736a9386939158d82788e24d4bcb78d47ad07f770e89b63e9c4bcd4cf8",
+      "pixel_strict": false,
+      "options": {
+        "frame_ecc": true,
+        "saturation_headroom": true
+      },
+      "attacks": [
+        {
+          "name": "jpeg90",
+          "png": "blind_ecc_headroom_600_jpeg90.png"
+        },
+        {
+          "name": "jpeg70",
+          "png": "blind_ecc_headroom_600_jpeg70.png"
+        },
+        {
+          "name": "bright108",
+          "png": "blind_ecc_headroom_600_bright108.png"
+        },
+        {
+          "name": "salt1pct",
+          "png": "blind_ecc_headroom_600_salt1pct.png"
+        },
+        {
+          "name": "shelter10",
+          "png": "blind_ecc_headroom_600_shelter10.png"
+        },
+        {
+          "name": "rotate90",
+          "png": "blind_ecc_headroom_600_rotate90.png"
         }
       ]
     }

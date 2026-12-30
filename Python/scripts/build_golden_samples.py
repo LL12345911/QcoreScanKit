@@ -31,18 +31,23 @@ sys.path.insert(0, str(PYTHON_ROOT))
 
 from qcore_watermark import attack as atk  # noqa: E402
 from qcore_watermark import blind, watermark  # noqa: E402
-from qcore_watermark.errors import WatermarkOptions  # noqa: E402
+from qcore_watermark.errors import BlindWatermarkOptions, WatermarkOptions  # noqa: E402
 
 GOLDEN_DIR = PYTHON_ROOT.parent / "TestImages" / "Watermark" / "Golden"
 GOLDEN_JSON = GOLDEN_DIR / "golden.json"
 
-# (名称, 算法, 宽, 高, 亮度模式, 载荷)
+# (名称, 算法, 宽, 高, 亮度模式, 载荷[, 额外开关])
+# 额外开关：frame_ecc（v3 RS 帧）/ saturation_headroom（饱和块余量压缩），用于固化新开关的黄金样本。
 CARRIERS = [
     ("dct_256_600", "dct", 600, 600, False, "Qcore-golden-dct-256"),
     ("dct_512_600", "dct", 600, 600, False, "Qcore-golden-dct-512-扩展帧载荷超过二十七字节"),
     ("dct_odd_257", "dct", 257, 193, False, "Qcore-golden-dct-odd"),
     ("blind_256_600", "blind", 600, 600, False, "Qcore-golden-blind-256"),
     ("blind_luma_600", "blind", 600, 600, True, "Qcore-golden-blind-luma"),
+    ("blind_ecc_600", "blind", 600, 600, False, "Qcore-golden-blind-ecc-v3", {"frame_ecc": True}),
+    ("blind_headroom_600", "blind", 600, 600, False, "Qcore-golden-blind-headroom", {"saturation_headroom": True}),
+    ("blind_ecc_headroom_600", "blind", 600, 600, False, "Qcore-golden-blind-ecc+headroom",
+     {"frame_ecc": True, "saturation_headroom": True}),
 ]
 
 # 攻击名称 → (可调用, 参数说明)；攻击后的期望提取文本与原载荷相同。
@@ -68,11 +73,12 @@ def _pixel_sha256(image: Image.Image) -> str:
     return hashlib.sha256(rgba.tobytes()).hexdigest()
 
 
-def _make_carrier(algo: str, width: int, height: int, luma: bool, payload: str) -> Image.Image:
+def _make_carrier(algo: str, width: int, height: int, luma: bool, payload: str,
+                  extra: dict | None = None) -> Image.Image:
+    extra = extra or {}
     if algo == "dct":
-        return watermark.create_carrier_image(payload, width, height, WatermarkOptions(algorithm=0))
-    opts = blind.BlindWatermarkOptions()
-    opts.luma_only = luma
+        return watermark.create_carrier_image(payload, width, height, WatermarkOptions(algorithm=0, **extra))
+    opts = BlindWatermarkOptions(luma_only=luma, **extra)
     return blind.create_carrier_image(payload, width, height, opts)
 
 
@@ -87,8 +93,10 @@ def _extract(image: Image.Image) -> str | None:
 def build() -> int:
     GOLDEN_DIR.mkdir(parents=True, exist_ok=True)
     samples = []
-    for name, algo, width, height, luma, payload in CARRIERS:
-        image = _make_carrier(algo, width, height, luma, payload)
+    for entry in CARRIERS:
+        name, algo, width, height, luma, payload = entry[:6]
+        extra = entry[6] if len(entry) > 6 else {}
+        image = _make_carrier(algo, width, height, luma, payload, extra)
         png_path = GOLDEN_DIR / f"{name}.png"
         image.save(png_path, format="PNG")
         extracted = _extract(image)
@@ -105,6 +113,7 @@ def build() -> int:
             "png": png_path.name,
             "pixel_sha256": _pixel_sha256(image),
             "pixel_strict": algo == "dct",
+            "options": extra,
             "attacks": [],
         }
         if algo == "blind":
