@@ -267,6 +267,12 @@ BLIND_DECODE_FALLBACK_THRESHOLDS = (0.45, 0.55, 0.4, 0.6, 0.35, 0.65)
 # 仅对低细节平滑块启用可见性优化：高频纹理/照片区域继续使用居中量化，保持几何恢复与重编码鲁棒性。
 BLIND_VISIBILITY_SMOOTH_DETAIL_LIMIT = 4.0
 
+# 嵌入批处理的大带分组条带数：32 个 8 行条带合并为 256 行大带，
+# 瓦片平铺/回写与 YUV/cA 等逐元素运算按大带批处理，摊薄 numpy 调度开销；
+# 块级嵌入（dct4/SVD）保持与逐条带实现完全相同的每批形状与调用顺序，
+# 避免 BLAS 分块舍入随批量变化改动末位结果（位流不变）。
+BLIND_EMBED_BAND_GROUP = 32
+
 
 def _block_detail_for_visibility(original: np.ndarray) -> np.ndarray:
     """original: (N,4,4)，返回相邻 cA 系数平均绝对差；公式和阈值与 iOS 端一致（浮点归约顺序可能不同）。"""
@@ -362,7 +368,13 @@ def _extract_block_values(blocks: np.ndarray, block_indices: np.ndarray,
 
 def _embed_bits_pixels(rgba: np.ndarray, wm_bits: np.ndarray, bit_count: int,
                        affine_mapping: bool, opts: BlindWatermarkOptions) -> np.ndarray:
-    """逐 8×8 瓦片嵌入比特，返回新 RGBA8。"""
+    """逐 8×8 瓦片嵌入比特，返回新 RGBA8。
+
+    以 BLIND_EMBED_BAND_GROUP 个 8 行条带为一组批处理：瓦片平铺/回写用
+    pad+reshape+transpose 纯数据搬移，YUV/cA 等逐元素运算按大带批处理；
+    块级嵌入（dct4/SVD）保持原每批形状与调用顺序，float32 中间舍入与
+    逐条带实现逐字节一致。
+    """
     height, width = rgba.shape[:2]
     if not _size_supported(width, height):
         raise _error(ERR_INVALID_ARGUMENT, "盲水印图像尺寸非法：宽高需在 1..16384 且总像素不超过 200,000,000。")
@@ -379,56 +391,68 @@ def _embed_bits_pixels(rgba: np.ndarray, wm_bits: np.ndarray, bit_count: int,
     band_count = math.ceil(height / 8)
     column_tiles = math.ceil(width / 8)
     channel_count = 1 if opts.luma_only else BLIND_CHANNEL_COUNT
+    valid_cols = min(block_cols, column_tiles)
+    tile_width = column_tiles * 8
 
-    for bi in range(band_count):
-        y0 = bi * 8
-        rows = min(8, height - y0)
-        tile_rgba = np.zeros((column_tiles, 8, 8, 4), dtype=np.uint8)
-        band_src = rgba[y0:y0 + rows, :, :]
-        # 平铺到 8×8 瓦片，超出宽度/高度保持 0（与 C 中 memset 0 后读取一致）
-        for bj in range(column_tiles):
-            x0 = bj * 8
-            cols = min(8, width - x0)
-            tile_rgba[bj, :rows, :cols, :] = band_src[:, x0:x0 + cols, :]
-        channels = _zero_out_of_bounds(_rgba_to_yuv_band(tile_rgba), rows, width)  # (colTiles,3,8,8) float32
+    # 越界清零掩码（与 _zero_out_of_bounds 逐条带计算结果一致）：
+    # 列方向对全部分组相同，行方向仅每组最后一个条带可能不足 8 行。
+    col_counts = np.clip(width - np.arange(column_tiles) * 8, 0, 8)
+    col_ok = np.arange(8)[None, :] < col_counts[:, None]  # (colTiles,8)
 
-        if bi < block_rows:
-            valid_cols = min(block_cols, column_tiles)
-            if valid_cols > 0:
-                valid_tiles = channels[:valid_cols]  # (V,3,8,8)
-                # 计算各通道 4×4 cA：C 中先以 float32 求 2×2 和的一半再转 double
-                c0 = valid_tiles[:, :, 0::2, 0::2].astype(np.float64)
-                c1 = valid_tiles[:, :, 0::2, 1::2].astype(np.float64)
-                c2 = valid_tiles[:, :, 1::2, 0::2].astype(np.float64)
-                c3 = valid_tiles[:, :, 1::2, 1::2].astype(np.float64)
-                original_ca = (0.5 * (c0 + c1 + c2 + c3)).astype(np.float32).astype(np.float64)
-                block_indices = np.arange(bi * block_cols, bi * block_cols + valid_cols, dtype=np.int64)
-                # wmBits 下标
-                if affine_mapping:
-                    bit_idx = ((block_indices * multiplier + offset) % bit_count).astype(np.int64)
-                else:
-                    bit_idx = (block_indices % bit_count).astype(np.int64)
-                bits = wm_bits[bit_idx] & 1
-                if opts.adaptive_strength:
-                    luma_tiles = valid_tiles[:, 0, :, :].astype(np.float64)
-                    scales = _adaptive_strength_scale(luma_tiles, opts)
-                else:
-                    scales = np.ones(valid_cols, dtype=np.float64)
+    for group_start in range(0, band_count, BLIND_EMBED_BAND_GROUP):
+        group_bands = min(BLIND_EMBED_BAND_GROUP, band_count - group_start)
+        y0 = group_start * 8
+        rows_total = min(group_bands * 8, height - y0)
+        # 平铺到 (G,colTiles,8,8,4) 瓦片：超出宽度/高度补 0（与 C 中 memset 0 后读取一致）
+        padded = np.zeros((group_bands * 8, tile_width, 4), dtype=np.uint8)
+        padded[:rows_total, :width, :] = rgba[y0:y0 + rows_total, :, :]
+        tile_rgba = (padded.reshape(group_bands, 8, column_tiles, 8, 4)
+                     .transpose(0, 2, 1, 3, 4).reshape(-1, 8, 8, 4))
+        channels = _rgba_to_yuv_band(tile_rgba).reshape(group_bands, column_tiles, 3, 8, 8)
+        row_counts = np.clip(height - (group_start + np.arange(group_bands)) * 8, 0, 8)
+        row_ok = np.arange(8)[None, :] < row_counts[:, None]  # (G,8)
+        bounds_mask = row_ok[:, None, :, None] & col_ok[None, :, None, :]  # (G,colTiles,8,8)
+        channels = np.where(bounds_mask[:, :, None, :, :], channels, 0.0).astype(np.float32)
+
+        g_valid = min(group_bands, max(0, block_rows - group_start))
+        if g_valid > 0 and valid_cols > 0:
+            valid_tiles = channels[:g_valid, :valid_cols]  # (G,V,3,8,8) 视图
+            # 计算各通道 4×4 cA：C 中先以 float32 求 2×2 和的一半再转 double
+            c0 = valid_tiles[:, :, :, 0::2, 0::2].astype(np.float64)
+            c1 = valid_tiles[:, :, :, 0::2, 1::2].astype(np.float64)
+            c2 = valid_tiles[:, :, :, 1::2, 0::2].astype(np.float64)
+            c3 = valid_tiles[:, :, :, 1::2, 1::2].astype(np.float64)
+            original_ca = (0.5 * (c0 + c1 + c2 + c3)).astype(np.float32).astype(np.float64)
+            # 块下标按（条带，列）行优先展开，与逐条带批处理顺序一一对应
+            block_indices = ((group_start + np.arange(g_valid, dtype=np.int64))[:, None] * block_cols
+                             + np.arange(valid_cols, dtype=np.int64)[None, :])
+            if affine_mapping:
+                bit_idx = ((block_indices * multiplier + offset) % bit_count).astype(np.int64)
+            else:
+                bit_idx = (block_indices % bit_count).astype(np.int64)
+            bits = wm_bits[bit_idx] & 1
+            if opts.adaptive_strength:
+                luma_tiles = valid_tiles[:, :, 0, :, :].astype(np.float64).reshape(-1, 8, 8)
+                scales = _adaptive_strength_scale(luma_tiles, opts).reshape(g_valid, valid_cols)
+            else:
+                scales = np.ones((g_valid, valid_cols), dtype=np.float64)
+            # 块级嵌入保持与逐条带实现完全相同的每批形状（V=valid_cols）与调用顺序：
+            # dct4 的 einsum+tensordot 底层 BLAS 分块舍入随批量 N 变化，扩大该批量会
+            # 改变末位舍入并经量化边界放大为可见像素差，故此处不合并条带批量。
+            for g in range(g_valid):
                 for c in range(channel_count):
-                    orig = original_ca[:, c, :, :]
-                    delta = _embed_blocks(orig, block_indices, bits, opts, scales)
+                    orig = original_ca[g, :, c, :, :]
+                    delta = _embed_blocks(orig, block_indices[g], bits[g], opts, scales[g])
                     for dy in range(2):
                         for dx in range(2):
                             # (V,4,4) 广播到 2×2 子块
-                            sub = valid_tiles[:, c, dy::2, dx::2].astype(np.float64)
-                            valid_tiles[:, c, dy::2, dx::2] = (sub + delta).astype(np.float32)
-                channels[:valid_cols] = valid_tiles
+                            sub = valid_tiles[g, :, c, dy::2, dx::2].astype(np.float64)
+                            valid_tiles[g, :, c, dy::2, dx::2] = (sub + delta).astype(np.float32)
 
-        out_tiles = _yuv_band_to_rgba(channels)  # (colTiles,8,8,4)
-        for bj in range(column_tiles):
-            x0 = bj * 8
-            cols = min(8, width - x0)
-            output[y0:y0 + rows, x0:x0 + cols, :] = out_tiles[bj, :rows, :cols, :]
+        out_tiles = _yuv_band_to_rgba(channels.reshape(-1, 3, 8, 8))  # (G*colTiles,8,8,4)
+        band_out = (out_tiles.reshape(group_bands, column_tiles, 8, 8, 4)
+                    .transpose(0, 2, 1, 3, 4).reshape(group_bands * 8, tile_width, 4))
+        output[y0:y0 + rows_total, :, :] = band_out[:rows_total, :width, :]
     return output
 
 
