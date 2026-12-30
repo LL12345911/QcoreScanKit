@@ -14,12 +14,12 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Optional
 
 from PIL import Image
-from PySide6.QtCore import Qt, QSize, QTimer, Signal
+from PySide6.QtCore import QEvent, Qt, QSize, QTimer, Signal
 from PySide6.QtGui import QColor, QGuiApplication, QIcon, QImage, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QComboBox, QDialog, QFileDialog, QFrame,
     QHBoxLayout, QLabel, QLineEdit, QListView, QListWidget, QListWidgetItem,
-    QPlainTextEdit, QPushButton, QSizePolicy, QSpinBox, QVBoxLayout, QWidget,
+    QPlainTextEdit, QPushButton, QScrollArea, QSizePolicy, QSpinBox, QVBoxLayout, QWidget,
 )
 
 from .._image import load_image, save_image
@@ -940,6 +940,8 @@ class ImageViewerDialog(QDialog):
         self._provider_refreshing = False
         self._cache: dict[int, QPixmap] = {}
         self._pixmap: Optional[QPixmap] = None
+        self._zoom: Optional[float] = None
+        self._fit_scale = 1.0
         self._thumb_items: list[QListWidgetItem] = []
         self.current_index = 0
         # ---- 读取持久化偏好
@@ -1005,6 +1007,16 @@ class ImageViewerDialog(QDialog):
             " margin: 2px; background: #121D2E; }"
             "QListWidget#viewerThumbs::item:hover { background: #18263B; border-color: #334B6D; }"
             "QListWidget#viewerThumbs::item:selected { background: #1D2D4A; border: 2px solid #5B8DEF; }"
+            "QScrollBar:vertical { background: #0E1623; width: 10px; margin: 0; }"
+            "QScrollBar::handle:vertical { background: #334763; min-height: 30px; border-radius: 5px; }"
+            "QScrollBar::handle:vertical:hover { background: #5B8DEF; }"
+            "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; background: transparent; }"
+            "QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }"
+            "QScrollBar:horizontal { background: #0E1623; height: 10px; margin: 0; }"
+            "QScrollBar::handle:horizontal { background: #334763; min-width: 30px; border-radius: 5px; }"
+            "QScrollBar::handle:horizontal:hover { background: #5B8DEF; }"
+            "QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0; background: transparent; }"
+            "QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal { background: transparent; }"
         )
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
@@ -1058,12 +1070,23 @@ class ImageViewerDialog(QDialog):
         self.height_spin.setToolTip("大图查看器高度（像素）")
         toolbar.addWidget(self.height_spin)
         root.addLayout(toolbar)
+        self.image_scroll = QScrollArea()
+        self.image_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.image_scroll.setWidgetResizable(True)
+        self.image_scroll.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.image_scroll.setStyleSheet(
+            "QScrollArea { background: #0A0F18; border: none; }"
+            "QScrollArea > QWidget > QWidget { background: #0A0F18; }"
+        )
         self.image_label = QLabel("")
         self.image_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.image_label.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
-        self.image_label.setMinimumSize(460, 280)
-        self.image_label.setStyleSheet("QLabel { color: #CBD5E1; font-size: 14px; }")
-        root.addWidget(self.image_label, 1)
+        self.image_label.setMinimumSize(1, 1)
+        self.image_label.setStyleSheet("QLabel { color: #CBD5E1; font-size: 14px; background: #0A0F18; }")
+        self.image_scroll.setWidget(self.image_label)
+        self.image_scroll.viewport().installEventFilter(self)
+        self.image_label.installEventFilter(self)
+        root.addWidget(self.image_scroll, 1)
 
         thumb_holder = QWidget()
         thumb_layout = QHBoxLayout(thumb_holder)
@@ -1101,7 +1124,27 @@ class ImageViewerDialog(QDialog):
         self.save_button = QPushButton("保存图片…")
         self.close_button = QPushButton("关闭 (Esc)")
         self.save_button.setToolTip("把当前大图保存到本地（快捷键 S）")
-        for button in (self.prev_button, self.next_button, self.save_button, self.close_button):
+        self.zoom_out_button = QPushButton("−")
+        self.zoom_in_button = QPushButton("＋")
+        self.zoom_fit_button = QPushButton("适应")
+        self.zoom_actual_button = QPushButton("1:1")
+        self.zoom_label = QLabel("适应")
+        self.zoom_label.setObjectName("viewerHint")
+        self.zoom_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.zoom_label.setFixedWidth(74)
+        self.zoom_out_button.setFixedWidth(36)
+        self.zoom_in_button.setFixedWidth(36)
+        self.zoom_fit_button.setToolTip("适应窗口（快捷键 0）")
+        self.zoom_actual_button.setToolTip("按 100% 原尺寸显示（快捷键 1）")
+        self.zoom_out_button.setToolTip("缩小（快捷键 - 或滚轮向下）")
+        self.zoom_in_button.setToolTip("放大（快捷键 + 或滚轮向上）")
+        self.zoom_out_button.clicked.connect(self.zoom_out)
+        self.zoom_in_button.clicked.connect(self.zoom_in)
+        self.zoom_fit_button.clicked.connect(self.zoom_fit)
+        self.zoom_actual_button.clicked.connect(self.zoom_actual)
+        for button in (self.prev_button, self.next_button, self.save_button, self.close_button,
+                       self.zoom_out_button, self.zoom_in_button, self.zoom_fit_button,
+                       self.zoom_actual_button):
             button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.prev_button.clicked.connect(lambda: self.step(-1))
         self.next_button.clicked.connect(lambda: self.step(1))
@@ -1109,6 +1152,11 @@ class ImageViewerDialog(QDialog):
         self.close_button.clicked.connect(self.accept)
         bottom.addWidget(self.thumbs_button)
         bottom.addStretch(1)
+        bottom.addWidget(self.zoom_out_button)
+        bottom.addWidget(self.zoom_label)
+        bottom.addWidget(self.zoom_in_button)
+        bottom.addWidget(self.zoom_fit_button)
+        bottom.addWidget(self.zoom_actual_button)
         bottom.addWidget(self.save_button)
         bottom.addWidget(self.prev_button)
         bottom.addWidget(self.next_button)
@@ -1322,6 +1370,10 @@ class ImageViewerDialog(QDialog):
             self.prev_button.setEnabled(False)
             self.next_button.setEnabled(False)
             self.save_button.setEnabled(False)
+            for button in (self.zoom_out_button, self.zoom_in_button,
+                           self.zoom_fit_button, self.zoom_actual_button):
+                button.setEnabled(False)
+            self.zoom_label.setText("适应")
             self._thumb_holder.setVisible(False)
             self.thumbs_button.setVisible(False)
             return
@@ -1349,11 +1401,18 @@ class ImageViewerDialog(QDialog):
         self.prev_button.setVisible(multi)
         self.next_button.setVisible(multi)
         self.save_button.setEnabled(count > 0)
+        for button in (self.zoom_out_button, self.zoom_in_button,
+                       self.zoom_fit_button, self.zoom_actual_button):
+            button.setEnabled(count > 0)
         self._thumbs_guard = True
         self.thumbs_button.setChecked(self._show_thumbs)
         self._thumbs_guard = False
         self._apply_thumbs_visibility()
-        self.hint_label.setText("← / → 或 A / D 切换 · Home / End 首尾 · T 缩略图 · Esc 关闭" if multi else "Esc 关闭")
+        self.hint_label.setText(
+            "← / → 或 A / D 切换 · Home / End 首尾 · +/- 缩放 · 0 适应 · 1 原尺寸 · T 缩略图 · S 保存 · Esc 关闭"
+            if multi else
+            "+/- 或滚轮缩放 · 0 适应 · 1 原尺寸 · S 保存 · Esc 关闭"
+        )
         self.hint_label.setToolTip(self.hint_label.text())
         if multi:
             self._ensure_thumbnails(index)
@@ -1379,16 +1438,95 @@ class ImageViewerDialog(QDialog):
         self._pixmap = cached
         self._render()
 
-    def _render(self) -> None:
+    def _viewport_size(self) -> QSize:
+        target = self.image_scroll.viewport().size()
+        if target.width() <= 8 or target.height() <= 8:
+            target = QSize(900, 560)
+        return target
+
+    def _compute_fit_scale(self) -> float:
+        if self._pixmap is None or self._pixmap.isNull():
+            return 1.0
+        target = self._viewport_size()
+        pw = max(1, self._pixmap.width())
+        ph = max(1, self._pixmap.height())
+        return max(0.01, min(target.width() / pw, target.height() / ph))
+
+    def _effective_scale(self) -> float:
+        if self._zoom is None:
+            return self._fit_scale
+        return self._zoom
+
+    def _update_zoom_label(self) -> None:
+        if self._zoom is None:
+            self.zoom_label.setText(f"适应 {int(round(self._fit_scale * 100))}%")
+            self.zoom_label.setToolTip(f"当前适应窗口，实际缩放 {self._fit_scale * 100:.0f}%")
+        else:
+            self.zoom_label.setText(f"{int(round(self._zoom * 100))}%")
+            self.zoom_label.setToolTip(f"当前缩放 {self._zoom * 100:.0f}%")
+        self.zoom_in_button.setEnabled(self._zoom is None or self._zoom < 8.0)
+        self.zoom_out_button.setEnabled(self._zoom is None or self._zoom > 0.05)
+
+    def _set_zoom(self, zoom: Optional[float]) -> None:
+        if zoom is not None:
+            zoom = max(0.05, min(8.0, float(zoom)))
+        self._zoom = zoom
+        self._render()
+
+    def zoom_in(self) -> None:
         if self._pixmap is None or self._pixmap.isNull():
             return
-        target = self.image_label.size()
-        if target.width() <= 8 or target.height() <= 8:
-            target = QSize(900, 600)
-        scaled = self._pixmap.scaled(target, Qt.AspectRatioMode.KeepAspectRatio,
+        self._fit_scale = self._compute_fit_scale()
+        self._set_zoom(self._effective_scale() * 1.25)
+
+    def zoom_out(self) -> None:
+        if self._pixmap is None or self._pixmap.isNull():
+            return
+        self._fit_scale = self._compute_fit_scale()
+        self._set_zoom(self._effective_scale() / 1.25)
+
+    def zoom_fit(self) -> None:
+        self._set_zoom(None)
+
+    def zoom_actual(self) -> None:
+        self._set_zoom(1.0)
+
+    def _zoom_by(self, factor: float) -> None:
+        if self._pixmap is None or self._pixmap.isNull():
+            return
+        self._fit_scale = self._compute_fit_scale()
+        self._set_zoom(self._effective_scale() * factor)
+
+    def eventFilter(self, obj, event) -> bool:  # noqa: N802
+        if event.type() == QEvent.Type.Wheel and obj in (self.image_scroll.viewport(), self.image_label):
+            delta = event.angleDelta().y()
+            if delta:
+                self._zoom_by(1.15 if delta > 0 else 1 / 1.15)
+                event.accept()
+                return True
+        return super().eventFilter(obj, event)
+
+    def _render(self) -> None:
+        if not hasattr(self, "image_label"):
+            return
+        if self._pixmap is None or self._pixmap.isNull():
+            self._update_zoom_label()
+            return
+        self._fit_scale = self._compute_fit_scale()
+        scale = self._effective_scale()
+        pw = max(1, self._pixmap.width())
+        ph = max(1, self._pixmap.height())
+        scaled_size = QSize(max(1, int(round(pw * scale))), max(1, int(round(ph * scale))))
+        scaled = self._pixmap.scaled(scaled_size, Qt.AspectRatioMode.KeepAspectRatio,
                                      Qt.TransformationMode.SmoothTransformation)
+        target = self._viewport_size()
+        if scaled.width() > target.width() or scaled.height() > target.height():
+            self.image_label.setMinimumSize(scaled.size())
+        else:
+            self.image_label.setMinimumSize(1, 1)
         self.image_label.setText("")
         self.image_label.setPixmap(scaled)
+        self._update_zoom_label()
 
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
@@ -1544,6 +1682,22 @@ class ImageViewerDialog(QDialog):
             return
         if key == Qt.Key.Key_S:
             self._save_current_image()
+            event.accept()
+            return
+        if key in (Qt.Key.Key_Plus, Qt.Key.Key_Equal):
+            self.zoom_in()
+            event.accept()
+            return
+        if key in (Qt.Key.Key_Minus, Qt.Key.Key_Underscore):
+            self.zoom_out()
+            event.accept()
+            return
+        if key == Qt.Key.Key_0:
+            self.zoom_fit()
+            event.accept()
+            return
+        if key == Qt.Key.Key_1:
+            self.zoom_actual()
             event.accept()
             return
         if key == Qt.Key.Key_Escape:

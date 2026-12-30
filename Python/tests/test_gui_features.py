@@ -1014,6 +1014,64 @@ class GuiFeatureTests(unittest.TestCase):
         finally:
             dialog.close()
 
+    def test_087_large_viewer_zoom_in_out_and_fit(self):
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        from qcore_watermark.gui.common import ImageViewerDialog
+        path = self.tmp_path / "viewer_zoom.png"
+        img = Image.new("RGB", (900, 700), (30, 60, 90))
+        for x in range(0, 900, 40):
+            for y in range(0, 700, 40):
+                if (x // 40 + y // 40) % 2 == 0:
+                    img.paste((220, 180, 60), (x, y, min(x + 40, 900), min(y + 40, 700)))
+        img.save(path)
+        dialog = ImageViewerDialog([path], 0, config=None)
+        try:
+            dialog.show()
+            self.qt_app.processEvents()
+            self.assertIsNone(dialog._zoom)
+            self.assertIn("适应", dialog.zoom_label.text())
+            fit_scale = dialog._fit_scale
+            self.assertGreater(fit_scale, 0.0)
+
+            dialog.zoom_in_button.click()
+            self.qt_app.processEvents()
+            self.assertIsNotNone(dialog._zoom)
+            self.assertGreater(dialog._zoom, fit_scale)
+            first_zoom = dialog._zoom
+            self.assertIn("%", dialog.zoom_label.text())
+
+            dialog.zoom_in_button.click()
+            self.assertGreater(dialog._zoom, first_zoom)
+            dialog.zoom_out_button.click()
+            self.assertLess(dialog._zoom, first_zoom * 1.25)
+            self.assertEqual(dialog.zoom_label.text(), f"{int(round(dialog._zoom * 100))}%")
+
+            dialog.zoom_actual_button.click()
+            self.qt_app.processEvents()
+            self.assertAlmostEqual(dialog._zoom, 1.0, places=5)
+            self.assertEqual(dialog.zoom_label.text(), "100%")
+
+            for _ in range(8):
+                dialog.zoom_in()
+            self.qt_app.processEvents()
+            self.assertTrue(dialog.image_scroll.horizontalScrollBar().maximum() > 0
+                            or dialog.image_scroll.verticalScrollBar().maximum() > 0)
+
+            dialog.zoom_fit_button.click()
+            self.qt_app.processEvents()
+            self.assertIsNone(dialog._zoom)
+            self.assertIn("适应", dialog.zoom_label.text())
+
+            QTest.keyClick(dialog, Qt.Key.Key_1)
+            self.assertAlmostEqual(dialog._zoom, 1.0, places=5)
+            QTest.keyClick(dialog, Qt.Key.Key_Minus)
+            self.assertLess(dialog._zoom, 1.0)
+            QTest.keyClick(dialog, Qt.Key.Key_0)
+            self.assertIsNone(dialog._zoom)
+        finally:
+            dialog.close()
+
     def test_085_window_bounds_respect_current_screen_and_clamp_min(self):
         from PySide6.QtCore import QSize
         from qcore_watermark.gui.config import (
