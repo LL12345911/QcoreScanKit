@@ -29,6 +29,10 @@ FOUNDATION_EXPORT const NSUInteger QCBlindDecodeFallbackThresholdCountInternal;
 /// 依靠帧头、版本与 CRC16 严格校验避免误识别。与 Python 端 blind.BLIND_DECODE_FALLBACK_THRESHOLDS 逐项对齐。
 FOUNDATION_EXPORT const double QCBlindDecodeFallbackThresholdsInternal[];
 
+/// 盲水印条带嵌入的分片并行开关（默认 YES）。
+/// 置 NO 可强制串行回退，用于排查并行相关问题；并行与串行输出必须逐字节一致。
+FOUNDATION_EXPORT BOOL QCBlindEmbedParallelEnabledInternal;
+
 /// 内部扩展：按指定密码生成盲水印比特置乱排列。
 /// @param passwordWatermark 水印比特置乱密码。
 /// @param outPerm 输出数组，长度至少为 bitCount，满足 shuffledBits[i] = originalBits[outPerm[i]]。

@@ -36,6 +36,10 @@ FOUNDATION_EXPORT const NSUInteger QCWatermarkDCTFallbackScaleCountInternal;
 /// 与 Python 端 watermark.DCT_FALLBACK_SCALES 逐项对齐。
 FOUNDATION_EXPORT const double QCWatermarkDCTFallbackScalesInternal[];
 
+/// 标准 DCT 像素级嵌入的分片并行开关（默认 YES）。
+/// 置 NO 可强制串行回退，用于排查并行相关问题；并行与串行输出必须逐字节一致。
+FOUNDATION_EXPORT BOOL QCWatermarkEmbedParallelEnabledInternal;
+
 /// 高鲁棒核心重复帧嵌入/提取使用的盲水印标准强度（对应 d1 = 42、d2 = 28 × 5/6、仅亮度通道）。
 FOUNDATION_EXPORT const double QCWatermarkCoreBlindStrengthInternal;
 

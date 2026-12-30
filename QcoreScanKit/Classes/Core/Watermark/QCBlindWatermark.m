@@ -726,6 +726,9 @@ static double QCBlindQuantizeSigma(double sigma, double d, int bit) {
     return (base + 0.25 + 0.5 * (double)(bit & 1)) * d;
 }
 
+/// 盲水印条带嵌入分片并行开关（声明见 QCBlindWatermarkInternal.h，默认开启，可置 NO 串行回退）。
+BOOL QCBlindEmbedParallelEnabledInternal = YES;
+
 /// 可见性优化量化判决安全余量（声明见 QCBlindWatermarkInternal.h，与 Python 端对齐）。
 const double QCBlindVisibilityDecisionMarginInternal = 0.08;
 /// 软投票回退阈值序列（声明见 QCBlindWatermarkInternal.h，与 Python 端逐项对齐）。
@@ -1244,6 +1247,127 @@ static void QCBlindEmbedBlock64(const double original[4][4],
     }
 }
 
+/// 处理单个 8 行条带内的全部 8×8 瓦片并写出 RGBA 输出。
+/// 纯函数式：只读当前 reader 的条带缓冲，只写 outputPixels 中本条带对应的行（与其他条带不相交），
+/// 比特映射是 blockIndex 的纯函数，条带间无依赖，可安全分片并行。
+/// @param reader 本 worker 私有的条带读取器（CGContext 非线程安全，不得跨 worker 共享）。
+/// @param bi 条带序号。
+/// @param outputPixels 输出 RGBA8 缓冲。
+/// @param width 原图宽度。
+/// @param height 原图高度。
+/// @param blockCols 近似子带分块列数。
+/// @param blockRows 近似子带分块行数。
+/// @param columnTiles 每行 8×8 瓦片数。
+/// @param wmBits 置乱后的水印比特数组。
+/// @param bitCount 水印比特数。
+/// @param affineMapping YES 使用仿射映射；NO 使用顺序循环映射。
+/// @param bitMultiplier 仿射映射乘子。
+/// @param bitOffset 仿射映射偏移。
+/// @param opts 已校验的嵌入选项。
+/// @return 成功返回 YES；条带读取失败返回 NO。
+static BOOL QCBlindEmbedProcessBand(QCBlindBandReader *reader,
+                                    size_t bi,
+                                    uint8_t *outputPixels,
+                                    size_t width,
+                                    size_t height,
+                                    size_t blockCols,
+                                    size_t blockRows,
+                                    size_t columnTiles,
+                                    const uint8_t *wmBits,
+                                    int bitCount,
+                                    BOOL affineMapping,
+                                    uint32_t bitMultiplier,
+                                    uint32_t bitOffset,
+                                    const QCBlindWatermarkOptions *opts) {
+    size_t y0 = bi * QCBlindBandHeight;
+    size_t rows = 0;
+    const uint8_t *bandPixels = QCBlindBandReaderLoadBand(reader, y0, &rows);
+    if (!bandPixels) {
+        return NO;
+    }
+    for (size_t bj = 0; bj < columnTiles; bj++) {
+        size_t x0 = bj * 8;
+        BOOL hasBlock = (bi < blockRows && bj < blockCols);
+        float channels[QCBlindChannelCount][8][8];
+        memset(channels, 0, sizeof(channels));
+        for (int c = 0; c < QCBlindChannelCount; c++) {
+            double values[8][8];
+            QCBlindTileChannelFromBand(bandPixels, width, height, x0, y0, c, values);
+            for (int ty = 0; ty < 8; ty++) {
+                for (int tx = 0; tx < 8; tx++) {
+                    // 保持与旧实现一致的 float 平面舍入。
+                    channels[c][ty][tx] = (float)values[ty][tx];
+                }
+            }
+        }
+        if (hasBlock) {
+            size_t blockIndex = bi * blockCols + bj;
+            int bitIndex = affineMapping
+                ? QCBlindBitIndexForBlockCount((int)blockIndex, bitMultiplier, bitOffset, bitCount)
+                : (int)(blockIndex % (size_t)bitCount);
+            int bit = wmBits[bitIndex] & 1;
+            int channelCount = opts->lumaOnly ? 1 : QCBlindChannelCount;
+            double strengthScale = 1.0;
+            if (opts->adaptiveStrength) {
+                double lumaTile[8][8];
+                for (int ty = 0; ty < 8; ty++) {
+                    for (int tx = 0; tx < 8; tx++) {
+                        lumaTile[ty][tx] = (double)channels[0][ty][tx];
+                    }
+                }
+                strengthScale = QCBlindAdaptiveStrengthScaleFromTile(lumaTile, opts);
+            }
+            for (int c = 0; c < channelCount; c++) {
+                double original[4][4];
+                for (int r = 0; r < 4; r++) {
+                    for (int col = 0; col < 4; col++) {
+                        double sum = (double)channels[c][r * 2][col * 2] +
+                                     (double)channels[c][r * 2][col * 2 + 1] +
+                                     (double)channels[c][r * 2 + 1][col * 2] +
+                                     (double)channels[c][r * 2 + 1][col * 2 + 1];
+                        original[r][col] = (double)(float)(0.5 * sum);
+                    }
+                }
+                double delta[4][4];
+                QCBlindEmbedBlock64(original, (int)blockIndex, bit, opts, strengthScale, delta);
+                for (int r = 0; r < 4; r++) {
+                    for (int col = 0; col < 4; col++) {
+                        double change = delta[r][col];
+                        for (int dy = 0; dy < 2; dy++) {
+                            for (int dx = 0; dx < 2; dx++) {
+                                int ty = r * 2 + dy;
+                                int tx = col * 2 + dx;
+                                channels[c][ty][tx] = (float)((double)channels[c][ty][tx] + change);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        for (size_t ty = 0; ty < rows; ty++) {
+            size_t py = y0 + ty;
+            for (size_t tx = 0; tx < 8; tx++) {
+                size_t px = x0 + tx;
+                if (px >= width) {
+                    break;
+                }
+                double yy = (double)channels[0][ty][tx];
+                double uu = (double)channels[1][ty][tx] - 128.0;
+                double vv = (double)channels[2][ty][tx] - 128.0;
+                double r = yy + 1.402 * vv;
+                double g = yy - 0.344136 * uu - 0.714136 * vv;
+                double b = yy + 1.772 * uu;
+                uint8_t *dst = outputPixels + (py * width + px) * 4;
+                dst[0] = QCBlindClampPixel(r);
+                dst[1] = QCBlindClampPixel(g);
+                dst[2] = QCBlindClampPixel(b);
+                dst[3] = 255;
+            }
+        }
+    }
+    return YES;
+}
+
 /// 逐条带/逐 8×8 瓦片嵌入水印比特并生成新图像；内存占用为 8 行输入缓冲 + 输出 RGBA 缓冲，不分配整图 YUV 平面。
 /// @param image 输入图像，不能为 NULL。
 /// @param wmBits 置乱后的水印比特数组，长度 bitCount。
@@ -1277,13 +1401,29 @@ static CGImageRef QCBlindEmbedBitsBanded(CGImageRef image,
             return NULL;
         }
     }
+    size_t bandCount = (height + QCBlindBandHeight - 1) / QCBlindBandHeight;
+    size_t columnTiles = (width + 7) / 8;
+    // 分片并行：每段至少 4 个条带，段数不超过 CPU 核数；小图或关闭开关时保持单段串行。
+    size_t segmentCount = 1;
+    if (QCBlindEmbedParallelEnabledInternal && bandCount >= 8) {
+        NSUInteger cpuCount = [NSProcessInfo processInfo].activeProcessorCount;
+        if (cpuCount > 1) {
+            segmentCount = MIN((size_t)cpuCount, bandCount / 4);
+            if (segmentCount < 2) {
+                segmentCount = 1;
+            }
+        }
+    }
     QCBlindBandReader reader;
-    if (!QCBlindBandReaderInit(&reader, image, error)) {
+    BOOL hasSharedReader = (segmentCount == 1);
+    if (hasSharedReader && !QCBlindBandReaderInit(&reader, image, error)) {
         return NULL;
     }
     uint8_t *outputPixels = (uint8_t *)malloc(width * height * 4);
     if (!outputPixels) {
-        QCBlindBandReaderRelease(&reader);
+        if (hasSharedReader) {
+            QCBlindBandReaderRelease(&reader);
+        }
         if (error) {
             *error = QCBlindMakeError(QCBlindWatermarkErrorImageRead,
                                       @"盲水印生成失败：输出像素内存分配失败。");
@@ -1300,104 +1440,66 @@ static CGImageRef QCBlindEmbedBitsBanded(CGImageRef image,
     if (affineMapping) {
         QCBlindPrepareBitMappingForCount(&localOpts, bitCount, &bitMultiplier, &bitOffset);
     }
-    size_t bandCount = (height + QCBlindBandHeight - 1) / QCBlindBandHeight;
-    size_t columnTiles = (width + 7) / 8;
-
-    for (size_t bi = 0; bi < bandCount; bi++) {
-        size_t y0 = bi * QCBlindBandHeight;
-        size_t rows = 0;
-        const uint8_t *bandPixels = QCBlindBandReaderLoadBand(&reader, y0, &rows);
-        if (!bandPixels) {
-            free(outputPixels);
+    // 各段只写 outputPixels 中不相交的行；每段独立成功标记，避免共享写。
+    uint8_t *segmentOK = (uint8_t *)calloc(segmentCount, 1);
+    if (!segmentOK) {
+        free(outputPixels);
+        if (hasSharedReader) {
             QCBlindBandReaderRelease(&reader);
-            if (error) {
-                *error = QCBlindMakeError(QCBlindWatermarkErrorImageRead,
-                                          @"盲水印生成失败：读取图像像素失败。");
-            }
-            return NULL;
         }
-        for (size_t bj = 0; bj < columnTiles; bj++) {
-            size_t x0 = bj * 8;
-            BOOL hasBlock = (bi < blockRows && bj < blockCols);
-            float channels[QCBlindChannelCount][8][8];
-            memset(channels, 0, sizeof(channels));
-            for (int c = 0; c < QCBlindChannelCount; c++) {
-                double values[8][8];
-                QCBlindTileChannelFromBand(bandPixels, width, height, x0, y0, c, values);
-                for (int ty = 0; ty < 8; ty++) {
-                    for (int tx = 0; tx < 8; tx++) {
-                        // 保持与旧实现一致的 float 平面舍入。
-                        channels[c][ty][tx] = (float)values[ty][tx];
-                    }
-                }
+        if (error) {
+            *error = QCBlindMakeError(QCBlindWatermarkErrorImageRead,
+                                      @"盲水印生成失败：内存分配失败。");
+        }
+        return NULL;
+    }
+    QCBlindBandReader *sharedReaderPtr = hasSharedReader ? &reader : NULL;
+    dispatch_apply(segmentCount, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^(size_t seg) {
+        size_t begin = bandCount * seg / segmentCount;
+        size_t end = bandCount * (seg + 1) / segmentCount;
+        QCBlindBandReader *readerPtr = sharedReaderPtr;
+        QCBlindBandReader localReader;
+        if (!readerPtr) {
+            // BandReader 内含 CGContext，非线程安全：每个并行 worker 私有实例。
+            if (!QCBlindBandReaderInit(&localReader, image, NULL)) {
+                return;
             }
-            if (hasBlock) {
-                size_t blockIndex = bi * blockCols + bj;
-                int bitIndex = affineMapping
-                    ? QCBlindBitIndexForBlockCount((int)blockIndex, bitMultiplier, bitOffset, bitCount)
-                    : (int)(blockIndex % (size_t)bitCount);
-                int bit = wmBits[bitIndex] & 1;
-                int channelCount = localOpts.lumaOnly ? 1 : QCBlindChannelCount;
-                double strengthScale = 1.0;
-                if (localOpts.adaptiveStrength) {
-                    double lumaTile[8][8];
-                    for (int ty = 0; ty < 8; ty++) {
-                        for (int tx = 0; tx < 8; tx++) {
-                            lumaTile[ty][tx] = (double)channels[0][ty][tx];
-                        }
-                    }
-                    strengthScale = QCBlindAdaptiveStrengthScaleFromTile(lumaTile, &localOpts);
-                }
-                for (int c = 0; c < channelCount; c++) {
-                    double original[4][4];
-                    for (int r = 0; r < 4; r++) {
-                        for (int col = 0; col < 4; col++) {
-                            double sum = (double)channels[c][r * 2][col * 2] +
-                                         (double)channels[c][r * 2][col * 2 + 1] +
-                                         (double)channels[c][r * 2 + 1][col * 2] +
-                                         (double)channels[c][r * 2 + 1][col * 2 + 1];
-                            original[r][col] = (double)(float)(0.5 * sum);
-                        }
-                    }
-                    double delta[4][4];
-                    QCBlindEmbedBlock64(original, (int)blockIndex, bit, &localOpts, strengthScale, delta);
-                    for (int r = 0; r < 4; r++) {
-                        for (int col = 0; col < 4; col++) {
-                            double change = delta[r][col];
-                            for (int dy = 0; dy < 2; dy++) {
-                                for (int dx = 0; dx < 2; dx++) {
-                                    int ty = r * 2 + dy;
-                                    int tx = col * 2 + dx;
-                                    channels[c][ty][tx] = (float)((double)channels[c][ty][tx] + change);
-                                }
-                            }
-                        }
-                    }
-                }
+            readerPtr = &localReader;
+        }
+        for (size_t bi = begin; bi < end; bi++) {
+            if (!QCBlindEmbedProcessBand(readerPtr, bi, outputPixels, width, height,
+                                         blockCols, blockRows, columnTiles,
+                                         wmBits, bitCount, affineMapping,
+                                         bitMultiplier, bitOffset, &localOpts)) {
+                break;
             }
-            for (size_t ty = 0; ty < rows; ty++) {
-                size_t py = y0 + ty;
-                for (size_t tx = 0; tx < 8; tx++) {
-                    size_t px = x0 + tx;
-                    if (px >= width) {
-                        break;
-                    }
-                    double yy = (double)channels[0][ty][tx];
-                    double uu = (double)channels[1][ty][tx] - 128.0;
-                    double vv = (double)channels[2][ty][tx] - 128.0;
-                    double r = yy + 1.402 * vv;
-                    double g = yy - 0.344136 * uu - 0.714136 * vv;
-                    double b = yy + 1.772 * uu;
-                    uint8_t *dst = outputPixels + (py * width + px) * 4;
-                    dst[0] = QCBlindClampPixel(r);
-                    dst[1] = QCBlindClampPixel(g);
-                    dst[2] = QCBlindClampPixel(b);
-                    dst[3] = 255;
-                }
+            if (bi + 1 == end) {
+                segmentOK[seg] = 1;
             }
+        }
+        if (readerPtr == &localReader) {
+            QCBlindBandReaderRelease(&localReader);
+        }
+    });
+    BOOL allOK = YES;
+    for (size_t seg = 0; seg < segmentCount; seg++) {
+        if (!segmentOK[seg]) {
+            allOK = NO;
+            break;
         }
     }
-    QCBlindBandReaderRelease(&reader);
+    free(segmentOK);
+    if (hasSharedReader) {
+        QCBlindBandReaderRelease(&reader);
+    }
+    if (!allOK) {
+        free(outputPixels);
+        if (error) {
+            *error = QCBlindMakeError(QCBlindWatermarkErrorImageRead,
+                                      @"盲水印生成失败：读取图像像素失败。");
+        }
+        return NULL;
+    }
     return QCBlindCreateImageFromOwnedPixels(outputPixels, width, height, error);
 }
 

@@ -69,6 +69,9 @@ static const uint8_t QCWatermarkVersion = 2;
 const double QCWatermarkExtendedBlindStrengthInternal = 28.0;
 /// 旧版扩展水印固定强度（声明见 QCWatermarkInternal.h，兼容历史已上传图片提取）。
 const double QCWatermarkExtendedLegacyBlindStrengthInternal = 56.0;
+/// 标准 DCT 像素级嵌入分片并行开关（声明见 QCWatermarkInternal.h，默认开启，可置 NO 串行回退）。
+BOOL QCWatermarkEmbedParallelEnabledInternal = YES;
+
 /// 标准 DCT 提取回退搜索的总分块处理预算（声明见 QCWatermarkInternal.h）。
 const long long QCWatermarkDCTBlockBudgetInternal = 350000;
 /// 标准 DCT 等比缩放回退候选档位（声明见 QCWatermarkInternal.h，与 Python 端逐项对齐）。
@@ -1446,6 +1449,57 @@ QCWatermarkOptions QCWatermarkOptionsDefault(void) {
 /// @param bits 帧比特数组，每字节 0 或 1，长度 frameBits。
 /// @param frameBits 帧比特数（256 或 512）。
 /// @param strength 差分嵌入强度。
+/// 单个 8×8 分块的标准 DCT 差分嵌入（逐块运算顺序与历史实现完全一致，位流不变）。
+/// 只读写本分块对应的 8×8 像素区域，分块间无依赖，可安全按块行分片并行。
+static void QCWatermarkEmbedDCTBlock(uint8_t *pixels,
+                                     size_t width,
+                                     int col,
+                                     int row,
+                                     long long blockIndex,
+                                     const uint8_t *bits,
+                                     int frameBits,
+                                     double strength) {
+    int bitIndex = (int)(blockIndex % frameBits);
+    int bit = bits[bitIndex];
+
+    double block[8][8];
+    for (int y = 0; y < 8; y++) {
+        const uint8_t *rowPtr = pixels + ((size_t)(row * 8 + y) * width + (size_t)(col * 8)) * 4;
+        for (int x = 0; x < 8; x++) {
+            block[y][x] = QCWatermarkLuminance(rowPtr[x * 4], rowPtr[x * 4 + 1], rowPtr[x * 4 + 2]);
+        }
+    }
+    double coef[8][8];
+    QCWatermarkDCT(block, coef);
+
+    double a = coef[2][3];
+    double b = coef[3][2];
+    double target = bit ? strength : -strength;
+    double diff = a - b;
+    if ((bit && diff >= strength) || (!bit && diff <= -strength)) {
+        return;
+    }
+    double newA = (a + b + target) * 0.5;
+    double newB = (a + b - target) * 0.5;
+    double deltaCoef[8][8];
+    memset(deltaCoef, 0, sizeof(deltaCoef));
+    deltaCoef[2][3] = newA - a;
+    deltaCoef[3][2] = newB - b;
+    double residual[8][8];
+    QCWatermarkIDCT(deltaCoef, residual);
+
+    for (int y = 0; y < 8; y++) {
+        uint8_t *rowPtr = pixels + ((size_t)(row * 8 + y) * width + (size_t)(col * 8)) * 4;
+        for (int x = 0; x < 8; x++) {
+            double delta = residual[y][x];
+            rowPtr[x * 4] = QCWatermarkClampPixel((double)rowPtr[x * 4] + delta);
+            rowPtr[x * 4 + 1] = QCWatermarkClampPixel((double)rowPtr[x * 4 + 1] + delta);
+            rowPtr[x * 4 + 2] = QCWatermarkClampPixel((double)rowPtr[x * 4 + 2] + delta);
+            rowPtr[x * 4 + 3] = 255;
+        }
+    }
+}
+
 static void QCWatermarkEmbedDCTPixels(uint8_t *pixels,
                                       size_t width,
                                       size_t height,
@@ -1454,52 +1508,29 @@ static void QCWatermarkEmbedDCTPixels(uint8_t *pixels,
                                       double strength) {
     int cols = (int)(width / QCWatermarkBlockSize);
     int rows = (int)(height / QCWatermarkBlockSize);
-    long long totalBlocks = (long long)cols * rows;
     QCWatermarkInitBasis();
 
-    for (long long blockIndex = 0; blockIndex < totalBlocks; blockIndex++) {
-        int col = (int)(blockIndex % cols);
-        int row = (int)(blockIndex / cols);
-        int bitIndex = (int)(blockIndex % frameBits);
-        int bit = bits[bitIndex];
-
-        double block[8][8];
-        for (int y = 0; y < 8; y++) {
-            const uint8_t *rowPtr = pixels + ((size_t)(row * 8 + y) * width + (size_t)(col * 8)) * 4;
-            for (int x = 0; x < 8; x++) {
-                block[y][x] = QCWatermarkLuminance(rowPtr[x * 4], rowPtr[x * 4 + 1], rowPtr[x * 4 + 2]);
-            }
-        }
-        double coef[8][8];
-        QCWatermarkDCT(block, coef);
-
-        double a = coef[2][3];
-        double b = coef[3][2];
-        double target = bit ? strength : -strength;
-        double diff = a - b;
-        if ((bit && diff >= strength) || (!bit && diff <= -strength)) {
-            continue;
-        }
-        double newA = (a + b + target) * 0.5;
-        double newB = (a + b - target) * 0.5;
-        double deltaCoef[8][8];
-        memset(deltaCoef, 0, sizeof(deltaCoef));
-        deltaCoef[2][3] = newA - a;
-        deltaCoef[3][2] = newB - b;
-        double residual[8][8];
-        QCWatermarkIDCT(deltaCoef, residual);
-
-        for (int y = 0; y < 8; y++) {
-            uint8_t *rowPtr = pixels + ((size_t)(row * 8 + y) * width + (size_t)(col * 8)) * 4;
-            for (int x = 0; x < 8; x++) {
-                double delta = residual[y][x];
-                rowPtr[x * 4] = QCWatermarkClampPixel((double)rowPtr[x * 4] + delta);
-                rowPtr[x * 4 + 1] = QCWatermarkClampPixel((double)rowPtr[x * 4 + 1] + delta);
-                rowPtr[x * 4 + 2] = QCWatermarkClampPixel((double)rowPtr[x * 4 + 2] + delta);
-                rowPtr[x * 4 + 3] = 255;
+    // 按块行分片并行：每段至少 4 个块行，段数不超过 CPU 核数；小图或关闭开关时保持单段串行。
+    size_t segmentCount = 1;
+    if (QCWatermarkEmbedParallelEnabledInternal && rows >= 8) {
+        NSUInteger cpuCount = [NSProcessInfo processInfo].activeProcessorCount;
+        if (cpuCount > 1) {
+            segmentCount = MIN((size_t)cpuCount, (size_t)rows / 4);
+            if (segmentCount < 2) {
+                segmentCount = 1;
             }
         }
     }
+    dispatch_apply(segmentCount, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^(size_t seg) {
+        int rowBegin = (int)((long long)rows * (long long)seg / (long long)segmentCount);
+        int rowEnd = (int)((long long)rows * (long long)(seg + 1) / (long long)segmentCount);
+        for (int row = rowBegin; row < rowEnd; row++) {
+            for (int col = 0; col < cols; col++) {
+                long long blockIndex = (long long)row * cols + col;
+                QCWatermarkEmbedDCTBlock(pixels, width, col, row, blockIndex, bits, frameBits, strength);
+            }
+        }
+    });
 }
 
 CGImageRef QCWatermarkEmbedImage(CGImageRef image,
