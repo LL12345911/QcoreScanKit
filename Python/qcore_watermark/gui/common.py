@@ -748,13 +748,16 @@ class PathPicker(QWidget):
     def __init__(self, parent: Optional[QWidget] = None, label: str = "", mode: str = "open",
                  filetypes: Optional[list[tuple[str, str]]] = None,
                  on_change: Optional[Callable[[str], None]] = None,
-                 placeholder: str = "") -> None:
+                 placeholder: str = "", accept_drops: bool = False,
+                 drop_kind: str = "image") -> None:
         super().__init__(parent)
         self.mode = mode
         self.filetypes = filetypes or [("图片文件", "*.png *.jpg *.jpeg *.bmp *.webp *.tif *.tiff *.gif *.heic"),
                                        ("所有文件", "*")]
         self.on_change = on_change
         self._last_path = ""
+        self._accept_drops = bool(accept_drops)
+        self._drop_kind = str(drop_kind or "image")
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(4)
@@ -768,6 +771,13 @@ class PathPicker(QWidget):
         self.edit.setPlaceholderText(placeholder or ("选择目录…" if mode == "dir" else "选择或输入路径…"))
         self.edit.textChanged.connect(self._on_text_changed)
         self.edit.editingFinished.connect(self._on_focus_out)
+        if self._accept_drops:
+            # 拖拽由 PathPicker 统一接收，避免 QLineEdit 默认文本拖放吞掉文件。
+            self.edit.setAcceptDrops(False)
+            self.edit.setObjectName("dropTarget")
+            self.edit.setProperty("dragActive", False)
+            self.setAcceptDrops(True)
+            self.setToolTip("可直接把文件拖拽到此输入框或“浏览…”按钮上")
         self.button = QPushButton("浏览…")
         self.button.clicked.connect(self._browse)
         row.addWidget(self.edit, 1)
@@ -782,6 +792,72 @@ class PathPicker(QWidget):
     @property
     def hint_var(self) -> QLabel:
         return self.hint_label
+
+    # ------------------------------------------------------------------ 拖拽
+    def _drop_paths_from_mime(self, mime: Any) -> list[str]:
+        if not self._accept_drops or mime is None:
+            return []
+        raw: list[str] = []
+        if mime.hasUrls():
+            raw.extend(url.toLocalFile() for url in mime.urls() if url.isLocalFile())
+        elif mime.hasText():
+            raw.extend(parse_drop_paths(self, mime.text()))
+        result: list[str] = []
+        for item in raw:
+            if not item:
+                continue
+            try:
+                target = Path(str(item)).expanduser()
+            except OSError:
+                continue
+            if self._drop_kind == "image":
+                ok = target.is_file() and is_image_path(target)
+            elif self._drop_kind == "dir":
+                ok = target.is_dir()
+            else:
+                ok = target.is_file()
+            if ok:
+                result.append(str(target))
+        return result
+
+    def _set_drag_active(self, active: bool) -> None:
+        if not self._accept_drops:
+            return
+        active = bool(active)
+        if bool(self.edit.property("dragActive")) == active:
+            return
+        self.edit.setProperty("dragActive", active)
+        style = self.edit.style()
+        if style is not None:
+            style.unpolish(self.edit)
+            style.polish(self.edit)
+        self.edit.update()
+
+    def dragEnterEvent(self, event) -> None:  # noqa: N802
+        if self._drop_paths_from_mime(event.mimeData()):
+            self._set_drag_active(True)
+            event.acceptProposedAction()
+        else:
+            event.ignore()
+
+    def dragMoveEvent(self, event) -> None:  # noqa: N802
+        if self._drop_paths_from_mime(event.mimeData()):
+            event.acceptProposedAction()
+        else:
+            event.ignore()
+
+    def dragLeaveEvent(self, event) -> None:  # noqa: N802
+        self._set_drag_active(False)
+        super().dragLeaveEvent(event)
+
+    def dropEvent(self, event) -> None:  # noqa: N802
+        paths = self._drop_paths_from_mime(event.mimeData())
+        self._set_drag_active(False)
+        if paths:
+            self.set(paths[0])
+            event.acceptProposedAction()
+        else:
+            event.ignore()
 
     def get(self) -> str:
         return self.edit.text().strip()

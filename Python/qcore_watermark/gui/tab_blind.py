@@ -185,7 +185,7 @@ class BlindTab(BaseTab):
         self.fixed_blank_radio, self.fixed_custom_radio = self._source_row(layout, "fixed")
         self.fixed_blank_radio.toggled.connect(self._sync_fixed_source)
         self.fixed_w_spin, self.fixed_h_spin = self._size_row(layout, "fixed")
-        self.fixed_carrier = PathPicker(self, "已有图片", mode="open",
+        self.fixed_carrier = PathPicker(self, "已有图片", mode="open", accept_drops=True, drop_kind="image",
                                         on_change=lambda *_: self._schedule_capacity())
         layout.addWidget(self.fixed_carrier)
         fixed_mode_row = QHBoxLayout()
@@ -268,7 +268,7 @@ class BlindTab(BaseTab):
         self.free_blank_radio, self.free_custom_radio = self._source_row(layout, "free")
         self.free_blank_radio.toggled.connect(self._sync_free_source)
         self.free_w_spin, self.free_h_spin = self._size_row(layout, "free")
-        self.free_carrier = PathPicker(self, "已有图片", mode="open",
+        self.free_carrier = PathPicker(self, "已有图片", mode="open", accept_drops=True, drop_kind="image",
                                        on_change=lambda *_: self._schedule_capacity())
         layout.addWidget(self.free_carrier)
         self.free_capacity_label = make_label("", "muted")
@@ -329,7 +329,9 @@ class BlindTab(BaseTab):
         img_layout.setContentsMargins(0, 4, 0, 0)
         img_layout.setSpacing(4)
         self.free_wm_picker = PathPicker(self, "水印图片", mode="open",
-                                         on_change=lambda *_: self._update_free_info_vars())
+                                         on_change=lambda *_: self._update_free_info_vars(),
+                                         placeholder="选择水印图片，或直接拖拽图片到此处",
+                                         accept_drops=True, drop_kind="image")
         img_layout.addWidget(self.free_wm_picker)
         self.free_image_info_label = make_label("水印图片会按灰度>128 转为 0/1 比特并嵌入其全部像素位", "hint")
         self.free_image_info_label.setWordWrap(True)
@@ -339,7 +341,7 @@ class BlindTab(BaseTab):
         bin_layout = QVBoxLayout(bin_page)
         bin_layout.setContentsMargins(0, 4, 0, 0)
         bin_layout.setSpacing(4)
-        self.free_binary_picker = PathPicker(self, "二进制数据文件", mode="open",
+        self.free_binary_picker = PathPicker(self, "二进制数据文件", mode="open", accept_drops=True, drop_kind="any",
                                              on_change=lambda *_: self._update_free_info_vars())
         bin_layout.addWidget(self.free_binary_picker)
         self.free_binary_info_label = make_label("任意文件会按原始字节展开为 0/1 比特并嵌入（提取时使用文件字节数 × 8 作为 bitCount）", "hint")
@@ -653,7 +655,7 @@ class BlindTab(BaseTab):
                 picker.set(path, notify=False)
             return path
         base = str(self.config.get("default_output_dir", "") or "").strip()
-        folder = Path(base).expanduser() if base else Path.home() / "QcoreWatermarkOutput"
+        folder = Path(base).expanduser() if base else Path.home() / "QcoreToolkitOutput"
         path = str(folder / initial)
         picker.set(path, notify=False)
         return path

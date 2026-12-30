@@ -11,6 +11,7 @@ from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
 from typing import Any, Optional
 
+import numpy as np
 from PIL import Image
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
@@ -19,8 +20,8 @@ from PySide6.QtWidgets import (
     QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
-from .. import watermark
-from ..errors import ERR_CANCELLED, WatermarkOptions
+from .. import blind, watermark
+from ..errors import ERR_CANCELLED, BlindWatermarkOptions, WatermarkOptions
 from .._image import load_image
 from .chooser import (
     IMAGE_EXTS, ImageAndDirectoryChooser, directory_image_entries, merge_entries,
@@ -35,6 +36,7 @@ from .common import (
 
 class BatchTab(BaseTab):
     title = "批量处理"
+    MIXED_FREE_MIN_CONFIDENCE = 0.62
 
     def __init__(self, parent: Optional[QWidget], app: Any) -> None:
         super().__init__(parent, app)
@@ -126,12 +128,17 @@ class BatchTab(BaseTab):
         self.overwrite.toggled.connect(lambda _c: self._save_config())
         gen_top_layout.addWidget(self.overwrite)
         gen_top_layout.addSpacing(8)
-        gen_top_layout.addWidget(make_label("生成算法", "muted"))
+        self.algorithm_widget = QWidget()
+        algorithm_layout = QHBoxLayout(self.algorithm_widget)
+        algorithm_layout.setContentsMargins(0, 0, 0, 0)
+        algorithm_layout.setSpacing(10)
+        algorithm_layout.addWidget(make_label("生成算法", "muted"))
         self.algorithm = QComboBox()
         self.algorithm.addItems(["自动（按长度）", "标准 DCT", "抗攻击盲水印"])
         self.algorithm.setMinimumWidth(140)
         self.algorithm.currentIndexChanged.connect(lambda _i: self._save_config())
-        gen_top_layout.addWidget(self.algorithm)
+        algorithm_layout.addWidget(self.algorithm)
+        gen_top_layout.addWidget(self.algorithm_widget)
         gen_top_layout.addWidget(make_label("强度", "muted"))
         self.gen_strength = QSpinBox()
         self.gen_strength.setRange(8, 64)
@@ -141,6 +148,22 @@ class BatchTab(BaseTab):
         row1.addWidget(self.gen_top_widget)
         row1.addStretch(1)
         cfg_card.body.addLayout(row1)
+
+        self.gen_payload_widget = QWidget()
+        payload_kind_layout = QHBoxLayout(self.gen_payload_widget)
+        payload_kind_layout.setContentsMargins(0, 0, 0, 0)
+        payload_kind_layout.setSpacing(10)
+        payload_kind_layout.addWidget(make_label("水印载荷类型", "muted"))
+        self.batch_payload_kind = QComboBox()
+        self.batch_payload_kind.addItems([
+            "文本 / 元数据模板（固定帧或扩展水印）",
+            "水印图片（自由水印，按灰度 >128 取比特）",
+            "二进制文件（自由水印，按原始字节展开比特）",
+        ])
+        self.batch_payload_kind.setMinimumWidth(320)
+        self.batch_payload_kind.currentIndexChanged.connect(self._on_batch_payload_kind_changed)
+        payload_kind_layout.addWidget(self.batch_payload_kind, 1)
+        cfg_card.body.addWidget(self.gen_payload_widget)
 
         row_opt = QHBoxLayout()
         row_opt.setSpacing(14)
@@ -162,8 +185,14 @@ class BatchTab(BaseTab):
         gen_adv_layout.setSpacing(6)
         gen_adv_row1 = QHBoxLayout()
         gen_adv_row1.setSpacing(14)
-        for cb in (self.adaptive_cb, self.texture_vis_cb, self.frame_ecc_cb):
+        for cb in (self.adaptive_cb, self.texture_vis_cb):
             gen_adv_row1.addWidget(cb)
+        self.frame_ecc_widget = QWidget()
+        frame_ecc_layout = QHBoxLayout(self.frame_ecc_widget)
+        frame_ecc_layout.setContentsMargins(0, 0, 0, 0)
+        frame_ecc_layout.setSpacing(0)
+        frame_ecc_layout.addWidget(self.frame_ecc_cb)
+        gen_adv_row1.addWidget(self.frame_ecc_widget)
         gen_adv_row1.addStretch(1)
         gen_adv_layout.addLayout(gen_adv_row1)
         gen_adv_row2 = QHBoxLayout()
@@ -206,6 +235,11 @@ class BatchTab(BaseTab):
                                      on_change=lambda *_: self._save_config())
         cfg_card.body.addWidget(self.output_dir)
 
+        self.extract_output_dir = PathPicker(
+            cfg_card, "提取结果保存目录（自由水印图片/二进制/混合模式必填）", mode="dir",
+            on_change=lambda *_: self._save_config())
+        cfg_card.body.addWidget(self.extract_output_dir)
+
         self.template_widget = QWidget()
         row_tpl = QHBoxLayout(self.template_widget)
         row_tpl.setContentsMargins(0, 0, 0, 0)
@@ -215,6 +249,115 @@ class BatchTab(BaseTab):
         self.payload_entry.textChanged.connect(self._on_template_changed)
         row_tpl.addWidget(self.payload_entry, 1)
         cfg_card.body.addWidget(self.template_widget)
+
+        self.gen_image_widget = QWidget()
+        gen_image_layout = QVBoxLayout(self.gen_image_widget)
+        gen_image_layout.setContentsMargins(0, 0, 0, 0)
+        gen_image_layout.setSpacing(4)
+        gen_image_layout.addWidget(make_label("水印图片（灰度 >128 记为 1，透明区域按白底；可拖拽图片到此处）", "section"))
+        self.batch_wm_picker = PathPicker(
+            self.gen_image_widget, "水印图片", mode="open",
+            filetypes=[("图片文件", "*.png *.jpg *.jpeg *.bmp *.webp *.tif *.tiff *.gif *.heic"),
+                       ("所有文件", "*")],
+            on_change=lambda *_: self._on_batch_free_payload_changed(),
+            placeholder="选择水印图片作为批量自由水印载荷，或直接拖拽图片到此处",
+            accept_drops=True, drop_kind="image",
+        )
+        gen_image_layout.addWidget(self.batch_wm_picker)
+        self.batch_wm_info_label = make_label("水印比特数 = 水印图片宽 × 高，必须严格小于每张载体图的 4×4 分块数。", "hint")
+        self.batch_wm_info_label.setWordWrap(True)
+        gen_image_layout.addWidget(self.batch_wm_info_label)
+        cfg_card.body.addWidget(self.gen_image_widget)
+
+        self.gen_binary_widget = QWidget()
+        gen_binary_layout = QVBoxLayout(self.gen_binary_widget)
+        gen_binary_layout.setContentsMargins(0, 0, 0, 0)
+        gen_binary_layout.setSpacing(4)
+        gen_binary_layout.addWidget(make_label("二进制数据文件（任意格式，按字节高位在前展开为 0/1 比特；可拖拽文件到此处）", "section"))
+        self.batch_bin_picker = PathPicker(
+            self.gen_binary_widget, "二进制数据文件", mode="open",
+            filetypes=[("所有文件", "*")],
+            on_change=lambda *_: self._on_batch_free_payload_changed(),
+            placeholder="选择任意 .bin / .dat / 文档等二进制文件，或直接拖拽到此处",
+            accept_drops=True, drop_kind="any",
+        )
+        gen_binary_layout.addWidget(self.batch_bin_picker)
+        self.batch_bin_info_label = make_label("水印比特数 = 文件字节数 × 8，必须严格小于每张载体图的 4×4 分块数。", "hint")
+        self.batch_bin_info_label.setWordWrap(True)
+        gen_binary_layout.addWidget(self.batch_bin_info_label)
+        cfg_card.body.addWidget(self.gen_binary_widget)
+
+        self.extract_payload_widget = QWidget()
+        extract_payload_layout = QVBoxLayout(self.extract_payload_widget)
+        extract_payload_layout.setContentsMargins(0, 0, 0, 0)
+        extract_payload_layout.setSpacing(4)
+        extract_kind_row = QHBoxLayout()
+        extract_kind_row.setSpacing(10)
+        extract_kind_row.addWidget(make_label("提取类型", "muted"))
+        self.extract_payload_kind = QComboBox()
+        self.extract_payload_kind.addItems([
+            "文本 / 元数据（固定帧，兼容扩展帧）",
+            "水印图片（自由水印，按宽高还原灰度图）",
+            "二进制文件（自由水印，按 bitCount 还原字节）",
+            "混合模式（固定帧 → 水印图片 → 二进制）",
+        ])
+        self.extract_payload_kind.setMinimumWidth(330)
+        self.extract_payload_kind.currentIndexChanged.connect(self._on_extract_payload_kind_changed)
+        extract_kind_row.addWidget(self.extract_payload_kind, 1)
+        extract_payload_layout.addLayout(extract_kind_row)
+        self.extract_payload_hint_label = make_label(
+            "按上方提取类型逐张处理；自由水印提取结果会自动保存到“提取结果保存目录”。", "hint")
+        self.extract_payload_hint_label.setWordWrap(True)
+        extract_payload_layout.addWidget(self.extract_payload_hint_label)
+        cfg_card.body.addWidget(self.extract_payload_widget)
+
+        self.extract_wm_widget = QWidget()
+        extract_wm_row = QHBoxLayout(self.extract_wm_widget)
+        extract_wm_row.setContentsMargins(0, 0, 0, 0)
+        extract_wm_row.setSpacing(8)
+        extract_wm_row.addWidget(make_label("水印图片宽", "muted"))
+        self.extract_wm_w_spin = QSpinBox()
+        self.extract_wm_w_spin.setRange(1, 16384)
+        self.extract_wm_w_spin.setValue(16)
+        self.extract_wm_w_spin.valueChanged.connect(lambda _v: self._save_config())
+        extract_wm_row.addWidget(self.extract_wm_w_spin)
+        extract_wm_row.addWidget(make_label("高", "muted"))
+        self.extract_wm_h_spin = QSpinBox()
+        self.extract_wm_h_spin.setRange(1, 16384)
+        self.extract_wm_h_spin.setValue(16)
+        self.extract_wm_h_spin.valueChanged.connect(lambda _v: self._save_config())
+        extract_wm_row.addWidget(self.extract_wm_h_spin)
+        extract_wm_row.addWidget(make_label("（还原灰度水印图）", "hint"))
+        extract_wm_row.addStretch(1)
+        cfg_card.body.addWidget(self.extract_wm_widget)
+
+        self.extract_bits_widget = QWidget()
+        extract_bits_row = QHBoxLayout(self.extract_bits_widget)
+        extract_bits_row.setContentsMargins(0, 0, 0, 0)
+        extract_bits_row.setSpacing(8)
+        extract_bits_row.addWidget(make_label("bitCount", "muted"))
+        self.extract_bits_spin = QSpinBox()
+        self.extract_bits_spin.setRange(1, 2_000_000_000)
+        self.extract_bits_spin.setValue(128)
+        self.extract_bits_spin.valueChanged.connect(lambda _v: self._save_config())
+        extract_bits_row.addWidget(self.extract_bits_spin)
+        extract_bits_row.addWidget(make_label("（二进制字节数 × 8）", "hint"))
+        extract_bits_row.addStretch(1)
+        cfg_card.body.addWidget(self.extract_bits_widget)
+
+        self.extract_strength_widget = QWidget()
+        extract_strength_row = QHBoxLayout(self.extract_strength_widget)
+        extract_strength_row.setContentsMargins(0, 0, 0, 0)
+        extract_strength_row.setSpacing(8)
+        extract_strength_row.addWidget(make_label("自由水印强度（需与生成时一致）", "muted"))
+        self.extract_strength_spin = QSpinBox()
+        self.extract_strength_spin.setRange(8, 64)
+        self.extract_strength_spin.setValue(24)
+        self.extract_strength_spin.valueChanged.connect(lambda _v: self._save_config())
+        extract_strength_row.addWidget(self.extract_strength_spin)
+        extract_strength_row.addWidget(make_label("（与生成页强度一一对应，映射 d1/d2）", "hint"))
+        extract_strength_row.addStretch(1)
+        cfg_card.body.addWidget(self.extract_strength_widget)
 
         self.gen_mode_row = QWidget()
         row3 = QHBoxLayout(self.gen_mode_row)
@@ -236,24 +379,24 @@ class BatchTab(BaseTab):
         self.gen_w.setRange(16, 20000)
         self.gen_w.setValue(600)
         self.gen_w.setSuffix(" px")
-        self.gen_w.valueChanged.connect(lambda _v: self._save_config())
+        self.gen_w.valueChanged.connect(self._on_batch_size_changed)
         size_layout.addWidget(self.gen_w)
         size_layout.addWidget(make_label("高", "muted"))
         self.gen_h = QSpinBox()
         self.gen_h.setRange(16, 20000)
         self.gen_h.setValue(600)
         self.gen_h.setSuffix(" px")
-        self.gen_h.valueChanged.connect(lambda _v: self._save_config())
+        self.gen_h.valueChanged.connect(self._on_batch_size_changed)
         size_layout.addWidget(self.gen_h)
         row3.addWidget(self.size_widget)
         row3.addStretch(1)
         cfg_card.body.addWidget(self.gen_mode_row)
 
-        placeholders = make_label("占位符：{name}=文件名（不含扩展名），{index}=序号（从 1 开始），{ext}=扩展名。\n"
-                                  "批量生成输出路径：输出目录 / 所选目录名 / 子目录 / 文件名_watermarked.png（不覆盖源目录）。",
-                                  "hint")
-        placeholders.setWordWrap(True)
-        cfg_card.body.addWidget(placeholders)
+        self.batch_hint_label = make_label("占位符：{name}=文件名（不含扩展名），{index}=序号（从 1 开始），{ext}=扩展名。\n"
+                                           "批量生成输出路径：输出目录 / 所选目录名 / 子目录 / 文件名_watermarked.png（不覆盖源目录）。",
+                                           "hint")
+        self.batch_hint_label.setWordWrap(True)
+        cfg_card.body.addWidget(self.batch_hint_label)
 
         act_row = QHBoxLayout()
         act_row.setSpacing(8)
@@ -377,6 +520,11 @@ class BatchTab(BaseTab):
                 self.workers_spin.setValue(2)
             template = section.get("payload_template") or "QcoreScanKit-{name}-{index}"
             self.payload_entry.setText(str(template))
+            kind = int(section.get("payload_kind", 0))
+            if 0 <= kind <= 2:
+                self.batch_payload_kind.setCurrentIndex(kind)
+            self.batch_wm_picker.set(str(section.get("watermark_image", "") or ""), notify=False)
+            self.batch_bin_picker.set(str(section.get("binary_payload", "") or ""), notify=False)
             algo = int(section.get("algorithm", 0))
             if 0 <= algo <= 2:
                 self.algorithm.setCurrentIndex(algo)
@@ -389,9 +537,25 @@ class BatchTab(BaseTab):
                 self.gen_strength.setValue(int(float(str(section.get("strength", "24")))))
             except Exception:  # noqa: BLE001
                 pass
+            extract_kind = int(section.get("extract_payload_kind", 0))
+            if 0 <= extract_kind <= 3:
+                self.extract_payload_kind.setCurrentIndex(extract_kind)
+            try:
+                self.extract_wm_w_spin.setValue(int(str(section.get("extract_wm_w", "16"))))
+                self.extract_wm_h_spin.setValue(int(str(section.get("extract_wm_h", "16"))))
+                self.extract_bits_spin.setValue(int(str(section.get("extract_bit_count", "128"))))
+                self.extract_strength_spin.setValue(int(float(str(section.get("extract_strength", "24")))))
+            except Exception:  # noqa: BLE001
+                pass
             out_dir = str(section.get("output_dir", "") or self.config.get("default_output_dir", "") or "")
             if out_dir:
                 self.output_dir.set(out_dir, notify=False)
+            extract_out_dir = str(
+                section.get("extract_output_dir", "") or out_dir
+                or self.config.get("default_output_dir", "") or "")
+            if extract_out_dir:
+                self.extract_output_dir.set(extract_out_dir, notify=False)
+            self._update_batch_free_info()
         except Exception:  # noqa: BLE001
             pass
         finally:
@@ -407,12 +571,21 @@ class BatchTab(BaseTab):
             "resume": bool(self.resume_chk.isChecked()),
             "workers": int(self.workers_spin.value()),
             "payload_template": self.payload_entry.text(),
+            "payload_kind": int(self.batch_payload_kind.currentIndex()),
+            "watermark_image": self.batch_wm_picker.get(),
+            "binary_payload": self.batch_bin_picker.get(),
             "algorithm": int(self.algorithm.currentIndex()),
             "generate_mode": int(self.generate_mode.currentIndex()),
             "width": str(self.gen_w.value()),
             "height": str(self.gen_h.value()),
             "strength": str(self.gen_strength.value()),
             "output_dir": self.output_dir.get(),
+            "extract_payload_kind": int(self.extract_payload_kind.currentIndex()),
+            "extract_wm_w": int(self.extract_wm_w_spin.value()),
+            "extract_wm_h": int(self.extract_wm_h_spin.value()),
+            "extract_bit_count": int(self.extract_bits_spin.value()),
+            "extract_strength": int(self.extract_strength_spin.value()),
+            "extract_output_dir": self.extract_output_dir.get(),
         })
         self.config.set("batch", section)
 
@@ -607,19 +780,147 @@ class BatchTab(BaseTab):
         self._sync_operation()
         self._save_config()
 
+    def _batch_payload_kind(self) -> int:
+        return int(self.batch_payload_kind.currentIndex())
+
+    def _extract_payload_kind(self) -> int:
+        return int(self.extract_payload_kind.currentIndex())
+
     def _sync_operation(self) -> None:
         generating = self.operation.currentIndex() == 1
         embed_source = self.generate_mode.currentIndex() == 0
+        kind = self._batch_payload_kind()
+        extract_kind = self._extract_payload_kind()
         set_active(self.gen_top_widget, generating)
+        set_active(self.algorithm_widget, generating and kind == 0)
         set_active(self.gen_adv_widget, generating)
+        set_active(self.frame_ecc_widget, generating and kind == 0)
         set_active(self.extract_adv_widget, not generating)
-        set_active(self.template_widget, generating)
+        set_active(self.gen_payload_widget, generating)
+        set_active(self.template_widget, generating and kind == 0)
+        set_active(self.gen_image_widget, generating and kind == 1)
+        set_active(self.gen_binary_widget, generating and kind == 2)
+        set_active(self.extract_payload_widget, not generating)
+        set_active(self.extract_wm_widget, not generating and extract_kind in (1, 3))
+        set_active(self.extract_bits_widget, not generating and extract_kind in (2, 3))
+        set_active(self.extract_strength_widget, not generating and extract_kind != 0)
+        set_active(self.extract_output_dir, not generating and extract_kind != 0)
+        set_active(self.batch_hint_label, generating)
         set_active(self.output_dir, generating)
         set_active(self.gen_mode_row, generating)
         set_active(self.size_widget, generating and not embed_source)
+        if not generating:
+            if extract_kind == 0:
+                self.extract_payload_hint_label.setText(
+                    "固定帧/扩展帧文本/JSON 提取；如需提取水印图片或二进制自由水印，请选择对应提取类型或混合模式。")
+            elif extract_kind == 1:
+                self.extract_payload_hint_label.setText(
+                    "按水印宽高逐张还原灰度水印图，并自动保存为 <源文件名>_extracted_wm.png 到提取结果保存目录。")
+            elif extract_kind == 2:
+                self.extract_payload_hint_label.setText(
+                    "按 bitCount 逐张还原二进制并保存为 <源文件名>_extracted_payload.bin；bitCount = 字节数 × 8。")
+            else:
+                self.extract_payload_hint_label.setText(
+                    "先尝试固定帧文本；失败后分别按水印宽高与 bitCount 尝试自由水印，"
+                    "按置信度（≥0.62）选择命中类型并自动保存结果；需提供水印宽高与 bitCount 候选参数。")
+        if kind == 0:
+            self.batch_hint_label.setText(
+                "占位符：{name}=文件名（不含扩展名），{index}=序号（从 1 开始），{ext}=扩展名。\n"
+                "批量生成输出路径：输出目录 / 所选目录名 / 子目录 / 文件名_watermarked.png（不覆盖源目录）。")
+        else:
+            payload_name = "水印图片" if kind == 1 else "二进制文件"
+            self.batch_hint_label.setText(
+                f"自由水印批量生成：每张载体嵌入同一份{payload_name}（按灰度 >128 或原始字节展开比特）。"
+                "逐张在所选图片上嵌入时会校验每张图片容量；新建空白载体时按上方尺寸校验容量。\n"
+                "提取时请在“提取水印”页自由水印提取区填写水印图片宽高或 bitCount（生成结果摘要会记录）。\n"
+                "批量生成输出路径：输出目录 / 所选目录名 / 子目录 / 文件名_watermarked.png（不覆盖源目录）。")
+
+    def _on_batch_payload_kind_changed(self, _index: int) -> None:
+        self._sync_operation()
+        self._update_batch_free_info()
+        self._save_config()
+
+    def _on_extract_payload_kind_changed(self, _index: int) -> None:
+        self._sync_operation()
+        self._save_config()
+
+    def _on_batch_size_changed(self, _value: int) -> None:
+        self._update_batch_free_info()
+        self._save_config()
+
+    def _on_batch_free_payload_changed(self, *_args) -> None:
+        self._update_batch_free_info()
+        self._save_config()
+
+    @staticmethod
+    def _free_capacity_bits(width: int, height: int) -> int:
+        """自由水印最多可嵌入的比特数（严格小于 4×4 分块数）。"""
+        return max(blind._block_count_for_size(width, height) - 1, 0)  # noqa: SLF001
+
+    def _update_batch_free_info(self) -> None:
+        kind = self._batch_payload_kind()
+        if kind == 1:
+            self.batch_bin_picker.clear_error()
+            path = self.batch_wm_picker.get()
+            if not path:
+                self.batch_wm_info_label.setText("水印比特数 = 水印图片宽 × 高，必须严格小于每张载体图的 4×4 分块数。")
+                self.batch_wm_picker.clear_error()
+                return
+            try:
+                with Image.open(path) as wm:
+                    wm.load()
+                    wm_w, wm_h = wm.size
+                bits = int(wm_w * wm_h)
+            except Exception as exc:  # noqa: BLE001
+                self.batch_wm_info_label.setText(f"无法读取水印图片：{exc}")
+                self.batch_wm_picker.set_error("无法读取水印图片，请检查文件格式")
+                return
+            self._update_batch_free_capacity_info(
+                bits, self.batch_wm_picker, self.batch_wm_info_label,
+                f"水印图片 {wm_w} × {wm_h} = {bits} 比特")
+        elif kind == 2:
+            self.batch_wm_picker.clear_error()
+            path = self.batch_bin_picker.get()
+            if not path:
+                self.batch_bin_info_label.setText("水印比特数 = 文件字节数 × 8，必须严格小于每张载体图的 4×4 分块数。")
+                self.batch_bin_picker.clear_error()
+                return
+            try:
+                size = int(Path(path).expanduser().stat().st_size)
+            except OSError as exc:
+                self.batch_bin_info_label.setText(f"无法读取二进制文件：{exc}")
+                self.batch_bin_picker.set_error("无法读取二进制文件")
+                return
+            if size <= 0:
+                self.batch_bin_info_label.setText("二进制数据文件为空，无法作为水印载荷。")
+                self.batch_bin_picker.set_error("二进制数据文件为空")
+                return
+            bits = size * 8
+            self._update_batch_free_capacity_info(
+                bits, self.batch_bin_picker, self.batch_bin_info_label,
+                f"二进制文件 {size} 字节 = {bits} 比特")
+        else:
+            self.batch_wm_picker.clear_error()
+            self.batch_bin_picker.clear_error()
+
+    def _update_batch_free_capacity_info(self, bits: int, picker: PathPicker,
+                                         label: QLabel, prefix: str) -> None:
+        embed_source = self.generate_mode.currentIndex() == 0
+        if embed_source:
+            label.setText(f"{prefix}；逐张校验每张图片的 4×4 分块容量（必须严格小于分块数）。")
+            picker.clear_error()
+            return
+        w, h = int(self.gen_w.value()), int(self.gen_h.value())
+        capacity = self._free_capacity_bits(w, h)
+        label.setText(f"{prefix}；当前新建载体 {w} × {h} 最多可嵌入 {capacity} 比特。")
+        if bits > capacity:
+            picker.set_error(f"超出当前载体容量：需要 {bits} 比特，最多 {capacity} 比特，请增大载体尺寸或减小水印载荷")
+        else:
+            picker.clear_error()
 
     def _on_generate_mode_changed(self, _index: int) -> None:
         self._sync_operation()
+        self._update_batch_free_info()
         self._save_config()
 
     def _option_flags(self) -> dict[str, bool]:
@@ -634,12 +935,8 @@ class BatchTab(BaseTab):
         }
 
     # ------------------------------------------------------------------ 执行
-    def _validate_generate(self) -> tuple[str, int, int, float, str, bool]:
-        payload_template = self.payload_entry.text()
-        try:
-            payload_template.format(name="sample", index=1, ext="png")
-        except Exception as exc:  # noqa: BLE001
-            raise ValueError(f"载荷模板格式非法（仅支持 {{name}}/{{index}}/{{ext}}）：{exc}") from exc
+    def _validate_generate(self) -> dict[str, Any]:
+        kind = self._batch_payload_kind()
         embed_source = self.generate_mode.currentIndex() == 0
         w = h = 0
         if not embed_source:
@@ -652,8 +949,102 @@ class BatchTab(BaseTab):
         out_dir = self.output_dir.get()
         if not out_dir:
             raise ValueError("请选择批量生成输出目录")
+        cfg: dict[str, Any] = {
+            "payload_kind": kind, "embed_source": embed_source, "w": w, "h": h,
+            "strength": strength, "out_dir": out_dir, "template": "",
+            "wm_path": "", "wm_size": (0, 0), "bin_path": "", "bin_size": 0,
+            "payload_bits": 0, "payload_sha1": "",
+        }
+        if kind == 0:
+            payload_template = self.payload_entry.text()
+            try:
+                payload_template.format(name="sample", index=1, ext="png")
+            except Exception as exc:  # noqa: BLE001
+                raise ValueError(f"载荷模板格式非法（仅支持 {{name}}/{{index}}/{{ext}}）：{exc}") from exc
+            cfg["template"] = payload_template
+        elif kind == 1:
+            wm_path = self.batch_wm_picker.get()
+            target = Path(wm_path).expanduser() if wm_path else None
+            if target is None or not target.is_file():
+                raise ValueError("请选择有效的水印图片")
+            try:
+                raw = target.read_bytes()
+                with Image.open(target) as wm:
+                    wm.load()
+                    wm_w, wm_h = wm.size
+            except Exception as exc:  # noqa: BLE001
+                raise ValueError(f"水印图片读取失败：{exc}") from exc
+            if wm_w <= 0 or wm_h <= 0:
+                raise ValueError("水印图片尺寸无效")
+            bits = int(wm_w * wm_h)
+            cfg.update({
+                "wm_path": str(target.resolve()), "wm_size": (int(wm_w), int(wm_h)),
+                "payload_bits": bits, "payload_sha1": hashlib.sha1(raw).hexdigest(),
+            })
+            if not embed_source:
+                capacity = self._free_capacity_bits(w, h)
+                if bits > capacity:
+                    raise ValueError(
+                        f"水印图片需要 {bits} 比特，当前新建载体尺寸 {w}×{h} 最多可嵌入 {capacity} 比特"
+                        "（必须严格小于 4×4 分块数），请增大载体尺寸或缩小水印图片")
+        elif kind == 2:
+            bin_path = self.batch_bin_picker.get()
+            target = Path(bin_path).expanduser() if bin_path else None
+            if target is None or not target.is_file():
+                raise ValueError("请选择有效的二进制数据文件")
+            try:
+                raw = target.read_bytes()
+            except OSError as exc:
+                raise ValueError(f"二进制数据文件读取失败：{exc}") from exc
+            if not raw:
+                raise ValueError("二进制数据文件为空")
+            bits = len(raw) * 8
+            cfg.update({
+                "bin_path": str(target.resolve()), "bin_data": raw, "bin_size": len(raw),
+                "payload_bits": bits, "payload_sha1": hashlib.sha1(raw).hexdigest(),
+            })
+            if not embed_source:
+                capacity = self._free_capacity_bits(w, h)
+                if bits > capacity:
+                    raise ValueError(
+                        f"二进制文件需要 {bits} 比特，当前新建载体尺寸 {w}×{h} 最多可嵌入 {capacity} 比特"
+                        "（必须严格小于 4×4 分块数），请增大载体尺寸或减小二进制文件")
+        else:
+            raise ValueError("不支持的水印载荷类型")
         Path(out_dir).expanduser().mkdir(parents=True, exist_ok=True)
-        return payload_template, w, h, strength, out_dir, embed_source
+        return cfg
+
+    def _validate_extract(self) -> dict[str, Any]:
+        kind = self._extract_payload_kind()
+        cfg: dict[str, Any] = {
+            "payload_kind": kind, "wm_w": 0, "wm_h": 0, "bit_count": 0,
+            "strength": 24.0, "out_dir": "",
+        }
+        if kind in (1, 3):
+            wm_w = int(self.extract_wm_w_spin.value())
+            wm_h = int(self.extract_wm_h_spin.value())
+            if wm_w <= 0 or wm_h <= 0:
+                raise ValueError("水印图片宽高必须大于 0")
+            cfg["wm_w"] = wm_w
+            cfg["wm_h"] = wm_h
+        if kind in (2, 3):
+            bit_count = int(self.extract_bits_spin.value())
+            if bit_count <= 0:
+                raise ValueError("bitCount 必须大于 0")
+            cfg["bit_count"] = bit_count
+        if kind != 0:
+            strength = float(self.extract_strength_spin.value())
+            if not (8.0 <= strength <= 64.0):
+                raise ValueError("自由水印强度需在 8..64 之间")
+            out_dir = self.extract_output_dir.get().strip()
+            if not out_dir:
+                raise ValueError("请选择提取结果保存目录（水印图片/二进制自由水印提取需要保存结果）")
+            Path(out_dir).expanduser().mkdir(parents=True, exist_ok=True)
+            cfg["strength"] = strength
+            cfg["out_dir"] = out_dir
+        if kind == 3 and (cfg["wm_w"] <= 0 or cfg["wm_h"] <= 0 or cfg["bit_count"] <= 0):
+            raise ValueError("混合模式需要同时提供水印图片宽高与 bitCount 候选参数")
+        return cfg
 
     def primary_action(self) -> None:
         self._start()
@@ -668,8 +1059,11 @@ class BatchTab(BaseTab):
             self.toast("已有任务正在运行，请等待完成或取消", "warning")
             return
         generating = self.operation.currentIndex() == 1
+        extract_cfg: Optional[dict[str, Any]] = None
         try:
             gen_cfg = self._validate_generate() if generating else None
+            if not generating:
+                extract_cfg = self._validate_extract()
         except Exception as exc:  # noqa: BLE001
             self._set_error(str(exc))
             self.toast(f"参数错误：{exc}", "error")
@@ -699,7 +1093,8 @@ class BatchTab(BaseTab):
         except Exception:  # noqa: BLE001
             workers = 1
         signature_flags = option_flags if any(option_flags.values()) else None
-        signature = self._resume_signature(generating, algo_mode, gen_cfg, signature_flags)
+        signature = self._resume_signature(generating, algo_mode, gen_cfg, signature_flags,
+                                           extract_cfg=extract_cfg)
         resume_done = self._load_resume_state(signature) if resume_enabled else {}
         pending: list[tuple[int, str]] = []
         resumed_records: list[dict[str, Any]] = []
@@ -726,6 +1121,28 @@ class BatchTab(BaseTab):
             self.toast(f"断点续跑：{len(resumed_records)} 项上次已成功，无需重新处理", "success")
             return
 
+        free_blind_opts: Optional[BlindWatermarkOptions] = None
+        free_extract_opts: Optional[BlindWatermarkOptions] = None
+
+        def _build_free_options(strength: float) -> BlindWatermarkOptions:
+            return BlindWatermarkOptions(
+                d1=strength * 1.5, d2=strength * (5.0 / 6.0),
+                password_image=1, password_watermark=1, fast_mode=False,
+                luma_only=False,
+                adaptive_strength=option_flags["adaptive_strength"],
+                visibility_optimized=False,
+                texture_visibility=option_flags["texture_visibility"],
+                frame_ecc=False,
+                saturation_headroom=option_flags["saturation_headroom"],
+                highlight_headroom=option_flags["highlight_headroom"],
+                downscale_robust=option_flags["downscale_robust"],
+            )
+
+        if generating and gen_cfg is not None and int(gen_cfg.get("payload_kind", 0)) != 0:
+            free_blind_opts = _build_free_options(float(gen_cfg["strength"]))
+        if not generating and extract_cfg is not None and int(extract_cfg.get("payload_kind", 0)) != 0:
+            free_extract_opts = _build_free_options(float(extract_cfg["strength"]))
+
         def worker():
             total = len(files)
             completed = len(resumed_records)
@@ -747,21 +1164,48 @@ class BatchTab(BaseTab):
                 record: dict[str, Any] = {
                     "file": file_path, "name": Path(file_path).name, "relative": rel_path,
                     "index": index, "status": "成功", "summary": "", "output": "", "error": "",
-                    "text": "", "payload": "", "algorithm": None, "algorithm_name": "",
+                    "action": "generate" if generating else "extract",
+                    "extract_mode": int(extract_cfg.get("payload_kind", 0)) if (not generating and isinstance(extract_cfg, dict)) else 0,
+                    "text": "", "payload": "", "payload_kind": 0,
+                    "algorithm": None, "algorithm_name": "",
                     "extended": False, "confidence": 0.0, "frame_bits": 0, "block_count": 0,
+                    "bit_count": 0, "binary_size": 0, "payload_hex": "",
                     "width": 0, "height": 0, "elapsed_ms": 0,
                 }
                 try:
                     if generating:
-                        payload_template, w, h, strength, out_dir, embed_source = gen_cfg  # type: ignore[misc]
+                        cfg = gen_cfg if isinstance(gen_cfg, dict) else {}
+                        payload_kind = int(cfg.get("payload_kind", 0))
+                        w = int(cfg.get("w", 0))
+                        h = int(cfg.get("h", 0))
+                        out_dir = str(cfg.get("out_dir", ""))
+                        embed_source = bool(cfg.get("embed_source", True))
+                        strength = float(cfg.get("strength", 24.0))
                         src = Path(file_path)
-                        payload = payload_template.format(name=src.stem, index=index, ext=src.suffix.lstrip("."))
-                        if algo_mode == 0:
-                            algorithm = 1 if len(payload.encode("utf-8")) > watermark.MAX_PAYLOAD_BYTES else 0
-                        elif algo_mode == 2:
-                            algorithm = 1
+                        record["payload_kind"] = payload_kind
+                        if payload_kind == 0:
+                            payload_template = str(cfg.get("template", ""))
+                            payload = payload_template.format(name=src.stem, index=index, ext=src.suffix.lstrip("."))
+                            if algo_mode == 0:
+                                algorithm = 1 if len(payload.encode("utf-8")) > watermark.MAX_PAYLOAD_BYTES else 0
+                            elif algo_mode == 2:
+                                algorithm = 1
+                            else:
+                                algorithm = 0
+                            algorithm_name = "抗攻击盲水印" if algorithm == 1 else "标准 DCT"
                         else:
-                            algorithm = 0
+                            payload = ""
+                            algorithm = 1
+                            if payload_kind == 1:
+                                wm_w, wm_h = cfg.get("wm_size", (0, 0))
+                                payload = (f"水印图片 {wm_w}×{wm_h}（{int(cfg.get('payload_bits', 0))} 比特）"
+                                           f"· {Path(str(cfg.get('wm_path', ''))).name}")
+                                algorithm_name = "自由水印（水印图片）"
+                            else:
+                                payload = (f"二进制文件 {int(cfg.get('bin_size', 0))} 字节"
+                                           f"（{int(cfg.get('payload_bits', 0))} 比特）"
+                                           f"· {Path(str(cfg.get('bin_path', ''))).name}")
+                                algorithm_name = "自由水印（二进制文件）"
                         rel_parent = Path(rel_path).parent
                         out_folder = (Path(out_dir).expanduser() / rel_parent
                                       if str(rel_parent) not in ("", ".") else Path(out_dir).expanduser())
@@ -772,15 +1216,16 @@ class BatchTab(BaseTab):
                                 out_path = out_folder / f"{src.stem}_watermarked_{dedupe_index}.png"
                                 dedupe_index += 1
                             scheduled_outputs.add(str(out_path.resolve()))
-                        record["text"] = payload
+                        if payload_kind == 0:
+                            record["text"] = payload
                         record["payload"] = payload
                         record["algorithm"] = algorithm
-                        record["algorithm_name"] = "抗攻击盲水印" if algorithm == 1 else "标准 DCT"
+                        record["algorithm_name"] = algorithm_name
                         if out_path.exists() and not overwrite:
                             record["status"] = "跳过"
                             record["summary"] = f"输出已存在且未启用覆盖：{out_path.name}"
                             record["output"] = str(out_path)
-                        else:
+                        elif payload_kind == 0:
                             opts = WatermarkOptions(
                                 strength=strength, algorithm=algorithm, luma_only=False,
                                 adaptive_strength=option_flags["adaptive_strength"],
@@ -800,15 +1245,55 @@ class BatchTab(BaseTab):
                                                                          cancel=cancel_check)
                             if cancel_check():
                                 return
-                            out_w, out_h = out_img.size
+                        else:
+                            payload_bits = int(cfg.get("payload_bits", 0))
+                            if embed_source:
+                                carrier = load_image(file_path)
+                                if cancel_check():
+                                    return
+                                shape = getattr(carrier, "shape", None)
+                                if shape is not None:
+                                    carrier_h, carrier_w = int(shape[0]), int(shape[1])
+                                else:
+                                    carrier_w, carrier_h = carrier.size  # type: ignore[union-attr]
+                                capacity = max(blind._block_count_for_size(carrier_w, carrier_h) - 1, 0)  # noqa: SLF001
+                                if payload_bits > capacity:
+                                    raise ValueError(
+                                        f"自由水印载荷需要 {payload_bits} 比特，当前图片 {carrier_w}×{carrier_h} "
+                                        f"最多可嵌入 {capacity} 比特（必须严格小于 4×4 分块数）")
+                            else:
+                                carrier = blind.create_blank_carrier_image(w, h)
+                                if cancel_check():
+                                    return
+                            if payload_kind == 1:
+                                with Image.open(str(cfg.get("wm_path", ""))) as wm:
+                                    wm.load()
+                                    if cancel_check():
+                                        return
+                                    out_img = blind.embed_watermark_image(carrier, wm, free_blind_opts)
+                            else:
+                                out_img = blind.embed_bytes(carrier, bytes(cfg.get("bin_data", b"")), free_blind_opts)
+                            if cancel_check():
+                                return
+                        # 保存输出（跳过分支已提前设置 output；自由水印失败会在外层捕获）
+                        if record["status"] == "成功" and not record["output"]:
+                            out_w, out_h = out_img.size  # type: ignore[possibly-undefined]
                             record["width"] = int(out_w)
                             record["height"] = int(out_h)
                             saved = save_image_smart(out_img, str(out_path))
                             mode_text = "嵌入原图" if embed_source else "新建载体"
-                            record["summary"] = (f"载荷={payload!r} algorithm={algorithm} "
-                                                 f"size={out_w}×{out_h} · {mode_text}")
+                            if payload_kind == 0:
+                                record["summary"] = (f"载荷={payload!r} algorithm={algorithm} "
+                                                     f"size={out_w}×{out_h} · {mode_text}")
+                            else:
+                                record["summary"] = (f"载荷={payload} algorithm={algorithm} "
+                                                     f"size={out_w}×{out_h} · {mode_text}")
                             record["output"] = saved
                     else:
+                        ecfg = extract_cfg if isinstance(extract_cfg, dict) else {"payload_kind": 0}
+                        ekind = int(ecfg.get("payload_kind", 0))
+                        record["payload_kind"] = 0
+                        record["extract_mode"] = ekind
                         with Image.open(file_path) as img:
                             img.load()
                             if cancel_check():
@@ -816,26 +1301,165 @@ class BatchTab(BaseTab):
                             width, height = img.size
                             record["width"] = int(width)
                             record["height"] = int(height)
-                            res = watermark.extract(
-                                img, error_on_failure=True,
-                                geometry_search=option_flags["geometry_search"],
-                                cancel=cancel_check)
-                        if cancel_check():
-                            return
-                        if res is None:
-                            record["status"] = "失败"
-                            record["summary"] = "未检测到水印"
-                            record["error"] = "未检测到水印"
-                        else:
-                            record["summary"] = (f"text={res.text!r} algorithm={res.algorithm} "
-                                                 f"extended={res.extended} confidence={res.confidence:.4f}")
-                            record["text"] = res.text or ""
-                            record["algorithm"] = res.algorithm
-                            record["algorithm_name"] = "标准 DCT" if int(res.algorithm) == 0 else "抗攻击盲水印"
-                            record["extended"] = res.extended
-                            record["confidence"] = res.confidence
-                            record["frame_bits"] = int(getattr(res, "frame_bits", 0) or 0)
-                            record["block_count"] = int(getattr(res, "block_count", 0) or 0)
+                            capacity = max(blind._block_count_for_size(width, height) - 1, 0)  # noqa: SLF001
+
+                            def reserve_out_path(suffix: str) -> Path:
+                                rel_parent = Path(rel_path).parent
+                                out_root = (Path(str(ecfg.get("out_dir", ""))).expanduser() / rel_parent
+                                            if str(rel_parent) not in ("", ".") else Path(str(ecfg.get("out_dir", ""))).expanduser())
+                                out_root.mkdir(parents=True, exist_ok=True)
+                                base = out_root / f"{Path(file_path).stem}{suffix}"
+                                with lock:
+                                    candidate = base
+                                    dedupe = 2
+                                    while str(candidate.resolve()) in scheduled_outputs or candidate.exists():
+                                        candidate = base.with_name(f"{base.stem}_{dedupe}{base.suffix}")
+                                        dedupe += 1
+                                    scheduled_outputs.add(str(candidate.resolve()))
+                                return candidate
+
+                            def apply_text_result(res) -> None:
+                                record["summary"] = (f"text={res.text!r} algorithm={res.algorithm} "
+                                                     f"extended={res.extended} confidence={res.confidence:.4f}")
+                                record["text"] = res.text or ""
+                                record["payload"] = res.text or ""
+                                record["payload_kind"] = 0
+                                record["algorithm"] = res.algorithm
+                                record["algorithm_name"] = "标准 DCT" if int(res.algorithm) == 0 else "抗攻击盲水印"
+                                record["extended"] = res.extended
+                                record["confidence"] = res.confidence
+                                record["frame_bits"] = int(getattr(res, "frame_bits", 0) or 0)
+                                record["block_count"] = int(getattr(res, "block_count", 0) or 0)
+
+                            def apply_image_result(raw, wm_w: int, wm_h: int) -> None:
+                                gray = blind.clamp_pixel_c(np.asarray(raw.averages, dtype=np.float64) * 255.0)
+                                restored = blind.create_gray_image(gray.reshape(wm_h, wm_w))
+                                target = reserve_out_path("_extracted_wm.png")
+                                saved = save_image_smart(restored, str(target))
+                                bits = int(wm_w * wm_h)
+                                record["payload_kind"] = 1
+                                record["bit_count"] = bits
+                                record["text"] = ""
+                                record["payload"] = f"水印图片 {wm_w}×{wm_h}（{bits} 比特）"
+                                record["algorithm"] = 1
+                                record["algorithm_name"] = "自由水印（水印图片）"
+                                record["confidence"] = float(raw.confidence)
+                                record["block_count"] = int(getattr(raw, "block_count", 0) or 0)
+                                record["summary"] = (f"水印图片 {wm_w}×{wm_h}（{bits} 比特） "
+                                                     f"confidence={float(raw.confidence):.4f}")
+                                record["output"] = saved
+
+                            def apply_binary_result(raw, bit_count: int) -> None:
+                                data = blind.raw_bytes_from_bits(raw.bits, bit_count)
+                                target = reserve_out_path("_extracted_payload.bin")
+                                target.write_bytes(data)
+                                preview = data.hex() if len(data) <= 64 else data[:64].hex() + "…"
+                                hex_text = data.hex() if len(data) <= 2048 else data[:2048].hex() + "…"
+                                record["payload_kind"] = 2
+                                record["bit_count"] = bit_count
+                                record["binary_size"] = len(data)
+                                record["payload_hex"] = preview
+                                record["text"] = ""
+                                record["payload"] = hex_text
+                                record["algorithm"] = 1
+                                record["algorithm_name"] = "自由水印（二进制文件）"
+                                record["confidence"] = float(raw.confidence)
+                                record["block_count"] = int(getattr(raw, "block_count", 0) or 0)
+                                record["summary"] = (f"二进制文件 {len(data)} 字节（{bit_count} 比特） "
+                                                     f"confidence={float(raw.confidence):.4f} hex={preview}")
+                                record["output"] = str(target)
+
+                            if ekind == 0:
+                                res = watermark.extract(
+                                    img, error_on_failure=True,
+                                    geometry_search=option_flags["geometry_search"],
+                                    cancel=cancel_check)
+                                if cancel_check():
+                                    return
+                                if res is None:
+                                    record["status"] = "失败"
+                                    record["summary"] = "未检测到水印"
+                                    record["error"] = "未检测到水印"
+                                else:
+                                    apply_text_result(res)
+                            elif ekind == 1:
+                                wm_w = int(ecfg.get("wm_w", 0))
+                                wm_h = int(ecfg.get("wm_h", 0))
+                                bits = wm_w * wm_h
+                                if wm_w <= 0 or wm_h <= 0:
+                                    raise ValueError("水印图片宽高必须大于 0")
+                                if bits > capacity:
+                                    raise ValueError(
+                                        f"水印图片 {wm_w}×{wm_h} 需要 {bits} 比特，当前图片 {width}×{height} "
+                                        f"最多可嵌入 {capacity} 比特")
+                                raw = blind.extract_raw_result(img, bits, free_extract_opts)
+                                if cancel_check():
+                                    return
+                                apply_image_result(raw, wm_w, wm_h)
+                            elif ekind == 2:
+                                bits = int(ecfg.get("bit_count", 0))
+                                if bits <= 0:
+                                    raise ValueError("bitCount 必须大于 0")
+                                if bits > capacity:
+                                    raise ValueError(
+                                        f"bitCount={bits} 超过当前图片 {width}×{height} 的容量上限 {capacity}")
+                                raw = blind.extract_raw_result(img, bits, free_extract_opts)
+                                if cancel_check():
+                                    return
+                                apply_binary_result(raw, bits)
+                            else:
+                                text_res = None
+                                try:
+                                    text_res = watermark.extract(
+                                        img, error_on_failure=True,
+                                        geometry_search=option_flags["geometry_search"],
+                                        cancel=cancel_check)
+                                except Exception:  # noqa: BLE001
+                                    if cancel_check():
+                                        return
+                                    text_res = None
+                                if cancel_check():
+                                    return
+                                if text_res is not None:
+                                    apply_text_result(text_res)
+                                else:
+                                    wm_w = int(ecfg.get("wm_w", 0))
+                                    wm_h = int(ecfg.get("wm_h", 0))
+                                    bits_cfg = int(ecfg.get("bit_count", 0))
+                                    candidates: list[tuple[float, int, Any, int]] = []
+                                    if wm_w > 0 and wm_h > 0:
+                                        bits_img = wm_w * wm_h
+                                        if bits_img <= capacity:
+                                            raw_img = None
+                                            try:
+                                                raw_img = blind.extract_raw_result(img, bits_img, free_extract_opts)
+                                            except Exception:  # noqa: BLE001
+                                                if cancel_check():
+                                                    return
+                                            if (raw_img is not None
+                                                    and float(raw_img.confidence) >= self.MIXED_FREE_MIN_CONFIDENCE):
+                                                candidates.append((float(raw_img.confidence), 0, raw_img, bits_img))
+                                    if bits_cfg > 0 and bits_cfg <= capacity:
+                                        raw_bin = None
+                                        try:
+                                            raw_bin = blind.extract_raw_result(img, bits_cfg, free_extract_opts)
+                                        except Exception:  # noqa: BLE001
+                                            if cancel_check():
+                                                return
+                                        if (raw_bin is not None
+                                                and float(raw_bin.confidence) >= self.MIXED_FREE_MIN_CONFIDENCE):
+                                            candidates.append((float(raw_bin.confidence), 1, raw_bin, bits_cfg))
+                                    if cancel_check():
+                                        return
+                                    if not candidates:
+                                        raise ValueError(
+                                            "混合模式未识别到有效水印（已尝试固定帧、水印图片与二进制候选参数）")
+                                    candidates.sort(key=lambda item: (-item[0], item[1]))
+                                    _conf, cand_kind, raw, bits = candidates[0]
+                                    if cand_kind == 0:
+                                        apply_image_result(raw, wm_w, wm_h)
+                                    else:
+                                        apply_binary_result(raw, bits)
                 except Exception as exc:  # noqa: BLE001
                     if cancel_check() or getattr(exc, "code", None) == ERR_CANCELLED:
                         return
@@ -906,17 +1530,58 @@ class BatchTab(BaseTab):
         return Path(self.config.path).parent / "batch_resume.json"
 
     def _resume_signature(self, generating: bool, algo_mode: int, gen_cfg: Any,
-                          option_flags: Optional[dict[str, bool]] = None) -> str:
+                          option_flags: Optional[dict[str, bool]] = None,
+                          extract_cfg: Optional[dict[str, Any]] = None) -> str:
         flags = dict(option_flags or {})
         if generating and gen_cfg is not None:
-            payload_template, w, h, strength, out_dir, embed_source = gen_cfg
-            data = {
-                "op": "generate", "algo": int(algo_mode), "template": payload_template,
-                "w": int(w), "h": int(h), "strength": float(strength),
-                "out_dir": str(Path(out_dir).expanduser().resolve()), "embed": bool(embed_source),
-            }
+            if isinstance(gen_cfg, dict):
+                kind = int(gen_cfg.get("payload_kind", 0))
+                w = int(gen_cfg.get("w", 0))
+                h = int(gen_cfg.get("h", 0))
+                strength = float(gen_cfg.get("strength", 24.0))
+                out_dir = str(gen_cfg.get("out_dir", ""))
+                embed_source = bool(gen_cfg.get("embed_source", True))
+                if kind == 0:
+                    data = {
+                        "op": "generate", "algo": int(algo_mode),
+                        "template": str(gen_cfg.get("template", "")),
+                        "w": w, "h": h, "strength": strength,
+                        "out_dir": str(Path(out_dir).expanduser().resolve()),
+                        "embed": embed_source,
+                    }
+                else:
+                    data = {
+                        "op": "generate", "algo": int(algo_mode),
+                        "payload_kind": kind, "w": w, "h": h, "strength": strength,
+                        "out_dir": str(Path(out_dir).expanduser().resolve()),
+                        "embed": embed_source,
+                        "payload_sha1": str(gen_cfg.get("payload_sha1", "")),
+                    }
+                    if kind == 1:
+                        data["wm_path"] = str(gen_cfg.get("wm_path", ""))
+                        data["wm_size"] = [int(v) for v in gen_cfg.get("wm_size", (0, 0))]
+                    else:
+                        data["bin_path"] = str(gen_cfg.get("bin_path", ""))
+                        data["bin_size"] = int(gen_cfg.get("bin_size", 0))
+            else:
+                payload_template, w, h, strength, out_dir, embed_source = gen_cfg
+                data = {
+                    "op": "generate", "algo": int(algo_mode), "template": payload_template,
+                    "w": int(w), "h": int(h), "strength": float(strength),
+                    "out_dir": str(Path(out_dir).expanduser().resolve()), "embed": bool(embed_source),
+                }
         else:
-            data = {"op": "extract"}
+            if isinstance(extract_cfg, dict) and int(extract_cfg.get("payload_kind", 0)) != 0:
+                data = {
+                    "op": "extract", "payload_kind": int(extract_cfg.get("payload_kind", 0)),
+                    "wm_w": int(extract_cfg.get("wm_w", 0)),
+                    "wm_h": int(extract_cfg.get("wm_h", 0)),
+                    "bit_count": int(extract_cfg.get("bit_count", 0)),
+                    "strength": float(extract_cfg.get("strength", 24.0)),
+                    "out_dir": str(Path(str(extract_cfg.get("out_dir", ""))).expanduser().resolve()),
+                }
+            else:
+                data = {"op": "extract"}
         if flags:
             data["options"] = flags
         return hashlib.sha1(json.dumps(data, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
@@ -1071,9 +1736,11 @@ class BatchTab(BaseTab):
     def _preview_target(self, record: dict) -> Optional[Path]:
         output = str(record.get("output") or "")
         source = str(record.get("file") or "")
-        return Path(output) if output and Path(output).is_file() else (
-            Path(source) if source and Path(source).is_file() else None
-        )
+        if output:
+            output_path = Path(output)
+            if output_path.is_file() and output_path.suffix.lower() in IMAGE_EXTS:
+                return output_path
+        return Path(source) if source and Path(source).is_file() else None
 
     def _visible_result_records(self) -> list[tuple[QTreeWidgetItem, dict]]:
         records: list[tuple[QTreeWidgetItem, dict]] = []
@@ -1159,7 +1826,26 @@ class BatchTab(BaseTab):
         status = str(record.get("status", "成功"))
         output = str(record.get("output") or "")
         lines: list[str] = []
-        if output:
+        action = str(record.get("action") or ("extract" if not str(record.get("algorithm_name") or "").startswith("自由水印") and not output else "generate"))
+        payload_kind = int(record.get("payload_kind", 0) or 0)
+        if output and action == "extract":
+            kind_label = {0: "文本/元数据", 1: "水印图片", 2: "二进制文件"}.get(payload_kind, "未知")
+            lines.append(f"提取类型：{kind_label}")
+            if payload_kind == 2:
+                lines.append(f"二进制大小：{int(record.get('binary_size', 0) or 0)} 字节 · "
+                             f"bitCount={int(record.get('bit_count', 0) or 0)}")
+                preview_hex = str(record.get("payload_hex") or record.get("payload") or "")
+                lines.append(f"HEX（前 64 字节）：{preview_hex}")
+            else:
+                lines.append(f"提取载荷：{record.get('payload') or record.get('text') or ''}")
+                if record.get("bit_count"):
+                    lines.append(f"bitCount：{record.get('bit_count')}")
+            lines.append(f"输出文件：{output}")
+            lines.append(f"源文件：{record.get('file', '')}")
+            lines.append(f"算法/类型：{record.get('algorithm_name', '')}"
+                         + (f"（algorithm={record.get('algorithm')}）" if record.get("algorithm") is not None else ""))
+            lines.append(f"置信度：{float(record.get('confidence', 0.0) or 0.0):.4f}")
+        elif output:
             lines.append(f"生成载荷：{record.get('text') or record.get('payload') or ''}")
             lines.append(f"输出文件：{output}")
             lines.append(f"源文件：{record.get('file', '')}")
@@ -1196,9 +1882,15 @@ class BatchTab(BaseTab):
         if not record:
             self.toast("请先选择一条处理结果", "warning")
             return
-        if record.get("text"):
+        if str(record.get("action") or "") == "extract" and int(record.get("payload_kind", 0) or 0) == 2:
+            value = str(record.get("payload") or record.get("payload_hex") or record.get("summary") or "")
+            label = "二进制 HEX"
+        elif record.get("text"):
             value = str(record.get("text"))
             label = "水印载荷" if record.get("output") else "水印文本"
+        elif str(record.get("action") or "") == "extract" and record.get("payload"):
+            value = str(record.get("payload"))
+            label = "提取载荷"
         elif record.get("summary"):
             value = str(record.get("summary"))
             label = "结果摘要"
@@ -1338,7 +2030,10 @@ class BatchTab(BaseTab):
         self._start()
 
     def _open_output_dir(self) -> None:
-        out = self.output_dir.get().strip()
+        if self.operation.currentIndex() == 0 and self._extract_payload_kind() != 0:
+            out = self.extract_output_dir.get().strip()
+        else:
+            out = self.output_dir.get().strip()
         if not out:
             self.toast("请先选择输出目录", "warning")
             return
@@ -1437,8 +2132,10 @@ class BatchTab(BaseTab):
             target.write_text(json.dumps(self._results, ensure_ascii=False, indent=2), encoding="utf-8")
         else:
             keys = ["file", "name", "relative", "index", "status", "summary", "output", "error",
-                    "text", "payload", "algorithm", "algorithm_name", "extended", "confidence",
-                    "frame_bits", "block_count", "width", "height", "elapsed_ms"]
+                    "action", "extract_mode", "text", "payload", "payload_kind", "payload_hex",
+                    "bit_count", "binary_size", "algorithm", "algorithm_name",
+                    "extended", "confidence", "frame_bits", "block_count", "width", "height",
+                    "elapsed_ms"]
             with open(target, "w", newline="", encoding="utf-8-sig") as fh:
                 writer = csv.DictWriter(fh, fieldnames=keys, extrasaction="ignore")
                 writer.writeheader()

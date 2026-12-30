@@ -1,4 +1,4 @@
-"""QcoreScanKit 图片水印 Python 版 — 与 iOS QCWatermark / QCBlindWatermark 位级兼容。
+"""Qcore 工具集 Python 版（QcoreScanKit 水印/条码能力）— 与 iOS QCWatermark / QCBlindWatermark 位级兼容。
 
 快速开始：
     from qcore_watermark import create_carrier_image, extract
@@ -8,7 +8,7 @@
     print(result.text)
 """
 
-__version__ = "1.2.0"
+__version__ = "1.3.0"
 
 from . import api_batch, attack, blind, recovery, watermark
 from .errors import (

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""跨平台打包脚本：把 QcoreScanKit 水印图形界面打成自带运行环境的独立应用。
+"""跨平台打包脚本：把 Qcore 工具集图形界面打成自带运行环境的独立应用。
 
 支持三种使用方式：
 1. 在 macOS / Windows 上直接构建本机平台（PyInstaller，生成 .app / .exe）；
@@ -66,6 +66,16 @@ PYTHON_VERSIONS_BY_TARGET_ARCH = {
 }
 
 # Alpine 官方 stable 分支提供 Python/PySide6/NumPy/Pillow 的全架构包（musl Linux）。
+def read_app_version() -> str:
+    init_file = ROOT / "qcore_watermark" / "__init__.py"
+    try:
+        match = re.search(r'__version__\s*=\s*["\']([^"\']+)["\']', init_file.read_text(encoding="utf-8"))
+        if match:
+            return match.group(1)
+    except OSError:
+        pass
+    return "1.3.0"
+
 ALPINE_BRANCH = os.environ.get("QCORE_ALPINE_BRANCH", "v3.24")
 ALPINE_MIRROR = os.environ.get("QCORE_ALPINE_MIRROR", "https://dl-cdn.alpinelinux.org/alpine")
 ALPINE_ARCH_MAP = {
@@ -354,7 +364,7 @@ def build_native(py: Path, target: str, arch: str, out_base: Path) -> Path:
     """使用 PyInstaller 构建当前主机与架构匹配的独立应用。"""
     out_dir = out_base
     work_dir = BUILD_DIR / f"{target}-{arch}"
-    artifact_name = "QcoreWatermark.app" if target == "macos" else "QcoreWatermark"
+    artifact_name = "QcoreToolkit.app" if target == "macos" else "QcoreToolkit"
     # 只清理当前架构产物，保留同目录下其他架构的压缩包/目录
     stale_artifact = out_dir / artifact_name
     if stale_artifact.exists():
@@ -370,32 +380,32 @@ def build_native(py: Path, target: str, arch: str, out_base: Path) -> Path:
         "--noconfirm", "--clean",
         "--distpath", str(out_dir),
         "--workpath", str(work_dir),
-        str(PACKAGING_DIR / "QcoreWatermark.spec"),
+        str(PACKAGING_DIR / "QcoreToolkit.spec"),
     ]
     run(cmd, cwd=ROOT, env=pyinstaller_env())
 
     if target == "macos":
-        app = out_dir / "QcoreWatermark.app"
+        app = out_dir / "QcoreToolkit.app"
         if not app.exists():
             raise SystemExit(f"打包失败：未生成 {app}")
         if shutil.which("codesign"):
             log("Ad-hoc 签名应用")
             run(["codesign", "--force", "--deep", "--sign", "-", str(app)], check=False)
-        exe = app / "Contents" / "MacOS" / "QcoreWatermark"
+        exe = app / "Contents" / "MacOS" / "QcoreToolkit"
         if exe.exists():
             log("验证应用可执行文件版本")
             run([str(exe), "--version"], check=False)
         return app
 
     if target == "windows":
-        folder = out_dir / "QcoreWatermark"
-        exe = folder / "QcoreWatermark.exe"
+        folder = out_dir / "QcoreToolkit"
+        exe = folder / "QcoreToolkit.exe"
         if not exe.exists():
             raise SystemExit(f"打包失败：未生成 {exe}")
         return folder
 
-    folder = out_dir / "QcoreWatermark"
-    exe = folder / "QcoreWatermark"
+    folder = out_dir / "QcoreToolkit"
+    exe = folder / "QcoreToolkit"
     if not exe.exists():
         raise SystemExit(f"打包失败：未生成 {exe}")
     log("验证应用可执行文件版本")
@@ -431,7 +441,7 @@ def ensure_micromamba() -> Path:
     url = f"https://micro.mamba.pm/api/micromamba/{plat}/latest"
     log(f"下载 micromamba（{plat}）：{url}")
     archive = tools_dir / "micromamba.tar.bz2"
-    req = urllib.request.Request(url, headers={"User-Agent": "qcore-watermark-packager/1.0"})
+    req = urllib.request.Request(url, headers={"User-Agent": "qcore-toolkit-packager/1.0"})
     with urllib.request.urlopen(req, timeout=120) as resp, open(archive, "wb") as fh:
         shutil.copyfileobj(resp, fh)
     with tarfile.open(archive, "r:bz2") as tf:
@@ -535,7 +545,7 @@ def _copy_project(source: Path, dest: Path) -> None:
     shutil.copytree(source, dest, ignore=ignore)
 
 
-LAUNCH_HOOK = '''"""QcoreScanKit 水印工具独立运行时启动钩子（由 .pth 自动导入）。"""
+LAUNCH_HOOK = '''"""Qcore 工具集独立运行时启动钩子（由 .pth 自动导入）。"""
 
 import os
 import sys
@@ -544,7 +554,7 @@ from pathlib import Path
 
 def _launch_if_renamed():
     exe = Path(sys.executable)
-    if exe.stem.lower() != "qcorewatermark":
+    if exe.stem.lower() != "qcoretoolkit":
         return
     bundle_root = exe.resolve().parent.parent
     app_dir = bundle_root / "app"
@@ -578,21 +588,23 @@ exec "$RES/runtime/bin/python3" "$RES/app/run_gui.py" "$@"
 '''
 
 WINDOWS_BAT = '''@echo off
-rem QcoreScanKit 水印工具（自带 Python + PySide6 运行时，无需安装环境）
-start "" "%~dp0runtime\\QcoreWatermark.exe" %*
+rem Qcore 工具集（自带 Python + PySide6 运行时，无需安装环境）
+start "" "%~dp0runtime\\QcoreToolkit.exe" %*
 '''
 
-MACOS_INFO_PLIST = '''<?xml version="1.0" encoding="UTF-8"?>
+def macos_info_plist() -> str:
+    version = read_app_version()
+    return f'''<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <key>CFBundleName</key><string>QcoreScanKit Watermark</string>
-    <key>CFBundleDisplayName</key><string>QcoreScanKit 水印工具</string>
-    <key>CFBundleIdentifier</key><string>com.qcorescankit.watermark</string>
-    <key>CFBundleExecutable</key><string>QcoreWatermark</string>
+    <key>CFBundleName</key><string>Qcore Toolkit</string>
+    <key>CFBundleDisplayName</key><string>Qcore 工具集</string>
+    <key>CFBundleIdentifier</key><string>com.qcorescankit.toolkit</string>
+    <key>CFBundleExecutable</key><string>QcoreToolkit</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>1.2.0</string>
-    <key>CFBundleVersion</key><string>1.2.0</string>
+    <key>CFBundleShortVersionString</key><string>{version}</string>
+    <key>CFBundleVersion</key><string>{version}</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>LSMinimumSystemVersion</key><string>10.15</string>
     <key>NSRequiresAquaSystemAppearance</key><false/>
@@ -683,7 +695,7 @@ def _download_file(url: str, dest: Path, timeout: int = 180) -> None:
     if dest.exists() and dest.stat().st_size > 0:
         return
     tmp = dest.with_name(dest.name + ".part")
-    req = urllib.request.Request(url, headers={"User-Agent": "qcore-watermark-packager/1.0"})
+    req = urllib.request.Request(url, headers={"User-Agent": "qcore-toolkit-packager/1.0"})
     with urllib.request.urlopen(req, timeout=timeout) as resp, open(tmp, "wb") as fh:
         shutil.copyfileobj(resp, fh)
     tmp.replace(dest)
@@ -1193,7 +1205,7 @@ fi
 def verify_musl_bundle(artifact: Path, arch: str) -> None:
     bundle = artifact
     runtime = bundle / "runtime"
-    launcher = bundle / "QcoreWatermark"
+    launcher = bundle / "QcoreToolkit"
     if not launcher.is_file():
         raise SystemExit(f"Alpine musl 产物缺少启动器：{launcher}")
     if not (runtime / "etc" / "fonts" / "fonts.conf").is_file():
@@ -1235,8 +1247,8 @@ def build_cross(target: str, arch: str, out_base: Path) -> Path:
     is_musl = target == "linux-musl"
     plat = f"alpine-{alpine_arch(arch)}" if is_musl else conda_platform(target, arch)
     out_dir = out_base
-    # macOS 直接产出 QcoreWatermark.app；Windows/Linux 产出 QcoreWatermark 目录
-    stale_artifact = out_dir / ("QcoreWatermark.app" if target == "macos" else "QcoreWatermark")
+    # macOS 直接产出 QcoreToolkit.app；Windows/Linux 产出 QcoreToolkit 目录
+    stale_artifact = out_dir / ("QcoreToolkit.app" if target == "macos" else "QcoreToolkit")
     if stale_artifact.exists():
         log(f"清理旧产物：{stale_artifact}")
         shutil.rmtree(stale_artifact, ignore_errors=True)
@@ -1263,7 +1275,7 @@ def build_cross(target: str, arch: str, out_base: Path) -> Path:
         (staging / ".runtime-ready").write_text("ok\n", encoding="utf-8")
 
     if target == "macos":
-        app = out_dir / "QcoreWatermark.app"
+        app = out_dir / "QcoreToolkit.app"
         contents = app / "Contents"
         macos_dir = contents / "MacOS"
         resources = contents / "Resources"
@@ -1271,8 +1283,8 @@ def build_cross(target: str, arch: str, out_base: Path) -> Path:
         resources.mkdir(parents=True, exist_ok=True)
         _clone_runtime(runtime_dir, resources / "runtime")
         _prepare_app_payload(resources / "app")
-        (contents / "Info.plist").write_text(MACOS_INFO_PLIST, encoding="utf-8")
-        launcher = macos_dir / "QcoreWatermark"
+        (contents / "Info.plist").write_text(macos_info_plist(), encoding="utf-8")
+        launcher = macos_dir / "QcoreToolkit"
         launcher.write_text(MACOS_LAUNCHER, encoding="utf-8")
         launcher.chmod(0o755)
         if sys.platform == "darwin" and shutil.which("codesign"):
@@ -1280,17 +1292,17 @@ def build_cross(target: str, arch: str, out_base: Path) -> Path:
         artifact = app
         # macOS .app 内部需要保留符号链接，使用 ditto；非 macOS 主机用 tar 兜底打包 zip 时保留链接
     else:
-        bundle = out_dir / "QcoreWatermark"
+        bundle = out_dir / "QcoreToolkit"
         _clone_runtime(runtime_dir, bundle / "runtime")
         _prepare_app_payload(bundle / "app")
         if target == "windows":
             src_pythonw = bundle / "runtime" / "pythonw.exe"
             if not src_pythonw.exists():
                 raise SystemExit(f"运行时缺少 pythonw.exe：{src_pythonw}")
-            shutil.copy2(src_pythonw, bundle / "runtime" / "QcoreWatermark.exe")
-            (bundle / "QcoreWatermark.bat").write_text(WINDOWS_BAT, encoding="utf-8")
+            shutil.copy2(src_pythonw, bundle / "runtime" / "QcoreToolkit.exe")
+            (bundle / "QcoreToolkit.bat").write_text(WINDOWS_BAT, encoding="utf-8")
         else:
-            launcher = bundle / "QcoreWatermark"
+            launcher = bundle / "QcoreToolkit"
             if is_musl:
                 launcher.write_text(_musl_launcher_script(bundle / "runtime"), encoding="utf-8")
             else:
@@ -1367,13 +1379,13 @@ def verify_cross_bundle(target: str, artifact: Path, arch: str) -> None:
         return
     if target == "macos":
         bundle = artifact / "Contents" / "Resources"
-        launcher = artifact / "Contents" / "MacOS" / "QcoreWatermark"
+        launcher = artifact / "Contents" / "MacOS" / "QcoreToolkit"
         plist = artifact / "Contents" / "Info.plist"
         if not (launcher.is_file() and plist.is_file()):
             raise SystemExit("macOS 产物缺少启动器或 Info.plist")
     else:
         bundle = artifact
-        launcher = artifact / ("QcoreWatermark.bat" if target == "windows" else "QcoreWatermark")
+        launcher = artifact / ("QcoreToolkit.bat" if target == "windows" else "QcoreToolkit")
         if not launcher.is_file():
             raise SystemExit(f"产物缺少启动器：{launcher}")
     required = [
@@ -1382,7 +1394,7 @@ def verify_cross_bundle(target: str, artifact: Path, arch: str) -> None:
         bundle / "app" / "qcore_watermark" / "gui" / "app.py",
     ]
     if target == "windows":
-        required.append(bundle / "runtime" / "QcoreWatermark.exe")
+        required.append(bundle / "runtime" / "QcoreToolkit.exe")
         if not any((bundle / "runtime").glob("python3*.dll")):
             required.append(bundle / "runtime" / "python3*.dll")
         site = bundle / "runtime" / "Lib" / "site-packages"
@@ -1423,7 +1435,7 @@ def verify_cross_bundle(target: str, artifact: Path, arch: str) -> None:
         _verify_binary_arch(runtime_python, arch, "macOS 运行时 Python")
         _verify_binary_arch(plugin_path, arch, f"Qt 插件 {platform_name}")
     elif target == "windows":
-        _verify_binary_arch(bundle / "runtime" / "QcoreWatermark.exe", arch, "Windows 启动器")
+        _verify_binary_arch(bundle / "runtime" / "QcoreToolkit.exe", arch, "Windows 启动器")
         _verify_binary_arch(plugin_path, arch, f"Qt 插件 {platform_name}")
     else:
         _verify_binary_arch(bundle / "runtime" / "bin" / "python3", arch, "Linux 运行时 Python")
@@ -1433,7 +1445,7 @@ def verify_cross_bundle(target: str, artifact: Path, arch: str) -> None:
 # --------------------------------------------------------------------------- 压缩
 def archive_artifact(target: str, artifact: Path, arch: str) -> Path | None:
     if target == "macos":
-        zip_path = DIST_ROOT / target / f"QcoreWatermark-macos-{arch}.zip"
+        zip_path = DIST_ROOT / target / f"QcoreToolkit-macos-{arch}.zip"
         if zip_path.exists():
             zip_path.unlink()
         if shutil.which("ditto"):
@@ -1460,16 +1472,16 @@ def archive_artifact(target: str, artifact: Path, arch: str) -> Path | None:
                         zf.writestr(info, item.read_bytes())
         return zip_path
     if target == "windows":
-        zip_base = DIST_ROOT / target / f"QcoreWatermark-windows-{arch}"
+        zip_base = DIST_ROOT / target / f"QcoreToolkit-windows-{arch}"
         if Path(str(zip_base) + ".zip").exists():
             Path(str(zip_base) + ".zip").unlink()
         log("压缩 Windows 应用目录（zip）")
         return Path(shutil.make_archive(str(zip_base), "zip", root_dir=str(artifact.parent),
                                         base_dir=artifact.name))
     if target == "linux-musl":
-        tar_base = DIST_ROOT / target / f"QcoreWatermark-linux-musl-{arch}"
+        tar_base = DIST_ROOT / target / f"QcoreToolkit-linux-musl-{arch}"
     else:
-        tar_base = DIST_ROOT / target / f"QcoreWatermark-linux-{arch}"
+        tar_base = DIST_ROOT / target / f"QcoreToolkit-linux-{arch}"
     archive = tar_base.with_suffix(".tar.gz")
     if archive.exists():
         archive.unlink()
@@ -1513,7 +1525,7 @@ def resolve_targets(requested: str) -> list[str]:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="打包 QcoreScanKit 水印图形界面为独立应用（支持 macOS / Windows / Linux glibc / Linux musl 多平台多 CPU 架构）")
+        description="打包 Qcore 工具集图形界面为独立应用（支持 macOS / Windows / Linux glibc / Linux musl 多平台多 CPU 架构）")
     parser.add_argument("--target", default="auto",
                         help="目标平台：auto（当前主机）/ all（全部平台）/ macos / windows / "
                              "linux（glibc 发行版）/ linux-musl（Alpine 等 musl 发行版）/ linux-all（glibc+musl）")

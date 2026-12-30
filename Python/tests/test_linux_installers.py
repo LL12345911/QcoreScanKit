@@ -22,9 +22,9 @@ import linux_installers as li  # noqa: E402
 
 
 def _make_artifact(root: Path) -> Path:
-    artifact = root / "QcoreWatermark"
+    artifact = root / "QcoreToolkit"
     (artifact / "app").mkdir(parents=True)
-    launcher = artifact / "QcoreWatermark"
+    launcher = artifact / "QcoreToolkit"
     launcher.write_text("#!/bin/sh\necho qcore\n", encoding="utf-8")
     launcher.chmod(0o755)
     (artifact / "app" / "run_gui.py").write_text("print('gui')\n", encoding="utf-8")
@@ -106,15 +106,15 @@ class LinuxInstallerTests(unittest.TestCase):
         data_gz = dict(members)["data.tar.gz"]
         with tarfile.open(fileobj=io.BytesIO(control_gz), mode="r:gz") as tf:
             control = tf.extractfile("./control").read().decode()
-        self.assertIn("Package: qcore-watermark", control)
+        self.assertIn("Package: qcore-toolkit", control)
         self.assertIn("Architecture: amd64", control)
         with tarfile.open(fileobj=io.BytesIO(data_gz), mode="r:gz") as tf:
             names = tf.getnames()
-            self.assertIn("./opt/qcore-watermark/QcoreWatermark", names)
-            self.assertEqual(tf.getmember("./opt/qcore-watermark/QcoreWatermark").mode & 0o777, 0o755)
-            self.assertEqual(tf.getmember("./opt/qcore-watermark/app/link.py").linkname, "run_gui.py")
-            self.assertIn("./usr/bin/qcore-watermark", names)
-            self.assertIn("./usr/share/applications/qcore-watermark.desktop", names)
+            self.assertIn("./opt/qcore-toolkit/QcoreToolkit", names)
+            self.assertEqual(tf.getmember("./opt/qcore-toolkit/QcoreToolkit").mode & 0o777, 0o755)
+            self.assertEqual(tf.getmember("./opt/qcore-toolkit/app/link.py").linkname, "run_gui.py")
+            self.assertIn("./usr/bin/qcore-toolkit", names)
+            self.assertIn("./usr/share/applications/qcore-toolkit.desktop", names)
 
     def test_rpm_structure(self):
         rpm = next(path for path in self.glibc_outputs if path.suffix == ".rpm")
@@ -151,11 +151,11 @@ class LinuxInstallerTests(unittest.TestCase):
             parts = main_data[abs_off - main_data_start:].split(b"\0")
             return [part.decode("utf-8") for part in parts[:cnt]]
 
-        self.assertEqual(main_str(1000), "qcore-watermark")
+        self.assertEqual(main_str(1000), "qcore-toolkit")
         self.assertEqual(main_str(1022), "x86_64")
         basenames = read_string_array(1117)
-        self.assertIn("QcoreWatermark", basenames)
-        self.assertIn("qcore-watermark", basenames)
+        self.assertIn("QcoreToolkit", basenames)
+        self.assertIn("qcore-toolkit", basenames)
         file_count = len(basenames)
         # 每个文件元数据数组长度应与文件数一致，且设备/索引标签正确存在
         for tag in (1028, 1030, 1033, 1034, 1035, 1036, 1037, 1039, 1040, 1095, 1096, 1097):
@@ -164,8 +164,8 @@ class LinuxInstallerTests(unittest.TestCase):
         # CPIO 载荷名称与数量
         cpio = gzip.decompress(payload)
         cpio_names = _cpio_names(cpio)
-        self.assertIn("./opt/qcore-watermark/QcoreWatermark", cpio_names)
-        self.assertIn("./opt/qcore-watermark/app/link.py", cpio_names)
+        self.assertIn("./opt/qcore-toolkit/QcoreToolkit", cpio_names)
+        self.assertIn("./opt/qcore-toolkit/app/link.py", cpio_names)
 
     def test_apk_structure(self):
         apk = next(path for path in self.musl_outputs if path.suffix == ".apk")
@@ -182,12 +182,12 @@ class LinuxInstallerTests(unittest.TestCase):
             self.assertEqual(tf.getnames(), [".PKGINFO"])
             pkginfo = tf.extractfile(".PKGINFO").read().decode()
         self.assertIn(f"datahash = {datahash}", pkginfo)
-        self.assertIn("pkgver = 1.2.0-r0", pkginfo)
+        self.assertIn("pkgver = 1.3.0-r0", pkginfo)
         self.assertIn("arch = x86_64", pkginfo)
         with tarfile.open(fileobj=io.BytesIO(seg2), mode="r:") as tf:
             names = tf.getnames()
-            self.assertIn("opt/qcore-watermark/QcoreWatermark", names)
-            self.assertIn("usr/share/applications/qcore-watermark.desktop", names)
+            self.assertIn("opt/qcore-toolkit/QcoreToolkit", names)
+            self.assertIn("usr/share/applications/qcore-toolkit.desktop", names)
 
     def test_arch_structure(self):
         arch = next(path for path in self.glibc_outputs if ".pkg.tar." in path.name)
@@ -205,9 +205,9 @@ class LinuxInstallerTests(unittest.TestCase):
             names = tf.getnames()
             self.assertIn(".PKGINFO", names)
             self.assertIn(".MTREE", names)
-            self.assertIn("opt/qcore-watermark/QcoreWatermark", names)
+            self.assertIn("opt/qcore-toolkit/QcoreToolkit", names)
             pkginfo = tf.extractfile(".PKGINFO").read().decode()
-        self.assertIn("pkgname = qcore-watermark", pkginfo)
+        self.assertIn("pkgname = qcore-toolkit", pkginfo)
         self.assertIn("arch = x86_64", pkginfo)
 
 

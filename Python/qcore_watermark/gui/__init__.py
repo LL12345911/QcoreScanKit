@@ -1,7 +1,7 @@
-"""QcoreScanKit 图片水印跨平台图形界面（PySide6）。
+"""Qcore 工具集跨平台图形界面（PySide6）。
 
 入口：
-    qcore-watermark-gui
+    qcore-toolkit-gui（别名 qcore-watermark-gui）
     python -m qcore_watermark.gui
 
 也可以通过 `from qcore_watermark.gui import WatermarkApp, main` 嵌入使用。

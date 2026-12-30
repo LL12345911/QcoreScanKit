@@ -2,9 +2,9 @@
 """PyInstaller 打包配置（macOS / Windows / Linux 通用）。
 
 使用 packaging/package.py 调用本文件；会按当前平台自动产出：
-- macOS：dist/macos/QcoreWatermark.app
-- Windows：dist/windows/QcoreWatermark/QcoreWatermark.exe
-- Linux：dist/linux/QcoreWatermark/QcoreWatermark
+- macOS：dist/macos/QcoreToolkit.app
+- Windows：dist/windows/QcoreToolkit/QcoreToolkit.exe
+- Linux：dist/linux/QcoreToolkit/QcoreToolkit
 """
 
 import os
@@ -17,7 +17,7 @@ from PyInstaller.utils.hooks import collect_submodules
 SPEC_DIR = Path(SPECPATH).resolve()
 PROJECT_ROOT = SPEC_DIR.parent
 DIST_ROOT = Path(os.environ.get("QCORE_DIST", str(PROJECT_ROOT / "dist")))
-APP_NAME = "QcoreWatermark"
+APP_NAME = "QcoreToolkit"
 
 
 def _read_version() -> str:
@@ -28,7 +28,7 @@ def _read_version() -> str:
             return match.group(1)
     except OSError:
         pass
-    return "1.2.0"
+    return "1.3.0"
 
 
 VERSION = _read_version()
@@ -100,11 +100,11 @@ if sys.platform == "darwin":
         coll,
         name=f"{APP_NAME}.app",
         icon=icon_path or None,
-        bundle_identifier="com.qcorescankit.watermark",
+        bundle_identifier="com.qcorescankit.toolkit",
         version=VERSION,
         info_plist={
-            "CFBundleName": "QcoreScanKit Watermark",
-            "CFBundleDisplayName": "QcoreScanKit 水印工具",
+            "CFBundleName": "Qcore Toolkit",
+            "CFBundleDisplayName": "Qcore 工具集",
             "CFBundleShortVersionString": VERSION,
             "CFBundleVersion": VERSION,
             "NSHighResolutionCapable": True,

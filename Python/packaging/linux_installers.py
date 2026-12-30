@@ -9,11 +9,11 @@
 - Arch Linux / Arch Linux ARM：``.pkg.tar.zst``（无 zstd 时回退 xz/gzip）
 
 安装布局统一为：
-- ``/opt/qcore-watermark/``：应用主体（启动器、runtime、app）
-- ``/usr/bin/qcore-watermark``：命令行启动包装脚本
-- ``/usr/share/applications/qcore-watermark.desktop``：桌面菜单项
-- ``/usr/share/icons/hicolor/1024x1024/apps/qcore-watermark.png`` 与 ``/usr/share/pixmaps/qcore-watermark.png``
-- ``/usr/share/doc/qcore-watermark/copyright``：许可证信息
+- ``/opt/qcore-toolkit/``：应用主体（启动器、runtime、app）
+- ``/usr/bin/qcore-toolkit``：命令行启动包装脚本
+- ``/usr/share/applications/qcore-toolkit.desktop``：桌面菜单项
+- ``/usr/share/icons/hicolor/1024x1024/apps/qcore-toolkit.png`` 与 ``/usr/share/pixmaps/qcore-toolkit.png``
+- ``/usr/share/doc/qcore-toolkit/copyright``：许可证信息
 """
 
 from __future__ import annotations
@@ -38,13 +38,13 @@ PACKAGING_DIR = Path(__file__).resolve().parent
 PROJECT_ROOT = PACKAGING_DIR.parent
 REPO_ROOT = PROJECT_ROOT.parent
 
-APP_ID = "qcore-watermark"
-APP_BUNDLE_NAME = "QcoreWatermark"
-DISPLAY_NAME = "Qcore Watermark"
-SUMMARY = "QcoreScanKit image watermark desktop application"
+APP_ID = "qcore-toolkit"
+APP_BUNDLE_NAME = "QcoreToolkit"
+DISPLAY_NAME = "Qcore Toolkit"
+SUMMARY = "QcoreScanKit desktop toolkit"
 LONG_DESCRIPTION = (
-    "QcoreScanKit image watermark GUI tool for generating and extracting visible "
-    "and blind watermarks, with support for QR/barcode tooling and batch processing."
+    "QcoreScanKit desktop toolkit for watermark embedding/extraction, "
+    "QR/barcode generation and scanning, and batch processing."
 )
 HOMEPAGE = "https://github.com/LL12345911/QcoreScanKit"
 MAINTAINER = "QcoreScanKit <noreply@qcore.local>"
@@ -74,7 +74,7 @@ def read_app_version() -> str:
             return match.group(1)
     except OSError:
         pass
-    return "1.2.0"
+    return "1.3.0"
 
 
 DEB_ARCH = {"x64": "amd64", "arm64": "arm64"}
@@ -161,17 +161,17 @@ def _write_desktop_file(path: Path) -> None:
         "\n".join([
             "[Desktop Entry]",
             "Type=Application",
-            "Name=Qcore Watermark",
-            "Name[zh_CN]=Qcore 水印工具",
+            "Name=Qcore Toolkit",
+            "Name[zh_CN]=Qcore 工具集",
             f"Comment={SUMMARY}",
-            "Comment[zh_CN]=QcoreScanKit 图片水印桌面工具",
-            "Exec=/opt/qcore-watermark/QcoreWatermark",
-            "TryExec=/opt/qcore-watermark/QcoreWatermark",
-            "Icon=qcore-watermark",
+            "Comment[zh_CN]=Qcore 工具集桌面应用",
+            "Exec=/opt/qcore-toolkit/QcoreToolkit",
+            "TryExec=/opt/qcore-toolkit/QcoreToolkit",
+            "Icon=qcore-toolkit",
             "Terminal=false",
             "Categories=Graphics;Utility;",
             "StartupNotify=true",
-            "StartupWMClass=QcoreWatermark",
+            "StartupWMClass=QcoreToolkit",
             "",
         ]),
         encoding="utf-8",

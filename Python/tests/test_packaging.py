@@ -62,9 +62,9 @@ class PackagingTests(unittest.TestCase):
         self.assertIn("loongarch64", pkg.resolve_arches("all", "linux-musl"))
 
     def _make_macos_bundle(self, root: Path, arch: str = "x64"):
-        app = root / "QcoreWatermark.app"
+        app = root / "QcoreToolkit.app"
         (app / "Contents" / "MacOS").mkdir(parents=True)
-        (app / "Contents" / "MacOS" / "QcoreWatermark").write_text("#!/bin/sh\n", encoding="utf-8")
+        (app / "Contents" / "MacOS" / "QcoreToolkit").write_text("#!/bin/sh\n", encoding="utf-8")
         (app / "Contents" / "Info.plist").write_text("<plist/>", encoding="utf-8")
         runtime = app / "Contents" / "Resources" / "runtime"
         (runtime / "bin").mkdir(parents=True)

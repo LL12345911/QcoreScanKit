@@ -71,7 +71,8 @@ class GenerateTab(BaseTab):
 
         self.carrier_picker = PathPicker(self, "载体图片", mode="open",
                                          on_change=self._on_carrier_changed,
-                                         placeholder="选择已有图片，或直接拖拽图片到窗口")
+                                         placeholder="选择已有图片，或直接拖拽图片到窗口/此处",
+                                         accept_drops=True, drop_kind="image")
         self.carrier_picker.setMinimumWidth(360)
         left.addWidget(self.carrier_picker)
 
@@ -159,7 +160,8 @@ class GenerateTab(BaseTab):
         free_image_layout.addWidget(make_label("水印图片（灰度 >128 记为 1，透明区域按白底）", "section"))
         self.free_wm_picker = PathPicker(self, "水印图片", mode="open",
                                          on_change=lambda *_: self._schedule_capacity(),
-                                         placeholder="选择任意图片作为自由水印载荷")
+                                         placeholder="选择任意图片作为自由水印载荷，或直接拖拽图片到此处",
+                                         accept_drops=True, drop_kind="image")
         free_image_layout.addWidget(self.free_wm_picker)
         self.free_image_info_label = make_label("水印比特数 = 水印图片宽 × 高，必须严格小于载体 4×4 分块数", "hint")
         self.free_image_info_label.setWordWrap(True)
@@ -174,7 +176,8 @@ class GenerateTab(BaseTab):
         free_binary_layout.addWidget(make_label("二进制数据文件（任意格式，按字节高位在前展开为 0/1 比特）", "section"))
         self.free_binary_picker = PathPicker(self, "二进制数据文件", mode="open",
                                              on_change=lambda *_: self._schedule_capacity(),
-                                             placeholder="选择任意 .bin / .dat / 文档等二进制文件")
+                                             placeholder="选择任意 .bin / .dat / 文档等二进制文件，或直接拖拽到此处",
+                                             accept_drops=True, drop_kind="any")
         free_binary_layout.addWidget(self.free_binary_picker)
         self.free_binary_info_label = make_label("水印比特数 = 文件字节数 × 8，必须严格小于载体 4×4 分块数；提取时 bitCount 会自动填入", "hint")
         self.free_binary_info_label.setWordWrap(True)
@@ -365,7 +368,7 @@ class GenerateTab(BaseTab):
         recent = self.config.recent_dir("save") if hasattr(self.config, "recent_dir") else ""
         if recent:
             return Path(recent)
-        return Path.home() / "QcoreWatermarkOutput"
+        return Path.home() / "QcoreToolkitOutput"
 
     def _default_output_path(self) -> str:
         return str(self._output_dir() / "watermarked.png")
@@ -460,6 +463,16 @@ class GenerateTab(BaseTab):
         self._update_capacity()
 
     def on_drop_paths(self, paths: list[str]) -> bool:
+        if self._payload_kind() == 1:
+            image = first_image_path(paths)
+            if not image:
+                self.toast("水印图片模式仅支持拖入图片文件", "warning")
+                return False
+            self.free_wm_picker.set(image)
+            self._update_capacity()
+            self.toast(f"已将拖入图片设为水印图片：{Path(image).name}", "success")
+            self.log(f"拖入水印图片：{image}")
+            return True
         image = first_image_path(paths)
         if not image:
             self.toast("生成页仅支持拖入图片文件；目录请拖到“批量处理”页", "warning")

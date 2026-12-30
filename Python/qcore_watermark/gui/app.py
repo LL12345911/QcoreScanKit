@@ -1,4 +1,4 @@
-"""QcoreScanKit 图片水印 PySide6 图形界面主窗口。"""
+"""Qcore 工具集 PySide6 图形界面主窗口。"""
 
 from __future__ import annotations
 
@@ -173,7 +173,7 @@ class WatermarkApp(QMainWindow):
         self.config = GuiConfig(config_path)
         set_active_config(self.config)
         self.theme = ThemeManager(self.qt_app, theme_name or self.config.get("theme", "light"))
-        self.setWindowTitle("QcoreScanKit 图片水印工具")
+        self.setWindowTitle("Qcore 工具集")
         win_cfg = self.config.get("window", {})
         if not isinstance(win_cfg, dict):
             win_cfg = {}
@@ -246,7 +246,7 @@ class WatermarkApp(QMainWindow):
             QShortcut(seq, self, activated=self._on_focus_path_shortcut)
 
         self.emit("app_ready")
-        self.log("欢迎使用 QcoreScanKit 图片水印图形界面（PySide6）。左侧选择功能页，耗时操作均在后台线程执行。")
+        self.log("欢迎使用 Qcore 工具集（PySide6）。左侧选择功能页，耗时操作均在后台线程执行。")
         self._sync_plugin_summary()
 
     def _available_screen_max_size(self) -> tuple[int, int]:
@@ -339,14 +339,14 @@ class WatermarkApp(QMainWindow):
         title_row = QHBoxLayout()
         title_row.setContentsMargins(0, 0, 0, 0)
         title_row.setSpacing(4)
-        title = QLabel("QcoreScanKit")
+        title = QLabel("Qcore 工具集")
         title.setObjectName("sidebarTitle")
         chevron = QLabel("›")
         chevron.setObjectName("sidebarChevron")
         title_row.addWidget(title)
         title_row.addWidget(chevron, 0, Qt.AlignmentFlag.AlignVCenter)
         title_row.addStretch(1)
-        sub = QLabel("图片水印工具")
+        sub = QLabel("水印 · 条码 · 批量处理")
         sub.setObjectName("sidebarSub")
         brand_text.addLayout(title_row)
         brand_text.addWidget(sub)
@@ -378,7 +378,7 @@ class WatermarkApp(QMainWindow):
         self.theme_btn.clicked.connect(self.toggle_theme)
         footer_layout.addWidget(self.theme_btn)
         from .. import __version__
-        ver = QLabel(f"v{__version__}  ·  跨平台水印工具")
+        ver = QLabel(f"v{__version__}  ·  跨平台工具集")
         ver.setObjectName("sidebarMuted")
         footer_layout.addWidget(ver)
         self.plugin_summary_label = QLabel("插件：0 个 · 工具 0 个")
@@ -1027,7 +1027,7 @@ class WatermarkApp(QMainWindow):
 
 
 def main(argv: Optional[list[str]] = None) -> int:
-    parser = argparse.ArgumentParser(description="QcoreScanKit 图片水印图形界面（PySide6）")
+    parser = argparse.ArgumentParser(description="Qcore 工具集图形界面（PySide6）")
     parser.add_argument("--theme", choices=["light", "dark"], default=None, help="启动主题（默认读取配置）")
     parser.add_argument("--tab", default=None, help="启动时打开的页签 key，例如 generate / extract / api")
     parser.add_argument("--plugin-dir", action="append", default=[], help="额外插件目录（可重复）")
@@ -1036,7 +1036,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     args = parser.parse_args(argv)
     if args.version:
         from .. import __version__
-        print(f"qcore-watermark-gui {__version__}")
+        print(f"qcore-toolkit-gui {__version__}")
         return 0
     app = QApplication.instance() or QApplication(sys.argv[:1])
     apply_application_icon(app)

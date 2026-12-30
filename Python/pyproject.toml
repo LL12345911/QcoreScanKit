@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "qcore-watermark"
-version = "1.2.0"
-description = "QcoreScanKit image watermark Python implementation (bit-level compatible with iOS QCWatermark/QCBlindWatermark)"
+version = "1.3.0"
+description = "Qcore toolkit (watermark, QR/barcode, batch) Python implementation, bit-level compatible with iOS QCWatermark/QCBlindWatermark"
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
 dependencies = [
@@ -17,6 +17,8 @@ dependencies = [
 [project.scripts]
 qcore-watermark = "qcore_watermark.cli:main"
 qcore-watermark-gui = "qcore_watermark.gui:main"
+qcore-toolkit = "qcore_watermark.cli:main"
+qcore-toolkit-gui = "qcore_watermark.gui:main"
 
 [tool.setuptools.packages.find]
 where = ["."]

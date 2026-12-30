@@ -1,4 +1,4 @@
-# QcoreScanKit 水印工具打包说明
+# Qcore 工具集打包说明
 
 把 `Python/` 下的 **PySide6** 图形界面打包成**自带运行环境的独立桌面应用**：成品内已包含 Python 解释器、PySide6/Qt、NumPy、Pillow 与项目源码，终端用户**无需安装 Python、pip 或任何依赖**，解压即可使用。Linux 目标额外自动生成 `.deb`、`.rpm`、`.apk`、`.pkg.tar.zst` 原生安装包。
 
@@ -48,7 +48,7 @@ bash package_all.sh
 bash package_all.sh --arch all
 
 # 按平台 / CPU 架构单独构建（均支持在当前任意平台运行）
-bash package_macos.sh --arch all       # dist/macos/{x64,arm64}/QcoreWatermark.app + 各自 zip
+bash package_macos.sh --arch all       # dist/macos/{x64,arm64}/QcoreToolkit.app + 各自 zip
 bash package_linux.sh --arch all       # Linux glibc x64/arm64 产物
 bash package_linux_musl.sh --arch all  # Alpine/musl x64、arm64、armv7、ppc64le、riscv64、s390x、loongarch64
 bash package_windows.bat --arch arm64  # Windows arm64；跨平台：python3 packaging/package.py --target windows --arch arm64
@@ -89,18 +89,18 @@ python3 packaging/package.py --help
 ### macOS（原生 PyInstaller 或交叉组装）
 
 ```text
-dist/macos/QcoreWatermark.app/        # 单架构构建；多架构时为 dist/macos/<arch>/QcoreWatermark.app
-dist/macos/QcoreWatermark-macos-arm64.zip
-dist/macos/QcoreWatermark-macos-x64.zip
+dist/macos/QcoreToolkit.app/        # 单架构构建；多架构时为 dist/macos/<arch>/QcoreToolkit.app
+dist/macos/QcoreToolkit-macos-arm64.zip
+dist/macos/QcoreToolkit-macos-x64.zip
 ```
 
 交叉组装的 `.app` 结构：
 
 ```text
-QcoreWatermark.app/
+QcoreToolkit.app/
 └── Contents/
     ├── Info.plist
-    ├── MacOS/QcoreWatermark          # 启动脚本，调用 Resources/runtime/bin/python3
+    ├── MacOS/QcoreToolkit          # 启动脚本，调用 Resources/runtime/bin/python3
     └── Resources/
         ├── runtime/                  # Python + PySide6 + NumPy + Pillow
         └── app/                      # qcore_watermark 源码 + run_gui.py
@@ -109,41 +109,41 @@ QcoreWatermark.app/
 ### Windows（交叉组装或原生构建）
 
 ```text
-dist/windows/QcoreWatermark/        # 单架构构建；多架构时为 dist/windows/<arch>/QcoreWatermark
-├── QcoreWatermark.bat               # 双击启动（无控制台窗口）
+dist/windows/QcoreToolkit/        # 单架构构建；多架构时为 dist/windows/<arch>/QcoreToolkit
+├── QcoreToolkit.bat               # 双击启动（无控制台窗口）
 ├── runtime/
-│   ├── QcoreWatermark.exe           # 由 pythonw.exe 复制而来，通过 .pth 启动钩子自动打开 GUI
+│   ├── QcoreToolkit.exe           # 由 pythonw.exe 复制而来，通过 .pth 启动钩子自动打开 GUI
 │   ├── python3xx.dll ...
 │   └── Lib/site-packages/{PySide6,numpy,PIL,qcore_watermark 启动钩子}
 └── app/
     ├── run_gui.py
     └── qcore_watermark/
-dist/windows/QcoreWatermark-windows-x64.zip
-dist/windows/QcoreWatermark-windows-arm64.zip
+dist/windows/QcoreToolkit-windows-x64.zip
+dist/windows/QcoreToolkit-windows-arm64.zip
 ```
 
 ### Linux glibc 发行版（默认可移植运行时；`--native` 可走 PyInstaller）
 
 ```text
-dist/linux/QcoreWatermark/          # 单架构构建；多架构时为 dist/linux/<arch>/QcoreWatermark
-├── QcoreWatermark                   # 可执行启动脚本：runtime/bin/python3 app/run_gui.py
+dist/linux/QcoreToolkit/          # 单架构构建；多架构时为 dist/linux/<arch>/QcoreToolkit
+├── QcoreToolkit                   # 可执行启动脚本：runtime/bin/python3 app/run_gui.py
 ├── runtime/                         # Python + PySide6 + NumPy + Pillow（glibc 2.17 基线）
 └── app/
-dist/linux/QcoreWatermark-linux-x64.tar.gz
-dist/linux/QcoreWatermark-linux-arm64.tar.gz
-dist/linux/qcore-watermark_1.2.0_amd64.deb       # Debian/Ubuntu
-dist/linux/qcore-watermark_1.2.0_arm64.deb
-dist/linux/qcore-watermark-1.2.0-1.x86_64.rpm     # Fedora/RHEL/openSUSE
-dist/linux/qcore-watermark-1.2.0-1.aarch64.rpm
-dist/linux/qcore-watermark-1.2.0-1-x86_64.pkg.tar.zst  # Arch Linux
-dist/linux/qcore-watermark-1.2.0-1-aarch64.pkg.tar.zst
+dist/linux/QcoreToolkit-linux-x64.tar.gz
+dist/linux/QcoreToolkit-linux-arm64.tar.gz
+dist/linux/qcore-toolkit_1.3.0_amd64.deb       # Debian/Ubuntu
+dist/linux/qcore-toolkit_1.3.0_arm64.deb
+dist/linux/qcore-toolkit-1.3.0-1.x86_64.rpm     # Fedora/RHEL/openSUSE
+dist/linux/qcore-toolkit-1.3.0-1.aarch64.rpm
+dist/linux/qcore-toolkit-1.3.0-1-x86_64.pkg.tar.zst  # Arch Linux
+dist/linux/qcore-toolkit-1.3.0-1-aarch64.pkg.tar.zst
 ```
 
 ### Linux musl 发行版（Alpine 等）
 
 ```text
-dist/linux-musl/QcoreWatermark/     # 单架构构建；多架构时为 dist/linux-musl/<arch>/QcoreWatermark
-├── QcoreWatermark                   # 可执行启动脚本：显式调用 runtime/lib/ld-musl-*.so.1 加载 runtime/usr/bin/python3
+dist/linux-musl/QcoreToolkit/     # 单架构构建；多架构时为 dist/linux-musl/<arch>/QcoreToolkit
+├── QcoreToolkit                   # 可执行启动脚本：显式调用 runtime/lib/ld-musl-*.so.1 加载 runtime/usr/bin/python3
 ├── runtime/
 │   ├── lib/ld-musl-*.so.1           # musl 动态加载器
 │   ├── usr/bin/python3*             # Python 3.14（Alpine v3.24）
@@ -154,23 +154,23 @@ dist/linux-musl/QcoreWatermark/     # 单架构构建；多架构时为 dist/lin
 └── app/
     ├── run_gui.py
     └── qcore_watermark/
-dist/linux-musl/QcoreWatermark-linux-musl-x64.tar.gz
-dist/linux-musl/QcoreWatermark-linux-musl-arm64.tar.gz
-dist/linux-musl/QcoreWatermark-linux-musl-armv7.tar.gz
-dist/linux-musl/QcoreWatermark-linux-musl-ppc64le.tar.gz
-dist/linux-musl/QcoreWatermark-linux-musl-riscv64.tar.gz
-dist/linux-musl/QcoreWatermark-linux-musl-s390x.tar.gz
-dist/linux-musl/QcoreWatermark-linux-musl-loongarch64.tar.gz
-dist/linux-musl/qcore-watermark-1.2.0-r0.x86_64.apk     # Alpine Linux
-dist/linux-musl/qcore-watermark-1.2.0-r0.aarch64.apk
-dist/linux-musl/qcore-watermark-1.2.0-r0.armv7.apk
-dist/linux-musl/qcore-watermark-1.2.0-r0.ppc64le.apk
-dist/linux-musl/qcore-watermark-1.2.0-r0.riscv64.apk
-dist/linux-musl/qcore-watermark-1.2.0-r0.s390x.apk
-dist/linux-musl/qcore-watermark-1.2.0-r0.loongarch64.apk
+dist/linux-musl/QcoreToolkit-linux-musl-x64.tar.gz
+dist/linux-musl/QcoreToolkit-linux-musl-arm64.tar.gz
+dist/linux-musl/QcoreToolkit-linux-musl-armv7.tar.gz
+dist/linux-musl/QcoreToolkit-linux-musl-ppc64le.tar.gz
+dist/linux-musl/QcoreToolkit-linux-musl-riscv64.tar.gz
+dist/linux-musl/QcoreToolkit-linux-musl-s390x.tar.gz
+dist/linux-musl/QcoreToolkit-linux-musl-loongarch64.tar.gz
+dist/linux-musl/qcore-toolkit-1.3.0-r0.x86_64.apk     # Alpine Linux
+dist/linux-musl/qcore-toolkit-1.3.0-r0.aarch64.apk
+dist/linux-musl/qcore-toolkit-1.3.0-r0.armv7.apk
+dist/linux-musl/qcore-toolkit-1.3.0-r0.ppc64le.apk
+dist/linux-musl/qcore-toolkit-1.3.0-r0.riscv64.apk
+dist/linux-musl/qcore-toolkit-1.3.0-r0.s390x.apk
+dist/linux-musl/qcore-toolkit-1.3.0-r0.loongarch64.apk
 ```
 
-> 多 CPU 架构构建时，应用目录位于 `dist/<target>/<arch>/`，压缩包统一位于 `dist/<target>/`。例如 `bash package_linux_musl.sh --arch all` 生成 `dist/linux-musl/{x64,arm64,...}/QcoreWatermark` 与 `dist/linux-musl/QcoreWatermark-linux-musl-*.tar.gz`。
+> 多 CPU 架构构建时，应用目录位于 `dist/<target>/<arch>/`，压缩包统一位于 `dist/<target>/`。例如 `bash package_linux_musl.sh --arch all` 生成 `dist/linux-musl/{x64,arm64,...}/QcoreToolkit` 与 `dist/linux-musl/QcoreToolkit-linux-musl-*.tar.gz`。
 
 启动后界面与源码运行版一致：默认配置 `~/.qcore_watermark/gui_config.json`，插件目录 `~/.qcore_watermark/plugins/`。
 
@@ -188,14 +188,14 @@ dist/linux-musl/qcore-watermark-1.2.0-r0.loongarch64.apk
 
 ## 五、Linux 原生安装包
 
-除通用 `tar.gz` 归档外，`--target linux` 与 `--target linux-musl` 还会在 `dist/linux/` 或 `dist/linux-musl/` 自动生成对应发行版的原生安装包，安装布局统一为 `/opt/qcore-watermark/` 应用目录 + `/usr/bin/qcore-watermark` 启动命令 + `.desktop` 桌面入口 + 应用图标与许可证文件：
+除通用 `tar.gz` 归档外，`--target linux` 与 `--target linux-musl` 还会在 `dist/linux/` 或 `dist/linux-musl/` 自动生成对应发行版的原生安装包，安装布局统一为 `/opt/qcore-toolkit/` 应用目录 + `/usr/bin/qcore-toolkit` 启动命令 + `.desktop` 桌面入口 + 应用图标与许可证文件：
 
 | 目标发行版 | 产物示例（x64） | 安装命令 |
 | --- | --- | --- |
-| Debian / Ubuntu | `dist/linux/qcore-watermark_1.2.0_amd64.deb` | `sudo apt install ./qcore-watermark_1.2.0_amd64.deb` |
-| Fedora / RHEL / openSUSE | `dist/linux/qcore-watermark-1.2.0-1.x86_64.rpm` | `sudo dnf install ./qcore-watermark-1.2.0-1.x86_64.rpm` 或 `sudo zypper install ./qcore-watermark-1.2.0-1.x86_64.rpm` |
-| Alpine Linux | `dist/linux-musl/qcore-watermark-1.2.0-r0.x86_64.apk` | `sudo apk add --allow-untrusted ./qcore-watermark-1.2.0-r0.x86_64.apk` |
-| Arch Linux / Arch Linux ARM | `dist/linux/qcore-watermark-1.2.0-1-x86_64.pkg.tar.zst` | `sudo pacman -U ./qcore-watermark-1.2.0-1-x86_64.pkg.tar.zst` |
+| Debian / Ubuntu | `dist/linux/qcore-toolkit_1.3.0_amd64.deb` | `sudo apt install ./qcore-toolkit_1.3.0_amd64.deb` |
+| Fedora / RHEL / openSUSE | `dist/linux/qcore-toolkit-1.3.0-1.x86_64.rpm` | `sudo dnf install ./qcore-toolkit-1.3.0-1.x86_64.rpm` 或 `sudo zypper install ./qcore-toolkit-1.3.0-1.x86_64.rpm` |
+| Alpine Linux | `dist/linux-musl/qcore-toolkit-1.3.0-r0.x86_64.apk` | `sudo apk add --allow-untrusted ./qcore-toolkit-1.3.0-r0.x86_64.apk` |
+| Arch Linux / Arch Linux ARM | `dist/linux/qcore-toolkit-1.3.0-1-x86_64.pkg.tar.zst` | `sudo pacman -U ./qcore-toolkit-1.3.0-1-x86_64.pkg.tar.zst` |
 
 说明：
 
@@ -203,7 +203,7 @@ dist/linux-musl/qcore-watermark-1.2.0-r0.loongarch64.apk
 - `--target linux` 每次产出 4 个产物：`tar.gz` + `.deb` + `.rpm` + `.pkg.tar.zst`；`--target linux-musl` 每次产出 2 个产物：`tar.gz` + `.apk`；
 - Arch 包优先用 `zstd` 生成 `.pkg.tar.zst`；构建机没有 `zstd` 时自动回退 `xz`（`.pkg.tar.xz`），再回退 gzip（`.pkg.tar.gz`）；
 - 本地自建的 `.apk` 未做 Alpine 官方签名，安装时需加 `--allow-untrusted`；正式分发时建议再使用发行版工具签名；
-- 安装包依赖目标系统的基础桌面库（Debian/Ubuntu 已写入 `Recommends`，Fedora 等系统可先安装 X11/xcb 与字体相关运行库）；应用主体与 Python/Qt 运行时已全部打包在 `/opt/qcore-watermark/` 内；
+- 安装包依赖目标系统的基础桌面库（Debian/Ubuntu 已写入 `Recommends`，Fedora 等系统可先安装 X11/xcb 与字体相关运行库）；应用主体与 Python/Qt 运行时已全部打包在 `/opt/qcore-toolkit/` 内；
 - 如只需通用压缩包、不生成原生安装包，追加 `--no-installers`；`--no-archive` 仍表示只生成应用目录。
 
 ## 六、打包脚本组成
@@ -214,7 +214,7 @@ Python/
 ├── package_macos.sh / package_linux.sh / package_linux_musl.sh / package_windows.bat  # 单平台入口（支持跨平台目标）
 └── packaging/
     ├── package.py             # 原生 PyInstaller + micromamba（glibc/Windows/macOS）+ Alpine APK（musl）静态组装
-    ├── QcoreWatermark.spec    # PyInstaller 打包配置（PySide6）
+    ├── QcoreToolkit.spec    # PyInstaller 打包配置（PySide6）
     ├── launch_gui.py          # 冻结/独立运行时应用入口
     ├── make_icon.py           # 生成 PNG / ICO / ICNS 图标
     └── requirements-build.txt # 构建期依赖（PyInstaller）

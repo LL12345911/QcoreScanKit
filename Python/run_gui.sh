@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 启动 QcoreScanKit 图片水印工具（PySide6 图形界面）。
+# 启动 Qcore 工具集（PySide6 图形界面）。
 # 使用 Python/.venv 统一虚拟环境，支持直接透传 GUI 参数，例如：
 #   ./run_gui.sh --tab generate
 #   ./run_gui.sh --theme dark --tab extract

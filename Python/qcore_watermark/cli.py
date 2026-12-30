@@ -1,4 +1,4 @@
-"""命令行工具：qcore-watermark / python -m qcore_watermark。"""
+"""命令行工具：qcore-toolkit（别名 qcore-watermark）/ python -m qcore_watermark。"""
 
 from __future__ import annotations
 
@@ -43,7 +43,7 @@ def _parse_int_pair(text: str):
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="qcore-watermark", description="QcoreScanKit 图片水印 Python 版（与 iOS 端双向兼容）")
+    parser = argparse.ArgumentParser(prog="qcore-watermark", description="Qcore 工具集命令行（QcoreScanKit Python 版，与 iOS 端双向兼容）")
     sub = parser.add_subparsers(dest="command", required=True)
 
     # 高层生成/提取

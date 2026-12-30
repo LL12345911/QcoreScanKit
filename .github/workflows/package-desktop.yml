@@ -95,9 +95,9 @@ jobs:
         run: |
           ls -la dist/${{ matrix.target }}
           if [ "${{ matrix.target }}" = "windows" ] || [ "${{ matrix.target }}" = "linux" ] || [ "${{ matrix.target }}" = "linux-musl" ]; then
-            test -d "dist/${{ matrix.target }}/QcoreWatermark"
+            test -d "dist/${{ matrix.target }}/QcoreToolkit"
           else
-            test -d "dist/${{ matrix.target }}/QcoreWatermark.app"
+            test -d "dist/${{ matrix.target }}/QcoreToolkit.app"
           fi
           if [ "${{ matrix.target }}" = "linux" ]; then
             ls dist/linux/*.tar.gz dist/linux/*.deb dist/linux/*.rpm dist/linux/*.pkg.tar.*
@@ -108,7 +108,7 @@ jobs:
       - name: Upload desktop package
         uses: actions/upload-artifact@v4
         with:
-          name: QcoreWatermark-${{ matrix.target }}-${{ matrix.arch }}
+          name: QcoreToolkit-${{ matrix.target }}-${{ matrix.arch }}
           path: |
             Python/dist/${{ matrix.target }}/*.zip
             Python/dist/${{ matrix.target }}/*.tar.gz

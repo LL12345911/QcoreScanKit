@@ -21,7 +21,7 @@ from .common import (
 from .config import DEFAULT_MIN_WINDOW_HEIGHT, DEFAULT_MIN_WINDOW_WIDTH
 from .plugins import EXAMPLE_PLUGIN_SOURCE
 
-ABOUT_TEXT = """QcoreScanKit 图片水印工具（跨平台 Python 版 · PySide6 界面）
+ABOUT_TEXT = """Qcore 工具集（跨平台 Python 版 · PySide6 界面）
 
 功能概览：
 • 生成水印：默认载体 / 已有图片载体，标准 DCT / 抗攻击盲水印 / 自动选择，强度、仅亮度，实时容量显示，一键复制 Python 代码与 CLI 命令。
@@ -60,7 +60,7 @@ class AboutTab(BaseTab):
     # ------------------------------------------------------------------ 界面
     def _build_ui(self) -> None:
         body = make_scroll_body(self)
-        body.addWidget(make_label("QcoreScanKit 图片水印 GUI", "title"))
+        body.addWidget(make_label("Qcore 工具集", "title"))
         body.addWidget(make_label(f"版本 {__version__}  ·  跨平台 Python / PySide6 图形界面", "subtitle"))
 
         # 设置
