@@ -61,11 +61,19 @@ static const uint8_t QCWatermarkMagic0 = 0x51;
 static const uint8_t QCWatermarkMagic1 = 0x57;
 static const uint8_t QCWatermarkVersionLegacy = 1;
 static const uint8_t QCWatermarkVersion = 2;
-/// 扩展自由水印（version = 4/5）内部使用的抗重编码强度：仅写亮度通道 Y，
-/// 在 HEIC/JPEG 重编码后仍可通过 RS 纠错恢复，同时控制平滑区域块状痕迹。
-static const double QCWatermarkExtendedBlindStrength = 28.0;
-/// 旧版扩展水印固定强度（三通道，兼容历史已上传图片提取）。
-static const double QCWatermarkExtendedLegacyBlindStrength = 56.0;
+/// 扩展自由水印抗重编码强度（声明见 QCWatermarkInternal.h，默认值与 Python 端对齐）。
+const double QCWatermarkExtendedBlindStrengthInternal = 28.0;
+/// 旧版扩展水印固定强度（声明见 QCWatermarkInternal.h，兼容历史已上传图片提取）。
+const double QCWatermarkExtendedLegacyBlindStrengthInternal = 56.0;
+/// 标准 DCT 提取回退搜索的总分块处理预算（声明见 QCWatermarkInternal.h）。
+const long long QCWatermarkDCTBlockBudgetInternal = 350000;
+/// 标准 DCT 等比缩放回退候选档位（声明见 QCWatermarkInternal.h，与 Python 端逐项对齐）。
+const double QCWatermarkDCTFallbackScalesInternal[] = {
+    0.5, 0.625, 0.6666666666666666, 0.75, 0.8, 0.875,
+    1.25, 1.3333333333333333, 1.5, 1.6666666666666667, 2.0
+};
+const NSUInteger QCWatermarkDCTFallbackScaleCountInternal =
+    sizeof(QCWatermarkDCTFallbackScalesInternal) / sizeof(QCWatermarkDCTFallbackScalesInternal[0]);
 
 /// 8×8 正交 DCT 基矩阵，初始化后只读。
 static double gQCWatermarkBasis[8][8];
@@ -1157,7 +1165,7 @@ static QCWatermarkResult *QCWatermarkExtractCoreRobust(CGImageRef image) {
     if (capacityBits < (NSUInteger)QCWatermarkCoreEncodedBits) {
         return nil;
     }
-    QCBlindWatermarkOptions strongOptions = QCWatermarkMakeExtendedBlindOptions(QCWatermarkExtendedBlindStrength);
+    QCBlindWatermarkOptions strongOptions = QCWatermarkMakeExtendedBlindOptions(QCWatermarkExtendedBlindStrengthInternal);
     for (int turns = 0; turns < 4; turns++) {
         CGImageRef candidate = (turns == 0) ? CGImageRetain(image) : QCWatermarkCreateRotatedImage(image, turns);
         if (!candidate) {
@@ -2529,8 +2537,8 @@ static QCWatermarkResult *QCWatermarkExtractExtended(CGImageRef image) {
             return coreResult;
         }
     }
-    QCBlindWatermarkOptions strongOptions = QCWatermarkMakeExtendedBlindOptions(QCWatermarkExtendedBlindStrength);
-    QCBlindWatermarkOptions legacyStrongOptions = QCWatermarkMakeExtendedBlindOptions(QCWatermarkExtendedLegacyBlindStrength);
+    QCBlindWatermarkOptions strongOptions = QCWatermarkMakeExtendedBlindOptions(QCWatermarkExtendedBlindStrengthInternal);
+    QCBlindWatermarkOptions legacyStrongOptions = QCWatermarkMakeExtendedBlindOptions(QCWatermarkExtendedLegacyBlindStrengthInternal);
     QCBlindWatermarkOptions legacyOptions = QCBlindWatermarkOptionsDefault();
     for (int turns = 0; turns < maxTurns; turns++) {
         CGImageRef candidate = (turns == 0) ? CGImageRetain(image) : QCWatermarkCreateRotatedImage(image, turns);
@@ -2699,7 +2707,7 @@ QCWatermarkResult *QCWatermarkExtract(CGImageRef image, NSError **error) {
     NSString *foundText = QCWatermarkDecodePixels(pixels, width, height, &confidence, &totalBlocks);
     // 控制回退搜索的总分块处理预算，避免大尺寸非水印图片长时间占用后台线程。
     long long processedBlocks = (long long)(width / QCWatermarkBlockSize) * (long long)(height / QCWatermarkBlockSize);
-    const long long blockBudget = 350000;
+    const long long blockBudget = QCWatermarkDCTBlockBudgetInternal;
     // 2) 0°/90°/180°/270° 四分旋转回退。
     if (!foundText) {
         for (int turns = 1; turns < 4 && !foundText; turns++) {
@@ -2722,13 +2730,9 @@ QCWatermarkResult *QCWatermarkExtract(CGImageRef image, NSError **error) {
     }
     // 3) 等比缩放回退：按常用比例重采样后尝试四个方向，覆盖截图/转发造成的缩放。
     if (!foundText) {
-        static const double scales[] = {
-            0.5, 0.625, 0.6666666666666666, 0.75, 0.8, 0.875,
-            1.25, 1.3333333333333333, 1.5, 1.6666666666666667, 2.0
-        };
-        for (size_t i = 0; i < sizeof(scales) / sizeof(scales[0]) && !foundText; i++) {
-            size_t targetWidth = (size_t)llround((double)width * scales[i]);
-            size_t targetHeight = (size_t)llround((double)height * scales[i]);
+        for (NSUInteger i = 0; i < QCWatermarkDCTFallbackScaleCountInternal && !foundText; i++) {
+            size_t targetWidth = (size_t)llround((double)width * QCWatermarkDCTFallbackScalesInternal[i]);
+            size_t targetHeight = (size_t)llround((double)height * QCWatermarkDCTFallbackScalesInternal[i]);
             if (targetWidth < QCWatermarkBlockSize * 16 || targetHeight < QCWatermarkBlockSize * 16 ||
                 targetWidth > 8192 || targetHeight > 8192) {
                 continue;

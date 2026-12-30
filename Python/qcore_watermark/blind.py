@@ -259,6 +259,10 @@ def _block_vote_weight(block: np.ndarray, value: np.ndarray) -> np.ndarray:
 # 仅移动到 0.5±0.08 的安全边界，显著减小不必要的低频谱扰动；0.08 为兼顾旋转/缩放恢复的实测平衡值。
 BLIND_VISIBILITY_DECISION_MARGIN = 0.08
 
+# 软投票固定阈值/k-means 均失败后的回退阈值序列：几何恢复/重编码后分布整体偏移时依次尝试，
+# 依靠帧头、版本与 CRC16 严格校验避免误识别。与 iOS 端 QCBlindDecodeFallbackThresholdsInternal 逐项对齐。
+BLIND_DECODE_FALLBACK_THRESHOLDS = (0.45, 0.55, 0.4, 0.6, 0.35, 0.65)
+
 
 # 仅对低细节平滑块启用可见性优化：高频纹理/照片区域继续使用居中量化，保持几何恢复与重编码鲁棒性。
 BLIND_VISIBILITY_SMOOTH_DETAIL_LIMIT = 4.0
@@ -491,7 +495,7 @@ def _decode_candidate(sums: np.ndarray, counts: np.ndarray, frame_bits: int,
     result = _decode_with_threshold(averages, frame_bits, False, 0.5, block_count)
     if result is not None:
         return result
-    for threshold in (0.45, 0.55, 0.4, 0.6, 0.35, 0.65):
+    for threshold in BLIND_DECODE_FALLBACK_THRESHOLDS:
         result = _decode_with_threshold(averages, frame_bits, False, threshold, block_count)
         if result is not None:
             return result

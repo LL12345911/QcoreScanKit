@@ -118,6 +118,15 @@ EXTENDED_PARITY_MAX = 128
 EXTENDED_PARITY_MIN = 32
 EXTENDED_BLIND_STRENGTH = 28.0
 EXTENDED_LEGACY_BLIND_STRENGTH = 56.0
+
+# 标准 DCT 提取回退搜索的总分块处理预算，避免大尺寸非水印图片长时间占用后台线程。
+# 与 iOS 端 QCWatermarkDCTBlockBudgetInternal 对齐。
+DCT_BLOCK_BUDGET = 350000
+
+# 标准 DCT 等比缩放回退候选档位（覆盖截图/转发造成的常见缩放）。
+# 与 iOS 端 QCWatermarkDCTFallbackScalesInternal 逐项对齐。
+DCT_FALLBACK_SCALES = (0.5, 0.625, 0.6666666666666666, 0.75, 0.8, 0.875,
+                       1.25, 1.3333333333333333, 1.5, 1.6666666666666667, 2.0)
 BLIND_IMAGE_MAX_SIDE = 16384
 BLIND_IMAGE_MAX_PIXELS = 200000000
 
@@ -1141,7 +1150,7 @@ def _extract_with_context(rgba: np.ndarray, error_on_failure: bool) -> Optional[
     # 1) 原尺寸对齐提取
     found_text, confidence, total_blocks = _decode_dct_pixels(rgba)
     processed_blocks = (width // 8) * (height // 8)
-    block_budget = 350000
+    block_budget = DCT_BLOCK_BUDGET
     # 2) 四方向旋转回退
     if not found_text:
         for turns in range(1, 4):
@@ -1158,9 +1167,7 @@ def _extract_with_context(rgba: np.ndarray, error_on_failure: bool) -> Optional[
                 break
     # 3) 等比缩放 × 四方向回退
     if not found_text:
-        scales = [0.5, 0.625, 0.6666666666666666, 0.75, 0.8, 0.875,
-                  1.25, 1.3333333333333333, 1.5, 1.6666666666666667, 2.0]
-        for scale in scales:
+        for scale in DCT_FALLBACK_SCALES:
             if found_text:
                 break
             target_w = int(round(width * scale))

@@ -867,7 +867,7 @@ def _try_scale_candidates(rgba: np.ndarray, timeout_deadline: Optional[float]) -
     if timeout_deadline is not None and time.monotonic() > timeout_deadline:
         raise _error(7, "无原图自动裁剪恢复失败：操作超时。")
     # 2) 常用缩放恢复候选（裁剪后又被整体缩放）
-    for scale in (1.0, 0.9, 0.8, 0.7, 1.25, 1.5, 2.0):
+    for scale in BORDER_SCALE_CANDIDATES:
         if timeout_deadline is not None and time.monotonic() > timeout_deadline:
             raise _error(7, "无原图自动裁剪恢复失败：操作超时。")
         nw = max(8, int(round(w / scale)))
@@ -886,6 +886,9 @@ def _try_scale_candidates(rgba: np.ndarray, timeout_deadline: Optional[float]) -
 # ---------------------------------------------------------------------------
 # 无原图纯裁剪核心帧搜索（对齐 QCBlindCropAutoSearchExpansionAllTurns）
 # ---------------------------------------------------------------------------
+
+# 无原图裁剪后又被整体缩放的常见恢复档位（先内容边界，再按档位重采样试提取）。
+BORDER_SCALE_CANDIDATES = (1.0, 0.9, 0.8, 0.7, 1.25, 1.5, 2.0)
 
 CROP_AUTO_BIT_COUNT = 2040
 CROP_AUTO_HEADER_BITS = 32

@@ -18,6 +18,17 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, readonly, copy, nullable) NSArray<NSNumber *> *weightedAverages;
 @end
 
+/// 可见性优化量化判决安全余量（相对 0.5 判决边界，单位为量化步长比例）。
+/// 与 Python 端 blind.BLIND_VISIBILITY_DECISION_MARGIN 对齐。
+FOUNDATION_EXPORT const double QCBlindVisibilityDecisionMarginInternal;
+
+/// 软投票固定阈值/k-means 均失败后的回退阈值序列个数。
+FOUNDATION_EXPORT const NSUInteger QCBlindDecodeFallbackThresholdCountInternal;
+
+/// 软投票回退阈值序列：几何恢复/重编码后分布整体偏移时依次尝试，
+/// 依靠帧头、版本与 CRC16 严格校验避免误识别。与 Python 端 blind.BLIND_DECODE_FALLBACK_THRESHOLDS 逐项对齐。
+FOUNDATION_EXPORT const double QCBlindDecodeFallbackThresholdsInternal[];
+
 /// 内部扩展：按指定密码生成盲水印比特置乱排列。
 /// @param passwordWatermark 水印比特置乱密码。
 /// @param outPerm 输出数组，长度至少为 bitCount，满足 shuffledBits[i] = originalBits[outPerm[i]]。

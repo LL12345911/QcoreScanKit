@@ -722,6 +722,13 @@ static double QCBlindQuantizeSigma(double sigma, double d, int bit) {
     return (base + 0.25 + 0.5 * (double)(bit & 1)) * d;
 }
 
+/// 可见性优化量化判决安全余量（声明见 QCBlindWatermarkInternal.h，与 Python 端对齐）。
+const double QCBlindVisibilityDecisionMarginInternal = 0.08;
+/// 软投票回退阈值序列（声明见 QCBlindWatermarkInternal.h，与 Python 端逐项对齐）。
+const double QCBlindDecodeFallbackThresholdsInternal[] = {0.45, 0.55, 0.4, 0.6, 0.35, 0.65};
+const NSUInteger QCBlindDecodeFallbackThresholdCountInternal =
+    sizeof(QCBlindDecodeFallbackThresholdsInternal) / sizeof(QCBlindDecodeFallbackThresholdsInternal[0]);
+
 /// 可见性优化量化：已位于正确安全区间时保持奇异值不变，否则对齐到当前量化周期内 0.5±margin 的安全边界。
 /// 判定分支和常量与 Python 端 `_quantize_sigma_visibility` 一致；仅对齐周期内边界，不跨量化周期 wrap。
 /// @param sigma 原始奇异值。
@@ -729,7 +736,7 @@ static double QCBlindQuantizeSigma(double sigma, double d, int bit) {
 /// @param bit 目标比特（0 或 1）。
 /// @return 返回对齐后的奇异值；margin=0.08 与 Python 端 BLIND_VISIBILITY_DECISION_MARGIN 对齐。
 static double QCBlindQuantizeSigmaVisibility(double sigma, double d, int bit) {
-    const double margin = 0.08;
+    const double margin = QCBlindVisibilityDecisionMarginInternal;
     double base = floor(sigma / d);
     double rem = sigma / d - base;
     if (bit & 1) {
@@ -1959,9 +1966,9 @@ static QCBlindWatermarkResult *QCBlindDecodeRawVotes(const double *raw,
     }
     // 几何恢复 / 重编码后软投票分布可能整体偏移，固定阈值与 k-means 都会落到错误分界；
     // 追加少量阈值候选，依靠帧头、版本与 CRC16 严格校验避免误识别。
-    const double fallbackThresholds[] = {0.45, 0.55, 0.4, 0.6, 0.35, 0.65};
-    for (NSUInteger i = 0; i < sizeof(fallbackThresholds) / sizeof(fallbackThresholds[0]); i++) {
-        result = QCBlindDecodeWithThreshold(averages, frameBits, NO, fallbackThresholds[i], blockCount, outConfidence);
+    for (NSUInteger i = 0; i < QCBlindDecodeFallbackThresholdCountInternal; i++) {
+        result = QCBlindDecodeWithThreshold(averages, frameBits, NO,
+                                            QCBlindDecodeFallbackThresholdsInternal[i], blockCount, outConfidence);
         if (result) {
             return result;
         }

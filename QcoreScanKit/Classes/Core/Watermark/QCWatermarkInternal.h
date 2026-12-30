@@ -16,6 +16,26 @@ NS_ASSUME_NONNULL_BEGIN
 /// 高鲁棒核心重复帧的编码比特数（127 字节数据 + 128 字节 RS 校验）。
 FOUNDATION_EXPORT const NSUInteger QCWatermarkCoreFrameEncodedBitsInternal;
 
+/// 扩展自由水印（version = 4/5）内部使用的抗重编码强度：仅写亮度通道 Y，
+/// 在 HEIC/JPEG 重编码后仍可通过 RS 纠错恢复，同时控制平滑区域块状痕迹。
+/// 与 Python 端 watermark.EXTENDED_BLIND_STRENGTH 对齐。
+FOUNDATION_EXPORT const double QCWatermarkExtendedBlindStrengthInternal;
+
+/// 旧版扩展水印固定强度（三通道，兼容历史已上传图片提取）。
+/// 与 Python 端 watermark.EXTENDED_LEGACY_BLIND_STRENGTH 对齐。
+FOUNDATION_EXPORT const double QCWatermarkExtendedLegacyBlindStrengthInternal;
+
+/// 标准 DCT 提取回退搜索的总分块处理预算，避免大尺寸非水印图片长时间占用后台线程。
+/// 与 Python 端 watermark.DCT_BLOCK_BUDGET 对齐。
+FOUNDATION_EXPORT const long long QCWatermarkDCTBlockBudgetInternal;
+
+/// 标准 DCT 等比缩放回退候选档位个数。
+FOUNDATION_EXPORT const NSUInteger QCWatermarkDCTFallbackScaleCountInternal;
+
+/// 标准 DCT 等比缩放回退候选档位（覆盖截图/转发造成的常见缩放）。
+/// 与 Python 端 watermark.DCT_FALLBACK_SCALES 逐项对齐。
+FOUNDATION_EXPORT const double QCWatermarkDCTFallbackScalesInternal[];
+
 /// 高鲁棒核心重复帧嵌入/提取使用的盲水印标准强度（对应 d1 = 42、d2 = 28 × 5/6、仅亮度通道）。
 FOUNDATION_EXPORT const double QCWatermarkCoreBlindStrengthInternal;
 
