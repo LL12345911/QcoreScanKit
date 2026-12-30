@@ -1426,87 +1426,20 @@ QCWatermarkOptions QCWatermarkOptionsDefault(void) {
     return options;
 }
 
-CGImageRef QCWatermarkEmbedImage(CGImageRef image,
-                                 NSString *payload,
-                                 const QCWatermarkOptions *opts,
-                                 NSError **error) {
-    if (error) {
-        *error = nil;
-    }
-    if (!image) {
-        if (error) {
-            *error = QCWatermarkMakeError(QCWatermarkErrorNilImage, @"水印生成失败：输入图像为空。");
-        }
-        return NULL;
-    }
-    if (![payload isKindOfClass:[NSString class]] || payload.length == 0) {
-        if (error) {
-            *error = QCWatermarkMakeError(QCWatermarkErrorInvalidPayload, @"水印生成失败：payload 不能为空。");
-        }
-        return NULL;
-    }
-    NSData *payloadData = [payload dataUsingEncoding:NSUTF8StringEncoding allowLossyConversion:NO];
-    if (!payloadData || payloadData.length == 0) {
-        if (error) {
-            *error = QCWatermarkMakeError(QCWatermarkErrorInvalidPayload, @"水印生成失败：payload 无法按 UTF-8 编码。");
-        }
-        return NULL;
-    }
-    if (payloadData.length > QCWatermarkPayloadBytes) {
-        double extendedStrength = 24.0;
-        if (!QCWatermarkResolveOptions(opts, &extendedStrength, error)) {
-            return NULL;
-        }
-        QCWatermarkAlgorithm extendedAlgorithm = QCWatermarkAlgorithmDCTDifferential;
-        if (!QCWatermarkResolveAlgorithm(opts, &extendedAlgorithm, error)) {
-            return NULL;
-        }
-        if (extendedAlgorithm != QCWatermarkAlgorithmBlindDWT) {
-            if (error) {
-                *error = QCWatermarkMakeError(QCWatermarkErrorInvalidPayload,
-                                              [NSString stringWithFormat:
-                                               @"水印生成失败：当前文本 UTF-8 长度为 %lu 字节：标准 DCT 最多 58 字节（27..58 字节使用 512-bit 帧），请缩短文本或切换抗攻击盲水印（600×600 扩展模式最多 %lu 字节）。",
-                                               (unsigned long)payloadData.length,
-                                               (unsigned long)QCWatermarkExtendedMaxPayloadBytes(0, 0)]);
-            }
-            return NULL;
-        }
-        (void)extendedStrength;
-        // 扩展帧固定使用抗重编码强度（仅亮度 Y + strength 28），确保 JPEG/HEIC 重编码后仍能通过 RS 纠错恢复。
-        QCBlindWatermarkOptions blindOptions = QCWatermarkMakeExtendedBlindOptions(QCWatermarkExtendedBlindStrength);
-        return QCWatermarkEmbedExtendedBlind(image, payloadData, &blindOptions, error);
-    }
-    uint8_t frame[QCWatermarkFrameBytes];
-    int frameBits = QCWatermarkFrameBits;
-    if (!QCWatermarkBuildFrame(payload, frame, &frameBits, error)) {
-        return NULL;
-    }
-    double strength = 24.0;
-    if (!QCWatermarkResolveOptions(opts, &strength, error)) {
-        return NULL;
-    }
-    QCWatermarkAlgorithm algorithm = QCWatermarkAlgorithmDCTDifferential;
-    if (!QCWatermarkResolveAlgorithm(opts, &algorithm, error)) {
-        return NULL;
-    }
-    if (algorithm == QCWatermarkAlgorithmBlindDWT) {
-        QCBlindWatermarkOptions blindOptions = QCWatermarkMakeBlindOptions(strength);
-        blindOptions.lumaOnly = opts ? opts->lumaOnly : NO;
-        return QCBlindWatermarkEmbedImage(image, payload, &blindOptions, error);
-    }
-    size_t width = CGImageGetWidth(image);
-    size_t height = CGImageGetHeight(image);
-    if (!QCWatermarkValidateSize(width, height, frameBits, error)) {
-        return NULL;
-    }
-    uint8_t *pixels = QCWatermarkCopyRGBAPixels(image, width, height, error);
-    if (!pixels) {
-        return NULL;
-    }
-    uint8_t bits[QCWatermarkFrameBits];
-    memset(bits, 0, sizeof(bits));
-    QCWatermarkFrameToBits(frame, frameBits / 8, bits);
-
+/// 标准 DCT 像素级嵌入内核：直接在 RGBA8 缓冲上按 8×8 分块嵌入帧比特。
+/// 与从 CGImage 读回像素再嵌入的路径逐字节一致；供载体渲染后直接嵌入，避免 CGImage 往返与二次拷贝。
+/// @param pixels RGBA8 像素缓冲（原地修改），长度 width*height*4。
+/// @param width 图像宽度。
+/// @param height 图像高度。
+/// @param bits 帧比特数组，每字节 0 或 1，长度 frameBits。
+/// @param frameBits 帧比特数（256 或 512）。
+/// @param strength 差分嵌入强度。
+static void QCWatermarkEmbedDCTPixels(uint8_t *pixels,
+                                      size_t width,
+                                      size_t height,
+                                      const uint8_t *bits,
+                                      int frameBits,
+                                      double strength) {
     int cols = (int)(width / QCWatermarkBlockSize);
     int rows = (int)(height / QCWatermarkBlockSize);
     long long totalBlocks = (long long)cols * rows;
@@ -1555,6 +1488,89 @@ CGImageRef QCWatermarkEmbedImage(CGImageRef image,
             }
         }
     }
+}
+
+CGImageRef QCWatermarkEmbedImage(CGImageRef image,
+                                 NSString *payload,
+                                 const QCWatermarkOptions *opts,
+                                 NSError **error) {
+    if (error) {
+        *error = nil;
+    }
+    if (!image) {
+        if (error) {
+            *error = QCWatermarkMakeError(QCWatermarkErrorNilImage, @"水印生成失败：输入图像为空。");
+        }
+        return NULL;
+    }
+    if (![payload isKindOfClass:[NSString class]] || payload.length == 0) {
+        if (error) {
+            *error = QCWatermarkMakeError(QCWatermarkErrorInvalidPayload, @"水印生成失败：payload 不能为空。");
+        }
+        return NULL;
+    }
+    NSData *payloadData = [payload dataUsingEncoding:NSUTF8StringEncoding allowLossyConversion:NO];
+    if (!payloadData || payloadData.length == 0) {
+        if (error) {
+            *error = QCWatermarkMakeError(QCWatermarkErrorInvalidPayload, @"水印生成失败：payload 无法按 UTF-8 编码。");
+        }
+        return NULL;
+    }
+    if (payloadData.length > QCWatermarkPayloadBytes) {
+        double extendedStrength = 24.0;
+        if (!QCWatermarkResolveOptions(opts, &extendedStrength, error)) {
+            return NULL;
+        }
+        QCWatermarkAlgorithm extendedAlgorithm = QCWatermarkAlgorithmDCTDifferential;
+        if (!QCWatermarkResolveAlgorithm(opts, &extendedAlgorithm, error)) {
+            return NULL;
+        }
+        if (extendedAlgorithm != QCWatermarkAlgorithmBlindDWT) {
+            if (error) {
+                *error = QCWatermarkMakeError(QCWatermarkErrorInvalidPayload,
+                                              [NSString stringWithFormat:
+                                               @"水印生成失败：当前文本 UTF-8 长度为 %lu 字节：标准 DCT 最多 58 字节（27..58 字节使用 512-bit 帧），请缩短文本或切换抗攻击盲水印（600×600 扩展模式最多 %lu 字节）。",
+                                               (unsigned long)payloadData.length,
+                                               (unsigned long)QCWatermarkExtendedMaxPayloadBytes(0, 0)]);
+            }
+            return NULL;
+        }
+        (void)extendedStrength;
+        // 扩展帧固定使用抗重编码强度（仅亮度 Y + strength 28），确保 JPEG/HEIC 重编码后仍能通过 RS 纠错恢复。
+        QCBlindWatermarkOptions blindOptions = QCWatermarkMakeExtendedBlindOptions(QCWatermarkExtendedBlindStrengthInternal);
+        return QCWatermarkEmbedExtendedBlind(image, payloadData, &blindOptions, error);
+    }
+    uint8_t frame[QCWatermarkFrameBytes];
+    int frameBits = QCWatermarkFrameBits;
+    if (!QCWatermarkBuildFrame(payload, frame, &frameBits, error)) {
+        return NULL;
+    }
+    double strength = 24.0;
+    if (!QCWatermarkResolveOptions(opts, &strength, error)) {
+        return NULL;
+    }
+    QCWatermarkAlgorithm algorithm = QCWatermarkAlgorithmDCTDifferential;
+    if (!QCWatermarkResolveAlgorithm(opts, &algorithm, error)) {
+        return NULL;
+    }
+    if (algorithm == QCWatermarkAlgorithmBlindDWT) {
+        QCBlindWatermarkOptions blindOptions = QCWatermarkMakeBlindOptions(strength);
+        blindOptions.lumaOnly = opts ? opts->lumaOnly : NO;
+        return QCBlindWatermarkEmbedImage(image, payload, &blindOptions, error);
+    }
+    size_t width = CGImageGetWidth(image);
+    size_t height = CGImageGetHeight(image);
+    if (!QCWatermarkValidateSize(width, height, frameBits, error)) {
+        return NULL;
+    }
+    uint8_t *pixels = QCWatermarkCopyRGBAPixels(image, width, height, error);
+    if (!pixels) {
+        return NULL;
+    }
+    uint8_t bits[QCWatermarkFrameBits];
+    memset(bits, 0, sizeof(bits));
+    QCWatermarkFrameToBits(frame, frameBits / 8, bits);
+    QCWatermarkEmbedDCTPixels(pixels, width, height, bits, frameBits, strength);
 
     CGImageRef result = QCWatermarkCreateImageFromPixels(pixels, width, height, error);
     free(pixels);
@@ -1603,7 +1619,7 @@ CGImageRef QCWatermarkCreateCarrierImage(NSString *payload,
         }
         (void)extendedStrength;
         // 扩展帧固定使用抗重编码强度（仅亮度 Y + strength 28），确保 JPEG/HEIC 重编码后仍能通过 RS 纠错恢复。
-        QCBlindWatermarkOptions extendedBlind = QCWatermarkMakeExtendedBlindOptions(QCWatermarkExtendedBlindStrength);
+        QCBlindWatermarkOptions extendedBlind = QCWatermarkMakeExtendedBlindOptions(QCWatermarkExtendedBlindStrengthInternal);
         return QCWatermarkCreateExtendedCarrier(payloadData, width, height, &extendedBlind, error);
     }
     uint8_t frame[QCWatermarkFrameBytes];
@@ -1611,7 +1627,6 @@ CGImageRef QCWatermarkCreateCarrierImage(NSString *payload,
     if (!QCWatermarkBuildFrame(payload, frame, &frameBits, error)) {
         return NULL;
     }
-    (void)frame;
     double strength = 24.0;
     if (!QCWatermarkResolveOptions(opts, &strength, error)) {
         return NULL;
@@ -1648,13 +1663,14 @@ CGImageRef QCWatermarkCreateCarrierImage(NSString *payload,
     }
     // 使用跨平台确定性渲染器，保证与 Python 端载体像素逐字节一致。
     QCCarrierRenderPixels(resolvedWidth, resolvedHeight, QCCarrierKindDCT, pixels);
-    CGImageRef carrier = QCWatermarkCreateImageFromPixels(pixels, (size_t)resolvedWidth, (size_t)resolvedHeight, error);
+    // 载体渲染后直接在同一像素缓冲上嵌入，消除 CGImage 往返与二次拷贝；
+    // 渲染输出 alpha 恒为 255，与“创建 CGImage 后读回像素再嵌入”的旧路径逐字节一致。
+    uint8_t bits[QCWatermarkFrameBits];
+    memset(bits, 0, sizeof(bits));
+    QCWatermarkFrameToBits(frame, frameBits / 8, bits);
+    QCWatermarkEmbedDCTPixels(pixels, (size_t)resolvedWidth, (size_t)resolvedHeight, bits, frameBits, strength);
+    CGImageRef embedded = QCWatermarkCreateImageFromPixels(pixels, (size_t)resolvedWidth, (size_t)resolvedHeight, error);
     free(pixels);
-    if (!carrier) {
-        return NULL;
-    }
-    CGImageRef embedded = QCWatermarkEmbedImage(carrier, payload, opts, error);
-    CGImageRelease(carrier);
     return embedded;
 }
 
