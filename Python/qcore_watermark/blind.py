@@ -622,6 +622,54 @@ def _decode_with_threshold(averages: np.ndarray, frame_bits: int, use_kmeans: bo
                                 frame_bits=frame_bits)
 
 
+def adaptive_margin_thresholds(averages: np.ndarray) -> list[float]:
+    """按投票分布自适应生成阈值候选（提取端兜底，不改嵌入位流）。
+
+    先对所有比特均值做 64 桶 Otsu 最大类间方差阈值，再加 30%/70% 分位中点；
+    仅在 kmeans 与固定阈值序列全部失败后依次尝试，避免手工枚举固定阈值在
+    攻击分布偏移时失配。返回按 4 位小数去重、落在 (0.05, 0.95) 内的候选。
+    """
+    vals = np.asarray(averages, dtype=np.float64).reshape(-1)
+    vals = vals[np.isfinite(vals)]
+    if vals.size == 0:
+        return []
+    vals = np.clip(vals, 0.0, 1.0)
+    hist, edges = np.histogram(vals, bins=64, range=(0.0, 1.0))
+    centers = (edges[:-1] + edges[1:]) * 0.5
+    total = float(vals.size)
+    sum_all = float(np.dot(hist.astype(np.float64), centers))
+    w0 = 0.0
+    sum0 = 0.0
+    best_t = 0.5
+    best_var = -1.0
+    for i in range(len(hist) - 1):
+        w0 += float(hist[i])
+        sum0 += float(hist[i]) * float(centers[i])
+        w1 = total - w0
+        if w0 <= 0.0 or w1 <= 0.0:
+            continue
+        m0 = sum0 / w0
+        m1 = (sum_all - sum0) / w1
+        var = w0 * w1 * (m0 - m1) * (m0 - m1)
+        if var > best_var:
+            best_var = var
+            best_t = float(edges[i + 1])
+    low = float(np.percentile(vals, 30.0))
+    high = float(np.percentile(vals, 70.0))
+    candidates: list[float] = []
+    # 在 Otsu / 分位中点附近以 0.0025 步长细扫 ±0.04：有损压缩（如 H.264）下
+    # 投票均值整体平移，正确阈值区间可能只有 0.0025~0.005 宽，粗粒度候选会漏过。
+    offsets = [0.0]
+    for step in range(1, 17):
+        offsets.extend((step * 0.0025, -step * 0.0025))
+    for base in (best_t, (low + high) * 0.5):
+        for offset in offsets:
+            t = round(float(base + offset), 4)
+            if 0.05 < t < 0.95 and t not in candidates:
+                candidates.append(t)
+    return candidates
+
+
 def _decode_candidate(sums: np.ndarray, counts: np.ndarray, frame_bits: int,
                       opts: BlindWatermarkOptions, block_count: int) -> Optional[BlindWatermarkResult]:
     raw = np.where(counts > 0, sums / np.maximum(counts, 1), 0.5)
@@ -635,6 +683,11 @@ def _decode_candidate(sums: np.ndarray, counts: np.ndarray, frame_bits: int,
     if result is not None:
         return result
     for threshold in BLIND_DECODE_FALLBACK_THRESHOLDS:
+        result = _decode_with_threshold(averages, frame_bits, False, threshold, block_count)
+        if result is not None:
+            return result
+    # 固定阈值全部失败后，按本图投票分布自适应生成阈值再兜底。
+    for threshold in adaptive_margin_thresholds(averages):
         result = _decode_with_threshold(averages, frame_bits, False, threshold, block_count)
         if result is not None:
             return result

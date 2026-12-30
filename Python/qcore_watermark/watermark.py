@@ -5,10 +5,13 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import threading
 import time
+from collections import OrderedDict
+from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
@@ -47,6 +50,38 @@ from .reed_solomon import decode_block as rs_decode_block, encode_block as rs_en
 ProgressCallback = Callable[[str, float], None]
 CancelCheck = Callable[[], bool]
 _progress_ctx = threading.local()
+
+# ---------------------------------------------------------------------------
+# 提取结果缓存（相同像素 + 相同开关的结果复用；带进度/取消/时间预算调用时不走缓存）
+# ---------------------------------------------------------------------------
+
+EXTRACT_CACHE_MAX_ENTRIES = 16
+_EXTRACT_CACHE: "OrderedDict[tuple, Any]" = OrderedDict()
+_EXTRACT_CACHE_LOCK = threading.Lock()
+_EXTRACT_CACHE_MISS = object()
+
+
+def clear_extract_cache() -> None:
+    """清空提取结果缓存（测试或修改内部默认参数后可调用）。"""
+    with _EXTRACT_CACHE_LOCK:
+        _EXTRACT_CACHE.clear()
+
+
+def _cache_lookup(key: tuple) -> Any:
+    with _EXTRACT_CACHE_LOCK:
+        if key in _EXTRACT_CACHE:
+            value = _EXTRACT_CACHE[key]
+            _EXTRACT_CACHE.move_to_end(key)
+            return value
+    return _EXTRACT_CACHE_MISS
+
+
+def _cache_store(key: tuple, value: Any) -> None:
+    with _EXTRACT_CACHE_LOCK:
+        _EXTRACT_CACHE[key] = value
+        _EXTRACT_CACHE.move_to_end(key)
+        while len(_EXTRACT_CACHE) > EXTRACT_CACHE_MAX_ENTRIES:
+            _EXTRACT_CACHE.popitem(last=False)
 
 
 class _ProgressState:
@@ -101,6 +136,14 @@ LEGACY_MAX_PAYLOAD_BYTES = 26
 CORE_ROBUST_MAX_PAYLOAD_BYTES = 120
 ALGO_DCT = 0
 ALGO_BLIND = 1
+
+
+@dataclass
+class WatermarkLayer:
+    """多水印叠加中的单层定义：payload + 算法（0 标准 DCT / 1 抗攻击盲水印）。"""
+
+    payload: str
+    algorithm: int = ALGO_DCT
 
 BLOCK_SIZE = 8
 LEGACY_FRAME_BITS = 256
@@ -1017,11 +1060,21 @@ def _extract_fixed_blind(rgba: np.ndarray, try_gains: bool = False) -> Optional[
 # 仅在固定帧+旋转+扩展帧全部失败后尝试（提取端附加回退，不改嵌入位流）。
 # 与 iOS 端 QCBlindScaleRecoveryFactorsInternal 逐项对齐。
 BLIND_SCALE_RECOVERY_FACTORS = (2.0, 4.0 / 3.0, 10.0 / 9.0, 0.8, 2.0 / 3.0)
+# 下采样（0.5 / 0.75）反向上采样时，双线性插值会额外平滑掉调制深度；
+# 对这两个逆比例在双线性失败后追加双三次/Lanczos 重采样候选（仅提取端增强，不改嵌入位流）。
+BLIND_SCALE_ALT_FILTER_FACTORS = (2.0, 4.0 / 3.0)
+
+
+def _resize_rgba_with_filter(rgba: np.ndarray, width: int, height: int, resample) -> np.ndarray:
+    image = Image.fromarray(np.ascontiguousarray(rgba))
+    resized = image.resize((int(width), int(height)), resample)
+    return np.asarray(resized.convert("RGBA"), dtype=np.uint8).copy()
 
 
 def _extract_blind_scale_search(rgba: np.ndarray) -> Optional[WatermarkResult]:
     """整体缩放攻击恢复：按候选逆比例重采样回近似原尺寸后走固定帧提取。"""
     height, width = rgba.shape[:2]
+    resampling = getattr(Image, "Resampling", Image)
     for i, factor in enumerate(BLIND_SCALE_RECOVERY_FACTORS):
         if _is_cancelled():
             return None
@@ -1036,6 +1089,14 @@ def _extract_blind_scale_search(rgba: np.ndarray) -> Optional[WatermarkResult]:
         blind_result = _extract_fixed_blind(scaled, try_gains=True)
         if blind_result is not None:
             return _blind_result_to_watermark(blind_result)
+        if factor in BLIND_SCALE_ALT_FILTER_FACTORS:
+            for resample in (resampling.BICUBIC, resampling.LANCZOS):
+                if _is_cancelled():
+                    return None
+                alt = _resize_rgba_with_filter(rgba, nw, nh, resample)
+                blind_result = _extract_fixed_blind(alt, try_gains=True)
+                if blind_result is not None:
+                    return _blind_result_to_watermark(blind_result)
     return None
 
 
@@ -1082,6 +1143,63 @@ def _extract_blind_fallback(rgba: np.ndarray) -> Optional[WatermarkResult]:
             if blind_result is not None:
                 return _blind_result_to_watermark(blind_result)
     return _extract_blind_scale_search(rgba)
+
+
+
+
+# ---------------------------------------------------------------------------
+# 多水印叠加（标准 DCT 层 + 抗攻击盲水印层共存于同一张图片）
+# ---------------------------------------------------------------------------
+
+def embed_layers(image, layers: Sequence["WatermarkLayer"]) -> Image.Image:
+    """在同图叠加多层水印。
+
+    标准 DCT 层（8×8 DCT 中频差分）与抗攻击盲水印层（Haar+DCT4+SVD）作用于不同频域，
+    可同时存在于同一张图而互不覆盖；同一算法叠加两层会互相覆盖，因此直接报错。
+    每层固定使用默认强度 24，便于用 ``extract_layers`` 一次性取回全部层。
+    """
+    if image is None:
+        raise _error(ERR_NIL_IMAGE, "水印生成失败：输入图像为空。")
+    if not layers:
+        raise _error(ERR_INVALID_ARGUMENT, "水印生成失败：至少需要指定一层水印。")
+    seen: set[int] = set()
+    for layer in layers:
+        if layer.algorithm not in (ALGO_DCT, ALGO_BLIND):
+            raise _error(ERR_INVALID_ARGUMENT, f"水印生成失败：不支持的水印层算法 {layer.algorithm}。")
+        if layer.algorithm in seen:
+            raise _error(ERR_INVALID_ARGUMENT, "水印生成失败：同一算法叠加多层会互相覆盖，仅支持 DCT 层与盲水印层各一层。")
+        seen.add(layer.algorithm)
+    current = image
+    for layer in layers:
+        current = embed_image(current, layer.payload,
+                              WatermarkOptions(algorithm=layer.algorithm, strength=24.0))
+    return current
+
+
+def extract_layers(image) -> list[WatermarkResult]:
+    """分别提取同图中的标准 DCT 层与抗攻击盲水印层，返回命中的层结果列表（DCT 在前）。"""
+    if image is None:
+        raise _error(ERR_NIL_IMAGE, "水印提取失败：输入图像为空。")
+    rgba = load_image(image)
+    height, width = rgba.shape[:2]
+    _validate_size(width, height, LEGACY_FRAME_BITS)
+    results: list[WatermarkResult] = []
+    dct_text, dct_conf, dct_blocks = _decode_dct_pixels(rgba)
+    if not dct_text:
+        for turns in range(1, 4):
+            rotated = rotate_quarter_rgba(rgba, turns)
+            dct_text, dct_conf, dct_blocks = _decode_dct_pixels(rotated)
+            if dct_text:
+                break
+    if dct_text:
+        payload_bytes = len(dct_text.encode("utf-8"))
+        frame_bits = LEGACY_FRAME_BITS if payload_bytes <= LEGACY_PAYLOAD_BYTES else FRAME_BITS
+        results.append(WatermarkResult(text=dct_text, confidence=dct_conf, block_count=dct_blocks,
+                                       algorithm=ALGO_DCT, frame_bits=frame_bits, extended=False))
+    blind_result = _extract_fixed_blind(rgba, try_gains=True)
+    if blind_result is not None:
+        results.append(_blind_result_to_watermark(blind_result))
+    return results
 
 
 # ---------------------------------------------------------------------------
@@ -1191,7 +1309,10 @@ def write_png_data_to_file(payload: str, file_path: str, width: int = 0, height:
 def extract(image, error_on_failure: bool = False,
             progress: Optional[ProgressCallback] = None,
             cancel: Optional[CancelCheck] = None,
-            deadline: Optional[float] = None) -> Optional[WatermarkResult]:
+            deadline: Optional[float] = None,
+            geometry_search: bool = False,
+            geometry_timeout: float = 3.0,
+            use_cache: bool = True) -> Optional[WatermarkResult]:
     """从图片提取隐藏水印（标准 DCT 优先，再回退盲水印/扩展自由水印）。
 
     :param image: PIL Image 或 RGBA ndarray。
@@ -1200,6 +1321,10 @@ def extract(image, error_on_failure: bool = False,
     :param cancel: 可选回调，返回 True 时在下一阶段边界中止提取并返回 None。
     :param deadline: 可选时间预算，``time.monotonic()`` 绝对秒值；到达后在下一阶段边界
         中止提取并返回 None。默认 None 不限时，保持旧行为。
+    :param geometry_search: 为 True 时在常规回退链失败后追加几何恢复兜底：
+        小角度旋转（±0.5°..±5° 步长 0.5°）与无原图裁剪/留白/缩放自动恢复；默认关闭保持旧行为。
+    :param geometry_timeout: 几何恢复阶段的时间预算（秒），<=0 表示不限时。
+    :param use_cache: 为 True 且不带进度/取消/时间预算时，复用相同像素与开关的提取结果。
     :return: 返回提取结果；未检测到时按 error_on_failure 返回 None 或抛出异常。
     """
     if image is None:
@@ -1207,12 +1332,94 @@ def extract(image, error_on_failure: bool = False,
     rgba = load_image(image)
     height, width = rgba.shape[:2]
     _validate_size(width, height, LEGACY_FRAME_BITS)
+    cache_key = None
+    if use_cache and progress is None and cancel is None and deadline is None:
+        contiguous = np.ascontiguousarray(rgba)
+        digest = hashlib.sha1(memoryview(contiguous).cast("B")).digest()
+        cache_key = (digest, int(height), int(width), bool(geometry_search))
+        cached = _cache_lookup(cache_key)
+        if cached is not _EXTRACT_CACHE_MISS:
+            result = cached
+            if result is None and error_on_failure:
+                raise _error(ERR_NOT_DETECTED, "水印提取失败：未检测到有效水印，或图片已被大幅裁剪、透视变形。")
+            return result
     previous = getattr(_progress_ctx, "state", None)
     _progress_ctx.state = _ProgressState(progress, cancel, deadline)
     try:
-        return _extract_with_context(rgba, error_on_failure)
+        result = _extract_with_context(rgba, False)
+        if result is None and geometry_search and not _is_cancelled():
+            result = _extract_with_geometry_search(rgba, geometry_timeout)
+        if result is None and error_on_failure:
+            raise _error(ERR_NOT_DETECTED, "水印提取失败：未检测到有效水印，或图片已被大幅裁剪、透视变形。")
+        if cache_key is not None:
+            _cache_store(cache_key, result)
+        return result
     finally:
         _progress_ctx.state = previous
+
+
+def _extract_quick_core(rgba: np.ndarray) -> Optional[WatermarkResult]:
+    """几何候选图上的轻量提取：标准 DCT + 盲水印固定帧 + 扩展帧（不含旋转/缩放搜索）。"""
+    text, confidence, blocks = _decode_dct_pixels(rgba)
+    if text:
+        payload_bytes = len(text.encode("utf-8"))
+        frame_bits = LEGACY_FRAME_BITS if payload_bytes <= LEGACY_PAYLOAD_BYTES else FRAME_BITS
+        return WatermarkResult(text=text, confidence=confidence, block_count=blocks,
+                               algorithm=ALGO_DCT, frame_bits=frame_bits, extended=False)
+    if _is_cancelled():
+        return None
+    fixed = _extract_fixed_blind(rgba, try_gains=True)
+    if fixed is not None:
+        return _blind_result_to_watermark(fixed)
+    if _is_cancelled():
+        return None
+    return _extract_extended(rgba)
+
+
+GEOMETRY_ROTATION_RANGE = 5.0
+GEOMETRY_ROTATION_STEP = 0.5
+
+
+def _extract_with_geometry_search(rgba: np.ndarray,
+                                  timeout_seconds: Optional[float]) -> Optional[WatermarkResult]:
+    """小角度旋转 + 无原图裁剪/留白/缩放自动恢复兜底（提取端增强，不改嵌入位流）。"""
+    from . import recovery  # 延迟导入，避免 watermark/recovery 循环依赖
+    height, width = rgba.shape[:2]
+    deadline = None
+    if timeout_seconds is not None and float(timeout_seconds) > 0.0:
+        deadline = time.monotonic() + float(timeout_seconds)
+    base_image = create_image(rgba)
+    # 1) 小角度旋转：由小到大交替尝试 ±angle，减少校正残差
+    steps = int(round(GEOMETRY_ROTATION_RANGE / GEOMETRY_ROTATION_STEP))
+    angles = []
+    for k in range(1, steps + 1):
+        angles.append(k * GEOMETRY_ROTATION_STEP)
+        angles.append(-k * GEOMETRY_ROTATION_STEP)
+    for angle in angles:
+        if _is_cancelled():
+            return None
+        if deadline is not None and time.monotonic() >= deadline:
+            return None
+        _report_progress(f"几何恢复 旋转 {angle:+.1f}°", 0.95)
+        rotated = recovery.recover_rotation(base_image, angle, (width, height))
+        candidate = load_image(rotated)
+        result = _extract_quick_core(candidate)
+        if result is not None:
+            return result
+    # 2) 无原图裁剪/留白/旋转感知自动恢复
+    if _is_cancelled():
+        return None
+    if deadline is not None:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0.0:
+            return None
+    else:
+        remaining = 3.0
+    _report_progress("几何恢复 自动裁剪/留白", 0.98)
+    try:
+        return recovery.extract_crop_auto_rotation_aware_with_timeout(base_image, remaining)
+    except QCWatermarkError:
+        return None
 
 
 def _extract_with_context(rgba: np.ndarray, error_on_failure: bool) -> Optional[WatermarkResult]:

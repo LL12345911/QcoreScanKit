@@ -59,6 +59,19 @@ def build_parser() -> argparse.ArgumentParser:
     ext = sub.add_parser("extract", help="从图片提取隐藏水印")
     ext.add_argument("image")
     ext.add_argument("--json", action="store_true")
+    ext.add_argument("--geometry-search", action="store_true",
+                     help="常规回退链失败后追加小角度旋转±5°/裁剪/留白自动恢复（默认关闭）")
+    ext.add_argument("--geometry-timeout", type=float, default=3.0, help="几何恢复阶段时间预算（秒）")
+
+    lgen = sub.add_parser("layers-generate", help="同图叠加标准 DCT 水印层 + 抗攻击盲水印层（两层可同时提取）")
+    lgen.add_argument("--dct-payload", required=True, help="标准 DCT 层载荷（≤58 字节）")
+    lgen.add_argument("--blind-payload", required=True, help="抗攻击盲水印层载荷（≤58 字节）")
+    lgen.add_argument("--size", default="600x600", help="载体尺寸，如 600x600")
+    lgen.add_argument("-o", "--output", required=True)
+
+    lext = sub.add_parser("layers-extract", help="提取同图中的全部水印层（标准 DCT + 抗攻击盲水印）")
+    lext.add_argument("image")
+    lext.add_argument("--json", action="store_true")
 
     cap = sub.add_parser("capacity", help="查询容量")
     cap.add_argument("--size", default="600x600")
@@ -235,7 +248,9 @@ def main(argv: Optional[list[str]] = None) -> int:
         if args.command == "extract":
             with open(args.image, "rb") as f:
                 data = f.read()
-            result = watermark.extract(data, error_on_failure=True)
+            result = watermark.extract(data, error_on_failure=True,
+                                       geometry_search=bool(getattr(args, "geometry_search", False)),
+                                       geometry_timeout=float(getattr(args, "geometry_timeout", 3.0)))
             return _print_result(result, args.json)
         if args.command == "decode":
             from .decoder import DecodeOptions, decode
@@ -266,6 +281,31 @@ def main(argv: Optional[list[str]] = None) -> int:
                 print(f"共 {len(results)} 条，耗时 {elapsed_ms:.1f} ms")
             else:
                 print(f"未识别到条码（耗时 {elapsed_ms:.1f} ms）")
+            return 0 if results else 1
+        if args.command == "layers-generate":
+            from . import blind as _blind
+            w, h = _parse_int_pair(args.size)
+            base = _blind.create_blank_carrier_image(w, h)
+            layers = [watermark.WatermarkLayer(args.dct_payload, 0),
+                      watermark.WatermarkLayer(args.blind_payload, 1)]
+            out = watermark.embed_layers(base, layers)
+            blind.write_image_to_file(out, args.output)
+            print(f"已生成: {args.output}（标准 DCT 层 + 盲水印层）")
+            return 0
+        if args.command == "layers-extract":
+            with open(args.image, "rb") as f:
+                data = f.read()
+            results = watermark.extract_layers(data)
+            if args.json:
+                print(json.dumps({"success": bool(results),
+                                  "layers": [r.json_dict() | {"algorithm": int(r.algorithm)} for r in results]},
+                                 ensure_ascii=False, indent=2))
+            elif results:
+                for item in results:
+                    name = "标准 DCT" if int(item.algorithm) == 0 else "抗攻击盲水印"
+                    print(f"[{name}] {item.text}")
+            else:
+                print("未检测到水印")
             return 0 if results else 1
         if args.command == "capacity":
             w, h = _parse_int_pair(args.size)
