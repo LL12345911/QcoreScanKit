@@ -38,7 +38,9 @@ from .attack import (
     tile_to_size,
 )
 from .blind import (
+    BLIND_CONFIDENCE_DEFAULT_LOW_THRESHOLD,
     BLIND_DEFAULT_CARRIER_SIZE,
+    BlindConfidenceMap,
     BLIND_LEGACY_MAX_PAYLOAD_BYTES,
     BLIND_MAX_PAYLOAD_BYTES,
     create_blank_carrier_image,
@@ -53,6 +55,7 @@ from .blind import (
     embed_watermark_image,
     encode_image_data,
     extract as blind_extract,
+    extract_confidence_map as blind_extract_confidence_map,
     extract_raw_bits,
     extract_raw_result,
     extract_raw_string,
@@ -114,7 +117,7 @@ __all__ = [
     "compact_json_data_fitting_capacity", "compact_payload_data_fitting_capacity",
     "extract_core_from_vote_averages",
     "blind_embed_image", "embed_image_data", "embed_bits", "embed_raw_string",
-    "embed_watermark_image", "blind_extract", "extract_raw_result", "extract_raw_string",
+    "embed_watermark_image", "blind_extract", "blind_extract_confidence_map", "BlindConfidenceMap", "extract_raw_result", "extract_raw_string",
     "extract_raw_bits", "extract_watermark_image", "create_blind_carrier_image",
     "create_blank_carrier_image", "default_blind_options", "default_options",
     "raw_bits_from_string", "raw_string_bit_count", "create_image_with_data",

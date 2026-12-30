@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from dataclasses import dataclass
 from typing import Optional, Tuple, Union
 
 import numpy as np
@@ -1112,6 +1113,196 @@ def extract(image, opts: Optional[BlindWatermarkOptions] = None) -> Optional[Bli
     height, width = rgba.shape[:2]
     _validate_image_size(width, height, BLIND_LEGACY_FRAME_BITS)
     return _decode_pixel_frame(rgba, resolved)
+
+
+BLIND_CONFIDENCE_DEFAULT_LOW_THRESHOLD = 0.5
+
+
+@dataclass
+class BlindConfidenceMap:
+    """逐 8×8 瓦片的水印解码一致度图（用于水印覆盖评估与局部篡改定位）。
+
+    ``confidence[r, c]`` 为 0..1 的一致度：由该瓦片各通道的软投票值与该比特期望值
+    （0→0.25、1→0.75）的偏差换算，1 表示完全一致，0 表示完全相反。
+    """
+
+    text: str
+    payload_data: bytes
+    frame_bits: int
+    block_rows: int
+    block_cols: int
+    confidence: np.ndarray
+    mean: float
+    low_ratio: float
+    low_threshold: float
+    confidence_level: float
+
+    def low_mask(self, threshold: Optional[float] = None) -> np.ndarray:
+        """返回低于阈值的瓦片布尔掩码（形态 ``(block_rows, block_cols)``）。"""
+        limit = self.low_threshold if threshold is None else float(threshold)
+        return self.confidence < limit
+
+    def tampered_regions(self, threshold: Optional[float] = None,
+                         min_cells: int = 4, merge_gap: int = 2
+                         ) -> list[tuple[int, int, int, int]]:
+        """把低置信瓦片按 4 邻接连通域聚合为矩形框（瓦片坐标，半开区间 [r0, c0, r1, c1)）。
+
+        先对低置信掩码做 ``merge_gap`` 格膨胀，使零散的低置信点合并为完整区域；
+        仅返回面积不少于 ``min_cells`` 个瓦片的区域，按面积从大到小排序。
+        """
+        mask = self.low_mask(threshold)
+        mask = np.asarray(mask, dtype=bool).copy()
+        gap = max(0, int(merge_gap))
+        if gap > 0 and mask.size:
+            padded = np.pad(mask, gap, mode="constant", constant_values=False)
+            merged = np.zeros_like(mask)
+            rows_m, cols_m = mask.shape
+            for dr in range(2 * gap + 1):
+                for dc in range(2 * gap + 1):
+                    merged |= padded[dr:dr + rows_m, dc:dc + cols_m]
+            mask = merged
+        rows, cols = mask.shape
+        visited = np.zeros_like(mask, dtype=bool)
+        regions: list[tuple[int, int, int, int, int]] = []
+        for r in range(rows):
+            for c in range(cols):
+                if not mask[r, c] or visited[r, c]:
+                    continue
+                stack = [(r, c)]
+                visited[r, c] = True
+                r0 = r1 = r
+                c0 = c1 = c
+                cells = 0
+                while stack:
+                    cr, cc = stack.pop()
+                    cells += 1
+                    r0, r1 = min(r0, cr), max(r1, cr)
+                    c0, c1 = min(c0, cc), max(c1, cc)
+                    for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+                        nr, nc = cr + dr, cc + dc
+                        if 0 <= nr < rows and 0 <= nc < cols and mask[nr, nc] and not visited[nr, nc]:
+                            visited[nr, nc] = True
+                            stack.append((nr, nc))
+                if cells >= max(1, int(min_cells)):
+                    regions.append((cells, r0, c0, r1 + 1, c1 + 1))
+        regions.sort(key=lambda item: (-item[0], item[1], item[2]))
+        return [(r0, c0, r1, c1) for _cells, r0, c0, r1, c1 in regions]
+
+    def json_dict(self, threshold: Optional[float] = None,
+                  min_cells: int = 4) -> dict:
+        return {
+            "text": self.text,
+            "frame_bits": self.frame_bits,
+            "block_rows": self.block_rows,
+            "block_cols": self.block_cols,
+            "mean_confidence": round(float(self.mean), 4),
+            "low_ratio": round(float(self.low_ratio), 4),
+            "low_threshold": round(float(self.low_threshold), 4),
+            "confidence_level": round(float(self.confidence_level), 4),
+            "tampered_regions": [list(box) for box in self.tampered_regions(threshold, min_cells)],
+        }
+
+
+def _confidence_frame_bit_candidates(payload_data: bytes, frame_bits: int) -> list[np.ndarray]:
+    """根据已解码载荷重建候选帧比特串（v2 512-bit 与 v3 ECC 512-bit 可能共存，逐一比对）。"""
+    candidates: list[np.ndarray] = []
+    if frame_bits == BLIND_LEGACY_FRAME_BITS:
+        try:
+            frame, bits = _build_frame(payload_data, ecc=False)
+        except QCWatermarkError:
+            return candidates
+        if bits == frame_bits and _parse_frame(frame, frame_bytes := frame_bits // 8) == payload_data:
+            candidates.append(_frame_to_bits(frame))
+        return candidates
+    if frame_bits == BLIND_FRAME_BITS:
+        if len(payload_data) <= BLIND_ECC_MAX_PAYLOAD_BYTES:
+            try:
+                frame, bits = _build_frame(payload_data, ecc=True)
+            except QCWatermarkError:
+                frame = b""
+                bits = 0
+            if bits == frame_bits and _parse_frame_ecc(frame) == payload_data:
+                candidates.append(_frame_to_bits(frame))
+        if len(payload_data) > BLIND_LEGACY_PAYLOAD_BYTES:
+            try:
+                frame, bits = _build_frame(payload_data, ecc=False)
+            except QCWatermarkError:
+                frame = b""
+                bits = 0
+            if bits == frame_bits and _parse_frame(frame, frame_bits // 8) == payload_data:
+                candidates.append(_frame_to_bits(frame))
+    return candidates
+
+
+def _confidence_grid_for_frame(rgba: np.ndarray, opts: BlindWatermarkOptions,
+                               frame_bits: int, frame_bits_arr: np.ndarray,
+                               block_cols: int) -> Optional[np.ndarray]:
+    values, indices, block_count = _accumulate_frame_votes(
+        rgba, opts, frame_bits, raw_values=True)
+    if indices.size == 0 or block_cols <= 0:
+        return None
+    multiplier, offset = prepare_bit_mapping(opts.password_image, frame_bits)
+    perm = build_watermark_permutation(opts.password_watermark, frame_bits)
+    bit_positions = perm[((indices * multiplier + offset) % frame_bits).astype(np.int64)]
+    ideal = np.where(frame_bits_arr[bit_positions] > 0, 0.75, 0.25)
+    agreement = np.clip(1.0 - np.abs(values - ideal[:, None]) * 2.0, 0.0, 1.0)
+    tile_conf = agreement.mean(axis=1)
+    block_rows = block_count // block_cols
+    grid = np.zeros(block_rows * block_cols, dtype=np.float64)
+    span = min(indices.size, grid.size)
+    grid[indices[:span]] = tile_conf[:span]
+    return grid.reshape(block_rows, block_cols)
+
+
+def extract_confidence_map(image, opts: Optional[BlindWatermarkOptions] = None,
+                           low_threshold: float = BLIND_CONFIDENCE_DEFAULT_LOW_THRESHOLD
+                           ) -> Optional[BlindConfidenceMap]:
+    """提取水印并生成逐 8×8 瓦片的解码一致度图；未检测到水印时返回 None。
+
+    仅做统计输出，不改变嵌入位流与既有提取结果；可用于评估水印覆盖范围、
+    定位被局部遮挡/篡改/覆盖贴图的区域（低置信连通域）。
+    """
+    if image is None:
+        raise _error(ERR_NIL_IMAGE, "盲水印提取失败：输入图像为空。")
+    resolved = _resolve_options(opts)
+    rgba = load_image(image)
+    height, width = rgba.shape[:2]
+    _validate_image_size(width, height, BLIND_LEGACY_FRAME_BITS)
+    result = _decode_pixel_frame(rgba, resolved, also_luma=True, try_gains=True)
+    if result is None:
+        return None
+    frame_bits = result.frame_bits or BLIND_LEGACY_FRAME_BITS
+    candidates = _confidence_frame_bit_candidates(result.payload_data, frame_bits)
+    if not candidates:
+        return None
+    padded_width = width + (width & 1)
+    block_cols = (padded_width // 2) // BLIND_BLOCK_SIZE
+    best_grid: Optional[np.ndarray] = None
+    best_mean = -1.0
+    for bits in candidates:
+        grid = _confidence_grid_for_frame(rgba, resolved, frame_bits, bits, block_cols)
+        if grid is None:
+            continue
+        grid_mean = float(grid.mean()) if grid.size else 0.0
+        if grid_mean > best_mean:
+            best_mean = grid_mean
+            best_grid = grid
+    if best_grid is None:
+        return None
+    best_grid = best_grid.astype(np.float32)
+    low_mask = best_grid < float(low_threshold)
+    return BlindConfidenceMap(
+        text=result.text or "",
+        payload_data=result.payload_data,
+        frame_bits=frame_bits,
+        block_rows=int(best_grid.shape[0]),
+        block_cols=int(best_grid.shape[1]),
+        confidence=best_grid,
+        mean=float(best_grid.mean()) if best_grid.size else 0.0,
+        low_ratio=float(low_mask.mean()) if best_grid.size else 0.0,
+        low_threshold=float(low_threshold),
+        confidence_level=float(result.confidence),
+    )
 
 
 def embed_bits(image, bit_bytes: Union[bytes, bytearray, np.ndarray],

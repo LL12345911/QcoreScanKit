@@ -117,6 +117,19 @@ def build_parser() -> argparse.ArgumentParser:
     bext.add_argument("--adaptive", action="store_true")
     bext.add_argument("--json", action="store_true")
 
+    conf = sub.add_parser("blind-confidence", help="提取盲水印并输出逐瓦片解码一致度图与低置信（疑似篡改/遮挡）区域")
+    conf.add_argument("image")
+    conf.add_argument("--d1", type=float, default=36.0)
+    conf.add_argument("--d2", type=float, default=20.0)
+    conf.add_argument("--password-image", type=int, default=1)
+    conf.add_argument("--password-watermark", type=int, default=1)
+    conf.add_argument("--fast", action="store_true")
+    conf.add_argument("--luma-only", action="store_true")
+    conf.add_argument("--adaptive", action="store_true")
+    conf.add_argument("--threshold", type=float, default=blind.BLIND_CONFIDENCE_DEFAULT_LOW_THRESHOLD)
+    conf.add_argument("--min-cells", type=int, default=4)
+    conf.add_argument("--json", action="store_true")
+
     raw = sub.add_parser("blind-embed-raw", help="嵌入自由水印文本或水印图片")
     raw.add_argument("image")
     raw.add_argument("-o", "--output", required=True)
@@ -341,6 +354,37 @@ def main(argv: Optional[list[str]] = None) -> int:
                 data = f.read()
             result = blind.extract(data, _opts_from_args(args))
             return _print_result(result, args.json)
+        if args.command == "blind-confidence":
+            opts = BlindWatermarkOptions(d1=args.d1, d2=args.d2,
+                                         password_image=args.password_image,
+                                         password_watermark=args.password_watermark,
+                                         fast_mode=args.fast, luma_only=args.luma_only,
+                                         adaptive_strength=args.adaptive)
+            with open(args.image, "rb") as f:
+                data = f.read()
+            conf_map = blind.extract_confidence_map(data, opts, low_threshold=args.threshold)
+            if conf_map is None:
+                if args.json:
+                    print(json.dumps({"success": False}, ensure_ascii=False))
+                else:
+                    print("未检测到水印")
+                return 1
+            regions = conf_map.tampered_regions(args.threshold, args.min_cells)
+            if args.json:
+                payload = conf_map.json_dict(args.threshold, args.min_cells)
+                payload["success"] = True
+                print(json.dumps(payload, ensure_ascii=False, indent=2))
+            else:
+                print(f"文本: {conf_map.text}")
+                print(f"一致度均值: {conf_map.mean:.4f}  低置信占比: {conf_map.low_ratio:.4f} "
+                      f"（阈值 {conf_map.low_threshold:.2f}，瓦片 {conf_map.block_rows}×{conf_map.block_cols}）")
+                if regions:
+                    print("疑似篡改/遮挡区域（像素框，x1,y1,x2,y2）：")
+                    for r0, c0, r1, c1 in regions:
+                        print(f"  ({c0 * 8}, {r0 * 8}, {c1 * 8}, {r1 * 8})")
+                else:
+                    print("未发现低置信区域")
+            return 0
         if args.command == "blind-embed-raw":
             with open(args.image, "rb") as f:
                 data = f.read()
