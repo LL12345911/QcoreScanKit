@@ -614,7 +614,7 @@ static CGImageRef QCBlindRecoveryCreateImageFromCanvas(uint8_t *canvas,
 /// @param dst 目标像素，大小为 dstWidth * dstHeight * 4。
 /// @param dstWidth 目标宽度。
 /// @param dstHeight 目标高度。
-static void QCBlindRecoveryResizeRGBA(const uint8_t *src,
+void QCBlindRecoveryResizeRGBA(const uint8_t *src,
                                       size_t srcWidth,
                                       size_t srcHeight,
                                       uint8_t *dst,

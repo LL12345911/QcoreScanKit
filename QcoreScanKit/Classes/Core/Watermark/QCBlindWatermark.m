@@ -1510,10 +1510,14 @@ static CGImageRef QCBlindEmbedBitsBanded(CGImageRef image,
 /// @param blockIndex 分块序号。
 /// @param opts 已校验的提取选项。
 /// @return 返回 [0, 1] 范围内的投票值。
-static double QCBlindExtractBlockValue(const double block[4][4],
-                                       int blockIndex,
-                                       const QCBlindWatermarkOptions *opts,
-                                       double strengthScale) {
+static double QCBlindExtractBlockValueSigma(const double block[4][4],
+                                            int blockIndex,
+                                            const QCBlindWatermarkOptions *opts,
+                                            double strengthScale,
+                                            double *outSigma0,
+                                            double *outSigma1,
+                                            double *outD1,
+                                            double *outD2) {
     double coef[4][4];
     QCBlindDCTForward(block, coef);
     int perm[16];
@@ -1543,7 +1547,18 @@ static double QCBlindExtractBlockValue(const double block[4][4],
     } else if (value > 1.0) {
         value = 1.0;
     }
+    if (outSigma0) { *outSigma0 = sigma[0]; }
+    if (outSigma1) { *outSigma1 = sigma[1]; }
+    if (outD1) { *outD1 = d1; }
+    if (outD2) { *outD2 = d2; }
     return value;
+}
+
+static double QCBlindExtractBlockValue(const double block[4][4],
+                                       int blockIndex,
+                                       const QCBlindWatermarkOptions *opts,
+                                       double strengthScale) {
+    return QCBlindExtractBlockValueSigma(block, blockIndex, opts, strengthScale, NULL, NULL, NULL, NULL);
 }
 
 static double QCBlindBlockVoteWeight(const double block[4][4], double value);
@@ -2124,6 +2139,167 @@ static QCBlindWatermarkResult *QCBlindDecodeWeightedCandidate(const double *wSum
     return QCBlindDecodeRawVotes(raw, frameBits, opts, blockCount, outConfidence);
 }
 
+#pragma mark - 亮度增益补偿候选（提取端附加回退，不改嵌入位流）
+
+/// 亮度攻击补偿候选：整体亮度乘以 g 后奇异值近似乘以 g，用 d1*g/d2*g 重新解调可恢复量化相位。
+/// 与 Python 端 blind.BLIND_DECODE_GAIN_CANDIDATES 逐项对齐。
+const double QCBlindDecodeGainCandidatesInternal[] = {1.2, 0.8, 1.1, 0.9};
+const NSUInteger QCBlindDecodeGainCandidateCountInternal = 4;
+
+/// 盲水印固定帧缩放恢复候选：常见整体缩放攻击（0.5/0.75/0.9/1.25/1.5）的逆比例。
+/// 与 Python 端 watermark.BLIND_SCALE_RECOVERY_FACTORS 逐项对齐。
+const double QCBlindScaleRecoveryFactorsInternal[] = {2.0, 4.0 / 3.0, 10.0 / 9.0, 0.8, 2.0 / 3.0};
+const NSUInteger QCBlindScaleRecoveryFactorCountInternal = 5;
+
+/// 逐块奇异值记录：供增益候选以不同量化步长重新解调（无需重做 DCT/SVD）。
+typedef struct {
+    double sigma0;
+    double sigma1;
+    double d1;
+    double d2;
+    double weight;
+    int blockIndex;
+    int channel;
+} QCBlindSigmaRecord;
+
+/// 串行条带扫描收集逐块奇异值记录（仅增益回退路径使用，不触碰并行分片路径）。
+/// @return malloc 分配的记录数组（调用方 free）；失败返回 NULL。
+static QCBlindSigmaRecord *QCBlindCollectSigmaRecords(CGImageRef image,
+                                                      const QCBlindWatermarkOptions *opts,
+                                                      size_t *outCount,
+                                                      NSError **error) {
+    size_t width = CGImageGetWidth(image);
+    size_t height = CGImageGetHeight(image);
+    size_t paddedWidth = width + (width & 1);
+    size_t paddedHeight = height + (height & 1);
+    size_t blockCols = (paddedWidth / 2) / QCBlindBlockSize;
+    size_t blockRows = (paddedHeight / 2) / QCBlindBlockSize;
+    int channelCount = opts->lumaOnly ? 1 : QCBlindChannelCount;
+    size_t capacity = blockRows * blockCols * (size_t)channelCount;
+    QCBlindSigmaRecord *records = (QCBlindSigmaRecord *)malloc(capacity * sizeof(QCBlindSigmaRecord));
+    if (!records) {
+        if (error) {
+            *error = QCBlindMakeError(QCBlindWatermarkErrorImageRead, @"盲水印提取失败：内存分配失败。");
+        }
+        return NULL;
+    }
+    QCBlindBandReader reader;
+    NSError *initError = nil;
+    if (!QCBlindBandReaderInit(&reader, image, &initError)) {
+        free(records);
+        if (error) { *error = initError; }
+        return NULL;
+    }
+    size_t count = 0;
+    for (size_t bi = 0; bi < blockRows; bi++) {
+        size_t y0 = bi * QCBlindBandHeight;
+        const uint8_t *bandPixels = QCBlindBandReaderLoadBand(&reader, y0, NULL);
+        if (!bandPixels) {
+            QCBlindBandReaderRelease(&reader);
+            free(records);
+            if (error) {
+                *error = QCBlindMakeError(QCBlindWatermarkErrorImageRead, @"盲水印提取失败：读取图像像素失败。");
+            }
+            return NULL;
+        }
+        for (size_t bj = 0; bj < blockCols; bj++) {
+            size_t x0 = bj * 8;
+            int blockIndex = (int)(bi * blockCols + bj);
+            double strengthScale = QCBlindAdaptiveStrengthScaleFromBand(bandPixels, width, height, x0, y0, opts);
+            for (int channel = 0; channel < channelCount; channel++) {
+                double block[4][4];
+                QCBlindCAFromBandTile(bandPixels, width, height, x0, y0, channel, block);
+                double sigma0 = 0.0, sigma1 = 0.0, d1 = 0.0, d2 = 0.0;
+                double value = QCBlindExtractBlockValueSigma(block, blockIndex, opts, strengthScale,
+                                                             &sigma0, &sigma1, &d1, &d2);
+                double weight = QCBlindBlockVoteWeight(block, value);
+                records[count].sigma0 = sigma0;
+                records[count].sigma1 = sigma1;
+                records[count].d1 = d1;
+                records[count].d2 = d2;
+                records[count].weight = weight;
+                records[count].blockIndex = blockIndex;
+                records[count].channel = channel;
+                count++;
+            }
+        }
+    }
+    QCBlindBandReaderRelease(&reader);
+    *outCount = count;
+    return records;
+}
+
+/// 标准候选链失败后的亮度增益补偿：一次收集扫描 + 逐增益纯算术重解调。
+/// 解调与混合顺序与 QCBlindExtractBlockValueSigma 完全一致，仅把 d1/d2 乘以 gain。
+static QCBlindWatermarkResult *QCBlindDecodeGainCandidates(CGImageRef image,
+                                                           const QCBlindWatermarkOptions *opts,
+                                                           int blockCount) {
+    size_t count = 0;
+    QCBlindSigmaRecord *records = QCBlindCollectSigmaRecords(image, opts, &count, NULL);
+    if (!records || count == 0) {
+        free(records);
+        return nil;
+    }
+    NSUInteger totalBlocks = (NSUInteger)blockCount * (opts->lumaOnly ? 1u : (NSUInteger)QCBlindChannelCount);
+    QCBlindWatermarkResult *result = nil;
+    double sums[QCBlindFrameBits];
+    uint32_t counts[QCBlindFrameBits];
+    double wSums[QCBlindFrameBits];
+    double wCounts[QCBlindFrameBits];
+    double lSums[QCBlindFrameBits];
+    uint32_t lCounts[QCBlindFrameBits];
+    const int frameBitsList[2] = {QCBlindLegacyFrameBits, QCBlindFrameBits};
+    for (NSUInteger g = 0; g < QCBlindDecodeGainCandidateCountInternal && !result; g++) {
+        double gain = QCBlindDecodeGainCandidatesInternal[g];
+        for (int f = 0; f < 2 && !result; f++) {
+            int frameBits = frameBitsList[f];
+            if (frameBits == QCBlindFrameBits && blockCount < QCBlindFrameBits) {
+                continue;
+            }
+            uint32_t mult = 1u, offset = 0u;
+            QCBlindPrepareBitMapping(opts, frameBits, &mult, &offset);
+            memset(sums, 0, sizeof(double) * frameBits);
+            memset(counts, 0, sizeof(uint32_t) * frameBits);
+            memset(wSums, 0, sizeof(double) * frameBits);
+            memset(wCounts, 0, sizeof(double) * frameBits);
+            memset(lSums, 0, sizeof(double) * frameBits);
+            memset(lCounts, 0, sizeof(uint32_t) * frameBits);
+            for (size_t i = 0; i < count; i++) {
+                const QCBlindSigmaRecord *r = &records[i];
+                double d1 = r->d1 * gain;
+                double d2 = r->d2 * gain;
+                double value = QCBlindDemodulateSigma(r->sigma0, d1);
+                if (!opts->fastMode && d2 > 0.0) {
+                    double second = QCBlindDemodulateSigma(r->sigma1, d2);
+                    value = (value * 3.0 + second) / 4.0;
+                }
+                if (value < 0.0) { value = 0.0; } else if (value > 1.0) { value = 1.0; }
+                int idx = QCBlindBitIndexForBlock(r->blockIndex, mult, offset, frameBits);
+                sums[idx] += value;
+                counts[idx] += 1;
+                wSums[idx] += value * r->weight;
+                wCounts[idx] += r->weight;
+                if (r->channel == 0) {
+                    lSums[idx] += value;
+                    lCounts[idx] += 1;
+                }
+            }
+            double confidence = 0.0;
+            result = QCBlindDecodeCandidate(sums, counts, frameBits, opts, totalBlocks, &confidence);
+            if (!result) {
+                result = QCBlindDecodeWeightedCandidate(wSums, wCounts, frameBits, opts,
+                                                        (NSUInteger)blockCount, &confidence);
+            }
+            if (!result && !opts->lumaOnly) {
+                result = QCBlindDecodeCandidate(lSums, lCounts, frameBits, opts,
+                                                (NSUInteger)blockCount, &confidence);
+            }
+        }
+    }
+    free(records);
+    return result;
+}
+
 #pragma mark - 结果对象
 
 @implementation QCBlindWatermarkResult
@@ -2445,9 +2621,10 @@ BOOL QCBlindWatermarkWritePNGDataToFile(NSString *payload,
     return ok;
 }
 
-QCBlindWatermarkResult *QCBlindWatermarkExtract(CGImageRef image,
-                                                const QCBlindWatermarkOptions *opts,
-                                                NSError **error) {
+QCBlindWatermarkResult *QCBlindWatermarkExtractWithGains(CGImageRef image,
+                                                         const QCBlindWatermarkOptions *opts,
+                                                         BOOL tryGains,
+                                                         NSError **error) {
     if (error) {
         *error = nil;
     }
@@ -2515,6 +2692,10 @@ QCBlindWatermarkResult *QCBlindWatermarkExtract(CGImageRef image,
                                                     &confidence);
         }
     }
+    if (!result && tryGains) {
+        // 亮度增益补偿：标准候选链全部失败后追加，成功路径与旧行为完全一致。
+        result = QCBlindDecodeGainCandidates(image, &resolved, blockCount);
+    }
     if (!result) {
         if (error) {
             *error = QCBlindMakeError(QCBlindWatermarkErrorNotDetected,
@@ -2523,6 +2704,12 @@ QCBlindWatermarkResult *QCBlindWatermarkExtract(CGImageRef image,
         return nil;
     }
     return result;
+}
+
+QCBlindWatermarkResult *QCBlindWatermarkExtract(CGImageRef image,
+                                                const QCBlindWatermarkOptions *opts,
+                                                NSError **error) {
+    return QCBlindWatermarkExtractWithGains(image, opts, NO, error);
 }
 
 #pragma mark - 自由水印（字符串 / 图片 / 比特）

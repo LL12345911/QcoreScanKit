@@ -14,6 +14,7 @@
 #import "QCWatermark.h"
 #import "QCBlindWatermark.h"
 #import "QCBlindWatermarkRecovery.h"
+#import "QCBlindWatermarkInternal.h"
 
 /// 创建指定颜色的纯色测试图。
 /// @param width 图像宽度。
@@ -794,5 +795,54 @@ static void QCImageReleaseSafe(CGImageRef image) {
     CGImageRelease(carrier);
 }
 
+
+
+- (void)testGainAndScaleRecoveryFallback {
+    // P4 提取端附加回退：亮度增益补偿 + 整体缩放恢复（不改嵌入位流）。
+    NSString *payload = @"gain-scale-recovery-2026";
+    QCWatermarkOptions blind = QCWatermarkOptionsDefault();
+    blind.algorithm = QCWatermarkAlgorithmBlindDWT;
+    // 上传链路内部默认 visibilityOptimized=YES，与 Python 评测载体一致。
+    NSError *error = nil;
+    NSData *png = QCWatermarkGeneratePNGData(payload, 600, 600, &blind, &error);
+    XCTAssertNotNil(png, @"%@", error);
+    CGImageRef carrier = QCBlindTestImageFromData(png);
+    XCTAssertNotEqual(carrier, NULL);
+    if (!carrier) { return; }
+
+    // 干净提取仍走标准路径。
+    QCWatermarkResult *clean = QCWatermarkExtract(carrier, &error);
+    XCTAssertEqualObjects(clean.text, payload);
+
+    // 亮度 ×0.8：标准候选链失败后由增益补偿候选恢复。
+    CGImageRef darkened = QCBlindTestScaleBrightness(carrier, 0.8);
+    XCTAssertNotEqual(darkened, NULL);
+    error = nil;
+    QCWatermarkResult *darkResult = QCWatermarkExtract(darkened, &error);
+    XCTAssertNotNil(darkResult, @"亮度 0.8 增益补偿提取失败：%@", error);
+    XCTAssertEqualObjects(darkResult.text, payload);
+    CGImageRelease(darkened);
+
+    // 整体缩放 ×1.25（双线性，与 Python 评测攻击一致）：由缩放恢复搜索命中。
+    size_t width = CGImageGetWidth(carrier);
+    size_t height = CGImageGetHeight(carrier);
+    uint8_t *pixels = QCBlindTestCopyRGBAPixels(carrier, &width, &height);
+    XCTAssertNotEqual(pixels, NULL);
+    size_t nw = (size_t)llround((double)width * 1.25);
+    size_t nh = (size_t)llround((double)height * 1.25);
+    uint8_t *resized = (uint8_t *)malloc(nw * nh * 4);
+    XCTAssertNotEqual(resized, NULL);
+    QCBlindRecoveryResizeRGBA(pixels, width, height, resized, nw, nh);
+    CGImageRef scaled = QCBlindTestImageFromRGBAPixels(resized, nw, nh);
+    free(resized);
+    free(pixels);
+    XCTAssertNotEqual(scaled, NULL);
+    error = nil;
+    QCWatermarkResult *scaleResult = QCWatermarkExtract(scaled, &error);
+    XCTAssertNotNil(scaleResult, @"1.25x 缩放恢复提取失败：%@", error);
+    XCTAssertEqualObjects(scaleResult.text, payload);
+    CGImageRelease(scaled);
+    CGImageRelease(carrier);
+}
 
 @end

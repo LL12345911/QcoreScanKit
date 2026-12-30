@@ -29,6 +29,36 @@ FOUNDATION_EXPORT const NSUInteger QCBlindDecodeFallbackThresholdCountInternal;
 /// 依靠帧头、版本与 CRC16 严格校验避免误识别。与 Python 端 blind.BLIND_DECODE_FALLBACK_THRESHOLDS 逐项对齐。
 FOUNDATION_EXPORT const double QCBlindDecodeFallbackThresholdsInternal[];
 
+/// 亮度攻击补偿增益候选个数（提取端附加回退，不改嵌入位流）。
+FOUNDATION_EXPORT const NSUInteger QCBlindDecodeGainCandidateCountInternal;
+
+/// 亮度攻击补偿增益候选序列：整体亮度乘以 g 后用 d1*g/d2*g 重新解调恢复量化相位。
+/// 与 Python 端 blind.BLIND_DECODE_GAIN_CANDIDATES 逐项对齐。
+FOUNDATION_EXPORT const double QCBlindDecodeGainCandidatesInternal[];
+
+/// 盲水印固定帧缩放恢复候选个数。
+FOUNDATION_EXPORT const NSUInteger QCBlindScaleRecoveryFactorCountInternal;
+
+/// 盲水印固定帧缩放恢复候选：常见整体缩放攻击的逆比例。
+/// 与 Python 端 watermark.BLIND_SCALE_RECOVERY_FACTORS 逐项对齐。
+FOUNDATION_EXPORT const double QCBlindScaleRecoveryFactorsInternal[];
+
+/// 内部扩展：盲水印提取，tryGains=YES 时标准候选链失败后追加亮度增益补偿候选。
+/// 公开 QCBlindWatermarkExtract 等价于 tryGains=NO；水印回退链固定帧阶段使用 YES。
+FOUNDATION_EXPORT QCBlindWatermarkResult *QCBlindWatermarkExtractWithGains(CGImageRef image,
+                                                                           const QCBlindWatermarkOptions *opts,
+                                                                           BOOL tryGains,
+                                                                           NSError **error);
+
+/// 双线性重采样 RGBA8 像素（与 Python _image.resize_rgba_bilinear 逐像素一致）。
+/// 供盲水印缩放恢复候选使用；src/dst 均为调用方管理的 w*h*4 缓冲。
+FOUNDATION_EXPORT void QCBlindRecoveryResizeRGBA(const uint8_t *src,
+                                                 size_t srcWidth,
+                                                 size_t srcHeight,
+                                                 uint8_t *dst,
+                                                 size_t dstWidth,
+                                                 size_t dstHeight);
+
 /// 盲水印条带嵌入的分片并行开关（默认 YES）。
 /// 置 NO 可强制串行回退，用于排查并行相关问题；并行与串行输出必须逐字节一致。
 FOUNDATION_EXPORT BOOL QCBlindEmbedParallelEnabledInternal;

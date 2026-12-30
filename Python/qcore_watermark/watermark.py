@@ -974,14 +974,40 @@ def _blind_result_to_watermark(result: blind.BlindWatermarkResult) -> WatermarkR
                            frame_bits=result.frame_bits, extended=False)
 
 
-def _extract_fixed_blind(rgba: np.ndarray) -> Optional[blind.BlindWatermarkResult]:
+def _extract_fixed_blind(rgba: np.ndarray, try_gains: bool = False) -> Optional[blind.BlindWatermarkResult]:
     # 单次扫描同时得到全通道与仅亮度两套投票，替代原先的两次全图扫描。
     legacy_opts = blind.default_options()
     try:
-        result = blind._decode_pixel_frame(rgba, legacy_opts, also_luma=True)
+        result = blind._decode_pixel_frame(rgba, legacy_opts, also_luma=True, try_gains=try_gains)
     except QCWatermarkError:
         return None
     return result if result is not None and result.valid else None
+
+
+# 盲水印固定帧缩放恢复候选：常见整体缩放攻击（0.5/0.75/0.9/1.25/1.5）的逆比例。
+# 仅在固定帧+旋转+扩展帧全部失败后尝试（提取端附加回退，不改嵌入位流）。
+# 与 iOS 端 QCBlindScaleRecoveryFactorsInternal 逐项对齐。
+BLIND_SCALE_RECOVERY_FACTORS = (2.0, 4.0 / 3.0, 10.0 / 9.0, 0.8, 2.0 / 3.0)
+
+
+def _extract_blind_scale_search(rgba: np.ndarray) -> Optional[WatermarkResult]:
+    """整体缩放攻击恢复：按候选逆比例重采样回近似原尺寸后走固定帧提取。"""
+    height, width = rgba.shape[:2]
+    for i, factor in enumerate(BLIND_SCALE_RECOVERY_FACTORS):
+        if _is_cancelled():
+            return None
+        _report_progress("盲水印缩放恢复", 0.92 + 0.01 * i)
+        nw = max(8, int(round(width * factor)))
+        nh = max(8, int(round(height * factor)))
+        if nw == width and nh == height:
+            continue
+        if nw * nh > 64000000 or nw > 16384 or nh > 16384:
+            continue
+        scaled = resize_rgba_bilinear(rgba, nw, nh)
+        blind_result = _extract_fixed_blind(scaled, try_gains=True)
+        if blind_result is not None:
+            return _blind_result_to_watermark(blind_result)
+    return None
 
 
 def _extract_blind_fallback(rgba: np.ndarray) -> Optional[WatermarkResult]:
@@ -992,7 +1018,7 @@ def _extract_blind_fallback(rgba: np.ndarray) -> Optional[WatermarkResult]:
     _report_progress("盲水印固定帧", 0.20)
     if _is_cancelled():
         return None
-    blind_result = _extract_fixed_blind(rgba)
+    blind_result = _extract_fixed_blind(rgba, try_gains=True)
     if blind_result is not None:
         return _blind_result_to_watermark(blind_result)
     if small:
@@ -1001,13 +1027,16 @@ def _extract_blind_fallback(rgba: np.ndarray) -> Optional[WatermarkResult]:
             if _is_cancelled():
                 return None
             rotated = rotate_quarter_rgba(rgba, turns)
-            blind_result = _extract_fixed_blind(rotated)
+            blind_result = _extract_fixed_blind(rotated, try_gains=True)
             if blind_result is not None:
                 return _blind_result_to_watermark(blind_result)
         _report_progress("扩展帧", 0.70)
         if _is_cancelled():
             return None
-        return _extract_extended(rgba)
+        extended_result = _extract_extended(rgba)
+        if extended_result is not None:
+            return extended_result
+        return _extract_blind_scale_search(rgba)
     _report_progress("扩展帧", 0.70)
     if _is_cancelled():
         return None
@@ -1020,10 +1049,10 @@ def _extract_blind_fallback(rgba: np.ndarray) -> Optional[WatermarkResult]:
             if _is_cancelled():
                 return None
             rotated = rotate_quarter_rgba(rgba, turns)
-            blind_result = _extract_fixed_blind(rotated)
+            blind_result = _extract_fixed_blind(rotated, try_gains=True)
             if blind_result is not None:
                 return _blind_result_to_watermark(blind_result)
-    return None
+    return _extract_blind_scale_search(rgba)
 
 
 # ---------------------------------------------------------------------------

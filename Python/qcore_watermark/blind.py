@@ -263,6 +263,11 @@ BLIND_VISIBILITY_DECISION_MARGIN = 0.08
 # 依靠帧头、版本与 CRC16 严格校验避免误识别。与 iOS 端 QCBlindDecodeFallbackThresholdsInternal 逐项对齐。
 BLIND_DECODE_FALLBACK_THRESHOLDS = (0.45, 0.55, 0.4, 0.6, 0.35, 0.65)
 
+# 亮度攻击补偿候选：整体亮度乘以 g 后奇异值近似乘以 g，用 d1*g/d2*g 重新解调可恢复量化相位。
+# 仅在标准候选链全部失败后尝试（提取端附加回退，不改嵌入位流）。与 iOS 端
+# QCBlindDecodeGainCandidatesInternal 逐项对齐。
+BLIND_DECODE_GAIN_CANDIDATES = (1.2, 0.8, 1.1, 0.9)
+
 
 # 仅对低细节平滑块启用可见性优化：高频纹理/照片区域继续使用居中量化，保持几何恢复与重编码鲁棒性。
 BLIND_VISIBILITY_SMOOTH_DETAIL_LIMIT = 4.0
@@ -343,11 +348,17 @@ def _embed_blocks(original: np.ndarray, block_indices: np.ndarray, bits: np.ndar
 
 
 def _extract_block_values(blocks: np.ndarray, block_indices: np.ndarray,
-                          opts: BlindWatermarkOptions, strength_scales: np.ndarray) -> np.ndarray:
-    """blocks: (N,4,4) float64；返回 0..1 软投票值 (N,)。"""
+                          opts: BlindWatermarkOptions, strength_scales: np.ndarray,
+                          collect_sigma: bool = False):
+    """blocks: (N,4,4) float64；返回 0..1 软投票值 (N,)。
+
+    :param collect_sigma: 为 True 时额外返回 ``(sigma0, sigma1, d1, d2)``，供亮度增益补偿候选
+        以不同量化步长重新解调（无需重做 DCT/SVD）。
+    """
     n = blocks.shape[0]
     if n == 0:
-        return np.zeros(0, dtype=np.float64)
+        empty = np.zeros(0, dtype=np.float64)
+        return (empty, (empty, empty, empty, empty)) if collect_sigma else empty
     coef = dct4_forward(blocks)
     if opts.fast_mode:
         shuffled = coef
@@ -363,7 +374,10 @@ def _extract_block_values(blocks: np.ndarray, block_indices: np.ndarray,
     if not opts.fast_mode and np.any(d2 > 0.0):
         second = demodulate_sigma(sigma[:, 1], np.where(d2 > 0.0, d2, 1.0))
         value = np.where(d2 > 0.0, (value * 3.0 + second) / 4.0, value)
-    return np.clip(value, 0.0, 1.0)
+    value = np.clip(value, 0.0, 1.0)
+    if collect_sigma:
+        return value, (sigma[:, 0], sigma[:, 1], d1, d2)
+    return value
 
 
 def _embed_bits_pixels(rgba: np.ndarray, wm_bits: np.ndarray, bit_count: int,
@@ -529,7 +543,7 @@ def _decode_candidate(sums: np.ndarray, counts: np.ndarray, frame_bits: int,
 def _accumulate_frame_votes(rgba: np.ndarray, opts: BlindWatermarkOptions,
                             frame_bits: int, also_luma: bool = False,
                             weighted: bool = False, index_row_offset: int = 0,
-                            raw_values: bool = False):
+                            raw_values: bool = False, collect_sigma: bool = False):
     """累计一帧的比特投票。
 
     :param rgba: RGBA8 像素。
@@ -541,6 +555,8 @@ def _accumulate_frame_votes(rgba: np.ndarray, opts: BlindWatermarkOptions,
         用于保持块全局索引不变；0 表示 ``rgba`` 从整幅图第 0 行开始。
     :param raw_values: 为 True 时不做累计，直接返回每个有效块的取值与全局块索引，供调用方
         按多种帧长自行累计（几何搜索打分使用）。
+    :param collect_sigma: 为 True 时在返回值末尾追加逐块奇异值记录字典（sigma0/sigma1/d1/d2/
+        weight/index/channel），供亮度增益补偿候选重新解调；内部同时累计加权投票。
     :return: ``(sums, counts, block_count)``；``also_luma`` 时追加 ``(luma_sums, luma_counts)``；
         ``weighted`` 时再追加 ``(w_sums, w_counts)``；``raw_values`` 时返回
         ``(values[N, channel_count], block_indices[N], block_count)``。
@@ -558,6 +574,7 @@ def _accumulate_frame_votes(rgba: np.ndarray, opts: BlindWatermarkOptions,
     luma_counts = np.zeros(frame_bits, dtype=np.uint32) if also_luma else None
     w_sums = np.zeros(frame_bits, dtype=np.float64) if weighted else None
     w_counts = np.zeros(frame_bits, dtype=np.float64) if weighted else None
+    sigma_parts = [] if collect_sigma else None
     multiplier, offset = prepare_bit_mapping(opts.password_image, frame_bits)
     channel_count = 1 if opts.luma_only else BLIND_CHANNEL_COUNT
     column_tiles = math.ceil(width / 8)
@@ -591,19 +608,35 @@ def _accumulate_frame_votes(rgba: np.ndarray, opts: BlindWatermarkOptions,
                 merged = ca.reshape(block_cols * channel_count, 4, 4)
                 merged_indices = np.repeat(block_indices, channel_count)
                 merged_scales = np.repeat(scales, channel_count)
-                values = _extract_block_values(merged, merged_indices, opts, merged_scales)
+                extracted = _extract_block_values(merged, merged_indices, opts, merged_scales,
+                                                  collect_sigma=collect_sigma)
+                if collect_sigma:
+                    values, sig = extracted
+                else:
+                    values = extracted
                 values = values.reshape(block_cols, channel_count).T
             else:
                 merged = ca[:, :1]
-                values = _extract_block_values(merged.reshape(block_cols, 4, 4), block_indices, opts, scales)[None, :]
+                merged_indices = block_indices
+                extracted = _extract_block_values(merged.reshape(block_cols, 4, 4), block_indices, opts, scales,
+                                                  collect_sigma=collect_sigma)
+                if collect_sigma:
+                    values, sig = extracted
+                else:
+                    values = extracted
+                values = values[None, :]
+            if collect_sigma:
+                sigma_parts.append((sig[0], sig[1], sig[2], sig[3], merged_indices))
             if raw_values:
                 raw_value_parts.append(np.ascontiguousarray(values.T))
                 raw_index_parts.append(block_indices)
                 continue
             idx = ((block_indices * multiplier + offset) % frame_bits).astype(np.int64)
-            if weighted:
+            if weighted or collect_sigma:
                 weight_blocks = merged.reshape(block_cols * channel_count, 4, 4)
                 weights = _block_vote_weight(weight_blocks, values.T.reshape(-1)).reshape(block_cols, channel_count).T
+                if collect_sigma:
+                    sigma_parts[-1] = sigma_parts[-1] + (weights.T.reshape(-1),)
             for c in range(channel_count):
                 np.add.at(sums, idx, values[c])
                 np.add.at(counts, idx, 1)
@@ -624,12 +657,87 @@ def _accumulate_frame_votes(rgba: np.ndarray, opts: BlindWatermarkOptions,
         result += (luma_sums, luma_counts)
     if weighted:
         result += (w_sums, w_counts)
+    if collect_sigma:
+        if sigma_parts:
+            sigma0 = np.concatenate([p[0] for p in sigma_parts])
+            sigma1 = np.concatenate([p[1] for p in sigma_parts])
+            d1_arr = np.concatenate([p[2] for p in sigma_parts])
+            d2_arr = np.concatenate([p[3] for p in sigma_parts])
+            index_arr = np.concatenate([p[4] for p in sigma_parts])
+            weight_arr = np.concatenate([p[5] for p in sigma_parts])
+        else:
+            sigma0 = sigma1 = d1_arr = d2_arr = weight_arr = np.zeros(0, dtype=np.float64)
+            index_arr = np.zeros(0, dtype=np.int64)
+        channel_arr = np.tile(np.arange(channel_count, dtype=np.int64), len(index_arr) // max(channel_count, 1))
+        result += ({"sigma0": sigma0, "sigma1": sigma1, "d1": d1_arr, "d2": d2_arr,
+                    "weight": weight_arr, "index": index_arr, "channel": channel_arr},)
     return result
 
 
+def _gain_votes_from_sigma(sig: dict, opts: BlindWatermarkOptions, frame_bits: int, gain: float):
+    """用亮度增益补偿后的量化步长重新解调已收集的奇异值并累计投票（无需重做 DCT/SVD）。
+
+    解调与混合顺序与 ``_extract_block_values`` 完全一致，仅把 d1/d2 乘以 gain。
+    返回 ``(sums, counts, w_sums, w_counts, luma_sums, luma_counts)``。
+    """
+    sigma0, sigma1 = sig["sigma0"], sig["sigma1"]
+    d1 = sig["d1"] * gain
+    d2 = sig["d2"] * gain
+    value = demodulate_sigma(sigma0, d1)
+    if not opts.fast_mode and np.any(d2 > 0.0):
+        second = demodulate_sigma(sigma1, np.where(d2 > 0.0, d2, 1.0))
+        value = np.where(d2 > 0.0, (value * 3.0 + second) / 4.0, value)
+    value = np.clip(value, 0.0, 1.0)
+    multiplier, offset = prepare_bit_mapping(opts.password_image, frame_bits)
+    idx = ((sig["index"] * multiplier + offset) % frame_bits).astype(np.int64)
+    weight = sig["weight"]
+    sums = np.zeros(frame_bits, dtype=np.float64)
+    counts = np.zeros(frame_bits, dtype=np.uint32)
+    w_sums = np.zeros(frame_bits, dtype=np.float64)
+    w_counts = np.zeros(frame_bits, dtype=np.float64)
+    np.add.at(sums, idx, value)
+    np.add.at(counts, idx, 1)
+    np.add.at(w_sums, idx, value * weight)
+    np.add.at(w_counts, idx, weight)
+    luma_mask = sig["channel"] == 0
+    luma_sums = np.zeros(frame_bits, dtype=np.float64)
+    luma_counts = np.zeros(frame_bits, dtype=np.uint32)
+    np.add.at(luma_sums, idx[luma_mask], value[luma_mask])
+    np.add.at(luma_counts, idx[luma_mask], 1)
+    return sums, counts, w_sums, w_counts, luma_sums, luma_counts
+
+
+def _decode_gain_candidates(rgba: np.ndarray, opts: BlindWatermarkOptions, blocks: int,
+                            want_luma: bool) -> Optional[BlindWatermarkResult]:
+    """标准候选链失败后的亮度增益补偿：一次收集扫描 + 逐增益纯算术重解调。"""
+    acc = _accumulate_frame_votes(rgba, opts, BLIND_FRAME_BITS, also_luma=want_luma,
+                                  weighted=True, collect_sigma=True)
+    sig = acc[-1]
+    if len(sig["index"]) == 0:
+        return None
+    total_blocks = blocks * (1 if opts.luma_only else BLIND_CHANNEL_COUNT)
+    for gain in BLIND_DECODE_GAIN_CANDIDATES:
+        for bits in (BLIND_LEGACY_FRAME_BITS, BLIND_FRAME_BITS):
+            if bits == BLIND_FRAME_BITS and blocks < BLIND_FRAME_BITS:
+                continue
+            sums, counts, w_sums, w_counts, luma_sums, luma_counts = _gain_votes_from_sigma(sig, opts, bits, gain)
+            result = _decode_candidate(sums, counts, bits, opts, total_blocks)
+            if result is None:
+                result = _decode_candidate(w_sums, w_counts, bits, opts, blocks)
+            if result is None and want_luma:
+                result = _decode_candidate(luma_sums, luma_counts, bits, opts, blocks)
+            if result is not None:
+                return result
+    return None
+
+
 def _decode_pixel_frame(rgba: np.ndarray, opts: BlindWatermarkOptions,
-                        also_luma: bool = False) -> Optional[BlindWatermarkResult]:
-    """解码一帧；``also_luma`` 为 True 时同时尝试仅亮度通道（返回值不变，仅避免重复扫描）。"""
+                        also_luma: bool = False, try_gains: bool = False) -> Optional[BlindWatermarkResult]:
+    """解码一帧；``also_luma`` 为 True 时同时尝试仅亮度通道（返回值不变，仅避免重复扫描）。
+
+    ``try_gains`` 为 True 时，标准候选链全部失败后追加亮度增益补偿候选（提取端附加回退，
+    不改嵌入位流；成功路径与旧行为完全一致）。
+    """
     width, height = rgba.shape[1], rgba.shape[0]
     block_count = _block_count_for_size(width, height)
     if block_count < BLIND_LEGACY_FRAME_BITS:
@@ -663,6 +771,8 @@ def _decode_pixel_frame(rgba: np.ndarray, opts: BlindWatermarkOptions,
             result = _decode_candidate(w_sums512, w_counts512, BLIND_FRAME_BITS, opts, blocks)
         if result is None and want_luma:
             result = _decode_candidate(luma_sums512, luma_counts512, BLIND_FRAME_BITS, opts, blocks)
+    if result is None and try_gains:
+        result = _decode_gain_candidates(rgba, opts, blocks, want_luma)
     return result
 
 

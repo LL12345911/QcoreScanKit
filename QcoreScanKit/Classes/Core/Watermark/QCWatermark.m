@@ -2651,14 +2651,60 @@ static BOOL QCWatermarkExtractCancelled(void) {
 
 static QCBlindWatermarkResult *QCWatermarkExtractFixedBlind(CGImageRef image) {
     QCBlindWatermarkOptions legacyOptions = QCBlindWatermarkOptionsDefault();
-    QCBlindWatermarkResult *result = QCBlindWatermarkExtract(image, &legacyOptions, NULL);
+    QCBlindWatermarkResult *result = QCBlindWatermarkExtractWithGains(image, &legacyOptions, YES, NULL);
     if (result.valid) {
         return result;
     }
     QCBlindWatermarkOptions lumaOptions = legacyOptions;
     lumaOptions.lumaOnly = YES;
-    result = QCBlindWatermarkExtract(image, &lumaOptions, NULL);
+    result = QCBlindWatermarkExtractWithGains(image, &lumaOptions, YES, NULL);
     return result.valid ? result : nil;
+}
+
+/// 整体缩放攻击恢复：按候选逆比例双线性重采样回近似原尺寸后走固定帧提取。
+/// 仅在固定帧+旋转+扩展帧全部失败后尝试（提取端附加回退，不改嵌入位流）。
+/// 与 Python 端 watermark._extract_blind_scale_search 对齐。
+static QCWatermarkResult *QCWatermarkExtractBlindScaleSearch(CGImageRef image) {
+    size_t width = CGImageGetWidth(image);
+    size_t height = CGImageGetHeight(image);
+    uint8_t *pixels = QCWatermarkCopyRGBAPixels(image, width, height, NULL);
+    if (!pixels) {
+        return nil;
+    }
+    QCWatermarkResult *result = nil;
+    for (NSUInteger i = 0; i < QCBlindScaleRecoveryFactorCountInternal && !result; i++) {
+        if (QCWatermarkExtractCancelled()) {
+            break;
+        }
+        double factor = QCBlindScaleRecoveryFactorsInternal[i];
+        size_t nw = (size_t)llround((double)width * factor);
+        size_t nh = (size_t)llround((double)height * factor);
+        if (nw < 8) { nw = 8; }
+        if (nh < 8) { nh = 8; }
+        if (nw == width && nh == height) {
+            continue;
+        }
+        if ((double)nw * (double)nh > 64000000.0 || nw > 16384 || nh > 16384) {
+            continue;
+        }
+        uint8_t *resized = (uint8_t *)malloc(nw * nh * 4);
+        if (!resized) {
+            break;
+        }
+        QCBlindRecoveryResizeRGBA(pixels, width, height, resized, nw, nh);
+        CGImageRef scaled = QCWatermarkCreateImageFromPixels(resized, nw, nh, NULL);
+        free(resized);
+        if (!scaled) {
+            continue;
+        }
+        QCBlindWatermarkResult *blindResult = QCWatermarkExtractFixedBlind(scaled);
+        CGImageRelease(scaled);
+        if (blindResult.valid) {
+            result = QCWatermarkResultFromBlindResult(blindResult);
+        }
+    }
+    free(pixels);
+    return result;
 }
 
 /// 尝试按抗攻击盲水印（固定帧）与扩展自由水印顺序提取，供常规回退与大图路径复用。
@@ -2695,7 +2741,11 @@ static QCWatermarkResult *QCWatermarkExtractBlindFallback(CGImageRef image) {
         if (QCWatermarkExtractCancelled()) {
             return nil;
         }
-        return QCWatermarkExtractExtended(image);
+        QCWatermarkResult *smallExtended = QCWatermarkExtractExtended(image);
+        if (smallExtended) {
+            return smallExtended;
+        }
+        return QCWatermarkExtractBlindScaleSearch(image);
     }
     if (QCWatermarkExtractCancelled()) {
         return nil;
@@ -2720,7 +2770,7 @@ static QCWatermarkResult *QCWatermarkExtractBlindFallback(CGImageRef image) {
             return QCWatermarkResultFromBlindResult(blindResult);
         }
     }
-    return nil;
+    return QCWatermarkExtractBlindScaleSearch(image);
 }
 
 /// 提取主实现；时间预算/取消状态由 QCWatermarkExtractWithRunControl 注入当前线程。
