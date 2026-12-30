@@ -54,6 +54,10 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
         run: cd Python && python scripts/verify_ios_parity.py
+      - name: Watermark numeric kernel differential gate (DCT/SVD vs ObjC)
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: cd Python && python scripts/verify_numeric_kernel_parity.py
       - name: Watermark attack matrix (quick, informational)
         env:
           QT_QPA_PLATFORM: offscreen

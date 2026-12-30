@@ -204,8 +204,18 @@ def svd4_batch(a: np.ndarray) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
             break
 
     norms = np.sqrt(np.sum(b * b, axis=1))  # (N,4)
-    # 与 C 冒泡排序完全相同的降序稳定排序
-    order = np.argsort(-norms, axis=1, kind="stable")
+    # 与 C 冒泡排序完全相同的降序排序：逐对比较使用 >（与 C 一致），
+    # 避免 argsort 在 +0.0/-0.0 与相等奇异值上的次序差异导致 V 列顺序漂移。
+    row_idx = np.arange(n)
+    order = np.broadcast_to(np.arange(4, dtype=np.int64), (n, 4)).copy()
+    for i in range(4):
+        for j in range(i + 1, 4):
+            swap = norms[row_idx, order[:, j]] > norms[row_idx, order[:, i]]
+            if np.any(swap):
+                oi = order[swap, i].copy()
+                oj = order[swap, j].copy()
+                order[swap, i] = oj
+                order[swap, j] = oi
     out_sigma = np.take_along_axis(norms, order, axis=1)
     out_v = np.take_along_axis(v, order[:, None, :], axis=2)
     out_u = np.zeros((n, 4, 4), dtype=np.float64)
