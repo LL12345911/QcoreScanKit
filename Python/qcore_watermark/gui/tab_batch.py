@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import csv
+import hashlib
 import json
+import threading
 import time
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
 from typing import Any, Optional
 
@@ -134,6 +137,25 @@ class BatchTab(BaseTab):
         row1.addWidget(self.gen_strength)
         row1.addStretch(1)
         cfg_card.body.addLayout(row1)
+
+        row_resume = QHBoxLayout()
+        row_resume.setSpacing(10)
+        row_resume.addWidget(make_label("并发处理", "muted"))
+        self.workers_spin = QSpinBox()
+        self.workers_spin.setRange(1, 8)
+        self.workers_spin.setValue(2)
+        self.workers_spin.setToolTip("同时处理的文件数（1 为串行）")
+        self.workers_spin.valueChanged.connect(lambda _v: self._save_config())
+        row_resume.addWidget(self.workers_spin)
+        self.resume_chk = QCheckBox("断点续跑")
+        self.resume_chk.setChecked(True)
+        self.resume_chk.setToolTip("任务被取消或中断后，以相同参数再次启动时自动跳过上次已成功的文件；全部完成或点击“清除断点”后清空记录")
+        self.resume_chk.toggled.connect(lambda _c: self._save_config())
+        row_resume.addWidget(self.resume_chk)
+        self.clear_resume_btn = make_button("清除断点", "secondary", self._clear_resume_state)
+        row_resume.addWidget(self.clear_resume_btn)
+        row_resume.addStretch(1)
+        cfg_card.body.addLayout(row_resume)
 
         self.output_dir = PathPicker(cfg_card, "输出目录（批量生成必填；提取结果只写入下方结果表）", mode="dir",
                                      on_change=lambda *_: self._save_config())
@@ -297,6 +319,11 @@ class BatchTab(BaseTab):
             if 0 <= op <= 1:
                 self.operation.setCurrentIndex(op)
             self.overwrite.setChecked(bool(section.get("overwrite", False)))
+            self.resume_chk.setChecked(bool(section.get("resume", True)))
+            try:
+                self.workers_spin.setValue(max(1, min(8, int(section.get("workers", 2)))))
+            except Exception:  # noqa: BLE001
+                self.workers_spin.setValue(2)
             template = section.get("payload_template") or "QcoreScanKit-{name}-{index}"
             self.payload_entry.setText(str(template))
             algo = int(section.get("algorithm", 0))
@@ -326,6 +353,8 @@ class BatchTab(BaseTab):
         section.update({
             "operation": int(self.operation.currentIndex()),
             "overwrite": bool(self.overwrite.isChecked()),
+            "resume": bool(self.resume_chk.isChecked()),
+            "workers": int(self.workers_spin.value()),
             "payload_template": self.payload_entry.text(),
             "algorithm": int(self.algorithm.currentIndex()),
             "generate_mode": int(self.generate_mode.currentIndex()),
@@ -599,14 +628,53 @@ class BatchTab(BaseTab):
         cancel_event = self.app.cancel_event
         cancel_event.clear()
 
+        resume_enabled = bool(self.resume_chk.isChecked())
+        try:
+            workers = max(1, min(8, int(self.workers_spin.value())))
+        except Exception:  # noqa: BLE001
+            workers = 1
+        signature = self._resume_signature(generating, algo_mode, gen_cfg)
+        resume_done = self._load_resume_state(signature) if resume_enabled else {}
+        pending: list[tuple[int, str]] = []
+        resumed_records: list[dict[str, Any]] = []
+        for index, file_path in enumerate(files, start=1):
+            saved = resume_done.get(str(Path(file_path).resolve()))
+            if isinstance(saved, dict) and saved.get("status") == "成功":
+                rec = dict(saved)
+                rec.update({
+                    "file": file_path, "name": Path(file_path).name,
+                    "relative": rel_paths.get(file_path, Path(file_path).name),
+                    "index": index, "status": "成功",
+                    "summary": "断点续跑：上次已成功" + (f"（{saved.get('summary', '')}）" if saved.get("summary") else ""),
+                })
+                resumed_records.append(rec)
+            else:
+                pending.append((index, file_path))
+        resumed_keys = {str(Path(rec["file"]).resolve()) for rec in resumed_records}
+        for rec in resumed_records:
+            self._append_result(rec)
+        if not pending:
+            self.progress.setValue(100)
+            self.progress_label.setText(f"完成：全部 {len(files)} 项已在断点记录中，无需重新处理")
+            self.log(f"批量任务断点续跑：{len(resumed_records)}/{len(files)} 项上次已成功，已跳过")
+            self.toast(f"断点续跑：{len(resumed_records)} 项上次已成功，无需重新处理", "success")
+            return
+
         def worker():
             total = len(files)
-            completed = 0
+            completed = len(resumed_records)
             local_results: list[dict[str, Any]] = []
             scheduled_outputs: set[str] = set()
-            for index, file_path in enumerate(files, start=1):
+            lock = threading.Lock()
+            state_done: dict[str, dict] = {
+                k: v for k, v in resume_done.items()
+                if isinstance(v, dict) and v.get("status") == "成功" and k in resumed_keys
+            }
+
+            def process_one(index: int, file_path: str) -> None:
+                nonlocal completed
                 if cancel_event.is_set():
-                    break
+                    return
                 rel_path = rel_paths.get(file_path, Path(file_path).name)
                 started = time.perf_counter()
                 record: dict[str, Any] = {
@@ -631,11 +699,12 @@ class BatchTab(BaseTab):
                         out_folder = (Path(out_dir).expanduser() / rel_parent
                                       if str(rel_parent) not in ("", ".") else Path(out_dir).expanduser())
                         out_path = out_folder / f"{src.stem}_watermarked.png"
-                        dedupe_index = 2
-                        while str(out_path.resolve()) in scheduled_outputs:
-                            out_path = out_folder / f"{src.stem}_watermarked_{dedupe_index}.png"
-                            dedupe_index += 1
-                        scheduled_outputs.add(str(out_path.resolve()))
+                        with lock:
+                            dedupe_index = 2
+                            while str(out_path.resolve()) in scheduled_outputs:
+                                out_path = out_folder / f"{src.stem}_watermarked_{dedupe_index}.png"
+                                dedupe_index += 1
+                            scheduled_outputs.add(str(out_path.resolve()))
                         record["text"] = payload
                         record["payload"] = payload
                         record["algorithm"] = algorithm
@@ -685,13 +754,54 @@ class BatchTab(BaseTab):
                     record["summary"] = getattr(exc, "message", str(exc))
                     record["error"] = str(exc)
                 record["elapsed_ms"] = int((time.perf_counter() - started) * 1000)
-                completed += 1
-                local_results.append(record)
+                with lock:
+                    completed += 1
+                    cur_completed = completed
+                    local_results.append(record)
+                    if record["status"] == "成功":
+                        state_done[str(Path(file_path).resolve())] = record
+                        self._write_resume_state(signature, dict(state_done))
                 self.app.post(lambda rec=record: self._append_result(rec))
-                fraction = completed / total if total else 1.0
-                self.app.post_progress(fraction, f"处理中 {completed}/{total}：{Path(file_path).name}")
-                self.app.post(lambda c=completed, t=total, n=Path(file_path).name:
+                fraction = cur_completed / total if total else 1.0
+                self.app.post_progress(fraction, f"处理中 {cur_completed}/{total}：{Path(file_path).name}")
+                self.app.post(lambda c=cur_completed, t=total, n=Path(file_path).name:
                               self._set_local_progress(c, t, n))
+
+            if workers <= 1:
+                for index, file_path in pending:
+                    if cancel_event.is_set():
+                        break
+                    process_one(index, file_path)
+            else:
+                with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="qcore-batch") as pool:
+                    futures: set = set()
+                    iterator = iter(pending)
+
+                    def fill() -> None:
+                        while len(futures) < workers and not cancel_event.is_set():
+                            try:
+                                nxt = next(iterator)
+                            except StopIteration:
+                                break
+                            futures.add(pool.submit(process_one, *nxt))
+
+                    fill()
+                    while futures:
+                        done_set, _ = wait(futures, return_when=FIRST_COMPLETED)
+                        futures -= done_set
+                        for fut in done_set:
+                            try:
+                                fut.result()
+                            except Exception as exc:  # noqa: BLE001
+                                self.log(f"批量并发任务异常：{exc}")
+                        fill()
+            if not cancel_event.is_set():
+                try:
+                    state_path = self._resume_state_path()
+                    if state_path.is_file():
+                        state_path.unlink()
+                except Exception:  # noqa: BLE001
+                    pass
             return {"completed": completed, "total": total, "cancelled": cancel_event.is_set(),
                     "results": local_results}
 
@@ -699,6 +809,55 @@ class BatchTab(BaseTab):
         self.cancel_btn.setEnabled(True)
         self.run_task("批量处理", worker, on_success=self._on_done,
                       on_error=self._on_error, cancelable=True)
+
+    # ------------------------------------------------------------------ 断点续跑
+    def _resume_state_path(self) -> Path:
+        return Path(self.config.path).parent / "batch_resume.json"
+
+    def _resume_signature(self, generating: bool, algo_mode: int, gen_cfg: Any) -> str:
+        if generating and gen_cfg is not None:
+            payload_template, w, h, strength, out_dir, embed_source = gen_cfg
+            data = {
+                "op": "generate", "algo": int(algo_mode), "template": payload_template,
+                "w": int(w), "h": int(h), "strength": float(strength),
+                "out_dir": str(Path(out_dir).expanduser().resolve()), "embed": bool(embed_source),
+            }
+        else:
+            data = {"op": "extract"}
+        return hashlib.sha1(json.dumps(data, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
+
+    def _load_resume_state(self, signature: str) -> dict[str, dict]:
+        try:
+            path = self._resume_state_path()
+            if path.is_file():
+                raw = json.loads(path.read_text(encoding="utf-8"))
+                if raw.get("signature") == signature and isinstance(raw.get("completed"), dict):
+                    return dict(raw["completed"])
+        except Exception:  # noqa: BLE001
+            pass
+        return {}
+
+    def _write_resume_state(self, signature: str, completed: dict[str, dict]) -> None:
+        try:
+            path = self._resume_state_path()
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(json.dumps({"signature": signature, "completed": completed},
+                                      ensure_ascii=False), encoding="utf-8")
+            tmp.replace(path)
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _clear_resume_state(self) -> None:
+        try:
+            path = self._resume_state_path()
+            if path.is_file():
+                path.unlink()
+                self.toast("已清除断点续跑记录", "success")
+            else:
+                self.toast("没有可清除的断点记录", "info")
+        except Exception as exc:  # noqa: BLE001
+            self.toast(f"清除断点记录失败：{exc}", "error")
 
     def _set_local_progress(self, completed: int, total: int, name: str) -> None:
         self.progress.setValue(int(completed / total * 100) if total else 100)
