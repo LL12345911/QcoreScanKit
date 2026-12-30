@@ -115,17 +115,28 @@ def main() -> int:
         workdir = Path(tmp)
         binary = _compile(workdir)
         n = blocks.shape[0]
-        _compare("dct4_forward", _numeric.dct4_forward(blocks),
-                 _run_harness(binary, "dct", blocks, workdir, (n, 4, 4)))
-        _compare("dct4_inverse", _numeric.dct4_inverse(blocks),
-                 _run_harness(binary, "idct", blocks, workdir, (n, 4, 4)))
-        _compare("singular_values4_batch", _numeric.singular_values4_batch(blocks),
-                 _run_harness(binary, "singular", blocks, workdir, (n, 4)))
+        c_dct = _run_harness(binary, "dct", blocks, workdir, (n, 4, 4))
+        c_idct = _run_harness(binary, "idct", blocks, workdir, (n, 4, 4))
+        c_singular = _run_harness(binary, "singular", blocks, workdir, (n, 4))
+        c_svd = _run_harness(binary, "svd", blocks, workdir, (n, 36))
+        _compare("dct4_forward", _numeric.dct4_forward(blocks), c_dct)
+        _compare("dct4_inverse", _numeric.dct4_inverse(blocks), c_idct)
+        _compare("singular_values4_batch", _numeric.singular_values4_batch(blocks), c_singular)
         u, sigma, v = _numeric.svd4_batch(blocks)
-        c = _run_harness(binary, "svd", blocks, workdir, (n, 36))
-        _compare("svd4_batch.U", u, c[:, :16].reshape(n, 4, 4))
-        _compare("svd4_batch.sigma", sigma, c[:, 16:20])
-        _compare("svd4_batch.V", v, c[:, 20:36].reshape(n, 4, 4))
+        _compare("svd4_batch.U", u, c_svd[:, :16].reshape(n, 4, 4))
+        _compare("svd4_batch.sigma", sigma, c_svd[:, 16:20])
+        _compare("svd4_batch.V", v, c_svd[:, 20:36].reshape(n, 4, 4))
+        if _numeric.has_c_numeric_kernel():
+            # 共享 C 内核的 Python C-API 扩展对照 ObjC 同一实现（逐位一致）
+            _compare("_numeric_c.dct4_forward", _numeric.dct4_forward_c(blocks), c_dct)
+            _compare("_numeric_c.dct4_inverse", _numeric.dct4_inverse_c(blocks), c_idct)
+            _compare("_numeric_c.singular_values4", _numeric.singular_values4_batch_c(blocks), c_singular)
+            cu, cs, cv = _numeric.svd4_batch_c(blocks)
+            _compare("_numeric_c.svd4.U", cu, c_svd[:, :16].reshape(n, 4, 4))
+            _compare("_numeric_c.svd4.sigma", cs, c_svd[:, 16:20])
+            _compare("_numeric_c.svd4.V", cv, c_svd[:, 20:36].reshape(n, 4, 4))
+        else:
+            _log("[跳过] Python _numeric_c 扩展未构建（可选构建：cd Python && python setup.py build_ext --inplace）")
     _log(f"[通过] DCT 正/逆变换、奇异值、完整 SVD 共 {n} 组 4×4 矩阵双端一致（float64，门限 {KERNEL_ATOL:g}）")
     return 0
 

@@ -117,12 +117,12 @@ def check_carrier_parity(harness: Path, workdir: Path) -> None:
 def _ios_wgen(harness: Path, workdir: Path, name: str, payload: str,
               width: int, height: int, algorithm: int, luma: int = 0,
               adaptive: int = 0, texture_vis: int = 0, frame_ecc: int = 0,
-              headroom: int = 0) -> Path:
+              headroom: int = 0, downscale_robust: int = 0) -> Path:
     payload_path = _write_payload(workdir, name, payload)
     out_path = workdir / f"ios_{name}.png"
     _run([str(harness), "wgen", str(payload_path), str(out_path),
           str(width), str(height), str(algorithm), str(luma), str(adaptive), str(texture_vis),
-          str(frame_ecc), str(headroom)])
+          str(frame_ecc), str(headroom), "0", str(downscale_robust)])
     return out_path
 
 
@@ -370,6 +370,83 @@ def check_jpeg_cross(harness: Path, workdir: Path) -> None:
     _log("[通过] JPEG quality=90 重编码后双端双向提取")
 
 
+def check_downscale_robust_cross(harness: Path, workdir: Path) -> None:
+    """P13 downscaleRobust 双端像素逐字节一致 + 0.5× 下采样双向提取。"""
+    payload = "Qcore-下采样鲁棒-2026"
+    expected = payload.encode("utf-8")
+    ios_path = _ios_wgen(harness, workdir, "downscale_robust", payload, 600, 600,
+                         1, frame_ecc=1, downscale_robust=1)
+    py_img = watermark.create_carrier_image(
+        payload, 600, 600, WatermarkOptions(algorithm=1, frame_ecc=True, downscale_robust=True))
+    ios_pixels = np.asarray(Image.open(ios_path).convert("RGBA"), dtype=np.uint8)
+    py_pixels = np.asarray(py_img.convert("RGBA"), dtype=np.uint8)
+    diff = np.abs(ios_pixels.astype(np.int16) - py_pixels.astype(np.int16))
+    max_diff = int(diff.max()) if diff.size else 0
+    if max_diff > 16:
+        raise AssertionError(
+            f"downscaleRobust 双端像素偏差超过盲水印容差 16: 差异像素={int(np.count_nonzero(diff))}, 最大通道差={max_diff}")
+    # 未攻击整图：双端通过 0.5× 盒式/缩放回退提取
+    if _ios_bextract(harness, ios_path) != expected:
+        raise AssertionError("downscaleRobust iOS 整图提取失败")
+    if _ios_wextract(harness, ios_path) != expected:
+        raise AssertionError("downscaleRobust iOS 顶层提取整图失败")
+    py_result = watermark.extract(py_img)
+    if py_result is None or py_result.text != payload:
+        raise AssertionError(f"downscaleRobust Python 整图提取失败: {py_result}")
+    # 0.5× 双线性下采样攻击：双端提取
+    att = py_img.resize((300, 300), Image.Resampling.BILINEAR)
+    att_path = workdir / "downscale_robust_half.png"
+    att.save(att_path, format="PNG")
+    if _ios_bextract(harness, att_path) != expected:
+        raise AssertionError("downscaleRobust iOS 0.5× 下采样提取失败")
+    py_half = watermark.extract(att)
+    if py_half is None or py_half.text != payload:
+        raise AssertionError(f"downscaleRobust Python 0.5× 下采样提取失败: {py_half}")
+    _log(f"[通过] P13 downscaleRobust 双端像素差={max_diff}≤16 + 0.5× 下采样双向提取")
+
+
+def check_p13_layers_and_geometry(harness: Path, workdir: Path) -> None:
+    """P13 iOS 多层叠加入口 + 顶层几何搜索入口双端验证。"""
+    dct_payload = "Qcore-P13-DCT层"
+    blind_payload = "Qcore-P13-盲水印层"
+    # iOS 叠加 → Python 分别提取两层
+    blank_path = workdir / "p13_blank.png"
+    blind.create_blank_carrier_image(600, 600).save(blank_path, format="PNG")
+    dct_path = _write_payload(workdir, "p13_dct", dct_payload)
+    blind_payload_path = _write_payload(workdir, "p13_blind", blind_payload)
+    ios_layers_path = workdir / "p13_ios_layers.png"
+    _run([str(harness), "wlayers", str(blank_path), str(dct_path), str(blind_payload_path),
+          str(ios_layers_path)])
+    py_results = watermark.extract_layers(Image.open(ios_layers_path))
+    py_by_alg = {int(r.algorithm): r.text for r in py_results}
+    if py_by_alg.get(0) != dct_payload or py_by_alg.get(1) != blind_payload:
+        raise AssertionError(f"iOS 多层叠加后 Python 提取失败: {py_by_alg}")
+    # Python 叠加 → iOS 分别提取两层
+    py_layers = watermark.embed_layers(
+        blind.create_blank_carrier_image(600, 600),
+        [watermark.WatermarkLayer(dct_payload, 0), watermark.WatermarkLayer(blind_payload, 1)])
+    py_layers_path = workdir / "p13_py_layers.png"
+    py_layers.save(py_layers_path, format="PNG")
+    lines = [line for line in _run([str(harness), "wlayersextract", str(py_layers_path)]).splitlines() if line]
+    ios_by_alg = {int(line.split("\t")[0]): base64.b64decode(line.split("\t")[1]).decode("utf-8")
+                  for line in lines}
+    if ios_by_alg.get(0) != dct_payload or ios_by_alg.get(1) != blind_payload:
+        raise AssertionError(f"Python 多层叠加后 iOS 提取失败: {ios_by_alg}")
+
+    # 几何搜索入口：小幅旋转攻击后 iOS 几何搜索可恢复
+    geom_payload = "Qcore-几何搜索"
+    geom_img = watermark.create_carrier_image(
+        geom_payload, 600, 600, WatermarkOptions(algorithm=1, frame_ecc=True))
+    rotated = geom_img.rotate(2.0, resample=Image.Resampling.BICUBIC, expand=False,
+                              fillcolor=(255, 255, 255))
+    rotated_path = workdir / "p13_rot2.png"
+    rotated.save(rotated_path, format="PNG")
+    geom_text = base64.b64decode(_run([str(harness), "wgeomsearch", str(rotated_path), "10"])).decode("utf-8")
+    if geom_text != geom_payload:
+        raise AssertionError(f"iOS 几何搜索入口提取失败: {geom_text!r}")
+    _log("[通过] P13 iOS 多层叠加入口 + 几何搜索入口验证")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="QcoreScanKit iOS ↔ Python 水印跨端一致性验证")
     parser.add_argument("--keep-temp", action="store_true", help="保留临时工作目录")
@@ -392,6 +469,8 @@ def main() -> int:
         check_p7_saturation_headroom(harness, workdir)
         check_p8_highlight_headroom(harness, workdir)
         check_jpeg_cross(harness, workdir)
+        check_downscale_robust_cross(harness, workdir)
+        check_p13_layers_and_geometry(harness, workdir)
         _log(f"全部跨端一致性验证通过，用时 {time.time() - started:.1f}s")
         return 0
     except Exception as exc:  # noqa: BLE001

@@ -1059,10 +1059,10 @@ def _extract_fixed_blind(rgba: np.ndarray, try_gains: bool = False) -> Optional[
 # 盲水印固定帧缩放恢复候选：常见整体缩放攻击（0.5/0.75/0.9/1.25/1.5）的逆比例。
 # 仅在固定帧+旋转+扩展帧全部失败后尝试（提取端附加回退，不改嵌入位流）。
 # 与 iOS 端 QCBlindScaleRecoveryFactorsInternal 逐项对齐。
-BLIND_SCALE_RECOVERY_FACTORS = (2.0, 4.0 / 3.0, 10.0 / 9.0, 0.8, 2.0 / 3.0)
+BLIND_SCALE_RECOVERY_FACTORS = (2.0, 4.0 / 3.0, 10.0 / 9.0, 0.8, 2.0 / 3.0, 0.5)
 # 下采样（0.5 / 0.75）反向上采样时，双线性插值会额外平滑掉调制深度；
 # 对这两个逆比例在双线性失败后追加双三次/Lanczos 重采样候选（仅提取端增强，不改嵌入位流）。
-BLIND_SCALE_ALT_FILTER_FACTORS = (2.0, 4.0 / 3.0)
+BLIND_SCALE_ALT_FILTER_FACTORS = (2.0, 4.0 / 3.0, 0.5)
 
 
 def _resize_rgba_with_filter(rgba: np.ndarray, width: int, height: int, resample) -> np.ndarray:
@@ -1246,6 +1246,7 @@ def embed_image(image, payload: str, opts: Optional[WatermarkOptions] = None) ->
         blind_opts.frame_ecc = bool(resolved.frame_ecc)
         blind_opts.saturation_headroom = bool(resolved.saturation_headroom)
         blind_opts.highlight_headroom = bool(resolved.highlight_headroom)
+        blind_opts.downscale_robust = bool(resolved.downscale_robust)
         return blind.embed_image(image, payload, blind_opts)
     return create_image(_embed_dct(rgba, frame, frame_bits, strength, bool(resolved.adaptive_strength)))
 
@@ -1276,6 +1277,7 @@ def create_carrier_image(payload: str, width: int = 0, height: int = 0,
         blind_opts.frame_ecc = bool(resolved.frame_ecc)
         blind_opts.saturation_headroom = bool(resolved.saturation_headroom)
         blind_opts.highlight_headroom = bool(resolved.highlight_headroom)
+        blind_opts.downscale_robust = bool(resolved.downscale_robust)
         return blind.create_carrier_image(payload, width, height, blind_opts)
     resolved_width = DEFAULT_CARRIER_SIZE if width == 0 else width
     resolved_height = DEFAULT_CARRIER_SIZE if height == 0 else height

@@ -17,6 +17,7 @@
 #import "QCBlindWatermark.h"
 #import "QCBlindWatermarkInternal.h"
 #import "QCCarrierRender.h"
+#import "QCBlindNumericCore.h"
 #import "QCWatermarkReedSolomon.h"
 #import <ImageIO/ImageIO.h>
 #import <math.h>
@@ -367,293 +368,51 @@ static uint8_t QCBlindClampPixel(double value) {
     return (uint8_t)rounded;
 }
 
-/// 初始化 4×4 DCT-II 正交基矩阵。
+/// 初始化 4×4 DCT-II 正交基矩阵（基计算复用共享数值内核 QCBlindNumericCore.h）。
 static void QCBlindInitDCT(void) {
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{
-        const double pi = 3.14159265358979323846;
-        for (int u = 0; u < 4; u++) {
-            double alpha = (u == 0) ? 0.5 : sqrt(0.5);
-            for (int x = 0; x < 4; x++) {
-                gQCBlindDCTBasis[u][x] = alpha * cos(pi * (2.0 * x + 1.0) * u / 8.0);
-            }
-        }
+        QCBlindCoreInitDCTBasis(gQCBlindDCTBasis);
     });
 }
 
-/// 对 4×4 矩阵做正交 DCT-II：coef = C * block * C^T。
-/// @param block 输入 4×4 空间域数据。
-/// @param coef 接收 4×4 频域系数。
+/// 对 4×4 矩阵做正交 DCT-II：coef = C * block * C^T（共享内核 QCBlindCoreDCTForward）。
 static void QCBlindDCTForward(const double block[4][4], double coef[4][4]) {
-    double tmp[4][4];
-    for (int y = 0; y < 4; y++) {
-        for (int u = 0; u < 4; u++) {
-            double sum = 0.0;
-            for (int x = 0; x < 4; x++) {
-                sum += gQCBlindDCTBasis[u][x] * block[y][x];
-            }
-            tmp[y][u] = sum;
-        }
-    }
-    for (int v = 0; v < 4; v++) {
-        for (int u = 0; u < 4; u++) {
-            double sum = 0.0;
-            for (int y = 0; y < 4; y++) {
-                sum += gQCBlindDCTBasis[v][y] * tmp[y][u];
-            }
-            coef[v][u] = sum;
-        }
-    }
+    QCBlindCoreDCTForward(gQCBlindDCTBasis, block, coef);
 }
 
-/// 对 4×4 频域系数做逆 DCT：block = C^T * coef * C。
-/// @param coef 输入 4×4 频域系数。
-/// @param block 接收 4×4 空间域数据。
+/// 对 4×4 频域系数做逆 DCT：block = C^T * coef * C（共享内核 QCBlindCoreDCTInverse）。
 static void QCBlindDCTInverse(const double coef[4][4], double block[4][4]) {
-    double tmp[4][4];
-    for (int y = 0; y < 4; y++) {
-        for (int u = 0; u < 4; u++) {
-            double sum = 0.0;
-            for (int v = 0; v < 4; v++) {
-                sum += gQCBlindDCTBasis[v][y] * coef[v][u];
-            }
-            tmp[y][u] = sum;
-        }
-    }
-    for (int y = 0; y < 4; y++) {
-        for (int x = 0; x < 4; x++) {
-            double sum = 0.0;
-            for (int u = 0; u < 4; u++) {
-                sum += tmp[y][u] * gQCBlindDCTBasis[u][x];
-            }
-            block[y][x] = sum;
-        }
-    }
+    QCBlindCoreDCTInverse(gQCBlindDCTBasis, coef, block);
 }
 
-/// 计算 4 维向量的点积。
-/// @param a 向量 a。
-/// @param b 向量 b。
-/// @return 返回点积值。
+/// 计算 4 维向量的点积（共享内核 QCBlindCoreDot4）。
 static double QCBlindDot4(const double a[4], const double b[4]) {
-    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
+    return QCBlindCoreDot4(a, b);
 }
 
-/// 计算 4 维向量范数。
-/// @param v 输入向量。
-/// @return 返回欧几里得范数。
+/// 计算 4 维向量范数（共享内核 QCBlindCoreNorm4）。
 static double QCBlindNorm4(const double v[4]) {
-    return sqrt(QCBlindDot4(v, v));
+    return QCBlindCoreNorm4(v);
 }
 
-/// 从标准基中选出与已有基向量正交的一个单位向量，用于补全秩亏矩阵的 U 列。
-/// @param existing 已有的单位正交列（按列存储）。
-/// @param existingCount 已有列数（0..3）。
-/// @param out 接收补全后的单位向量。
-/// @return 成功返回 YES；理论上 4 维空间总能找到，失败返回 NO。
+/// 从标准基中选出与已有基向量正交的一个单位向量（共享内核 QCBlindCoreFindOrthonormalColumn）。
 static BOOL QCBlindFindOrthonormalColumn(const double existing[4][4], int existingCount, double out[4]) {
-    for (int axis = 0; axis < 4; axis++) {
-        double vec[4] = {0.0, 0.0, 0.0, 0.0};
-        vec[axis] = 1.0;
-        for (int k = 0; k < existingCount; k++) {
-            double proj = 0.0;
-            for (int r = 0; r < 4; r++) {
-                proj += existing[r][k] * vec[r];
-            }
-            for (int r = 0; r < 4; r++) {
-                vec[r] -= proj * existing[r][k];
-            }
-        }
-        double norm = QCBlindNorm4(vec);
-        if (norm > 0.25) {
-            for (int r = 0; r < 4; r++) {
-                out[r] = vec[r] / norm;
-            }
-            return YES;
-        }
-    }
-    return NO;
+    return QCBlindCoreFindOrthonormalColumn(existing, existingCount, out) ? YES : NO;
 }
 
-/// 对 4×4 矩阵做单边 Jacobi SVD，输出降序奇异值与左右奇异向量：A = U * diag(sigma) * V^T。
-/// @param input 输入 4×4 矩阵。
-/// @param outU 接收 4×4 左奇异矩阵（按列存放正交基）。
-/// @param outSigma 接收降序排列的 4 个奇异值。
-/// @param outV 接收 4×4 右奇异矩阵（按列存放正交基）。
+/// 对 4×4 矩阵做单边 Jacobi SVD（共享内核 QCBlindCoreSVD，奇异值降序）。
 static void QCBlindSVD(const double input[4][4],
                        double outU[4][4],
                        double outSigma[4],
                        double outV[4][4]) {
-    double b[4][4];
-    double v[4][4];
-    for (int r = 0; r < 4; r++) {
-        for (int c = 0; c < 4; c++) {
-            b[r][c] = input[r][c];
-            v[r][c] = (r == c) ? 1.0 : 0.0;
-        }
-    }
-
-    for (int sweep = 0; sweep < QCBlindJacobiMaxSweeps; sweep++) {
-        double off = 0.0;
-        for (int p = 0; p < 4; p++) {
-            for (int q = p + 1; q < 4; q++) {
-                double colP[4];
-                double colQ[4];
-                for (int r = 0; r < 4; r++) {
-                    colP[r] = b[r][p];
-                    colQ[r] = b[r][q];
-                }
-                double alpha = QCBlindDot4(colP, colP);
-                double beta = QCBlindDot4(colQ, colQ);
-                double gamma = QCBlindDot4(colP, colQ);
-                double denom = sqrt(alpha * beta);
-                if (denom <= 1e-18) {
-                    continue;
-                }
-                double ratio = fabs(gamma) / denom;
-                off += ratio * ratio;
-                if (ratio <= 1e-15) {
-                    continue;
-                }
-                double zeta = (beta - alpha) / (2.0 * gamma);
-                double t = (zeta >= 0.0 ? 1.0 : -1.0) / (fabs(zeta) + sqrt(1.0 + zeta * zeta));
-                double c = 1.0 / sqrt(1.0 + t * t);
-                double s = c * t;
-                for (int r = 0; r < 4; r++) {
-                    double bp = b[r][p];
-                    double bq = b[r][q];
-                    double vp = v[r][p];
-                    double vq = v[r][q];
-                    b[r][p] = c * bp - s * bq;
-                    b[r][q] = s * bp + c * bq;
-                    v[r][p] = c * vp - s * vq;
-                    v[r][q] = s * vp + c * vq;
-                }
-            }
-        }
-        if (off <= 1e-24) {
-            break;
-        }
-    }
-
-    double norms[4];
-    for (int j = 0; j < 4; j++) {
-        double col[4];
-        for (int r = 0; r < 4; r++) {
-            col[r] = b[r][j];
-        }
-        norms[j] = QCBlindNorm4(col);
-    }
-    int order[4] = {0, 1, 2, 3};
-    for (int i = 0; i < 4; i++) {
-        for (int j = i + 1; j < 4; j++) {
-            if (norms[order[j]] > norms[order[i]]) {
-                int tmp = order[i];
-                order[i] = order[j];
-                order[j] = tmp;
-            }
-        }
-    }
-
-    double u[4][4];
-    memset(u, 0, sizeof(u));
-    for (int k = 0; k < 4; k++) {
-        int src = order[k];
-        outSigma[k] = norms[src];
-        for (int r = 0; r < 4; r++) {
-            outV[r][k] = v[r][src];
-        }
-        if (norms[src] > 1e-10) {
-            for (int r = 0; r < 4; r++) {
-                u[r][k] = b[r][src] / norms[src];
-            }
-        } else {
-            double extra[4] = {0.0, 0.0, 0.0, 0.0};
-            if (QCBlindFindOrthonormalColumn(u, k, extra)) {
-                for (int r = 0; r < 4; r++) {
-                    u[r][k] = extra[r];
-                }
-            } else {
-                u[k][k] = 1.0;
-            }
-        }
-    }
-    memcpy(outU, u, sizeof(u));
+    QCBlindCoreSVD(input, outU, outSigma, outV);
 }
 
-/// 仅计算 4×4 矩阵的前两个奇异值，算法与 QCBlindSVD 的单边 Jacobi 完全一致但不维护 V/U。
-/// 用于盲水印解调热路径（头部筛选与逐块投票）减少约一半浮点运算，同时保持奇异值逐位一致。
-/// @param input 输入 4×4 矩阵。
-/// @param outSigma 输出长度 4 的奇异值数组，前两个为最大与次大奇异值。
+/// 仅计算 4×4 矩阵奇异值（共享内核 QCBlindCoreSingularValues4x4，与完整 SVD 逐位一致）。
 static void QCBlindSingularValues4x4(const double input[4][4],
                                      double outSigma[4]) {
-    double b[4][4];
-    for (int r = 0; r < 4; r++) {
-        for (int c = 0; c < 4; c++) {
-            b[r][c] = input[r][c];
-        }
-    }
-
-    for (int sweep = 0; sweep < QCBlindJacobiMaxSweeps; sweep++) {
-        double off = 0.0;
-        for (int p = 0; p < 4; p++) {
-            for (int q = p + 1; q < 4; q++) {
-                double colP[4];
-                double colQ[4];
-                for (int r = 0; r < 4; r++) {
-                    colP[r] = b[r][p];
-                    colQ[r] = b[r][q];
-                }
-                double alpha = QCBlindDot4(colP, colP);
-                double beta = QCBlindDot4(colQ, colQ);
-                double gamma = QCBlindDot4(colP, colQ);
-                double denom = sqrt(alpha * beta);
-                if (denom <= 1e-18) {
-                    continue;
-                }
-                double ratio = fabs(gamma) / denom;
-                off += ratio * ratio;
-                if (ratio <= 1e-15) {
-                    continue;
-                }
-                double zeta = (beta - alpha) / (2.0 * gamma);
-                double t = (zeta >= 0.0 ? 1.0 : -1.0) / (fabs(zeta) + sqrt(1.0 + zeta * zeta));
-                double c = 1.0 / sqrt(1.0 + t * t);
-                double s = c * t;
-                for (int r = 0; r < 4; r++) {
-                    double bp = b[r][p];
-                    double bq = b[r][q];
-                    b[r][p] = c * bp - s * bq;
-                    b[r][q] = s * bp + c * bq;
-                }
-            }
-        }
-        if (off <= 1e-24) {
-            break;
-        }
-    }
-
-    double norms[4];
-    for (int j = 0; j < 4; j++) {
-        double col[4];
-        for (int r = 0; r < 4; r++) {
-            col[r] = b[r][j];
-        }
-        norms[j] = QCBlindNorm4(col);
-    }
-    int order[4] = {0, 1, 2, 3};
-    for (int i = 0; i < 4; i++) {
-        for (int j = i + 1; j < 4; j++) {
-            if (norms[order[j]] > norms[order[i]]) {
-                int tmp = order[i];
-                order[i] = order[j];
-                order[j] = tmp;
-            }
-        }
-    }
-    for (int k = 0; k < 4; k++) {
-        outSigma[k] = norms[order[k]];
-    }
+    QCBlindCoreSingularValues4x4(input, outSigma);
 }
 
 /// 确定性 64 位整数哈希（splitmix64 变体），用于生成跨进程稳定的置换。
@@ -2281,8 +2040,8 @@ const NSUInteger QCBlindDecodeGainCandidateCountInternal = 4;
 
 /// 盲水印固定帧缩放恢复候选：常见整体缩放攻击（0.5/0.75/0.9/1.25/1.5）的逆比例。
 /// 与 Python 端 watermark.BLIND_SCALE_RECOVERY_FACTORS 逐项对齐。
-const double QCBlindScaleRecoveryFactorsInternal[] = {2.0, 4.0 / 3.0, 10.0 / 9.0, 0.8, 2.0 / 3.0};
-const NSUInteger QCBlindScaleRecoveryFactorCountInternal = 5;
+const double QCBlindScaleRecoveryFactorsInternal[] = {2.0, 4.0 / 3.0, 10.0 / 9.0, 0.8, 2.0 / 3.0, 0.5};
+const NSUInteger QCBlindScaleRecoveryFactorCountInternal = 6;
 
 /// 逐块奇异值记录：供增益候选以不同量化步长重新解调（无需重做 DCT/SVD）。
 typedef struct {
@@ -2497,6 +2256,67 @@ static uint8_t *QCBlindCreateCarrierPixels(int width, int height, NSError **erro
     return pixels;
 }
 
+/// 读取 CGImage 为 RGBA8 像素（透明区域按白底合成），行主序、自上而下。
+/// @param image 输入图像，不能为 NULL。
+/// @param outWidth 接收宽度。
+/// @param outHeight 接收高度。
+/// @param error 失败时写入错误对象，可为 NULL。
+/// @return 返回 malloc 分配的 RGBA 像素（调用方 free）；失败返回 NULL。
+static uint8_t *QCBlindCopyRGBAPixels(CGImageRef image,
+                                      size_t *outWidth,
+                                      size_t *outHeight,
+                                      NSError **error) {
+    size_t width = CGImageGetWidth(image);
+    size_t height = CGImageGetHeight(image);
+    if (!QCBlindImageSizeSupported(width, height)) {
+        if (error) {
+            *error = QCBlindMakeError(QCBlindWatermarkErrorInvalidArgument,
+                                      @"水印图片尺寸非法：宽高需在 1..16384 且总像素不超过 200,000,000。");
+        }
+        return NULL;
+    }
+    if (width == 0 || height == 0 || width > SIZE_MAX / 4 / height) {
+        if (error) {
+            *error = QCBlindMakeError(QCBlindWatermarkErrorImageRead,
+                                      @"水印图片读取失败：像素缓冲区大小溢出。");
+        }
+        return NULL;
+    }
+    uint8_t *pixels = (uint8_t *)calloc(height, width * 4);
+    if (!pixels) {
+        if (error) {
+            *error = QCBlindMakeError(QCBlindWatermarkErrorImageRead,
+                                      @"水印图片读取失败：内存分配失败。");
+        }
+        return NULL;
+    }
+    CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
+    CGContextRef context = CGBitmapContextCreate(pixels,
+                                                 width,
+                                                 height,
+                                                 8,
+                                                 width * 4,
+                                                 colorSpace,
+                                                 ((CGBitmapInfo)kCGImageAlphaPremultipliedLast |
+                                                  kCGBitmapByteOrder32Big));
+    CGColorSpaceRelease(colorSpace);
+    if (!context) {
+        free(pixels);
+        if (error) {
+            *error = QCBlindMakeError(QCBlindWatermarkErrorImageRead,
+                                      @"水印图片读取失败：无法创建 RGBA 位图上下文。");
+        }
+        return NULL;
+    }
+    CGContextSetRGBFillColor(context, 1.0, 1.0, 1.0, 1.0);
+    CGContextFillRect(context, CGRectMake(0, 0, (CGFloat)width, (CGFloat)height));
+    CGContextDrawImage(context, CGRectMake(0, 0, (CGFloat)width, (CGFloat)height), image);
+    CGContextRelease(context);
+    *outWidth = width;
+    *outHeight = height;
+    return pixels;
+}
+
 #pragma mark - 公开 API
 
 QCBlindWatermarkOptions QCBlindWatermarkOptionsDefault(void) {
@@ -2513,6 +2333,7 @@ QCBlindWatermarkOptions QCBlindWatermarkOptionsDefault(void) {
     options.saturationHeadroom = NO;
     options.highlightHeadroom = NO;
     options.visibilityOptimized = NO;
+    options.downscaleRobust = NO;
     return options;
 }
 
@@ -2544,6 +2365,85 @@ CGImageRef QCBlindWatermarkEmbedImageData(CGImageRef image,
     size_t height = CGImageGetHeight(image);
     if (!QCBlindValidateImageSize(width, height, frameBits, error)) {
         return NULL;
+    }
+    if (resolved.downscaleRobust) {
+        size_t halfW = width / 2;
+        size_t halfH = height / 2;
+        if (halfW < 1 || halfH < 1 || !QCBlindValidateImageSize(halfW, halfH, frameBits, NULL)) {
+            if (error) {
+                *error = QCBlindMakeError(QCBlindWatermarkErrorImageTooSmall,
+                                          @"盲水印生成失败：downscaleRobust 需要分辨率为最低要求的两倍（半分辨率仍需容纳完整帧）。");
+            }
+            return NULL;
+        }
+        size_t pixelWidth = 0, pixelHeight = 0;
+        uint8_t *sourceRGBA = QCBlindCopyRGBAPixels(image, &pixelWidth, &pixelHeight, error);
+        if (!sourceRGBA) {
+            return NULL;
+        }
+        if (pixelWidth != width || pixelHeight != height) {
+            free(sourceRGBA);
+            if (error) {
+                *error = QCBlindMakeError(QCBlindWatermarkErrorImageRead,
+                                          @"盲水印生成失败：无法读取原图 RGBA 像素。");
+            }
+            return NULL;
+        }
+        size_t fullLength = width * height * 4;
+        size_t halfLength = halfW * halfH * 4;
+        uint8_t *baseFull = (uint8_t *)malloc(fullLength);
+        uint8_t *halfBase = (uint8_t *)malloc(halfLength);
+        uint8_t *halfOwned = (uint8_t *)malloc(halfLength);
+        uint8_t *outputFull = (uint8_t *)malloc(fullLength);
+        if (!baseFull || !halfBase || !halfOwned || !outputFull) {
+            free(sourceRGBA); free(baseFull); free(halfBase); free(halfOwned); free(outputFull);
+            if (error) {
+                *error = QCBlindMakeError(QCBlindWatermarkErrorImageRead,
+                                          @"盲水印生成失败：downscaleRobust 像素缓冲区内存分配失败。");
+            }
+            return NULL;
+        }
+        double extreme = 0.0;
+        QCBlindCorePrepareDownscaleBaseRGB(sourceRGBA, baseFull, (int)width, (int)height, &extreme);
+        free(sourceRGBA);
+        QCBlindCoreHalfBoxRGBA(baseFull, (int)width, (int)height, halfBase);
+        memcpy(halfOwned, halfBase, halfLength);
+        CGImageRef halfImage = QCBlindCreateImageFromOwnedPixels(halfOwned, halfW, halfH, error);
+        halfOwned = NULL;
+        if (!halfImage) {
+            free(baseFull); free(halfBase); free(outputFull);
+            return NULL;
+        }
+        QCBlindWatermarkOptions halfOpts = resolved;
+        halfOpts.downscaleRobust = NO;
+        CGImageRef halfEmbeddedImage = QCBlindWatermarkEmbedImageData(halfImage, payload, &halfOpts, error);
+        CGImageRelease(halfImage);
+        if (!halfEmbeddedImage) {
+            free(baseFull); free(halfBase); free(outputFull);
+            return NULL;
+        }
+        CFDataRef halfEmbeddedData = CGDataProviderCopyData(CGImageGetDataProvider(halfEmbeddedImage));
+        if (!halfEmbeddedData || CFDataGetLength(halfEmbeddedData) != (CFIndex)halfLength) {
+            if (halfEmbeddedData) {
+                CFRelease(halfEmbeddedData);
+            }
+            CGImageRelease(halfEmbeddedImage);
+            free(baseFull); free(halfBase); free(outputFull);
+            if (error) {
+                *error = QCBlindMakeError(QCBlindWatermarkErrorImageRead,
+                                          @"盲水印生成失败：downscaleRobust 无法读取半分辨率嵌入结果。");
+            }
+            return NULL;
+        }
+        double amplitude = (extreme > 0.5) ? 1.7 : 1.0;
+        QCBlindCoreComposeDownscaleRobust(baseFull, halfBase,
+                                         (const uint8_t *)CFDataGetBytePtr(halfEmbeddedData),
+                                         (int)width, (int)height, amplitude, outputFull);
+        CFRelease(halfEmbeddedData);
+        CGImageRelease(halfEmbeddedImage);
+        free(baseFull);
+        free(halfBase);
+        return QCBlindCreateImageFromOwnedPixels(outputFull, width, height, error);
     }
     QCBlindInitDCT();
     uint8_t frameBitValues[QCBlindFrameBits];
@@ -2758,10 +2658,11 @@ BOOL QCBlindWatermarkWritePNGDataToFile(NSString *payload,
     return ok;
 }
 
-QCBlindWatermarkResult *QCBlindWatermarkExtractWithGains(CGImageRef image,
-                                                         const QCBlindWatermarkOptions *opts,
-                                                         BOOL tryGains,
-                                                         NSError **error) {
+static QCBlindWatermarkResult *QCBlindWatermarkExtractWithGainsInternal(CGImageRef image,
+                                                                        const QCBlindWatermarkOptions *opts,
+                                                                        BOOL tryGains,
+                                                                        BOOL allowDownscale,
+                                                                        NSError **error) {
     if (error) {
         *error = nil;
     }
@@ -2833,6 +2734,36 @@ QCBlindWatermarkResult *QCBlindWatermarkExtractWithGains(CGImageRef image,
         // 亮度增益补偿：标准候选链全部失败后追加，成功路径与旧行为完全一致。
         result = QCBlindDecodeGainCandidates(image, &resolved, blockCount);
     }
+    if (!result && allowDownscale) {
+        // 0.5× 下采样候选（downscaleRobust 未攻击图回退）：对原图做 2×2 盒式半尺寸后按原流程提取，只尝试一次。
+        size_t halfW = width / 2;
+        size_t halfH = height / 2;
+        if (halfW >= 1 && halfH >= 1 &&
+            QCBlindValidateImageSize(halfW, halfH, QCBlindLegacyFrameBits, NULL)) {
+            size_t srcW = 0, srcH = 0;
+            uint8_t *rgba = QCBlindCopyRGBAPixels(image, &srcW, &srcH, NULL);
+            if (rgba && srcW == width && srcH == height) {
+                size_t halfLength = halfW * halfH * 4;
+                uint8_t *halfRGBA = (uint8_t *)malloc(halfLength);
+                uint8_t *halfOwned = (uint8_t *)malloc(halfLength);
+                if (halfRGBA && halfOwned) {
+                    QCBlindCoreHalfBoxRGBA(rgba, (int)width, (int)height, halfRGBA);
+                    memcpy(halfOwned, halfRGBA, halfLength);
+                    CGImageRef halfImage = QCBlindCreateImageFromOwnedPixels(halfOwned, halfW, halfH, NULL);
+                    if (halfImage) {
+                        NSError *halfError = nil;
+                        result = QCBlindWatermarkExtractWithGainsInternal(halfImage, &resolved,
+                                                                          tryGains, NO, &halfError);
+                        CGImageRelease(halfImage);
+                    }
+                } else {
+                    free(halfOwned);
+                }
+                free(halfRGBA);
+            }
+            free(rgba);
+        }
+    }
     if (!result) {
         if (error) {
             *error = QCBlindMakeError(QCBlindWatermarkErrorNotDetected,
@@ -2841,6 +2772,13 @@ QCBlindWatermarkResult *QCBlindWatermarkExtractWithGains(CGImageRef image,
         return nil;
     }
     return result;
+}
+
+QCBlindWatermarkResult *QCBlindWatermarkExtractWithGains(CGImageRef image,
+                                                         const QCBlindWatermarkOptions *opts,
+                                                         BOOL tryGains,
+                                                         NSError **error) {
+    return QCBlindWatermarkExtractWithGainsInternal(image, opts, tryGains, YES, error);
 }
 
 QCBlindWatermarkResult *QCBlindWatermarkExtract(CGImageRef image,

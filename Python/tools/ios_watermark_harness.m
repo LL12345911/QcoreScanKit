@@ -122,6 +122,8 @@ int main(int argc, const char *argv[]) {
             if (argc >= 11) opts.frameEcc = atoi(argv[10]) ? YES : NO;
             if (argc >= 12) opts.saturationHeadroom = atoi(argv[11]) ? YES : NO;
             if (argc >= 13) opts.highlightHeadroom = atoi(argv[12]) ? YES : NO;
+            // P13 可选开关（缺省关闭）：argv[13]=downscaleRobust
+            if (argc >= 14) opts.downscaleRobust = atoi(argv[13]) ? YES : NO;
             NSError *err = nil;
             CGImageRef img = QCWatermarkCreateCarrierImage(payload, w, h, &opts, &err);
             if (!img) {
@@ -170,6 +172,8 @@ int main(int argc, const char *argv[]) {
             if (argc >= 11) opts.frameEcc = atoi(argv[10]) ? YES : NO;
             if (argc >= 12) opts.saturationHeadroom = atoi(argv[11]) ? YES : NO;
             if (argc >= 13) opts.highlightHeadroom = atoi(argv[12]) ? YES : NO;
+            // P13 可选开关（缺省关闭）：argv[13]=downscaleRobust
+            if (argc >= 14) opts.downscaleRobust = atoi(argv[13]) ? YES : NO;
             NSError *err = nil;
             CGImageRef img = QCBlindWatermarkCreateCarrierImage(payload, w, h, &opts, &err);
             if (!img) {
@@ -195,6 +199,8 @@ int main(int argc, const char *argv[]) {
             if (argc >= 7) opts.frameEcc = atoi(argv[6]) ? YES : NO;
             if (argc >= 8) opts.saturationHeadroom = atoi(argv[7]) ? YES : NO;
             if (argc >= 9) opts.highlightHeadroom = atoi(argv[8]) ? YES : NO;
+            // P13 可选开关（缺省关闭）：argv[9]=downscaleRobust
+            if (argc >= 10) opts.downscaleRobust = atoi(argv[9]) ? YES : NO;
             NSError *err = nil;
             CGImageRef img = QCBlindWatermarkEmbedImage(src, payload, &opts, &err);
             CGImageRelease(src);
@@ -206,6 +212,64 @@ int main(int argc, const char *argv[]) {
             CGImageRelease(img);
             if (!ok) return 1;
             printf("OK\n");
+            return 0;
+        }
+        if ([cmd isEqualToString:@"wlayers"]) {
+            if (argc < 6) return 2;
+            CGImageRef src = QCHarnessLoadImage([NSString stringWithUTF8String:argv[2]]);
+            NSString *dctPayload = QCHarnessReadPayload([NSString stringWithUTF8String:argv[3]]);
+            NSString *blindPayload = QCHarnessReadPayload([NSString stringWithUTF8String:argv[4]]);
+            NSString *out = [NSString stringWithUTF8String:argv[5]];
+            if (!src || !dctPayload || !blindPayload) return 1;
+            NSArray<QCWatermarkLayer *> *layers = @[
+                [QCWatermarkLayer layerWithPayload:dctPayload algorithm:QCWatermarkAlgorithmDCTDifferential],
+                [QCWatermarkLayer layerWithPayload:blindPayload algorithm:QCWatermarkAlgorithmBlindDWT],
+            ];
+            NSError *err = nil;
+            CGImageRef result = QCWatermarkEmbedLayers(src, layers, &err);
+            CGImageRelease(src);
+            if (!result) {
+                fprintf(stderr, "wlayers fail: %s\n", err.localizedDescription.UTF8String);
+                return 1;
+            }
+            BOOL ok = QCHarnessSavePNG(result, out);
+            CGImageRelease(result);
+            if (!ok) return 1;
+            printf("OK\n");
+            return 0;
+        }
+        if ([cmd isEqualToString:@"wlayersextract"]) {
+            if (argc < 3) return 2;
+            CGImageRef img = QCHarnessLoadImage([NSString stringWithUTF8String:argv[2]]);
+            if (!img) return 1;
+            NSError *err = nil;
+            NSArray<QCWatermarkResult *> *results = QCWatermarkExtractLayers(img, &err);
+            CGImageRelease(img);
+            if (!results) {
+                fprintf(stderr, "wlayersextract fail: %s\n", err.localizedDescription.UTF8String);
+                return 1;
+            }
+            for (QCWatermarkResult *r in results) {
+                NSData *textData = [r.text dataUsingEncoding:NSUTF8StringEncoding] ?: [NSData data];
+                printf("%ld\t%s\n", (long)r.algorithm,
+                       [textData base64EncodedStringWithOptions:0].UTF8String ?: "");
+            }
+            return 0;
+        }
+        if ([cmd isEqualToString:@"wgeomsearch"]) {
+            if (argc < 4) return 2;
+            CGImageRef img = QCHarnessLoadImage([NSString stringWithUTF8String:argv[2]]);
+            if (!img) return 1;
+            NSTimeInterval timeout = atof(argv[3]);
+            NSError *err = nil;
+            QCWatermarkResult *result = QCWatermarkExtractWithGeometrySearch(img, timeout, &err);
+            CGImageRelease(img);
+            if (!result) {
+                fprintf(stderr, "wgeomsearch fail: %s\n", err.localizedDescription.UTF8String);
+                return 1;
+            }
+            NSData *data = [result.text dataUsingEncoding:NSUTF8StringEncoding];
+            QCHarnessPrintBase64(data);
             return 0;
         }
         if ([cmd isEqualToString:@"bextract"]) {

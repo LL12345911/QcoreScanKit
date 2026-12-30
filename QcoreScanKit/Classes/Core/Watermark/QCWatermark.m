@@ -9,6 +9,7 @@
 #import "QCWatermarkInternal.h"
 #import "QCBlindWatermark.h"
 #import "QCBlindWatermarkInternal.h"
+#import "QCBlindWatermarkRecovery.h"
 #import "QCCarrierRender.h"
 #import "QCWatermarkReedSolomon.h"
 #import <ImageIO/ImageIO.h>
@@ -1443,6 +1444,7 @@ QCWatermarkOptions QCWatermarkOptionsDefault(void) {
     options.frameEcc = NO;
     options.saturationHeadroom = NO;
     options.highlightHeadroom = NO;
+    options.downscaleRobust = NO;
     return options;
 }
 
@@ -1652,6 +1654,7 @@ CGImageRef QCWatermarkEmbedImage(CGImageRef image,
         blindOptions.frameEcc = opts ? opts->frameEcc : NO;
         blindOptions.saturationHeadroom = opts ? opts->saturationHeadroom : NO;
         blindOptions.highlightHeadroom = opts ? opts->highlightHeadroom : NO;
+        blindOptions.downscaleRobust = opts ? opts->downscaleRobust : NO;
         return QCBlindWatermarkEmbedImage(image, payload, &blindOptions, error);
     }
     size_t width = CGImageGetWidth(image);
@@ -1739,6 +1742,7 @@ CGImageRef QCWatermarkCreateCarrierImage(NSString *payload,
         blindOptions.frameEcc = opts ? opts->frameEcc : NO;
         blindOptions.saturationHeadroom = opts ? opts->saturationHeadroom : NO;
         blindOptions.highlightHeadroom = opts ? opts->highlightHeadroom : NO;
+        blindOptions.downscaleRobust = opts ? opts->downscaleRobust : NO;
         return QCBlindWatermarkCreateCarrierImage(payload, width, height, &blindOptions, error);
     }
     (void)strength;
@@ -3023,4 +3027,225 @@ QCWatermarkResult *QCWatermarkExtractWithRunControl(CGImageRef image,
             [threadDict removeObjectForKey:QCWatermarkExtractRunStateKey];
         }
     }
+}
+
+#pragma mark - 多层水印叠加与几何搜索入口
+
+@implementation QCWatermarkLayer
+
++ (instancetype)layerWithPayload:(NSString *)payload algorithm:(QCWatermarkAlgorithm)algorithm {
+    return [[self alloc] initWithPayload:payload algorithm:algorithm];
+}
+
+- (instancetype)initWithPayload:(NSString *)payload algorithm:(QCWatermarkAlgorithm)algorithm {
+    self = [super init];
+    if (self) {
+        _payload = [payload copy] ?: @"";
+        _algorithm = algorithm;
+    }
+    return self;
+}
+
+@end
+
+/// 仅解码标准 DCT 层（不回落盲水印）：原尺寸对齐 + 0°/90°/180°/270° 四分旋转回退。
+/// @param image 输入图像，不能为 NULL。
+/// @return 命中返回 QCWatermarkResult；未命中返回 nil。
+static QCWatermarkResult *QCWatermarkExtractDCTLayerOnly(CGImageRef image) {
+    size_t width = CGImageGetWidth(image);
+    size_t height = CGImageGetHeight(image);
+    if (!QCWatermarkValidateSize(width, height, QCWatermarkLegacyFrameBits, NULL)) {
+        return nil;
+    }
+    uint8_t *pixels = QCWatermarkCopyRGBAPixels(image, width, height, NULL);
+    if (!pixels) {
+        return nil;
+    }
+    double confidence = 0.0;
+    NSUInteger totalBlocks = 0;
+    NSString *foundText = QCWatermarkDecodePixels(pixels, width, height, &confidence, &totalBlocks);
+    for (int turns = 1; turns < 4 && !foundText; turns++) {
+        size_t rotatedWidth = 0;
+        size_t rotatedHeight = 0;
+        uint8_t *rotated = QCWatermarkRotateRGBA(pixels, width, height, turns,
+                                                 &rotatedWidth, &rotatedHeight);
+        if (!rotated) {
+            continue;
+        }
+        foundText = QCWatermarkDecodePixels(rotated, rotatedWidth, rotatedHeight, &confidence, &totalBlocks);
+        free(rotated);
+    }
+    free(pixels);
+    if (!foundText) {
+        return nil;
+    }
+    NSUInteger payloadBytes = [foundText lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
+    NSUInteger frameBits = (payloadBytes <= (NSUInteger)QCWatermarkLegacyMaxPayloadBytes)
+        ? (NSUInteger)QCWatermarkLegacyFrameBits
+        : (NSUInteger)QCWatermarkFrameBits;
+    return [[QCWatermarkResult alloc] initWithText:foundText
+                                        confidence:confidence
+                                        blockCount:totalBlocks
+                                        algorithm:QCWatermarkAlgorithmDCTDifferential
+                                        frameBits:frameBits
+                                        extended:NO];
+}
+
+CGImageRef QCWatermarkEmbedLayers(CGImageRef image,
+                                  NSArray<QCWatermarkLayer *> *layers,
+                                  NSError **error) {
+    if (error) {
+        *error = nil;
+    }
+    if (!image) {
+        if (error) {
+            *error = QCWatermarkMakeError(QCWatermarkErrorNilImage, @"水印生成失败：输入图像为空。");
+        }
+        return NULL;
+    }
+    if (layers.count == 0) {
+        if (error) {
+            *error = QCWatermarkMakeError(QCWatermarkErrorInvalidArgument, @"水印生成失败：至少需要指定一层水印。");
+        }
+        return NULL;
+    }
+    NSMutableSet<NSNumber *> *seen = [NSMutableSet set];
+    for (QCWatermarkLayer *layer in layers) {
+        if (layer.algorithm != QCWatermarkAlgorithmDCTDifferential &&
+            layer.algorithm != QCWatermarkAlgorithmBlindDWT) {
+            if (error) {
+                *error = QCWatermarkMakeError(QCWatermarkErrorInvalidArgument,
+                                              [NSString stringWithFormat:@"水印生成失败：不支持的水印层算法 %ld。",
+                                               (long)layer.algorithm]);
+            }
+            return NULL;
+        }
+        NSNumber *key = @((NSInteger)layer.algorithm);
+        if ([seen containsObject:key]) {
+            if (error) {
+                *error = QCWatermarkMakeError(QCWatermarkErrorInvalidArgument,
+                                              @"水印生成失败：同一算法叠加多层会互相覆盖，仅支持 DCT 层与盲水印层各一层。");
+            }
+            return NULL;
+        }
+        [seen addObject:key];
+    }
+    CGImageRef current = CGImageRetain(image);
+    for (QCWatermarkLayer *layer in layers) {
+        QCWatermarkOptions opts = QCWatermarkOptionsDefault();
+        opts.algorithm = layer.algorithm;
+        opts.strength = 24.0;
+        NSError *layerError = nil;
+        CGImageRef next = QCWatermarkEmbedImage(current, layer.payload, &opts, &layerError);
+        CGImageRelease(current);
+        if (!next) {
+            if (error) {
+                *error = layerError;
+            }
+            return NULL;
+        }
+        current = next;
+    }
+    return current;
+}
+
+NSArray<QCWatermarkResult *> *QCWatermarkExtractLayers(CGImageRef image, NSError **error) {
+    if (error) {
+        *error = nil;
+    }
+    if (!image) {
+        if (error) {
+            *error = QCWatermarkMakeError(QCWatermarkErrorNilImage, @"水印提取失败：输入图像为空。");
+        }
+        return nil;
+    }
+    size_t width = CGImageGetWidth(image);
+    size_t height = CGImageGetHeight(image);
+    if (!QCWatermarkValidateSize(width, height, QCWatermarkLegacyFrameBits, error)) {
+        return nil;
+    }
+    NSMutableArray<QCWatermarkResult *> *results = [NSMutableArray array];
+    QCWatermarkResult *dctResult = QCWatermarkExtractDCTLayerOnly(image);
+    if (dctResult) {
+        [results addObject:dctResult];
+    }
+    QCBlindWatermarkOptions blindOptions = QCBlindWatermarkOptionsDefault();
+    QCBlindWatermarkResult *blindResult = QCBlindWatermarkExtractWithGains(image, &blindOptions, YES, NULL);
+    if (blindResult) {
+        QCWatermarkResult *converted = QCWatermarkResultFromBlindResult(blindResult);
+        if (converted) {
+            [results addObject:converted];
+        }
+    }
+    return [results copy];
+}
+
+QCWatermarkResult *QCWatermarkExtractWithGeometrySearch(CGImageRef image,
+                                                        NSTimeInterval timeoutSeconds,
+                                                        NSError **error) {
+    if (error) {
+        *error = nil;
+    }
+    if (!image) {
+        if (error) {
+            *error = QCWatermarkMakeError(QCWatermarkErrorNilImage, @"水印提取失败：输入图像为空。");
+        }
+        return nil;
+    }
+    QCWatermarkResult *direct = QCWatermarkExtract(image, NULL);
+    if (direct) {
+        return direct;
+    }
+    CFAbsoluteTime start = CFAbsoluteTimeGetCurrent();
+    CFAbsoluteTime deadline = timeoutSeconds > 0.0 ? start + timeoutSeconds : 0.0;
+    size_t width = CGImageGetWidth(image);
+    size_t height = CGImageGetHeight(image);
+    CGSize outputSize = CGSizeMake((CGFloat)width, (CGFloat)height);
+    // 1) 小角度旋转：±0.5°..±5°，由小到大交替尝试。
+    for (int k = 1; k <= 10; k++) {
+        double angleMagnitude = (double)k * 0.5;
+        for (int signIndex = 0; signIndex < 2; signIndex++) {
+            if (deadline > 0.0 && CFAbsoluteTimeGetCurrent() >= deadline) {
+                if (error) {
+                    *error = [NSError errorWithDomain:QCBlindWatermarkRecoveryErrorDomain
+                                                 code:QCBlindWatermarkRecoveryErrorTimeout
+                                             userInfo:@{NSLocalizedDescriptionKey: @"水印提取失败：几何搜索超时。"}];
+                }
+                return nil;
+            }
+            double angle = signIndex == 0 ? angleMagnitude : -angleMagnitude;
+            NSError *rotationError = nil;
+            CGImageRef rotated = QCBlindWatermarkRecoverRotation(image, angle, outputSize, &rotationError);
+            if (!rotated) {
+                continue;
+            }
+            QCWatermarkResult *result = QCWatermarkExtract(rotated, NULL);
+            CGImageRelease(rotated);
+            if (result) {
+                return result;
+            }
+        }
+    }
+    // 2) 无原图裁剪/留白/旋转感知自动恢复。
+    NSTimeInterval remaining = 3.0;
+    if (timeoutSeconds > 0.0) {
+        remaining = deadline - CFAbsoluteTimeGetCurrent();
+        if (remaining <= 0.0) {
+            if (error) {
+                *error = [NSError errorWithDomain:QCBlindWatermarkRecoveryErrorDomain
+                                             code:QCBlindWatermarkRecoveryErrorTimeout
+                                         userInfo:@{NSLocalizedDescriptionKey: @"水印提取失败：几何搜索超时。"}];
+            }
+            return nil;
+        }
+    }
+    QCWatermarkResult *cropResult = QCBlindWatermarkExtractCropAutoRotationAwareWithTimeout(image, remaining, NULL);
+    if (cropResult) {
+        return cropResult;
+    }
+    if (error) {
+        *error = QCWatermarkMakeError(QCWatermarkErrorNotDetected,
+                                      @"水印提取失败：未检测到有效水印，或图片已被大幅裁剪、透视变形。");
+    }
+    return nil;
 }

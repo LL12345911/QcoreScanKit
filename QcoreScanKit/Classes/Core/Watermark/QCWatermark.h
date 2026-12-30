@@ -73,6 +73,10 @@ typedef struct {
     /// 高光余量软拐点（默认 NO）：仅盲水印算法生效，映射到 QCBlindWatermarkOptions.highlightHeadroom
     /// （嵌入前压缩 >200 的通道值以抵抗提亮类截断攻击）。与 Python WatermarkOptions.highlight_headroom 对齐。
     BOOL highlightHeadroom;
+    /// 下采样鲁棒（默认 NO）：仅盲水印算法生效，映射到 QCBlindWatermarkOptions.downscaleRobust
+    /// （半分辨率辅助网格嵌入，使 0.5× 下采样后仍可恢复；提取端自动追加 0.5× 候选）。
+    /// 与 Python WatermarkOptions.downscale_robust 对齐；关闭时位流与旧版逐字节一致。
+    BOOL downscaleRobust;
 } QCWatermarkOptions;
 
 /// 默认水印嵌入选项：strength = 24、algorithm = QCWatermarkAlgorithmDCTDifferential、lumaOnly = NO。
@@ -244,5 +248,59 @@ FOUNDATION_EXPORT BOOL QCWatermarkWritePNGDataToFile(NSString *payload,
 FOUNDATION_EXPORT QCWatermarkResult *_Nullable QCWatermarkExtract(CGImageRef image,
                                                                   NSError *_Nullable *_Nullable error)
     NS_SWIFT_NAME(extract(_:error:));
+
+#pragma mark - 多层水印叠加与几何搜索入口
+
+/// 多层水印叠加中的单层定义：payload + 算法（标准 DCT / 抗攻击盲水印）。
+/// 与 Python `qcore_watermark.WatermarkLayer` 对齐；同一算法叠加多层会互相覆盖，仅支持 DCT 层与盲水印层各一层。
+@interface QCWatermarkLayer : NSObject
+/// 该层水印文本。
+@property (nonatomic, readonly, copy) NSString *payload;
+/// 该层使用的嵌入算法。
+@property (nonatomic, readonly) QCWatermarkAlgorithm algorithm;
+/// 创建单层水印定义。
+/// @param payload 水印文本，不能为空。
+/// @param algorithm 该层使用的算法（标准 DCT 或抗攻击盲水印）。
++ (instancetype)layerWithPayload:(NSString *)payload algorithm:(QCWatermarkAlgorithm)algorithm;
+/// 初始化单层水印定义。
+/// @param payload 水印文本，不能为空。
+/// @param algorithm 该层使用的算法。
+- (instancetype)initWithPayload:(NSString *)payload algorithm:(QCWatermarkAlgorithm)algorithm NS_DESIGNATED_INITIALIZER;
+- (instancetype)init NS_UNAVAILABLE;
+@end
+
+/// 在同一张图上叠加多层水印（标准 DCT 层与抗攻击盲水印层各最多一层）。
+/// 标准 DCT 层与盲水印层作用于不同频域，可同时存在；每层固定使用默认强度 24。
+/// 与 Python `watermark.embed_layers` 对齐。
+/// @param image 输入图像，不能为 NULL。
+/// @param layers 水印层数组，不能为空；算法不支持或同一算法重复时返回 nil 并写入错误。
+/// @param error 失败时写入错误对象；成功时可传 NULL。
+/// @return 返回叠加后的新 CGImageRef（调用方负责 CGImageRelease）；失败返回 NULL。
+FOUNDATION_EXPORT CGImageRef _Nullable QCWatermarkEmbedLayers(CGImageRef _Nullable image,
+                                                              NSArray<QCWatermarkLayer *> *layers,
+                                                              NSError *_Nullable *_Nullable error)
+    CF_RETURNS_RETAINED NS_SWIFT_NAME(embedLayers(image:layers:error:));
+
+/// 分别提取同图中的标准 DCT 层与抗攻击盲水印层（DCT 在前），返回命中的层结果列表。
+/// 与 Python `watermark.extract_layers` 对齐；未命中任何层时返回空数组。
+/// @param image 输入图像，不能为 NULL。
+/// @param error 输入非法时写入错误对象；未命中任何层不视为错误。
+/// @return 返回命中的层结果数组（可能为空）；输入非法返回 nil。
+FOUNDATION_EXPORT NSArray<QCWatermarkResult *> *_Nullable QCWatermarkExtractLayers(CGImageRef _Nullable image,
+                                                                                    NSError *_Nullable *_Nullable error)
+    NS_SWIFT_NAME(extractLayers(_:error:));
+
+/// 带几何搜索兜底的水印提取（对应 Python `watermark.extract(..., geometry_search=True)`）。
+/// 先执行普通 QCWatermarkExtract；未命中时按 ±0.5°..±5°（步长 0.5°，由小到大交替）回正旋转后重试，
+/// 最后追加无原图裁剪/留白/旋转感知自动恢复（复用 QCBlindWatermarkExtractCropAutoRotationAwareWithTimeout）。
+/// @param image 输入图像，不能为 NULL。
+/// @param timeoutSeconds 几何搜索最大耗时秒数；小于等于 0 表示不限制（自动裁剪阶段默认最多 3 秒）。
+/// @param error 参数非法、未检测到水印或超时写入错误对象；成功时可传 NULL。
+/// @return 命中返回水印结果；未命中返回 nil。
+FOUNDATION_EXPORT QCWatermarkResult *_Nullable QCWatermarkExtractWithGeometrySearch(
+    CGImageRef _Nullable image,
+    NSTimeInterval timeoutSeconds,
+    NSError *_Nullable *_Nullable error)
+    NS_SWIFT_NAME(extractWithGeometrySearch(image:timeoutSeconds:error:));
 
 NS_ASSUME_NONNULL_END

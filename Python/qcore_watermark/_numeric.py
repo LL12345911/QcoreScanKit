@@ -330,3 +330,60 @@ def clamp_pixel_lrint(value: np.ndarray) -> np.ndarray:
     out = np.where(v <= 0.0, 0.0, out)
     out = np.where(v >= 255.0, 255.0, out)
     return np.clip(out, 0, 255).astype(np.uint8)
+
+# ---------------------------------------------------------------------------
+# 可选 Python C-API 桥接（同一份 QCBlindNumericCore.h 的共享 C 内核）
+# ---------------------------------------------------------------------------
+
+try:  # 扩展为可选构建；缺失时所有默认 NumPy 路径保持不变
+    from . import _numeric_c as _C_NUMERIC  # type: ignore
+except Exception:  # noqa: BLE001
+    _C_NUMERIC = None
+
+
+def has_c_numeric_kernel() -> bool:
+    """是否已构建并加载共享 C 内核扩展 qcore_watermark._numeric_c。"""
+    return _C_NUMERIC is not None
+
+
+def _c_batch_in(value: np.ndarray) -> np.ndarray:
+    return np.ascontiguousarray(value, dtype=np.float64)
+
+
+def dct4_forward_c(blocks: np.ndarray) -> np.ndarray:
+    """共享 C 内核的批量 4×4 正 DCT（返回 float64，形状同输入）。"""
+    if _C_NUMERIC is None:
+        raise RuntimeError("_numeric_c 扩展未构建")
+    arr = _c_batch_in(blocks)
+    n = arr.size // 16
+    raw = _C_NUMERIC.dct4_forward(arr.tobytes())
+    return np.frombuffer(raw, dtype=np.float64).reshape(n, 4, 4).copy()
+
+
+def dct4_inverse_c(blocks: np.ndarray) -> np.ndarray:
+    if _C_NUMERIC is None:
+        raise RuntimeError("_numeric_c 扩展未构建")
+    arr = _c_batch_in(blocks)
+    n = arr.size // 16
+    raw = _C_NUMERIC.dct4_inverse(arr.tobytes())
+    return np.frombuffer(raw, dtype=np.float64).reshape(n, 4, 4).copy()
+
+
+def singular_values4_batch_c(blocks: np.ndarray) -> np.ndarray:
+    if _C_NUMERIC is None:
+        raise RuntimeError("_numeric_c 扩展未构建")
+    arr = _c_batch_in(blocks)
+    n = arr.size // 16
+    raw = _C_NUMERIC.singular_values4(arr.tobytes())
+    return np.frombuffer(raw, dtype=np.float64).reshape(n, 4).copy()
+
+
+def svd4_batch_c(blocks: np.ndarray) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+    if _C_NUMERIC is None:
+        raise RuntimeError("_numeric_c 扩展未构建")
+    arr = _c_batch_in(blocks)
+    n = arr.size // 16
+    u_raw, s_raw, v_raw = _C_NUMERIC.svd4(arr.tobytes())
+    return (np.frombuffer(u_raw, dtype=np.float64).reshape(n, 4, 4).copy(),
+            np.frombuffer(s_raw, dtype=np.float64).reshape(n, 4).copy(),
+            np.frombuffer(v_raw, dtype=np.float64).reshape(n, 4, 4).copy())

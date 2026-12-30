@@ -1,0 +1,273 @@
+{
+  "payload": "QcoreScanKit-攻击矩阵-2026",
+  "raw_bit_count": 512,
+  "options": "visibility_optimized=True",
+  "samples": [
+    {
+      "name": "photo_like",
+      "size": "600x600",
+      "embed_psnr": 38.25,
+      "embed_ssim": 0.9975,
+      "attacks": [
+        {
+          "attack": "jpeg_q50",
+          "frame_ok": true,
+          "ber_plain": 0.1836,
+          "ber_weighted": 0.084,
+          "ssim": 0.9496
+        },
+        {
+          "attack": "jpeg_q70",
+          "frame_ok": true,
+          "ber_plain": 0.1074,
+          "ber_weighted": 0.0508,
+          "ssim": 0.9801
+        },
+        {
+          "attack": "jpeg_q90",
+          "frame_ok": true,
+          "ber_plain": 0.0078,
+          "ber_weighted": 0.002,
+          "ssim": 0.997
+        },
+        {
+          "attack": "bright_+20%",
+          "frame_ok": false,
+          "ber_plain": 0.0566,
+          "ber_weighted": 0.1602,
+          "ssim": 0.978
+        },
+        {
+          "attack": "bright_-20%",
+          "frame_ok": true,
+          "ber_plain": 0.1035,
+          "ber_weighted": 0.1406,
+          "ssim": 0.958
+        },
+        {
+          "attack": "scale_0.5",
+          "frame_ok": false,
+          "ber_plain": 0.2402,
+          "ber_weighted": 0.3477,
+          "ssim": 0.4489
+        },
+        {
+          "attack": "scale_0.75",
+          "frame_ok": false,
+          "ber_plain": 0.0684,
+          "ber_weighted": 0.1621,
+          "ssim": 0.6111
+        },
+        {
+          "attack": "scale_1.25",
+          "frame_ok": true,
+          "ber_plain": 0.0,
+          "ber_weighted": 0.0117,
+          "ssim": 0.7938
+        },
+        {
+          "attack": "rot90",
+          "frame_ok": true,
+          "ber_plain": 0.0,
+          "ber_weighted": 0.0,
+          "ssim": 0.0547
+        },
+        {
+          "attack": "rot180",
+          "frame_ok": true,
+          "ber_plain": 0.0,
+          "ber_weighted": 0.0,
+          "ssim": 0.0189
+        },
+        {
+          "attack": "jpeg70+bright1.1",
+          "frame_ok": false,
+          "ber_plain": 0.5312,
+          "ber_weighted": 0.5605,
+          "ssim": 0.9715
+        },
+        {
+          "attack": "jpeg60+scale0.75",
+          "frame_ok": false,
+          "ber_plain": 0.3848,
+          "ber_weighted": 0.3574,
+          "ssim": 0.6086
+        },
+        {
+          "attack": "jpeg80+rot90+bright0.9",
+          "frame_ok": true,
+          "ber_plain": 0.2188,
+          "ber_weighted": 0.1543,
+          "ssim": 0.0598
+        }
+      ]
+    },
+    {
+      "name": "checker16",
+      "size": "600x600",
+      "embed_psnr": 44.42,
+      "embed_ssim": 0.9529,
+      "attacks": [
+        {
+          "attack": "jpeg_q50",
+          "frame_ok": false,
+          "ber_plain": 0.5215,
+          "ber_weighted": 0.5215,
+          "ssim": 0.991
+        },
+        {
+          "attack": "jpeg_q70",
+          "frame_ok": false,
+          "ber_plain": 0.5215,
+          "ber_weighted": 0.5215,
+          "ssim": 0.9482
+        },
+        {
+          "attack": "jpeg_q90",
+          "frame_ok": true,
+          "ber_plain": 0.5215,
+          "ber_weighted": 0.5215,
+          "ssim": 0.9975
+        },
+        {
+          "attack": "bright_+20%",
+          "frame_ok": false,
+          "ber_plain": 0.4355,
+          "ber_weighted": 0.4062,
+          "ssim": 0.9986
+        },
+        {
+          "attack": "bright_-20%",
+          "frame_ok": true,
+          "ber_plain": 0.5215,
+          "ber_weighted": 0.5215,
+          "ssim": 0.9826
+        },
+        {
+          "attack": "scale_0.5",
+          "frame_ok": false,
+          "ber_plain": 0.5098,
+          "ber_weighted": 0.3809,
+          "ssim": 0.0269
+        },
+        {
+          "attack": "scale_0.75",
+          "frame_ok": false,
+          "ber_plain": 0.5059,
+          "ber_weighted": 0.4785,
+          "ssim": 0.0628
+        },
+        {
+          "attack": "scale_1.25",
+          "frame_ok": false,
+          "ber_plain": 0.4219,
+          "ber_weighted": 0.3379,
+          "ssim": 0.1131
+        },
+        {
+          "attack": "rot90",
+          "frame_ok": true,
+          "ber_plain": 0.5137,
+          "ber_weighted": 0.4473,
+          "ssim": 0.4593
+        },
+        {
+          "attack": "rot180",
+          "frame_ok": true,
+          "ber_plain": 0.5137,
+          "ber_weighted": 0.4473,
+          "ssim": 0.4713
+        },
+        {
+          "attack": "jpeg70+bright1.1",
+          "frame_ok": false,
+          "ber_plain": 0.5215,
+          "ber_weighted": 0.5215,
+          "ssim": 0.9481
+        },
+        {
+          "attack": "jpeg60+scale0.75",
+          "frame_ok": false,
+          "ber_plain": 0.5215,
+          "ber_weighted": 0.5273,
+          "ssim": 0.0625
+        },
+        {
+          "attack": "jpeg80+rot90+bright0.9",
+          "frame_ok": true,
+          "ber_plain": 0.5215,
+          "ber_weighted": 0.5215,
+          "ssim": 0.467
+        }
+      ]
+    }
+  ],
+  "summary": {
+    "jpeg_q50": {
+      "success_rate": 0.5,
+      "mean_ber_weighted": 0.3027,
+      "n": 2
+    },
+    "jpeg_q70": {
+      "success_rate": 0.5,
+      "mean_ber_weighted": 0.2861,
+      "n": 2
+    },
+    "jpeg_q90": {
+      "success_rate": 1.0,
+      "mean_ber_weighted": 0.2617,
+      "n": 2
+    },
+    "bright_+20%": {
+      "success_rate": 0.0,
+      "mean_ber_weighted": 0.2832,
+      "n": 2
+    },
+    "bright_-20%": {
+      "success_rate": 1.0,
+      "mean_ber_weighted": 0.331,
+      "n": 2
+    },
+    "scale_0.5": {
+      "success_rate": 0.0,
+      "mean_ber_weighted": 0.3643,
+      "n": 2
+    },
+    "scale_0.75": {
+      "success_rate": 0.0,
+      "mean_ber_weighted": 0.3203,
+      "n": 2
+    },
+    "scale_1.25": {
+      "success_rate": 0.5,
+      "mean_ber_weighted": 0.1748,
+      "n": 2
+    },
+    "rot90": {
+      "success_rate": 1.0,
+      "mean_ber_weighted": 0.2236,
+      "n": 2
+    },
+    "rot180": {
+      "success_rate": 1.0,
+      "mean_ber_weighted": 0.2236,
+      "n": 2
+    },
+    "jpeg70+bright1.1": {
+      "success_rate": 0.0,
+      "mean_ber_weighted": 0.541,
+      "n": 2
+    },
+    "jpeg60+scale0.75": {
+      "success_rate": 0.0,
+      "mean_ber_weighted": 0.4424,
+      "n": 2
+    },
+    "jpeg80+rot90+bright0.9": {
+      "success_rate": 1.0,
+      "mean_ber_weighted": 0.3379,
+      "n": 2
+    }
+  },
+  "elapsed_sec": 104.8
+}

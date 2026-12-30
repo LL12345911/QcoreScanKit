@@ -60,6 +60,9 @@ class WatermarkOptions:
     # 高光余量软拐点（默认关闭）：仅盲水印算法生效，映射到 BlindWatermarkOptions.highlight_headroom；
     # 与 iOS QCWatermarkOptions.highlightHeadroom 对齐。
     highlight_headroom: bool = False
+    # 下采样鲁棒（默认关闭）：仅盲水印算法固定帧生效，映射到 BlindWatermarkOptions.downscale_robust；
+    # 开关关闭时位流与旧版逐字节一致。与 iOS QCWatermarkOptions.downscaleRobust 对齐。
+    downscale_robust: bool = False
 
 
 @dataclass
@@ -120,6 +123,10 @@ class BlindWatermarkOptions:
     # 画质代价明显：高光大面积区域（近纯白/高亮）对比度显著下降(PSNR 可低至约 15..25 dB)，仅极端提亮场景开启。
     # 与 iOS QCBlindWatermarkOptions.highlightHeadroom 对齐。
     highlight_headroom: bool = False
+    # 下采样鲁棒（默认关闭）：开启后在半分辨率网格嵌入辅助拷贝（对比度压缩 0.9 留余量，
+    # 高对比样本幅度 1.7×），使 0.5× 缩小后的图片仍可恢复；提取端自动尝试 0.5× 下采样候选。
+    # 开关关闭时嵌入位流与旧版逐字节一致。与 iOS QCBlindWatermarkOptions.downscaleRobust 对齐。
+    downscale_robust: bool = False
 
 
 @dataclass

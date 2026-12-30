@@ -78,9 +78,15 @@ typedef struct {
     /// 画质代价明显（大面积高光区域 PSNR 约 15..25dB），仅极端提亮场景开启；默认关闭时位流与旧版逐字节一致。
     /// 与 Python BlindWatermarkOptions.highlight_headroom 对齐。
     BOOL highlightHeadroom;
+    /// 下采样鲁棒（默认 NO）：开启后在半分辨率网格（2×2 盒式下采样）嵌入同一载荷的辅助拷贝：
+    /// 先对 RGB 做 0.9 对比度压缩留出截断余量，极大对比样本（任一通道 <16 或 >239 的像素占比 >0.5）
+    /// 将半图嵌入差异按 1.7× 放大，再双线性 2× 上采样叠加回压缩基准并四舍五入，使 0.5× 缩小后的图片仍可恢复。
+    /// 提取端无需开启，失败时自动追加一次 0.5× 盒式下采样候选。关闭时位流与旧版逐字节一致。
+    /// 与 Python BlindWatermarkOptions.downscale_robust 对齐。
+    BOOL downscaleRobust;
 } QCBlindWatermarkOptions;
 
-/// 默认抗攻击盲水印选项：d1 = 36、d2 = 20、passwordImage = 1、passwordWatermark = 1、fastMode = NO、lumaOnly = NO、adaptiveStrength = NO、visibilityOptimized = NO、textureVisibility = NO、frameEcc = NO、saturationHeadroom = NO、highlightHeadroom = NO。
+/// 默认抗攻击盲水印选项：d1 = 36、d2 = 20、passwordImage = 1、passwordWatermark = 1、fastMode = NO、lumaOnly = NO、adaptiveStrength = NO、visibilityOptimized = NO、textureVisibility = NO、frameEcc = NO、saturationHeadroom = NO、highlightHeadroom = NO、downscaleRobust = NO。
 /// @return 返回初始化后的选项结构体。
 FOUNDATION_EXPORT QCBlindWatermarkOptions QCBlindWatermarkOptionsDefault(void);
 

@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Optional, Tuple, Union
 
 import numpy as np
 from PIL import Image
 
-from . import _carrier, reed_solomon
+from . import _carrier, _numeric as _numeric_module, reed_solomon
 from ._image import (
     create_gray_image,
     create_image,
@@ -1093,6 +1093,110 @@ def create_carrier_pixels(width: int, height: int, neutral: bool = False) -> Ima
 # 公开 API（对应 QCBlindWatermark.h）
 # ---------------------------------------------------------------------------
 
+# ---------------------------------------------------------------------------
+# 下采样鲁棒嵌入（downscale_robust，默认关闭；开启时使用半分辨率辅助网格）
+# 与 C 共享内核 QCBlindNumericCore.h 的像素辅助函数逐位一致；扩展缺失时回退 NumPy。
+# ---------------------------------------------------------------------------
+
+BLIND_DOWNSCALE_CONTRAST_SCALE = 0.9
+BLIND_DOWNSCALE_EXTREME_FRACTION = 0.5
+BLIND_DOWNSCALE_AMPLIFY = 1.7
+
+
+def _downscale_compress_channel(v: np.ndarray) -> np.ndarray:
+    x = 128.0 + (v.astype(np.float64) - 128.0) * BLIND_DOWNSCALE_CONTRAST_SCALE
+    r = np.floor(x + 0.5)
+    return np.clip(r, 0.0, 255.0).astype(np.uint8)
+
+
+def _prepare_downscale_base_fallback(rgba: np.ndarray) -> Tuple[np.ndarray, float]:
+    out = rgba.copy()
+    rgb = rgba[:, :, :3]
+    out[:, :, :3] = np.stack([_downscale_compress_channel(rgb[:, :, c]) for c in range(3)], axis=-1)
+    crgb = out[:, :, :3]
+    extreme = np.any((crgb < 16) | (crgb > 239), axis=-1)
+    return out, float(extreme.mean()) if extreme.size else 0.0
+
+
+def _half_box_fallback(rgba: np.ndarray) -> np.ndarray:
+    h, w = rgba.shape[:2]
+    hw, hh = w // 2, h // 2
+    src = rgba[:hh * 2, :hw * 2].astype(np.float64).reshape(hh, 2, hw, 2, 4)
+    total = (src[:, 0, :, 0, :] + src[:, 0, :, 1, :] + src[:, 1, :, 0, :] + src[:, 1, :, 1, :]) / 4.0
+    rounded = np.floor(total + 0.5)
+    return np.clip(rounded, 0.0, 255.0).astype(np.uint8)
+
+
+def _bilinear2_fallback(delta: np.ndarray) -> np.ndarray:
+    h, w = delta.shape[:2]
+    af = delta.astype(np.float64)
+    ys = (np.arange(2 * h, dtype=np.float64) + 0.5) / 2.0 - 0.5
+    xs = (np.arange(2 * w, dtype=np.float64) + 0.5) / 2.0 - 0.5
+    y0 = np.floor(ys).astype(np.int64)
+    ty = ys - y0
+    y1 = np.clip(y0 + 1, 0, h - 1)
+    y0 = np.clip(y0, 0, h - 1)
+    x0 = np.floor(xs).astype(np.int64)
+    tx = xs - x0
+    x1 = np.clip(x0 + 1, 0, w - 1)
+    x0 = np.clip(x0, 0, w - 1)
+    tmp = af[y0] * (1.0 - ty)[:, None, None] + af[y1] * ty[:, None, None]
+    return tmp[:, x0] * (1.0 - tx)[None, :, None] + tmp[:, x1] * tx[None, :, None]
+
+
+def _prepare_downscale_base(rgba: np.ndarray) -> Tuple[np.ndarray, float]:
+    if _numeric_module.has_c_numeric_kernel():
+        h, w = rgba.shape[:2]
+        raw, extreme = _numeric_module._C_NUMERIC.prepare_downscale_base(rgba.tobytes(), w, h)
+        return np.frombuffer(raw, dtype=np.uint8).reshape(h, w, 4).copy(), float(extreme)
+    return _prepare_downscale_base_fallback(rgba)
+
+
+def _half_box(rgba: np.ndarray) -> np.ndarray:
+    if _numeric_module.has_c_numeric_kernel():
+        h, w = rgba.shape[:2]
+        raw = _numeric_module._C_NUMERIC.half_box(rgba.tobytes(), w, h)
+        return np.frombuffer(raw, dtype=np.uint8).reshape(h // 2, w // 2, 4).copy()
+    return _half_box_fallback(rgba)
+
+
+def _compose_downscale_robust(base: np.ndarray, half_base: np.ndarray,
+                              half_embedded: np.ndarray, amplitude: float) -> np.ndarray:
+    if _numeric_module.has_c_numeric_kernel():
+        h, w = base.shape[:2]
+        raw = _numeric_module._C_NUMERIC.compose_downscale_robust(
+            base.tobytes(), half_base.tobytes(), half_embedded.tobytes(),
+            w, h, float(amplitude))
+        return np.frombuffer(raw, dtype=np.uint8).reshape(h, w, 4).copy()
+    delta = (half_embedded.astype(np.float64) - half_base.astype(np.float64)) * amplitude
+    delta_up = _bilinear2_fallback(delta)
+    height, width = base.shape[:2]
+    if delta_up.shape[0] != height or delta_up.shape[1] != width:
+        # 宽高为奇数时 2× 上采样只覆盖前 (height/2*2, width/2*2) 区域，其余边缘保持 0 偏移。
+        padded = np.zeros((height, width, 4), dtype=np.float64)
+        padded[:delta_up.shape[0], :delta_up.shape[1], :] = delta_up
+        delta_up = padded
+    v = base.astype(np.float64) + delta_up
+    return np.floor(np.clip(v, 0.0, 255.0) + 0.5).astype(np.uint8)
+
+
+def _embed_downscale_robust(rgba: np.ndarray, payload_data: bytes,
+                            opts: BlindWatermarkOptions,
+                            frame_bits: int) -> np.ndarray:
+    height, width = rgba.shape[:2]
+    half_w, half_h = width // 2, height // 2
+    if half_w < 1 or half_h < 1 or _block_count_for_size(half_w, half_h) < frame_bits:
+        raise _error(ERR_IMAGE_TOO_SMALL,
+                     "盲水印处理失败：downscale_robust 需要分辨率为最低要求的两倍（半分辨率仍需容纳完整帧）。")
+    base, extreme = _prepare_downscale_base(rgba)
+    half_base = _half_box(base)
+    half_opts = replace(opts, downscale_robust=False)
+    half_embedded_img = embed_image_data(create_image(half_base), payload_data, half_opts)
+    half_embedded = np.asarray(half_embedded_img.convert("RGBA"), dtype=np.uint8)
+    amplitude = BLIND_DOWNSCALE_AMPLIFY if extreme > BLIND_DOWNSCALE_EXTREME_FRACTION else 1.0
+    return _compose_downscale_robust(base, half_base, half_embedded, amplitude)
+
+
 def embed_image_data(image, payload_data: bytes,
                      opts: Optional[BlindWatermarkOptions] = None) -> Image.Image:
     if image is None:
@@ -1102,6 +1206,8 @@ def embed_image_data(image, payload_data: bytes,
     frame, frame_bits = _build_frame(payload_data, bool(resolved.frame_ecc))
     height, width = rgba.shape[:2]
     _validate_image_size(width, height, frame_bits)
+    if resolved.downscale_robust:
+        return create_image(_embed_downscale_robust(rgba, payload_data, resolved, frame_bits))
     frame_bits_arr = _frame_to_bits(frame)
     wm_perm = build_watermark_permutation(resolved.password_watermark, frame_bits)
     shuffled = (frame_bits_arr[wm_perm] & 1).astype(np.uint8)
