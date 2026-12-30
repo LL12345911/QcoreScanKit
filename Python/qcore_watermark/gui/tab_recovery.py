@@ -16,7 +16,7 @@ from .. import recovery, watermark
 from .common import (
     BaseTab, Card, ImagePreview, PathPicker, ResultPanel, copy_to_clipboard,
     first_image_path, make_button, make_label, make_scroll_body, parse_float,
-    parse_int, save_image_smart,
+    parse_int, save_image_smart, set_active,
 )
 
 MODES = [
@@ -411,7 +411,7 @@ class RecoveryTab(BaseTab):
             self.toast(f"参数错误：{exc}", "error")
             return
 
-        self.run_btn.setEnabled(False)
+        set_active(self.run_btn, False)
 
         def worker():
             img = Image.open(src)
@@ -487,10 +487,10 @@ class RecoveryTab(BaseTab):
         started = self.run_task("几何恢复", worker, on_success=self._on_done,
                                 on_error=lambda exc, tb: self._on_error(exc, tb))
         if not started:
-            self.run_btn.setEnabled(True)
+            set_active(self.run_btn, True)
 
     def _on_done(self, data: dict) -> None:
-        self.run_btn.setEnabled(True)
+        set_active(self.run_btn, True)
         self._last_data = data
         details = data["details"]
         out_img = data.get("image")
@@ -567,7 +567,7 @@ class RecoveryTab(BaseTab):
         self.app.emit("result", "recovery", {"mode": mode, **details})
 
     def _on_error(self, exc: Exception, tb: str) -> None:
-        self.run_btn.setEnabled(True)
+        set_active(self.run_btn, True)
         msg = getattr(exc, "message", str(exc))
         code = getattr(exc, "code", None)
         self._write_info(f"几何恢复失败：{msg}\n错误码：{code if code is not None else '无'}",

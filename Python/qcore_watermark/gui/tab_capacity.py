@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (
 from .. import blind, watermark
 from .common import (
     BaseTab, Card, copy_to_clipboard, make_button, make_label, make_scroll_body,
-    make_text_edit, parse_int,
+    make_text_edit, parse_int, set_active,
 )
 
 SAMPLE_METADATA = {
@@ -143,7 +143,8 @@ class CapacityTab(BaseTab):
         self.use_capacity.toggled.connect(self._sync_capacity_entry)
         opt_row.addWidget(self.use_capacity)
         opt_row.addSpacing(10)
-        opt_row.addWidget(make_label("容量（字节）", "muted"))
+        self.capacity_bytes_label = make_label("容量（字节）", "muted")
+        opt_row.addWidget(self.capacity_bytes_label)
         self.capacity_bytes_edit = QLineEdit("120")
         self.capacity_bytes_edit.setFixedWidth(84)
         opt_row.addWidget(self.capacity_bytes_edit)
@@ -335,7 +336,9 @@ class CapacityTab(BaseTab):
     def _sync_capacity_entry(self, *_args) -> None:
         if self.use_capacity.isChecked() and self._last_capacity_bytes:
             self.capacity_bytes_edit.setText(str(self._last_capacity_bytes))
-        self.capacity_bytes_edit.setEnabled(not self.use_capacity.isChecked())
+        manual = not self.use_capacity.isChecked()
+        set_active(self.capacity_bytes_label, manual)
+        set_active(self.capacity_bytes_edit, manual)
         self._update_usage()
 
     # ------------------------------------------------------------------ 元数据

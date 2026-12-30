@@ -590,6 +590,28 @@ def _has_header(headers: Dict[str, str], name: str) -> bool:
     return any(str(k).lower() == target for k in headers)
 
 
+def _read_response_bytes(resp: Any, limit: int, cancel_event: Optional[threading.Event],
+                         context: str) -> bytes:
+    """分块读取响应并在块间检查取消，避免慢速下载时取消要等到整包读完。"""
+    chunks: list[bytes] = []
+    total = 0
+    chunk_size = 64 * 1024
+    while True:
+        if _is_cancelled(cancel_event):
+            raise ApiBatchCancelled("任务已取消")
+        remaining = limit + 1 - total
+        chunk = resp.read(min(chunk_size, max(1, remaining)))
+        if not chunk:
+            break
+        chunks.append(chunk)
+        total += len(chunk)
+        if total > limit:
+            raise ApiBatchError(f"{context}失败：响应内容超过上限 {limit // (1024 * 1024)} MB")
+    if _is_cancelled(cancel_event):
+        raise ApiBatchCancelled("任务已取消")
+    return b"".join(chunks)
+
+
 def _fetch_bytes(url: str, *, method: str = "GET", headers: Optional[Dict[str, str]] = None,
                  body: Optional[bytes] = None, timeout: float = 15.0, limit: int = MAX_JSON_BYTES,
                  cancel_event: Optional[threading.Event] = None, retries: int = 1,
@@ -610,9 +632,7 @@ def _fetch_bytes(url: str, *, method: str = "GET", headers: Optional[Dict[str, s
         req = urllib.request.Request(url, data=body, headers=request_headers, method=method)
         try:
             with urllib.request.urlopen(req, timeout=timeout) as resp:
-                raw = resp.read(limit + 1)
-                if len(raw) > limit:
-                    raise ApiBatchError(f"{context}失败：响应内容超过上限 {limit // (1024 * 1024)} MB")
+                raw = _read_response_bytes(resp, limit, cancel_event, context)
                 encoding = (resp.headers.get("Content-Encoding") or "").lower()
                 if encoding == "gzip" and raw:
                     try:
@@ -1020,10 +1040,17 @@ def _process_one(index: int, url: str, cfg: ApiBatchConfig, download_headers: Di
             record["width"] = int(width)
             record["height"] = int(height)
             img.load()
+            if _is_cancelled(cancel_event):
+                raise ApiBatchCancelled("任务已取消")
             if preview_dir:
                 record["preview_path"] = _save_preview_image(img, preview_dir, index)
                 record["download_path"] = _save_download_image(data, img, preview_dir, index)
-            result = watermark.extract(img, error_on_failure=True)
+            result = watermark.extract(
+                img, error_on_failure=True,
+                cancel=(lambda: _is_cancelled(cancel_event)) if cancel_event is not None else None,
+            )
+        if _is_cancelled(cancel_event):
+            raise ApiBatchCancelled("任务已取消")
         if result is None:  # pragma: no cover - error_on_failure=True 时不会返回 None
             raise ApiBatchError("未检测到水印")
         record["status"] = "成功"
@@ -1041,12 +1068,20 @@ def _process_one(index: int, url: str, cfg: ApiBatchConfig, download_headers: Di
         record["status"] = "失败"
         record["error"] = f"下载失败：{exc}"
     except ApiBatchError as exc:
-        record["status"] = "失败"
-        record["error"] = str(exc)
+        if _is_cancelled(cancel_event):
+            record["status"] = "已取消"
+            record["error"] = "任务已取消"
+        else:
+            record["status"] = "失败"
+            record["error"] = str(exc)
     except Exception as exc:  # noqa: BLE001
-        message = getattr(exc, "message", str(exc))
-        record["status"] = "失败"
-        record["error"] = f"处理失败：{message}"
+        if _is_cancelled(cancel_event):
+            record["status"] = "已取消"
+            record["error"] = "任务已取消"
+        else:
+            message = getattr(exc, "message", str(exc))
+            record["status"] = "失败"
+            record["error"] = f"处理失败：{message}"
     record["elapsed_ms"] = int((time.perf_counter() - started) * 1000)
     return record
 

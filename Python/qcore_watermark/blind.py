@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, replace
-from typing import Optional, Tuple, Union
+from typing import Callable, Optional, Tuple, Union
 
 import numpy as np
 from PIL import Image
@@ -34,6 +34,7 @@ from ._numeric import (
 )
 from .errors import (
     BLIND_ERROR_DOMAIN,
+    ERR_CANCELLED,
     ERR_IMAGE_READ,
     ERR_IMAGE_TOO_SMALL,
     ERR_IMAGE_WRITE,
@@ -80,6 +81,18 @@ VERSION_ECC = 3
 
 def _error(code: int, message: str) -> QCWatermarkError:
     return QCWatermarkError(code, message, BLIND_ERROR_DOMAIN)
+
+
+def _check_cancel(cancel: Optional[Callable[[], bool]]) -> None:
+    """检查协作式取消回调；命中时抛出 ERR_CANCELLED，不改变任何像素结果。"""
+    if cancel is None:
+        return
+    try:
+        cancelled = bool(cancel())
+    except Exception:  # noqa: BLE001
+        cancelled = False
+    if cancelled:
+        raise _error(ERR_CANCELLED, "任务已取消")
 
 
 def default_options() -> BlindWatermarkOptions:
@@ -473,7 +486,8 @@ def _extract_block_values(blocks: np.ndarray, block_indices: np.ndarray,
 
 
 def _embed_bits_pixels(rgba: np.ndarray, wm_bits: np.ndarray, bit_count: int,
-                       affine_mapping: bool, opts: BlindWatermarkOptions) -> np.ndarray:
+                       affine_mapping: bool, opts: BlindWatermarkOptions,
+                       cancel: Optional[Callable[[], bool]] = None) -> np.ndarray:
     """逐 8×8 瓦片嵌入比特，返回新 RGBA8。
 
     以 BLIND_EMBED_BAND_GROUP 个 8 行条带为一组批处理：瓦片平铺/回写用
@@ -484,6 +498,7 @@ def _embed_bits_pixels(rgba: np.ndarray, wm_bits: np.ndarray, bit_count: int,
     height, width = rgba.shape[:2]
     if not _size_supported(width, height):
         raise _error(ERR_INVALID_ARGUMENT, "盲水印图像尺寸非法：宽高需在 1..16384 且总像素不超过 200,000,000。")
+    _check_cancel(cancel)
     padded_width = width + (width & 1)
     padded_height = height + (height & 1)
     block_cols = (padded_width // 2) // BLIND_BLOCK_SIZE
@@ -506,6 +521,7 @@ def _embed_bits_pixels(rgba: np.ndarray, wm_bits: np.ndarray, bit_count: int,
     col_ok = np.arange(8)[None, :] < col_counts[:, None]  # (colTiles,8)
 
     for group_start in range(0, band_count, BLIND_EMBED_BAND_GROUP):
+        _check_cancel(cancel)
         group_bands = min(BLIND_EMBED_BAND_GROUP, band_count - group_start)
         y0 = group_start * 8
         rows_total = min(group_bands * 8, height - y0)
@@ -552,6 +568,7 @@ def _embed_bits_pixels(rgba: np.ndarray, wm_bits: np.ndarray, bit_count: int,
             # dct4 的 einsum+tensordot 底层 BLAS 分块舍入随批量 N 变化，扩大该批量会
             # 改变末位舍入并经量化边界放大为可见像素差，故此处不合并条带批量。
             for g in range(g_valid):
+                _check_cancel(cancel)
                 for c in range(channel_count):
                     orig = original_ca[g, :, c, :, :]
                     delta = _embed_blocks(orig, block_indices[g], bits[g], opts, scales[g])
@@ -565,6 +582,7 @@ def _embed_bits_pixels(rgba: np.ndarray, wm_bits: np.ndarray, bit_count: int,
         band_out = (out_tiles.reshape(group_bands, column_tiles, 8, 8, 4)
                     .transpose(0, 2, 1, 3, 4).reshape(group_bands * 8, tile_width, 4))
         output[y0:y0 + rows_total, :, :] = band_out[:rows_total, :width, :]
+    _check_cancel(cancel)
     return output
 
 
@@ -597,6 +615,16 @@ def _kmeans_bits(values: np.ndarray) -> Optional[np.ndarray]:
     return (values > threshold).astype(np.uint8)
 
 
+def _decode_payload_text(payload: bytes) -> Optional[str]:
+    """把载荷按 UTF-8 解码为文本；任意二进制（非合法 UTF-8）返回 None，保留 payload_data。"""
+    if not payload:
+        return ""
+    try:
+        return payload.decode("utf-8", errors="strict")
+    except UnicodeDecodeError:
+        return None
+
+
 def _decode_with_threshold(averages: np.ndarray, frame_bits: int, use_kmeans: bool,
                            fixed_threshold: float, block_count: int) -> Optional[BlindWatermarkResult]:
     if use_kmeans:
@@ -616,7 +644,7 @@ def _decode_with_threshold(averages: np.ndarray, frame_bits: int, use_kmeans: bo
     ideal = np.where(bits.astype(bool), 0.75, 0.25)
     agree = np.clip(1.0 - np.abs(averages - ideal) * 2.0, 0.0, 1.0)
     confidence = float(np.mean(agree))
-    text = payload.decode("utf-8", errors="strict") if payload else ""
+    text = _decode_payload_text(payload)
     return BlindWatermarkResult(payload_data=payload, text=text, valid=True,
                                 confidence=confidence, block_count=block_count,
                                 frame_bits=frame_bits)
@@ -952,6 +980,44 @@ def raw_bits_from_string(text: Optional[str]) -> Tuple[np.ndarray, int]:
     return bits, int(len(bits))
 
 
+def raw_bits_from_bytes(data: bytes) -> Tuple[np.ndarray, int]:
+    """把任意二进制数据展开为 0/1 比特数组（高比特在前），用于自由水印。"""
+    if data is None or len(data) == 0:
+        raise _error(ERR_INVALID_PAYLOAD, "自由水印生成失败：二进制数据不能为空。")
+    raw = bytes(data)
+    bits = np.unpackbits(np.frombuffer(raw, dtype=np.uint8)).astype(np.uint8)
+    return bits, int(len(bits))
+
+
+def raw_bytes_from_bits(bits: Union[bytes, bytearray, np.ndarray], bit_count: Optional[int] = None) -> bytes:
+    """把 0/1 比特数组按高比特在前还原为字节；bit_count 省略时取 bits 长度。"""
+    arr = np.frombuffer(bytes(bits), dtype=np.uint8) if not isinstance(bits, np.ndarray) else bits.astype(np.uint8)
+    arr = arr & 1
+    total = len(arr) if bit_count is None else min(max(0, int(bit_count)), len(arr))
+    arr = arr[:total]
+    if len(arr) == 0:
+        return b""
+    pad = (-len(arr)) % 8
+    if pad:
+        arr = np.concatenate([arr, np.zeros(pad, dtype=np.uint8)])
+    return np.packbits(arr).tobytes()
+
+
+def embed_bytes(image, payload_data: bytes,
+                opts: Optional[BlindWatermarkOptions] = None) -> Image.Image:
+    """把任意二进制数据按原始比特嵌入自由水印（提取时使用 len(payload_data) * 8 作为 bitCount）。"""
+    if image is None:
+        raise _error(ERR_NIL_IMAGE, "自由水印生成失败：输入图像为空。")
+    bits, bit_count = raw_bits_from_bytes(payload_data)
+    return embed_bits(image, bits, opts)
+
+
+def extract_bytes(image, bit_count: int,
+                  opts: Optional[BlindWatermarkOptions] = None) -> bytes:
+    """从自由水印中提取原始比特并按字节还原（末尾不足 8 比特自动补 0）。"""
+    return raw_bytes_from_bits(extract_raw_bits(image, bit_count, opts), bit_count)
+
+
 def raw_string_bit_count(text: Optional[str]) -> int:
     if not text:
         return 0
@@ -963,17 +1029,19 @@ def raw_string_bit_count(text: Optional[str]) -> int:
 
 
 def _embed_raw_bits(rgba: np.ndarray, original_bits: np.ndarray, bit_count: int,
-                    resolved: BlindWatermarkOptions) -> np.ndarray:
+                    resolved: BlindWatermarkOptions,
+                    cancel: Optional[Callable[[], bool]] = None) -> np.ndarray:
     width, height = rgba.shape[1], rgba.shape[0]
     if not _size_supported(width, height):
         raise _error(ERR_INVALID_ARGUMENT, "盲水印图像尺寸非法：宽高需在 1..16384 且总像素不超过 200,000,000。")
+    _check_cancel(cancel)
     capacity = _block_count_for_size(width, height)
     if bit_count <= 0 or capacity <= bit_count:
         raise _error(ERR_IMAGE_TOO_SMALL,
                      f"自由水印生成失败：图片最多容纳 {max(capacity - 1, 0)} 个比特，当前水印需要 {bit_count} 个比特。")
     perm = build_watermark_permutation(resolved.password_watermark, bit_count)
     shuffled_bits = (original_bits[perm] & 1).astype(np.uint8)
-    return _embed_bits_pixels(rgba, shuffled_bits, bit_count, False, resolved)
+    return _embed_bits_pixels(rgba, shuffled_bits, bit_count, False, resolved, cancel=cancel)
 
 
 def _extract_raw_averages(rgba: np.ndarray, bit_count: int,
@@ -1182,7 +1250,8 @@ def _compose_downscale_robust(base: np.ndarray, half_base: np.ndarray,
 
 def _embed_downscale_robust(rgba: np.ndarray, payload_data: bytes,
                             opts: BlindWatermarkOptions,
-                            frame_bits: int) -> np.ndarray:
+                            frame_bits: int,
+                            cancel: Optional[Callable[[], bool]] = None) -> np.ndarray:
     height, width = rgba.shape[:2]
     half_w, half_h = width // 2, height // 2
     if half_w < 1 or half_h < 1 or _block_count_for_size(half_w, half_h) < frame_bits:
@@ -1191,35 +1260,42 @@ def _embed_downscale_robust(rgba: np.ndarray, payload_data: bytes,
     base, extreme = _prepare_downscale_base(rgba)
     half_base = _half_box(base)
     half_opts = replace(opts, downscale_robust=False)
-    half_embedded_img = embed_image_data(create_image(half_base), payload_data, half_opts)
+    half_embedded_img = embed_image_data(create_image(half_base), payload_data, half_opts, cancel=cancel)
     half_embedded = np.asarray(half_embedded_img.convert("RGBA"), dtype=np.uint8)
     amplitude = BLIND_DOWNSCALE_AMPLIFY if extreme > BLIND_DOWNSCALE_EXTREME_FRACTION else 1.0
     return _compose_downscale_robust(base, half_base, half_embedded, amplitude)
 
 
 def embed_image_data(image, payload_data: bytes,
-                     opts: Optional[BlindWatermarkOptions] = None) -> Image.Image:
+                     opts: Optional[BlindWatermarkOptions] = None,
+                     cancel: Optional[Callable[[], bool]] = None) -> Image.Image:
     if image is None:
         raise _error(ERR_NIL_IMAGE, "盲水印生成失败：输入图像为空。")
+    _check_cancel(cancel)
     rgba = load_image(image)
+    _check_cancel(cancel)
     resolved = _resolve_options(opts)
     frame, frame_bits = _build_frame(payload_data, bool(resolved.frame_ecc))
     height, width = rgba.shape[:2]
     _validate_image_size(width, height, frame_bits)
     if resolved.downscale_robust:
-        return create_image(_embed_downscale_robust(rgba, payload_data, resolved, frame_bits))
+        out = _embed_downscale_robust(rgba, payload_data, resolved, frame_bits, cancel=cancel)
+        _check_cancel(cancel)
+        return create_image(out)
     frame_bits_arr = _frame_to_bits(frame)
     wm_perm = build_watermark_permutation(resolved.password_watermark, frame_bits)
     shuffled = (frame_bits_arr[wm_perm] & 1).astype(np.uint8)
-    out = _embed_bits_pixels(rgba, shuffled, frame_bits, True, resolved)
+    out = _embed_bits_pixels(rgba, shuffled, frame_bits, True, resolved, cancel=cancel)
+    _check_cancel(cancel)
     return create_image(out)
 
 
 def embed_image(image, payload: str,
-                opts: Optional[BlindWatermarkOptions] = None) -> Image.Image:
+                opts: Optional[BlindWatermarkOptions] = None,
+                cancel: Optional[Callable[[], bool]] = None) -> Image.Image:
     if not payload:
         raise _error(ERR_INVALID_PAYLOAD, "盲水印生成失败：载荷不能为空。")
-    return embed_image_data(image, payload.encode("utf-8"), opts)
+    return embed_image_data(image, payload.encode("utf-8"), opts, cancel=cancel)
 
 
 def create_blank_carrier_image(width: int = 0, height: int = 0) -> Image.Image:
@@ -1230,8 +1306,29 @@ def create_blank_carrier_image(width: int = 0, height: int = 0) -> Image.Image:
     return create_carrier_pixels(resolved_width, resolved_height, neutral=True)
 
 
+def create_carrier_image_data(payload_data: bytes, width: int = 0, height: int = 0,
+                              opts: Optional[BlindWatermarkOptions] = None,
+                              cancel: Optional[Callable[[], bool]] = None) -> Image.Image:
+    """按任意二进制载荷生成默认/指定尺寸的固定帧盲水印载体图。"""
+    if not payload_data:
+        raise _error(ERR_INVALID_PAYLOAD, "盲水印载体生成失败：载荷不能为空。")
+    data = bytes(payload_data)
+    resolved = _resolve_options(opts)
+    _frame, frame_bits = _build_frame(data, bool(resolved.frame_ecc))
+    resolved_width = BLIND_DEFAULT_CARRIER_SIZE if width == 0 else width
+    resolved_height = BLIND_DEFAULT_CARRIER_SIZE if height == 0 else height
+    if resolved_width <= 0 or resolved_height <= 0 or not _size_supported(resolved_width, resolved_height):
+        raise _error(ERR_INVALID_ARGUMENT, "盲水印载体生成失败：尺寸需在 1..16384 且总像素不超过 200,000,000。")
+    _validate_image_size(resolved_width, resolved_height, frame_bits)
+    _check_cancel(cancel)
+    carrier = create_carrier_pixels(resolved_width, resolved_height, neutral=False)
+    _check_cancel(cancel)
+    return embed_image_data(carrier, data, resolved, cancel=cancel)
+
+
 def create_carrier_image(payload: str, width: int = 0, height: int = 0,
-                         opts: Optional[BlindWatermarkOptions] = None) -> Image.Image:
+                         opts: Optional[BlindWatermarkOptions] = None,
+                         cancel: Optional[Callable[[], bool]] = None) -> Image.Image:
     if not payload:
         raise _error(ERR_INVALID_PAYLOAD, "盲水印载体生成失败：载荷不能为空。")
     data = payload.encode("utf-8")
@@ -1242,8 +1339,10 @@ def create_carrier_image(payload: str, width: int = 0, height: int = 0,
     if resolved_width <= 0 or resolved_height <= 0 or not _size_supported(resolved_width, resolved_height):
         raise _error(ERR_INVALID_ARGUMENT, "盲水印载体生成失败：尺寸需在 1..16384 且总像素不超过 200,000,000。")
     _validate_image_size(resolved_width, resolved_height, frame_bits)
+    _check_cancel(cancel)
     carrier = create_carrier_pixels(resolved_width, resolved_height, neutral=False)
-    return embed_image_data(carrier, data, resolved)
+    _check_cancel(cancel)
+    return embed_image_data(carrier, data, resolved, cancel=cancel)
 
 
 def generate_png_data(payload: str, width: int = 0, height: int = 0,

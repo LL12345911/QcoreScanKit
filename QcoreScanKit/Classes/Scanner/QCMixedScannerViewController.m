@@ -170,6 +170,7 @@ static const NSUInteger QCMixedSecondaryCycleCount = 5;
 /// @param animated 是否动画。
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
+    QCScannerIdleTimerBegin(self);
     [self startScanning];
 }
 
@@ -177,6 +178,7 @@ static const NSUInteger QCMixedSecondaryCycleCount = 5;
 /// @param animated 是否动画。
 - (void)viewWillDisappear:(BOOL)animated {
     [super viewWillDisappear:animated];
+    QCScannerIdleTimerEnd(self);
     [self stopScanning];
 }
 

@@ -6,9 +6,59 @@
 //
 
 #import "QCScannerViewController.h"
+#import <objc/runtime.h>
 #import "QCScannerOverlayView.h"
 #import "QCScannerResource.h"
 #import "QCScannerFrameUtils.h"
+
+static char QCScannerIdleTimerOwnerKey;
+static NSInteger sQCScannerIdleTimerOwnerCount = 0;
+static BOOL sQCScannerIdleTimerRestoreDisabled = NO;
+
+void QCScannerIdleTimerBegin(id owner) {
+    if (!owner) {
+        return;
+    }
+    if (![NSThread isMainThread]) {
+        __weak id weakOwner = owner;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            QCScannerIdleTimerBegin(weakOwner);
+        });
+        return;
+    }
+    if (objc_getAssociatedObject(owner, &QCScannerIdleTimerOwnerKey)) {
+        return;
+    }
+    objc_setAssociatedObject(owner, &QCScannerIdleTimerOwnerKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (sQCScannerIdleTimerOwnerCount == 0) {
+        sQCScannerIdleTimerRestoreDisabled = [UIApplication sharedApplication].idleTimerDisabled;
+    }
+    sQCScannerIdleTimerOwnerCount += 1;
+    [UIApplication sharedApplication].idleTimerDisabled = YES;
+}
+
+void QCScannerIdleTimerEnd(id owner) {
+    if (!owner) {
+        return;
+    }
+    if (![NSThread isMainThread]) {
+        __weak id weakOwner = owner;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            QCScannerIdleTimerEnd(weakOwner);
+        });
+        return;
+    }
+    if (!objc_getAssociatedObject(owner, &QCScannerIdleTimerOwnerKey)) {
+        return;
+    }
+    objc_setAssociatedObject(owner, &QCScannerIdleTimerOwnerKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (sQCScannerIdleTimerOwnerCount > 0) {
+        sQCScannerIdleTimerOwnerCount -= 1;
+    }
+    if (sQCScannerIdleTimerOwnerCount == 0) {
+        [UIApplication sharedApplication].idleTimerDisabled = sQCScannerIdleTimerRestoreDisabled;
+    }
+}
 #import "QCScannerROICache.h"
 #import <AVFoundation/AVFoundation.h>
 #import <CoreMedia/CoreMedia.h>
@@ -183,6 +233,7 @@ static UIButton *QCScannerMakeCircleButton(NSString *accessibilityLabel, CGFloat
 /// @param animated 是否使用动画。
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
+    QCScannerIdleTimerBegin(self);
     [self hideNavigationBarIfNeededForAnimated:animated];
     self.viewVisible = YES;
     self.pendingStart = YES;
@@ -206,6 +257,7 @@ static UIButton *QCScannerMakeCircleButton(NSString *accessibilityLabel, CGFloat
 /// @param animated 是否使用动画。
 - (void)viewWillDisappear:(BOOL)animated {
     [super viewWillDisappear:animated];
+    QCScannerIdleTimerEnd(self);
     [self restoreNavigationBarIfNeededForAnimated:animated];
     self.viewVisible = NO;
     self.pendingStart = NO;

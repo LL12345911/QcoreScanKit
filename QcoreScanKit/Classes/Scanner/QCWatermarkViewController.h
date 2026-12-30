@@ -2,8 +2,10 @@
 //  QCWatermarkViewController.h
 //  QcoreScanKit
 //
-//  独立的隐藏水印（水印码）页面：支持相册选图或相机拍照提取隐藏水印（自动兼容标准 DCT 与抗攻击盲水印），
-//  也可输入文本选择算法生成默认载体图片，或从相册选择图片将隐藏水印直接嵌入其中；不依赖条码扫码链路，可作为可选模块单独使用。
+//  独立的隐藏水印（水印码）页面：支持相册选图或相机拍照提取隐藏水印（自动兼容标准 DCT 与抗攻击盲水印，
+//  支持几何搜索与缩放/旋转恢复），也可输入文本选择算法生成默认载体图片，或从相册选择图片将隐藏水印
+//  直接嵌入其中；支持多层叠加（标准 DCT + 抗攻击盲水印）与下采样鲁棒（0.5× 缩放可提取）。
+//  不依赖条码扫码链路，可作为可选模块单独使用。
 //
 
 #import <UIKit/UIKit.h>
@@ -41,6 +43,13 @@ typedef void (^QCWatermarkCompletion)(QCWatermarkResult * _Nullable result);
 
 /// 缩放 + 旋转联合搜索的最长耗时秒数，默认 10；小于等于 0 时按默认值 10 处理。
 @property (nonatomic, assign) NSTimeInterval geometryRecoveryTimeout;
+
+/// 是否启用下采样鲁棒（默认 NO）：抗攻击盲水印在半分辨率（0.5× 下采样）后仍可提取；
+/// 仅抗攻击盲水印算法生效，开启多层叠加时不生效。
+@property (nonatomic, assign) BOOL downscaleRobustEnabled;
+
+/// 是否启用多层叠加（默认 NO）：在同一张图片上同时嵌入标准 DCT 层与抗攻击盲水印层（两层共用输入文本，最多 58 字节）。
+@property (nonatomic, assign) BOOL multiLayerEnabled;
 
 /// 关闭页面：模态进入时 dismiss，导航栈进入时 pop。
 - (void)closeScanner;

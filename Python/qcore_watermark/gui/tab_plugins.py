@@ -14,8 +14,8 @@ from PySide6.QtWidgets import (
 )
 
 from .common import (
-    BaseTab, ImagePreview, copy_to_clipboard, make_button, make_label, make_scroll_body,
-    make_text_edit, open_path_external,
+    BaseTab, ImagePreview, copy_to_clipboard, make_button, make_label, make_columns_resizable,
+    make_scroll_body, make_text_edit, open_path_external, set_active,
 )
 from .plugins import EXAMPLE_PLUGIN_SOURCE, HOOK_EVENTS, ToolInfo
 
@@ -83,7 +83,7 @@ class PluginsTab(BaseTab):
         self.add_plugin_btn = make_button("添加插件文件…", "secondary", self._add_plugin_file)
         self.uninstall_btn = make_button("卸载选中插件", "secondary", self._uninstall_selected)
         self.uninstall_btn.setToolTip("删除插件目录内的插件文件并重新加载；手动添加的外部插件仅从列表移除")
-        self.uninstall_btn.setEnabled(False)
+        set_active(self.uninstall_btn, False)
         self.install_example_btn = make_button("安装示例插件", "secondary", self._install_example)
         self.open_dir_btn = make_button("打开插件目录", "secondary", self._open_dir)
         for b in (self.reload_btn, self.add_plugin_btn, self.uninstall_btn,
@@ -115,9 +115,7 @@ class PluginsTab(BaseTab):
         self.plugin_tree.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.plugin_tree.setMinimumHeight(160)
         self.plugin_tree.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
-        for col, width in ((0, 100), (1, 60), (2, 140), (3, 200)):
-            self.plugin_tree.setColumnWidth(col, width)
-        self.plugin_tree.header().setStretchLastSection(True)
+        make_columns_resizable(self.plugin_tree, [100, 60, 140, 200])
         self.plugin_tree.itemDoubleClicked.connect(self._on_plugin_double_click)
         self.plugin_tree.itemSelectionChanged.connect(self._update_uninstall_state)
         self.plugin_tree.setToolTip("双击插件行查看详情与错误信息；选中后可点击“卸载选中插件”")
@@ -150,10 +148,7 @@ class PluginsTab(BaseTab):
         self.tool_tree.setAlternatingRowColors(True)
         self.tool_tree.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.tool_tree.setFixedHeight(150)
-        self.tool_tree.setColumnWidth(0, 160)
-        self.tool_tree.setColumnWidth(1, 90)
-        self.tool_tree.setColumnWidth(2, 130)
-        self.tool_tree.header().setStretchLastSection(True)
+        make_columns_resizable(self.tool_tree, [160, 90, 130, 240])
         self.tool_tree.itemDoubleClicked.connect(lambda *_: self._run_selected())
         tools_card.body.addWidget(self.tool_tree)
         trow = QHBoxLayout()
@@ -212,7 +207,7 @@ class PluginsTab(BaseTab):
 
     def _update_uninstall_state(self) -> None:
         has_selection = bool(self.plugin_tree.selectedItems()) or self.plugin_tree.currentItem() is not None
-        self.uninstall_btn.setEnabled(has_selection)
+        set_active(self.uninstall_btn, has_selection)
 
     def _uninstall_selected(self) -> None:
         item = self.plugin_tree.currentItem()

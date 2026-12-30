@@ -13,6 +13,14 @@
 #import "QCQR.h"
 #import <math.h>
 
+/// 扫描页进入/离开时维护屏幕常亮状态（按活跃扫描页引用计数，支持多级页面转场）。
+/// 必须在主线程调用；重复调用同一 owner 时以首次 begin 与最终 end 成对生效。
+/// @param owner 扫描页控制器实例。
+FOUNDATION_EXPORT void QCScannerIdleTimerBegin(id owner);
+/// 结束指定扫描页的屏幕常亮持有；当没有活跃扫描页时恢复系统自动锁屏。
+/// @param owner 扫描页控制器实例。
+FOUNDATION_EXPORT void QCScannerIdleTimerEnd(id owner);
+
 /// 将相机输出的 CVPixelBuffer 转为灰度图：优先直接拷贝 NV12 Y 平面，BGRA 回退为亮度投影。
 /// 会复用调用方传入的灰度缓冲以消除每帧 malloc/free；尺寸变化时自动重建。
 /// @param pixelBuffer 相机输出的像素缓冲区。

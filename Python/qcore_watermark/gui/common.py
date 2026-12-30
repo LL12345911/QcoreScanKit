@@ -18,8 +18,9 @@ from PySide6.QtCore import QEvent, Qt, QSize, QTimer, Signal
 from PySide6.QtGui import QColor, QGuiApplication, QIcon, QImage, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QComboBox, QDialog, QFileDialog, QFrame,
-    QHBoxLayout, QLabel, QLineEdit, QListView, QListWidget, QListWidgetItem,
-    QPlainTextEdit, QPushButton, QScrollArea, QSizePolicy, QSpinBox, QVBoxLayout, QWidget,
+    QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListView, QListWidget, QListWidgetItem,
+    QPlainTextEdit, QPushButton, QScrollArea, QSizePolicy, QSpinBox, QTreeWidget,
+    QVBoxLayout, QWidget,
 )
 
 from .._image import load_image, save_image
@@ -73,6 +74,26 @@ def parse_float(value: Any, name: str = "数值") -> float:
         return float(str(value).strip())
     except Exception as exc:  # noqa: BLE001
         raise ValueError(f"{name} 需为数字") from exc
+
+
+def set_active(widget: QWidget, active: bool) -> None:
+    """按状态同步控件的启用与显隐：对应状态显示并启用，其余状态隐藏且禁用。"""
+    active = bool(active)
+    widget.setEnabled(active)
+    widget.setVisible(active)
+
+
+def make_columns_resizable(tree: QTreeWidget, widths: Optional[list[int]] = None) -> None:
+    """让表格每一列都可由用户拖动表头分隔线调整宽度（取消自适应/拉伸列）。"""
+    header = tree.header()
+    if header is None:
+        return
+    header.setStretchLastSection(False)
+    for col in range(tree.columnCount()):
+        header.setSectionResizeMode(col, QHeaderView.ResizeMode.Interactive)
+    if widths:
+        for col, width in enumerate(widths[:tree.columnCount()]):
+            tree.setColumnWidth(col, int(width))
 
 
 def parse_size(text: str, name: str = "尺寸") -> tuple[int, int]:
@@ -942,6 +963,10 @@ class ImageViewerDialog(QDialog):
         self._pixmap: Optional[QPixmap] = None
         self._zoom: Optional[float] = None
         self._fit_scale = 1.0
+        self._panning = False
+        self._pan_start_global = None
+        self._pan_start_h = 0
+        self._pan_start_v = 0
         self._thumb_items: list[QListWidgetItem] = []
         self.current_index = 0
         # ---- 读取持久化偏好
@@ -1367,12 +1392,12 @@ class ImageViewerDialog(QDialog):
             self.counter_label.setText("")
             self.image_label.setPixmap(QPixmap())
             self.image_label.setText("没有可查看的图片")
-            self.prev_button.setEnabled(False)
-            self.next_button.setEnabled(False)
-            self.save_button.setEnabled(False)
+            set_active(self.prev_button, False)
+            set_active(self.next_button, False)
+            set_active(self.save_button, False)
             for button in (self.zoom_out_button, self.zoom_in_button,
                            self.zoom_fit_button, self.zoom_actual_button):
-                button.setEnabled(False)
+                set_active(button, False)
             self.zoom_label.setText("适应")
             self._thumb_holder.setVisible(False)
             self.thumbs_button.setVisible(False)
@@ -1398,20 +1423,20 @@ class ImageViewerDialog(QDialog):
         self.title_label.setToolTip(str(title))
         self.counter_label.setText(f"{index + 1} / {count}")
         multi = count > 1
-        self.prev_button.setVisible(multi)
-        self.next_button.setVisible(multi)
-        self.save_button.setEnabled(count > 0)
+        set_active(self.prev_button, multi)
+        set_active(self.next_button, multi)
+        set_active(self.save_button, count > 0)
         for button in (self.zoom_out_button, self.zoom_in_button,
                        self.zoom_fit_button, self.zoom_actual_button):
-            button.setEnabled(count > 0)
+            set_active(button, count > 0)
         self._thumbs_guard = True
         self.thumbs_button.setChecked(self._show_thumbs)
         self._thumbs_guard = False
         self._apply_thumbs_visibility()
         self.hint_label.setText(
-            "← / → 或 A / D 切换 · Home / End 首尾 · +/- 缩放 · 0 适应 · 1 原尺寸 · T 缩略图 · S 保存 · Esc 关闭"
+            "← / → 或 A / D 切换 · Home / End 首尾 · +/-/滚轮缩放 · 放大后左键/中键拖拽平移 · 0 适应 · 1 原尺寸 · T 缩略图 · S 保存 · Esc 关闭"
             if multi else
-            "+/- 或滚轮缩放 · 0 适应 · 1 原尺寸 · S 保存 · Esc 关闭"
+            "+/- 或滚轮缩放 · 放大后左键/中键拖拽平移 · 0 适应 · 1 原尺寸 · S 保存 · Esc 关闭"
         )
         self.hint_label.setToolTip(self.hint_label.text())
         if multi:
@@ -1464,8 +1489,8 @@ class ImageViewerDialog(QDialog):
         else:
             self.zoom_label.setText(f"{int(round(self._zoom * 100))}%")
             self.zoom_label.setToolTip(f"当前缩放 {self._zoom * 100:.0f}%")
-        self.zoom_in_button.setEnabled(self._zoom is None or self._zoom < 8.0)
-        self.zoom_out_button.setEnabled(self._zoom is None or self._zoom > 0.05)
+        set_active(self.zoom_in_button, self._zoom is None or self._zoom < 8.0)
+        set_active(self.zoom_out_button, self._zoom is None or self._zoom > 0.05)
 
     def _set_zoom(self, zoom: Optional[float]) -> None:
         if zoom is not None:
@@ -1497,11 +1522,65 @@ class ImageViewerDialog(QDialog):
         self._fit_scale = self._compute_fit_scale()
         self._set_zoom(self._effective_scale() * factor)
 
+    def _is_pannable(self) -> bool:
+        hbar = self.image_scroll.horizontalScrollBar()
+        vbar = self.image_scroll.verticalScrollBar()
+        return hbar.maximum() > hbar.minimum() or vbar.maximum() > vbar.minimum()
+
+    def _update_pan_cursor(self) -> None:
+        cursor = Qt.CursorShape.OpenHandCursor if self._is_pannable() else Qt.CursorShape.ArrowCursor
+        if self._panning:
+            cursor = Qt.CursorShape.ClosedHandCursor
+        for widget in (self.image_scroll.viewport(), self.image_label):
+            if widget is not None:
+                widget.setCursor(cursor)
+
+    def _scroll_pointer_anchor(self) -> tuple[float, float]:
+        """记录视口内滚动位置比例；缩放后以指针位置为锚点恢复滚动。"""
+        hbar = self.image_scroll.horizontalScrollBar()
+        vbar = self.image_scroll.verticalScrollBar()
+        hm = hbar.maximum() - hbar.minimum()
+        vm = vbar.maximum() - vbar.minimum()
+        return ((hbar.value() - hbar.minimum()) / hm if hm > 0 else 0.5,
+                (vbar.value() - vbar.minimum()) / vm if vm > 0 else 0.5)
+
+    def _restore_scroll_anchor(self, anchor: tuple[float, float]) -> None:
+        hbar = self.image_scroll.horizontalScrollBar()
+        vbar = self.image_scroll.verticalScrollBar()
+        hbar.setValue(hbar.minimum() + int(round(anchor[0] * (hbar.maximum() - hbar.minimum()))))
+        vbar.setValue(vbar.minimum() + int(round(anchor[1] * (vbar.maximum() - vbar.minimum()))))
+
     def eventFilter(self, obj, event) -> bool:  # noqa: N802
-        if event.type() == QEvent.Type.Wheel and obj in (self.image_scroll.viewport(), self.image_label):
-            delta = event.angleDelta().y()
-            if delta:
-                self._zoom_by(1.15 if delta > 0 else 1 / 1.15)
+        if obj in (self.image_scroll.viewport(), self.image_label):
+            etype = event.type()
+            if etype == QEvent.Type.Wheel:
+                delta = event.angleDelta().y()
+                if delta:
+                    self._zoom_by(1.15 if delta > 0 else 1 / 1.15)
+                    event.accept()
+                    return True
+            if etype == QEvent.Type.MouseButtonPress and event.button() in (
+                    Qt.MouseButton.LeftButton, Qt.MouseButton.MiddleButton):
+                if self._is_pannable():
+                    self._panning = True
+                    self._pan_start_global = event.globalPosition()
+                    self._pan_start_h = self.image_scroll.horizontalScrollBar().value()
+                    self._pan_start_v = self.image_scroll.verticalScrollBar().value()
+                    self._update_pan_cursor()
+                    event.accept()
+                    return True
+            elif etype == QEvent.Type.MouseMove and self._panning:
+                if self._pan_start_global is not None:
+                    delta = event.globalPosition() - self._pan_start_global
+                    self.image_scroll.horizontalScrollBar().setValue(self._pan_start_h - int(round(delta.x())))
+                    self.image_scroll.verticalScrollBar().setValue(self._pan_start_v - int(round(delta.y())))
+                event.accept()
+                return True
+            elif etype == QEvent.Type.MouseButtonRelease and self._panning and event.button() in (
+                    Qt.MouseButton.LeftButton, Qt.MouseButton.MiddleButton):
+                self._panning = False
+                self._pan_start_global = None
+                self._update_pan_cursor()
                 event.accept()
                 return True
         return super().eventFilter(obj, event)
@@ -1527,6 +1606,7 @@ class ImageViewerDialog(QDialog):
         self.image_label.setText("")
         self.image_label.setPixmap(scaled)
         self._update_zoom_label()
+        self._update_pan_cursor()
 
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)

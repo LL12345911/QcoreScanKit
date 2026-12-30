@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 from pathlib import Path
 from typing import Any, Optional
 
@@ -19,7 +20,7 @@ from ..errors import BlindWatermarkOptions
 from .common import (
     BaseTab, Card, ImagePreview, PathPicker, ResultPanel, copy_to_clipboard,
     first_image_path, make_button, make_label, make_scroll_body, make_text_edit,
-    open_path_external, save_image_smart,
+    open_path_external, save_image_smart, set_active,
 )
 
 
@@ -29,6 +30,8 @@ class BlindTab(BaseTab):
     def __init__(self, parent: Optional[QWidget], app: Any) -> None:
         super().__init__(parent, app)
         self._last_free_image: Optional[Image.Image] = None
+        self._last_free_bytes: Optional[bytes] = None
+        self._last_fixed_payload: Optional[bytes] = None
         self._build_ui()
         self._sync_fixed_source()
         self._sync_free_source()
@@ -43,7 +46,7 @@ class BlindTab(BaseTab):
 
         left = QVBoxLayout()
         left.setSpacing(10)
-        self.show_adv = QCheckBox("显示盲水印高级参数（d1 / d2 / 密码 / 快速模式 / 仅亮度 / 自适应强度）")
+        self.show_adv = QCheckBox("显示盲水印高级参数（d1 / d2 / 密码 / 画质开关 / 帧纠错 / 下采样鲁棒）")
         self.show_adv.toggled.connect(self._toggle_adv)
         left.addWidget(self.show_adv)
 
@@ -79,6 +82,31 @@ class BlindTab(BaseTab):
             flags.addWidget(cb)
         flags.addStretch(1)
         adv_layout.addLayout(flags, 2, 0, 1, 4)
+        flags_row2 = QHBoxLayout()
+        flags_row2.setSpacing(18)
+        self.visibility_cb = QCheckBox("可见性优化")
+        self.visibility_cb.setToolTip("visibilityOptimized：按视觉模型优化嵌入可见性")
+        self.texture_vis_cb = QCheckBox("纹理区可见性")
+        self.texture_vis_cb.setToolTip("textureVisibility：在纹理区域启用更强的可见性优化")
+        self.frame_ecc_cb = QCheckBox("帧纠错（≤44B）")
+        self.frame_ecc_cb.setToolTip("盲水印固定帧启用 Reed-Solomon 纠错；开启后固定帧载荷上限 44 字节，超过 58 字节的扩展水印不受影响")
+        self.frame_ecc_cb.toggled.connect(self._schedule_capacity)
+        for cb in (self.visibility_cb, self.texture_vis_cb, self.frame_ecc_cb):
+            flags_row2.addWidget(cb)
+        flags_row2.addStretch(1)
+        adv_layout.addLayout(flags_row2, 3, 0, 1, 4)
+        flags_row3 = QHBoxLayout()
+        flags_row3.setSpacing(18)
+        self.saturation_cb = QCheckBox("饱和余量")
+        self.saturation_cb.setToolTip("saturationHeadroom：降低高饱和区域截断导致的嵌入失真")
+        self.highlight_cb = QCheckBox("高光余量")
+        self.highlight_cb.setToolTip("highlightHeadroom：提高高光区域的亮度余量约束")
+        self.downscale_cb = QCheckBox("下采样鲁棒")
+        self.downscale_cb.setToolTip("downscaleRobust：0.5× 下采样后仍可提取")
+        for cb in (self.saturation_cb, self.highlight_cb, self.downscale_cb):
+            flags_row3.addWidget(cb)
+        flags_row3.addStretch(1)
+        adv_layout.addLayout(flags_row3, 4, 0, 1, 4)
         self.adv_box.setVisible(False)
         left.addWidget(self.adv_box)
 
@@ -128,7 +156,9 @@ class BlindTab(BaseTab):
         return blank, custom
 
     def _size_row(self, layout: QVBoxLayout, prefix: str) -> tuple[QSpinBox, QSpinBox]:
-        row = QHBoxLayout()
+        container = QWidget()
+        row = QHBoxLayout(container)
+        row.setContentsMargins(0, 0, 0, 0)
         row.addWidget(make_label("空白载体尺寸：宽", "muted"))
         w = QSpinBox()
         w.setRange(16, 20000)
@@ -142,7 +172,8 @@ class BlindTab(BaseTab):
         h.setSuffix(" px")
         row.addWidget(h)
         row.addStretch(1)
-        layout.addLayout(row)
+        layout.addWidget(container)
+        setattr(self, f"{prefix}_size_widget", container)
         w.valueChanged.connect(self._schedule_capacity)
         h.valueChanged.connect(self._schedule_capacity)
         setattr(self, f"{prefix}_w_spin", w)
@@ -157,13 +188,45 @@ class BlindTab(BaseTab):
         self.fixed_carrier = PathPicker(self, "已有图片", mode="open",
                                         on_change=lambda *_: self._schedule_capacity())
         layout.addWidget(self.fixed_carrier)
-        layout.addWidget(make_label("固定帧载荷（UTF-8，最多 58 字节）", "muted"))
+        fixed_mode_row = QHBoxLayout()
+        fixed_mode_row.addWidget(make_label("固定帧载荷类型", "muted"))
+        self.fixed_text_radio = QRadioButton("UTF-8 文本")
+        self.fixed_binary_radio = QRadioButton("二进制文件（≤58B）")
+        self.fixed_payload_group = QButtonGroup(self)
+        self.fixed_payload_group.addButton(self.fixed_text_radio, 0)
+        self.fixed_payload_group.addButton(self.fixed_binary_radio, 1)
+        self.fixed_text_radio.setChecked(True)
+        self.fixed_text_radio.toggled.connect(self._sync_fixed_payload_mode)
+        fixed_mode_row.addWidget(self.fixed_text_radio)
+        fixed_mode_row.addWidget(self.fixed_binary_radio)
+        fixed_mode_row.addStretch(1)
+        layout.addLayout(fixed_mode_row)
+        self.fixed_payload_stack = QStackedWidget()
+        self.fixed_payload_stack.setMinimumHeight(96)
+        fixed_text_page = QWidget()
+        fixed_text_layout = QVBoxLayout(fixed_text_page)
+        fixed_text_layout.setContentsMargins(0, 0, 0, 0)
+        fixed_text_layout.setSpacing(4)
+        fixed_text_layout.addWidget(make_label("固定帧文本载荷（UTF-8）", "muted"))
         self.fixed_payload = make_text_edit("输入固定帧载荷…")
         self.fixed_payload.setMinimumHeight(64)
         self.fixed_payload.setMaximumHeight(90)
         self.fixed_payload.setPlainText("QcoreScanKit-固定帧盲水印")
         self.fixed_payload.textChanged.connect(self._schedule_capacity)
-        layout.addWidget(self.fixed_payload)
+        fixed_text_layout.addWidget(self.fixed_payload)
+        fixed_bin_page = QWidget()
+        fixed_bin_layout = QVBoxLayout(fixed_bin_page)
+        fixed_bin_layout.setContentsMargins(0, 0, 0, 0)
+        fixed_bin_layout.setSpacing(4)
+        self.fixed_binary_picker = PathPicker(self, "二进制载荷文件", mode="open",
+                                              on_change=lambda *_: self._schedule_capacity())
+        fixed_bin_layout.addWidget(self.fixed_binary_picker)
+        self.fixed_binary_info_label = make_label("可嵌入任意二进制数据（含图片/压缩包片段），固定帧上限 58 字节（开启帧纠错为 44 字节）", "hint")
+        self.fixed_binary_info_label.setWordWrap(True)
+        fixed_bin_layout.addWidget(self.fixed_binary_info_label)
+        self.fixed_payload_stack.addWidget(fixed_text_page)
+        self.fixed_payload_stack.addWidget(fixed_bin_page)
+        layout.addWidget(self.fixed_payload_stack)
         self.fixed_capacity_label = make_label("", "muted")
         self.fixed_capacity_label.setWordWrap(True)
         layout.addWidget(self.fixed_capacity_label)
@@ -191,8 +254,12 @@ class BlindTab(BaseTab):
         ext_row = QHBoxLayout()
         self.fixed_extract_btn = make_button("提取固定帧盲水印", "secondary", self._run_fixed_extract)
         self.fixed_copy_extract_btn = make_button("复制结果", "ghost", lambda: self._copy_current_info())
+        self.fixed_save_payload_btn = make_button("保存二进制载荷…", "secondary",
+                                                   self._save_fixed_extracted_payload)
+        set_active(self.fixed_save_payload_btn, False)
         ext_row.addWidget(self.fixed_extract_btn)
         ext_row.addWidget(self.fixed_copy_extract_btn)
+        ext_row.addWidget(self.fixed_save_payload_btn)
         ext_row.addStretch(1)
         layout.addLayout(ext_row)
 
@@ -213,12 +280,14 @@ class BlindTab(BaseTab):
         self.free_raw_radio = QRadioButton("原始字符串")
         self.free_bits_radio = QRadioButton("比特流")
         self.free_image_radio = QRadioButton("水印图片")
+        self.free_binary_radio = QRadioButton("二进制文件")
         self.free_mode_group = QButtonGroup(self)
         self.free_mode_group.addButton(self.free_raw_radio, 0)
         self.free_mode_group.addButton(self.free_bits_radio, 1)
         self.free_mode_group.addButton(self.free_image_radio, 2)
+        self.free_mode_group.addButton(self.free_binary_radio, 3)
         self.free_raw_radio.setChecked(True)
-        for rb in (self.free_raw_radio, self.free_bits_radio, self.free_image_radio):
+        for rb in (self.free_raw_radio, self.free_bits_radio, self.free_image_radio, self.free_binary_radio):
             rb.toggled.connect(self._switch_free_mode)
             mode_row.addWidget(rb)
         mode_row.addStretch(1)
@@ -266,6 +335,17 @@ class BlindTab(BaseTab):
         self.free_image_info_label.setWordWrap(True)
         img_layout.addWidget(self.free_image_info_label)
         self.free_mode_stack.addWidget(img_page)
+        bin_page = QWidget()
+        bin_layout = QVBoxLayout(bin_page)
+        bin_layout.setContentsMargins(0, 4, 0, 0)
+        bin_layout.setSpacing(4)
+        self.free_binary_picker = PathPicker(self, "二进制数据文件", mode="open",
+                                             on_change=lambda *_: self._update_free_info_vars())
+        bin_layout.addWidget(self.free_binary_picker)
+        self.free_binary_info_label = make_label("任意文件会按原始字节展开为 0/1 比特并嵌入（提取时使用文件字节数 × 8 作为 bitCount）", "hint")
+        self.free_binary_info_label.setWordWrap(True)
+        bin_layout.addWidget(self.free_binary_info_label)
+        self.free_mode_stack.addWidget(bin_page)
         layout.addWidget(self.free_mode_stack)
 
         self.free_output = PathPicker(self, "保存为", mode="save",
@@ -300,23 +380,37 @@ class BlindTab(BaseTab):
         self.free_extract_w_edit.setFixedWidth(100)
         self.free_extract_h_edit = QLineEdit("")
         self.free_extract_h_edit.setFixedWidth(100)
-        params.addWidget(make_label("文本 bitCount", "muted"), 0, 0)
+        self.free_extract_binary_bits_edit = QLineEdit("")
+        self.free_extract_binary_bits_edit.setFixedWidth(100)
+        self.free_extract_raw_bits_label = make_label("文本 bitCount", "muted")
+        self.free_extract_bits_count_label = make_label("比特流 bitCount", "muted")
+        self.free_extract_w_label = make_label("水印宽", "muted")
+        self.free_extract_h_label = make_label("水印高", "muted")
+        self.free_extract_binary_bits_label = make_label("二进制 bitCount", "muted")
+        params.addWidget(self.free_extract_raw_bits_label, 0, 0)
         params.addWidget(self.free_extract_raw_bits_edit, 0, 1)
-        params.addWidget(make_label("比特流 bitCount", "muted"), 0, 2)
+        params.addWidget(self.free_extract_bits_count_label, 0, 2)
         params.addWidget(self.free_extract_bits_count_edit, 0, 3)
-        params.addWidget(make_label("水印宽", "muted"), 1, 0)
+        params.addWidget(self.free_extract_w_label, 1, 0)
         params.addWidget(self.free_extract_w_edit, 1, 1)
-        params.addWidget(make_label("水印高", "muted"), 1, 2)
+        params.addWidget(self.free_extract_h_label, 1, 2)
         params.addWidget(self.free_extract_h_edit, 1, 3)
+        params.addWidget(self.free_extract_binary_bits_label, 2, 0)
+        params.addWidget(self.free_extract_binary_bits_edit, 2, 1)
         params.setColumnStretch(4, 1)
         layout.addLayout(params)
         ext_row = QHBoxLayout()
         self.free_extract_btn = make_button("提取自由水印", "secondary", self._run_free_extract)
         self.free_copy_extract_btn = make_button("复制结果", "ghost", lambda: self._copy_current_info())
-        self.free_save_img_btn = make_button("保存提取的水印图片…", "secondary", self._save_free_extracted_image)
+        self.free_save_img_btn = make_button("保存水印图片…", "secondary", self._save_free_extracted_image)
+        self.free_save_bytes_btn = make_button("保存二进制数据…", "secondary",
+                                               self._save_free_extracted_bytes)
+        set_active(self.free_save_img_btn, False)
+        set_active(self.free_save_bytes_btn, False)
         ext_row.addWidget(self.free_extract_btn)
         ext_row.addWidget(self.free_copy_extract_btn)
         ext_row.addWidget(self.free_save_img_btn)
+        ext_row.addWidget(self.free_save_bytes_btn)
         ext_row.addStretch(1)
         layout.addLayout(ext_row)
 
@@ -343,6 +437,12 @@ class BlindTab(BaseTab):
             fast_mode=bool(self.fast_mode_cb.isChecked()),
             luma_only=bool(self.luma_only_cb.isChecked()),
             adaptive_strength=bool(self.adaptive_cb.isChecked()),
+            visibility_optimized=bool(self.visibility_cb.isChecked()),
+            texture_visibility=bool(self.texture_vis_cb.isChecked()),
+            frame_ecc=bool(self.frame_ecc_cb.isChecked()),
+            saturation_headroom=bool(self.saturation_cb.isChecked()),
+            highlight_headroom=bool(self.highlight_cb.isChecked()),
+            downscale_robust=bool(self.downscale_cb.isChecked()),
         )
 
     # ------------------------------------------------------------------ 拖拽与来源
@@ -369,16 +469,36 @@ class BlindTab(BaseTab):
 
     def _sync_fixed_source(self, *_args) -> None:
         custom = self.fixed_custom_radio.isChecked()
-        self.fixed_carrier.setEnabled(custom)
-        self.fixed_w_spin.setEnabled(not custom)
-        self.fixed_h_spin.setEnabled(not custom)
+        set_active(self.fixed_carrier, custom)
+        set_active(self.fixed_size_widget, not custom)
         self._update_capacity()
+
+    def _sync_fixed_payload_mode(self, *_args) -> None:
+        binary = bool(self.fixed_binary_radio.isChecked())
+        self.fixed_payload_stack.setCurrentIndex(1 if binary else 0)
+        self._schedule_capacity()
+
+    def _fixed_payload_limit(self) -> int:
+        return 44 if self.frame_ecc_cb.isChecked() else blind.BLIND_PAYLOAD_BYTES
+
+    def _fixed_payload_bytes(self) -> bytes:
+        if self.fixed_binary_radio.isChecked():
+            path = self.fixed_binary_picker.get()
+            if not path or not Path(path).exists():
+                raise ValueError("请选择有效的二进制载荷文件")
+            data = Path(path).read_bytes()
+            if not data:
+                raise ValueError("二进制载荷文件为空")
+            return data
+        text = self.fixed_payload.toPlainText()
+        if not text:
+            raise ValueError("请输入固定帧载荷")
+        return text.encode("utf-8")
 
     def _sync_free_source(self, *_args) -> None:
         custom = self.free_custom_radio.isChecked()
-        self.free_carrier.setEnabled(custom)
-        self.free_w_spin.setEnabled(not custom)
-        self.free_h_spin.setEnabled(not custom)
+        set_active(self.free_carrier, custom)
+        set_active(self.free_size_widget, not custom)
         self._update_capacity()
 
     def _switch_free_mode(self, *_args) -> None:
@@ -387,7 +507,21 @@ class BlindTab(BaseTab):
             idx = 1
         elif self.free_image_radio.isChecked():
             idx = 2
+        elif self.free_binary_radio.isChecked():
+            idx = 3
         self.free_mode_stack.setCurrentIndex(idx)
+        param_groups = {
+            0: (self.free_extract_raw_bits_label, self.free_extract_raw_bits_edit),
+            1: (self.free_extract_bits_count_label, self.free_extract_bits_count_edit),
+            2: (self.free_extract_w_label, self.free_extract_w_edit,
+                self.free_extract_h_label, self.free_extract_h_edit),
+            3: (self.free_extract_binary_bits_label, self.free_extract_binary_bits_edit),
+        }
+        for mode_idx, widgets in param_groups.items():
+            for widget in widgets:
+                set_active(widget, mode_idx == idx)
+        set_active(self.free_save_img_btn, idx == 2 and self._last_free_image is not None)
+        set_active(self.free_save_bytes_btn, idx == 3 and self._last_free_bytes is not None)
         self._update_free_info_vars()
 
     # ------------------------------------------------------------------ 容量与提示
@@ -438,6 +572,16 @@ class BlindTab(BaseTab):
                 self.free_image_info_label.setText(f"水印图片无法读取：{exc}")
         else:
             self.free_image_info_label.setText("水印图片会按灰度>128 转为 0/1 比特并嵌入其全部像素位")
+        bin_path = self.free_binary_picker.get()
+        if bin_path and Path(bin_path).exists():
+            try:
+                size = Path(bin_path).stat().st_size
+                self.free_binary_info_label.setText(
+                    f"二进制文件 {Path(bin_path).name}：{size} 字节，共 {size * 8} 比特（提取时填入该 bitCount）")
+            except Exception as exc:  # noqa: BLE001
+                self.free_binary_info_label.setText(f"二进制文件无法读取：{exc}")
+        else:
+            self.free_binary_info_label.setText("任意文件会按原始字节展开为 0/1 比特并嵌入（提取时使用文件字节数 × 8 作为 bitCount）")
 
     def _update_capacity(self) -> None:
         try:
@@ -457,14 +601,23 @@ class BlindTab(BaseTab):
                 fw, fh = int(self.fixed_w_spin.value()), int(self.fixed_h_spin.value())
             if fw > 0 and fh > 0:
                 blocks = blind._block_count_for_size(fw, fh)  # noqa: SLF001
-                payload = self.fixed_payload.toPlainText()
-                nbytes = len(payload.encode("utf-8"))
-                need_bits = (blind.BLIND_LEGACY_FRAME_BITS if nbytes <= blind.BLIND_LEGACY_PAYLOAD_BYTES
-                             else blind.BLIND_FRAME_BITS)
-                ok = blocks >= need_bits
+                if self.fixed_binary_radio.isChecked():
+                    try:
+                        nbytes = len(self._fixed_payload_bytes())
+                    except Exception:  # noqa: BLE001
+                        nbytes = 0
+                else:
+                    nbytes = len(self.fixed_payload.toPlainText().encode("utf-8"))
+                limit = self._fixed_payload_limit()
+                ecc = bool(self.frame_ecc_cb.isChecked())
+                need_bits = (blind.BLIND_ECC_FRAME_BITS if ecc
+                             else (blind.BLIND_LEGACY_FRAME_BITS
+                                   if nbytes <= blind.BLIND_LEGACY_PAYLOAD_BYTES
+                                   else blind.BLIND_FRAME_BITS))
+                ok = blocks >= need_bits and nbytes <= limit
                 self.fixed_capacity_label.setText(
-                    f"载荷 {nbytes} 字节（上限 {blind.BLIND_PAYLOAD_BYTES}）   载体 {fw}×{fh}："
-                    f"分块数 {blocks}，需要 {need_bits} 块（{'满足' if ok else '不足，请放大尺寸'}）"
+                    f"载荷 {nbytes} 字节（上限 {limit}）   载体 {fw}×{fh}："
+                    f"分块数 {blocks}，需要 {need_bits} 块（{'满足' if ok else '不足，请放大尺寸或缩短载荷'}）"
                 )
             else:
                 self.fixed_capacity_label.setText("请填写尺寸或选择有效载体图片")
@@ -532,18 +685,20 @@ class BlindTab(BaseTab):
         if self.app.busy:
             self.toast("已有后台任务正在运行，请等待完成或取消", "warning")
             return
-        payload = self.fixed_payload.toPlainText()
-        if not payload:
-            self._write_info("请输入固定帧载荷", "error")
-            self.toast("请输入固定帧载荷", "error")
-            return
-        data = payload.encode("utf-8")
-        if len(data) > blind.BLIND_PAYLOAD_BYTES:
-            self._write_info(f"固定帧最多 {blind.BLIND_PAYLOAD_BYTES} 字节，当前 {len(data)} 字节", "error")
-            self.toast("固定帧载荷过长", "error")
+        try:
+            data = self._fixed_payload_bytes()
+        except Exception as exc:  # noqa: BLE001
+            self._write_info(str(exc), "error")
+            self.toast(str(exc), "error")
             return
         try:
             opts = self._blind_options()
+            limit = self._fixed_payload_limit()
+            if len(data) > limit:
+                extra = "（已开启 frameEcc 帧纠错）" if opts.frame_ecc else ""
+                self._write_info(f"固定帧最多 {limit} 字节{extra}，当前 {len(data)} 字节", "error")
+                self.toast("固定帧载荷过长", "error")
+                return
             out_path = self._ensure_output(self.fixed_output, "blind_fixed.png")
             custom = self.fixed_custom_radio.isChecked()
             carrier_path = self.fixed_carrier.get() if custom else ""
@@ -559,21 +714,22 @@ class BlindTab(BaseTab):
         def worker():
             if custom:
                 carrier = load_image(carrier_path)
-                out = blind.embed_image(carrier, payload, opts)
+                out = blind.embed_image_data(carrier, data, opts)
             else:
-                out = blind.create_carrier_image(payload, w, h, opts)
+                out = blind.create_carrier_image_data(data, w, h, opts)
             saved = save_image_smart(out, out_path)
-            return {"path": saved, "size": out.size, "payload_bytes": len(data)}
+            return {"path": saved, "size": out.size, "payload_bytes": len(data),
+                    "binary": bool(self.fixed_binary_radio.isChecked())}
 
         self._fixed_gen_text = "正在生成固定帧盲水印…"
-        self.fixed_gen_btn.setEnabled(False)
+        set_active(self.fixed_gen_btn, False)
         started = self.run_task("生成固定帧盲水印", worker, on_success=self._on_fixed_generated,
                                 on_error=self._on_fixed_generate_error, cancelable=False)
         if not started:
-            self.fixed_gen_btn.setEnabled(True)
+            set_active(self.fixed_gen_btn, True)
 
     def _on_fixed_generated(self, info: dict) -> None:
-        self.fixed_gen_btn.setEnabled(True)
+        set_active(self.fixed_gen_btn, True)
         try:
             self.preview.set_image(info["path"])
         except Exception:  # noqa: BLE001
@@ -595,7 +751,7 @@ class BlindTab(BaseTab):
         self.app.emit("result", "blind_fixed_generate", info)
 
     def _on_fixed_generate_error(self, exc: Exception, tb: str) -> None:
-        self.fixed_gen_btn.setEnabled(True)
+        set_active(self.fixed_gen_btn, True)
         msg = getattr(exc, "message", str(exc))
         self._fixed_gen_text = f"生成失败：{msg}"
         self._write_info(f"生成失败：{msg}", "error")
@@ -626,13 +782,22 @@ class BlindTab(BaseTab):
                 raise RuntimeError("未检测到固定帧盲水印")
             return res
 
-        self.fixed_extract_btn.setEnabled(False)
+        self._last_fixed_payload = None
+        set_active(self.fixed_save_payload_btn, False)
+        set_active(self.fixed_extract_btn, False)
         self.run_task("提取固定帧盲水印", worker, on_success=self._on_fixed_extracted,
                       on_error=self._on_fixed_extract_failed, cancelable=False)
 
     def _on_fixed_extracted(self, res: Any) -> None:
-        self.fixed_extract_btn.setEnabled(True)
-        text = res.text or ""
+        set_active(self.fixed_extract_btn, True)
+        self._last_fixed_payload = bytes(res.payload_data)
+        set_active(self.fixed_save_payload_btn, bool(self._last_fixed_payload))
+        is_text = res.text is not None
+        text = res.text if is_text else (
+            f"二进制载荷（非 UTF-8 文本），{len(res.payload_data)} 字节\n"
+            f"HEX：{res.payload_data.hex()}\n"
+            f"Base64：{base64.b64encode(res.payload_data).decode('ascii')}"
+        )
         try:
             self.preview.set_image(self.fixed_extract_picker.get())
         except Exception:  # noqa: BLE001
@@ -641,18 +806,19 @@ class BlindTab(BaseTab):
             text,
             "success",
             details=[
+                ("载荷类型", "UTF-8 文本" if is_text else "二进制数据"),
                 ("valid", str(res.valid)), ("confidence", f"{res.confidence:.4f}"),
                 ("block_count", str(res.block_count)), ("frame_bits", str(res.frame_bits)),
                 ("payload 字节数", str(len(res.payload_data))), ("payload hex", res.payload_data.hex()),
             ],
         )
         self._fixed_gen_text = text
-        self.log(f"固定帧盲水印提取成功：{text}")
+        self.log(f"固定帧盲水印提取成功：{len(res.payload_data)} 字节（{'文本' if is_text else '二进制'}）")
         self.toast("固定帧盲水印提取成功", "success")
         self.app.emit("result", "blind_fixed_extract", res.json_dict())
 
     def _on_fixed_extract_failed(self, exc: Exception, tb: str) -> None:
-        self.fixed_extract_btn.setEnabled(True)
+        set_active(self.fixed_extract_btn, True)
         msg = getattr(exc, "message", str(exc))
         self._fixed_gen_text = f"提取失败：{msg}"
         self._write_info(f"提取失败：{msg}", "error")
@@ -672,18 +838,28 @@ class BlindTab(BaseTab):
             bits = None
             wm_path = ""
             wm_size = (0, 0)
+            binary_data = b""
+            binary_name = ""
             if mode == 0:
                 raw_text = self.free_raw_text.toPlainText()
                 if not raw_text:
                     raise ValueError("自由水印文本不能为空")
             elif mode == 1:
                 bits = self._parsed_free_bits()
-            else:
+            elif mode == 2:
                 wm_path = self.free_wm_picker.get()
                 if not wm_path or not Path(wm_path).exists():
                     raise ValueError("请选择水印图片")
                 with Image.open(wm_path) as wm:
                     wm_size = (wm.width, wm.height)
+            else:
+                bin_path = self.free_binary_picker.get()
+                if not bin_path or not Path(bin_path).exists():
+                    raise ValueError("请选择二进制数据文件")
+                binary_data = Path(bin_path).read_bytes()
+                binary_name = Path(bin_path).name
+                if not binary_data:
+                    raise ValueError("二进制数据文件为空")
             custom = self.free_custom_radio.isChecked()
             carrier_path = self.free_carrier.get() if custom else ""
             if custom and not carrier_path:
@@ -708,39 +884,46 @@ class BlindTab(BaseTab):
                 out = blind.embed_bits(carrier, bits, opts)
                 bit_count = int(len(bits))
                 extracted_text = None
-            else:
+            elif mode == 2:
                 wm_img = Image.open(wm_path)
                 wm_img.load()
                 out = blind.embed_watermark_image(carrier, wm_img, opts)
                 bit_count = int(wm_size[0] * wm_size[1])
                 extracted_text = None
+            else:
+                out = blind.embed_bytes(carrier, binary_data, opts)
+                bit_count = int(len(binary_data) * 8)
+                extracted_text = None
             saved = save_image_smart(out, out_path)
             return {"path": saved, "size": out.size, "mode": mode, "bit_count": bit_count,
-                    "raw_text": extracted_text, "wm_size": wm_size}
+                    "raw_text": extracted_text, "wm_size": wm_size,
+                    "binary_name": binary_name, "binary_size": len(binary_data)}
 
-        self.free_gen_btn.setEnabled(False)
+        set_active(self.free_gen_btn, False)
         self._free_gen_text = "正在生成自由水印…"
         started = self.run_task("生成自由水印", worker, on_success=self._on_free_generated,
                                 on_error=self._on_free_generate_error, cancelable=False)
         if not started:
-            self.free_gen_btn.setEnabled(True)
+            set_active(self.free_gen_btn, True)
 
     def _on_free_generated(self, info: dict) -> None:
-        self.free_gen_btn.setEnabled(True)
+        set_active(self.free_gen_btn, True)
         try:
             self.preview.set_image(info["path"])
         except Exception:  # noqa: BLE001
             pass
         self.free_extract_picker.set(info["path"], notify=False)
         mode = info["mode"]
-        mode_name = {0: "原始字符串", 1: "比特流", 2: "水印图片"}[mode]
+        mode_name = {0: "原始字符串", 1: "比特流", 2: "水印图片", 3: "二进制文件"}[mode]
         if mode == 0:
             self.free_extract_raw_bits_edit.setText(str(info["bit_count"]))
         elif mode == 1:
             self.free_extract_bits_count_edit.setText(str(info["bit_count"]))
-        else:
+        elif mode == 2:
             self.free_extract_w_edit.setText(str(info["wm_size"][0]))
             self.free_extract_h_edit.setText(str(info["wm_size"][1]))
+        else:
+            self.free_extract_binary_bits_edit.setText(str(info["bit_count"]))
         self._free_gen_text = info["path"]
         self._write_info(
             f"自由水印生成成功（{mode_name}）\n输出：{info['path']}\n尺寸：{info['size'][0]} × {info['size'][1]}\n"
@@ -757,7 +940,7 @@ class BlindTab(BaseTab):
         self.app.emit("result", "blind_free_generate", info)
 
     def _on_free_generate_error(self, exc: Exception, tb: str) -> None:
-        self.free_gen_btn.setEnabled(True)
+        set_active(self.free_gen_btn, True)
         msg = getattr(exc, "message", str(exc))
         self._free_gen_text = f"生成失败：{msg}"
         self._write_info(f"生成失败：{msg}", "error")
@@ -784,11 +967,15 @@ class BlindTab(BaseTab):
                 i_bits = int(self.free_extract_bits_count_edit.text().strip())
                 if i_bits <= 0:
                     raise ValueError("比特流 bitCount 必须大于 0")
-            else:
+            elif mode == 2:
                 iw = int(self.free_extract_w_edit.text().strip())
                 ih = int(self.free_extract_h_edit.text().strip())
                 if iw <= 0 or ih <= 0:
                     raise ValueError("水印图片宽高必须大于 0")
+            else:
+                bin_bits = int(self.free_extract_binary_bits_edit.text().strip())
+                if bin_bits <= 0:
+                    raise ValueError("二进制 bitCount 必须大于 0")
         except Exception as exc:  # noqa: BLE001
             self._write_info(f"参数错误：{exc}", "error")
             self.toast(f"参数错误：{exc}", "error")
@@ -803,15 +990,22 @@ class BlindTab(BaseTab):
             if mode == 1:
                 res = blind.extract_raw_result(img, i_bits, opts)
                 return {"mode": 1, "raw": res}
-            wm = blind.extract_watermark_image(img, iw, ih, opts)
-            return {"mode": 2, "image": wm}
+            if mode == 2:
+                wm = blind.extract_watermark_image(img, iw, ih, opts)
+                return {"mode": 2, "image": wm}
+            return {"mode": 3, "bytes": blind.extract_bytes(img, bin_bits, opts),
+                    "bit_count": bin_bits}
 
-        self.free_extract_btn.setEnabled(False)
+        self._last_free_image = None
+        self._last_free_bytes = None
+        set_active(self.free_save_img_btn, False)
+        set_active(self.free_save_bytes_btn, False)
+        set_active(self.free_extract_btn, False)
         self.run_task("提取自由水印", worker, on_success=self._on_free_extracted,
                       on_error=self._on_free_extract_failed, cancelable=False)
 
     def _on_free_extracted(self, data: dict) -> None:
-        self.free_extract_btn.setEnabled(True)
+        set_active(self.free_extract_btn, True)
         try:
             self.preview.set_image(self.free_extract_picker.get())
         except Exception:  # noqa: BLE001
@@ -819,6 +1013,8 @@ class BlindTab(BaseTab):
         if data["mode"] == 2:
             wm = data["image"]
             self._last_free_image = wm
+            set_active(self.free_save_img_btn, True)
+            set_active(self.free_save_bytes_btn, False)
             self._write_info(
                 f"已提取水印图片：{wm.width} × {wm.height}（灰度图），可点击“保存提取的水印图片…”保存",
                 "success",
@@ -826,6 +1022,22 @@ class BlindTab(BaseTab):
             )
             self.log(f"自由水印图片提取成功：{wm.width}×{wm.height}")
             self.toast("水印图片提取成功", "success")
+            return
+        if data["mode"] == 3:
+            raw_bytes = bytes(data["bytes"])
+            self._last_free_bytes = raw_bytes
+            set_active(self.free_save_img_btn, False)
+            set_active(self.free_save_bytes_btn, True)
+            self._free_gen_text = raw_bytes.hex()
+            self._write_info(
+                f"已提取二进制数据：{len(raw_bytes)} 字节\nHEX：{raw_bytes.hex()}\n"
+                f"Base64：{base64.b64encode(raw_bytes).decode('ascii')}",
+                "success",
+                details=[("模式", "二进制文件"), ("字节数", str(len(raw_bytes))),
+                         ("bit_count", str(data["bit_count"])), ("HEX", raw_bytes.hex())],
+            )
+            self.log(f"自由水印二进制提取成功：{len(raw_bytes)} 字节（{data['bit_count']} 比特）")
+            self.toast("二进制数据提取成功，可点击“保存提取的二进制数据…”", "success")
             return
         res = data["raw"]
         if data["mode"] == 0:
@@ -851,12 +1063,46 @@ class BlindTab(BaseTab):
         self.app.emit("result", "blind_free_extract", res.json_dict())
 
     def _on_free_extract_failed(self, exc: Exception, tb: str) -> None:
-        self.free_extract_btn.setEnabled(True)
+        set_active(self.free_extract_btn, True)
         msg = getattr(exc, "message", str(exc))
         self._free_gen_text = f"提取失败：{msg}"
         self._write_info(f"提取失败：{msg}", "error")
         self.log(f"自由水印提取失败：{msg}\n{tb}")
         self.toast(f"提取失败：{msg}", "error")
+
+    def _save_fixed_extracted_payload(self) -> None:
+        if not self._last_fixed_payload:
+            self.toast("尚无可保存的二进制载荷，请先提取固定帧盲水印", "warning")
+            return
+        base = str(self.config.get("default_output_dir", "") or "") or str(Path.home())
+        path, _ = QFileDialog.getSaveFileName(self, "保存提取的二进制载荷",
+                                              str(Path(base) / "extracted_payload.bin"),
+                                              "二进制文件 (*.bin);;所有文件 (*)")
+        if not path:
+            return
+        try:
+            Path(path).write_bytes(self._last_fixed_payload)
+            self.log(f"提取的二进制载荷已保存：{path}")
+            self.toast("已保存提取的二进制载荷", "success")
+        except Exception as exc:  # noqa: BLE001
+            self.toast(f"保存失败：{exc}", "error")
+
+    def _save_free_extracted_bytes(self) -> None:
+        if self._last_free_bytes is None:
+            self.toast("尚无可保存的二进制数据，请先在二进制模式执行提取", "warning")
+            return
+        base = str(self.config.get("default_output_dir", "") or "") or str(Path.home())
+        path, _ = QFileDialog.getSaveFileName(self, "保存提取的二进制数据",
+                                              str(Path(base) / "extracted_data.bin"),
+                                              "二进制文件 (*.bin);;所有文件 (*)")
+        if not path:
+            return
+        try:
+            Path(path).write_bytes(self._last_free_bytes)
+            self.log(f"提取的二进制数据已保存：{path}")
+            self.toast("已保存提取的二进制数据", "success")
+        except Exception as exc:  # noqa: BLE001
+            self.toast(f"保存失败：{exc}", "error")
 
     def _save_free_extracted_image(self) -> None:
         if self._last_free_image is None:

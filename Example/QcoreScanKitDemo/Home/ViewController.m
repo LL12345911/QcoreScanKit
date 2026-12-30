@@ -434,7 +434,7 @@ typedef NS_ENUM(NSInteger, QCDemoImagePickerMode) {
 - (UIButton *)watermarkPageButton {
     if (!_watermarkPageButton) {
         _watermarkPageButton = [[QCDemoCardButton alloc] initWithTitle:@"水印码（生成 / 提取）"
-                                                              subtitle:@"隐藏式数字水印独立页面，支持标准 DCT / 抗攻击盲水印生成与提取"
+                                                              subtitle:@"隐藏式数字水印独立页面，支持标准 DCT / 抗攻击盲水印 / 多层叠加 / 下采样鲁棒"
                                                               iconName:@"lock.doc"
                                                            accentColor:[UIColor systemPurpleColor]];
         [_watermarkPageButton addTarget:self action:@selector(openWatermarkPage) forControlEvents:UIControlEventTouchUpInside];

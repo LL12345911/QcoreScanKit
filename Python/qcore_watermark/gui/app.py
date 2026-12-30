@@ -20,7 +20,8 @@ from PySide6.QtWidgets import (
 
 from .common import (
     BaseTab, CurrentImageChip, ThemeManager, ToastLabel, asset_icon, asset_path, asset_pixmap,
-    copy_to_clipboard, first_image_path, is_image_path, nav_icon, open_path_external, tinted_icon,
+    copy_to_clipboard, first_image_path, is_image_path, nav_icon, open_path_external,
+    set_active, tinted_icon,
 )
 from .config import (
     DEFAULT_MIN_WINDOW_HEIGHT, DEFAULT_MIN_WINDOW_WIDTH, GuiConfig, MIN_WINDOW_HEIGHT_RANGE,
@@ -464,7 +465,7 @@ class WatermarkApp(QMainWindow):
         self.progress.setValue(0)
         status_layout.addWidget(self.progress)
         self.cancel_btn = QPushButton("取消任务")
-        self.cancel_btn.setEnabled(False)
+        set_active(self.cancel_btn, False)
         self.cancel_btn.clicked.connect(self.cancel_current)
         status_layout.addWidget(self.cancel_btn)
         self.log_toggle_btn = QPushButton("▸ 运行日志")
@@ -849,7 +850,7 @@ class WatermarkApp(QMainWindow):
         self.progress.setValue(0)
         self.status_label.setText(f"{title}中…")
         self._set_task_badge(f"● {title}", "warning")
-        self.cancel_btn.setEnabled(bool(cancelable))
+        set_active(self.cancel_btn, bool(cancelable))
         thread = TaskThread(worker, self)
         self._thread = thread
         thread.succeeded.connect(lambda result, t=title, cb=on_success: self._on_task_success(t, cb, result))
@@ -861,7 +862,7 @@ class WatermarkApp(QMainWindow):
 
     def _reset_task_state(self) -> None:
         self.busy = False
-        self.cancel_btn.setEnabled(False)
+        set_active(self.cancel_btn, False)
         self.progress.setValue(0)
         self._set_task_badge("● 就绪", "success")
         self._thread = None
@@ -909,6 +910,7 @@ class WatermarkApp(QMainWindow):
         if not self.busy:
             return
         self.cancel_event.set()
+        set_active(self.cancel_btn, False)
         self.status_label.setText("正在取消任务…")
         self.log("已请求取消当前任务")
 

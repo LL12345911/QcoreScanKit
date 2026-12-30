@@ -14,7 +14,7 @@ from typing import Any, Optional
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QAbstractItemView, QButtonGroup, QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog,
-    QGridLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QPlainTextEdit,
+    QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit,
     QProgressBar, QRadioButton, QSpinBox, QSplitter, QStackedWidget, QTreeWidget,
     QTreeWidgetItem, QVBoxLayout, QWidget,
 )
@@ -23,8 +23,8 @@ from .. import api_batch
 from ..api_batch import ApiBatchConfig, ApiBatchError
 from .common import (
     BaseTab, Card, ImagePreview, ResultPanel, asset_pixmap, copy_to_clipboard,
-    format_bytes, make_button, make_label, make_scroll_body, make_text_edit,
-    open_path_external, parse_float, parse_int, save_image_to_path,
+    format_bytes, make_button, make_columns_resizable, make_label, make_scroll_body,
+    make_text_edit, open_path_external, parse_float, parse_int, save_image_to_path, set_active,
 )
 
 PAGINATION_MODES = [
@@ -316,7 +316,7 @@ class ApiBatchTab(BaseTab):
         self.run_btn = make_button("开始请求并提取", "primary", self._run)
         self.preview_btn = make_button("解析第一页预览", "secondary", self._preview)
         self.cancel_btn = make_button("取消", "secondary", self._cancel)
-        self.cancel_btn.setEnabled(False)
+        set_active(self.cancel_btn, False)
         self.clear_results_btn = make_button("清空结果", "secondary", self._clear_results)
         for btn in (self.run_btn, self.preview_btn, self.cancel_btn, self.clear_results_btn):
             action_row.addWidget(btn)
@@ -355,9 +355,9 @@ class ApiBatchTab(BaseTab):
         self.export_csv_btn = make_button("导出 CSV…", "secondary", lambda: self._export("csv"))
         self.save_all_images_btn = make_button("保存全部图片…", "secondary", self._save_all_images)
         self.copy_all_btn = make_button("复制全部水印文本", "secondary", self._copy_all_texts)
-        self.export_json_btn.setEnabled(False)
-        self.export_csv_btn.setEnabled(False)
-        self.save_all_images_btn.setEnabled(False)
+        set_active(self.export_json_btn, False)
+        set_active(self.export_csv_btn, False)
+        set_active(self.save_all_images_btn, False)
         tools.addWidget(self.export_json_btn)
         tools.addWidget(self.export_csv_btn)
         tools.addWidget(self.save_all_images_btn)
@@ -373,8 +373,8 @@ class ApiBatchTab(BaseTab):
         exp_row.addWidget(self.export_path_label, 1)
         self.open_export_btn = make_button("打开文件", "secondary", self._open_export_file)
         self.reveal_export_btn = make_button("打开所在目录", "secondary", self._reveal_export_file)
-        self.open_export_btn.setEnabled(False)
-        self.reveal_export_btn.setEnabled(False)
+        set_active(self.open_export_btn, False)
+        set_active(self.reveal_export_btn, False)
         exp_row.addWidget(self.open_export_btn)
         exp_row.addWidget(self.reveal_export_btn)
         self.result_card.body.addLayout(exp_row)
@@ -403,13 +403,7 @@ class ApiBatchTab(BaseTab):
         self.tree.setRootIsDecorated(False)
         self.tree.setAlternatingRowColors(True)
         self.tree.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
-        self.tree.header().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
-        self.tree.header().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
-        self.tree.header().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
-        self.tree.header().setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
-        self.tree.header().setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
-        self.tree.setColumnWidth(0, 54)
-        self.tree.setColumnWidth(1, 66)
+        make_columns_resizable(self.tree, [54, 66, 260, 300, 72])
         self.tree.itemSelectionChanged.connect(self._on_select)
         self.tree.itemDoubleClicked.connect(self._on_double_click)
         self.result_stack.addWidget(self.tree)
@@ -427,9 +421,9 @@ class ApiBatchTab(BaseTab):
         self.copy_text_btn = make_button("复制水印", "secondary", self._copy_selected_text)
         self.copy_url_btn = make_button("复制 URL", "secondary", self._copy_selected_url)
         self.save_image_btn = make_button("保存图片…", "secondary", self._save_selected_image)
-        self.copy_text_btn.setEnabled(False)
-        self.copy_url_btn.setEnabled(False)
-        self.save_image_btn.setEnabled(False)
+        set_active(self.copy_text_btn, False)
+        set_active(self.copy_url_btn, False)
+        set_active(self.save_image_btn, False)
         dbar.addWidget(self.copy_text_btn)
         dbar.addWidget(self.copy_url_btn)
         dbar.addWidget(self.save_image_btn)
@@ -674,10 +668,10 @@ class ApiBatchTab(BaseTab):
                 self.max_images_spin.setValue(self.url_max_images_spin.value())
                 self.download_with_headers_cb.setChecked(self.url_dw_cb.isChecked())
             self._current_source = key
-        self.url_text_box.setVisible(is_url_text)
-        self.api_box.setVisible(not is_url_text)
-        self.fields_box.setVisible(not is_url_text)
-        self.preview_btn.setVisible(not is_url_text)
+        set_active(self.url_text_box, is_url_text)
+        set_active(self.api_box, not is_url_text)
+        set_active(self.fields_box, not is_url_text)
+        set_active(self.preview_btn, not is_url_text and not self.app.busy)
         self.run_btn.setText("开始提取" if is_url_text else "开始请求并提取")
         if hasattr(self, "empty_label"):
             self._update_empty_state()
@@ -698,15 +692,16 @@ class ApiBatchTab(BaseTab):
         self._run()
 
     def _set_running(self, running: bool) -> None:
-        self.run_btn.setEnabled(not running)
-        self.preview_btn.setEnabled(not running)
-        self.cancel_btn.setEnabled(running)
-        self.source_api_radio.setEnabled(not running)
-        self.source_url_radio.setEnabled(not running)
+        is_url_text = self._source_key() == "url_text"
+        set_active(self.run_btn, not running)
+        set_active(self.preview_btn, not running and not is_url_text)
+        set_active(self.cancel_btn, running)
+        set_active(self.source_api_radio, not running)
+        set_active(self.source_url_radio, not running)
 
     def _cancel(self) -> None:
         self.status_label.setText("正在取消…")
-        self.cancel_btn.setEnabled(False)
+        set_active(self.cancel_btn, False)
         self.app.cancel_current()
 
     def _cleanup_preview_dir(self) -> None:
@@ -728,8 +723,8 @@ class ApiBatchTab(BaseTab):
     def _reset_export_state(self) -> None:
         self._last_export_path = None
         self.export_path_label.setText("尚未导出")
-        self.open_export_btn.setEnabled(False)
-        self.reveal_export_btn.setEnabled(False)
+        set_active(self.open_export_btn, False)
+        set_active(self.reveal_export_btn, False)
 
     def _clear_preview(self, message: str = "") -> None:
         self.result_preview.clear(message or "暂无图片预览")
@@ -762,9 +757,9 @@ class ApiBatchTab(BaseTab):
     def _set_copy_buttons(self, record: Optional[dict]) -> None:
         can_text = bool(record and record.get("status") == "成功" and record.get("text"))
         can_url = bool(record and record.get("url"))
-        self.copy_text_btn.setEnabled(can_text)
-        self.copy_url_btn.setEnabled(can_url)
-        self.save_image_btn.setEnabled(self._record_image_path(record) is not None)
+        set_active(self.copy_text_btn, can_text)
+        set_active(self.copy_url_btn, can_url)
+        set_active(self.save_image_btn, self._record_image_path(record) is not None)
 
     def _begin_run_ui(self, *, busy_text: str, result_text: str) -> str:
         self._reset_preview_dir()
@@ -1019,9 +1014,9 @@ class ApiBatchTab(BaseTab):
 
     def _refresh_action_buttons(self) -> None:
         enabled = bool(self._results)
-        self.export_json_btn.setEnabled(enabled)
-        self.export_csv_btn.setEnabled(enabled)
-        self.save_all_images_btn.setEnabled(enabled)
+        set_active(self.export_json_btn, enabled)
+        set_active(self.export_csv_btn, enabled)
+        set_active(self.save_all_images_btn, enabled)
 
     def _on_preview_done(self, preview: dict) -> None:
         self._set_running(False)
@@ -1508,8 +1503,8 @@ class ApiBatchTab(BaseTab):
         self._last_export_path = str(target)
         self.export_path_label.setText(_middle_ellipsis(str(target), 68))
         self.export_path_label.setToolTip(str(target))
-        self.open_export_btn.setEnabled(True)
-        self.reveal_export_btn.setEnabled(True)
+        set_active(self.open_export_btn, True)
+        set_active(self.reveal_export_btn, True)
         source_label = "URL 文本" if self._current_source == "url_text" else "接口"
         self.log(f"{source_label}提取结果已导出：{target}")
         self.toast(f"已导出：{target.name}", "success")

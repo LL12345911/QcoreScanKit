@@ -28,7 +28,7 @@ from ..qrcode_gen import (
 from .common import (
     BaseTab, Card, ImagePreview, ResultPanel, copy_to_clipboard, is_image_path,
     make_button, make_label, make_text_edit, parse_drop_paths, save_image_smart,
-    show_error,
+    set_active, show_error,
 )
 
 QR_PRESETS = [
@@ -374,9 +374,11 @@ class FillEditor(QWidget):
         self.angle_spin.setRange(0, 360)
         self.angle_spin.setSuffix("°")
         self.angle_spin.setFixedWidth(66)
-        grad_layout.addWidget(make_label("渐变方向", "muted"))
+        self._direction_label = make_label("渐变方向", "muted")
+        self._angle_label = make_label("角度", "hint")
+        grad_layout.addWidget(self._direction_label)
         grad_layout.addWidget(self.direction_combo)
-        grad_layout.addWidget(make_label("角度", "hint"))
+        grad_layout.addWidget(self._angle_label)
         grad_layout.addWidget(self.angle_spin)
         grad_layout.addStretch(1)
         root.addWidget(self._gradient_wrap)
@@ -388,7 +390,8 @@ class FillEditor(QWidget):
         palette_head = QHBoxLayout()
         palette_head.setSpacing(6)
         palette_head.addWidget(make_label("色板", "hint"))
-        palette_head.addWidget(make_label("应用至", "hint"))
+        self._palette_target_label = make_label("应用至", "hint")
+        palette_head.addWidget(self._palette_target_label)
         self.palette_target = QComboBox()
         self.palette_target.addItem("颜色 1", 1)
         self.palette_target.addItem("颜色 2", 2)
@@ -554,18 +557,18 @@ class FillEditor(QWidget):
         self._arrow_label.setVisible(gradient)
         self.color2_btn.setVisible(gradient)
         self.custom_color_btn.setVisible(not image)
-        self._gradient_wrap.setVisible(gradient)
+        direction_visible = gradient and not self._center
+        self._gradient_wrap.setVisible(direction_visible)
         self._palette_wrap.setVisible(not image)
         self._image_wrap.setVisible(image)
-        self.angle_spin.setEnabled(gradient and not self._center)
-        self.direction_combo.setEnabled(gradient)
+        for widget in (self._direction_label, self.direction_combo,
+                       self._angle_label, self.angle_spin):
+            set_active(widget, direction_visible)
         if not gradient:
             with QSignalBlocker(self.palette_target):
                 self.palette_target.setCurrentIndex(0)
-            self.palette_target.setEnabled(False)
-        else:
-            self.palette_target.setEnabled(True)
-        self.palette_target.setVisible(gradient)
+        set_active(self._palette_target_label, gradient)
+        set_active(self.palette_target, gradient)
 
     def _update_palette_selection(self) -> None:
         try:
@@ -840,6 +843,7 @@ class CodeGenTab(BaseTab):
         action_grid.setVerticalSpacing(6)
         self.generate_btn = make_button("生成并预览", "primary", self.generate_preview)
         self.save_btn = make_button("保存 PNG", "secondary", self._save_image)
+        set_active(self.save_btn, False)
         self.copy_code_btn = make_button("复制 Python 代码", "ghost", self._copy_python_code)
         self.reset_btn = make_button("重置样式", "ghost", lambda: self._apply_preset("classic"))
         for btn in (self.generate_btn, self.save_btn, self.copy_code_btn, self.reset_btn):
@@ -1025,9 +1029,11 @@ class CodeGenTab(BaseTab):
         eye_row = QHBoxLayout()
         eye_row.setSpacing(8)
         eye_row.addWidget(self.custom_eye)
-        eye_row.addWidget(make_label("码外眼颜色", "hint"))
+        self.eye_frame_label = make_label("码外眼颜色", "hint")
+        self.eye_ball_label = make_label("码内眼颜色", "hint")
+        eye_row.addWidget(self.eye_frame_label)
         eye_row.addWidget(self.eye_frame_color)
-        eye_row.addWidget(make_label("码内眼颜色", "hint"))
+        eye_row.addWidget(self.eye_ball_label)
         eye_row.addWidget(self.eye_ball_color)
         eye_row.addStretch(1)
         grid.addLayout(eye_row, 1, 0, 1, 4)
@@ -1078,7 +1084,11 @@ class CodeGenTab(BaseTab):
         self.logo_padding = self._spin(0, 20, 6, "%", 76)
         self.logo_bg = ColorButton((255, 255, 255, 255), self._on_style_edited)
         self._cell(grid, 0, "Logo 形状", self.logo_shape, "Logo 占比", self.logo_scale)
-        self._cell(grid, 1, "Logo 圆角", self.logo_radius, "Logo 留白", self.logo_padding)
+        self.logo_radius_label = make_label("Logo 圆角", "muted")
+        grid.addWidget(self.logo_radius_label, 1, 0)
+        grid.addWidget(self.logo_radius, 1, 1)
+        grid.addWidget(make_label("Logo 留白", "muted"), 1, 2)
+        grid.addWidget(self.logo_padding, 1, 3)
         self._cell(grid, 2, "Logo 底色", self.logo_bg)
         layer.addLayout(grid)
         self.logo_shape.currentIndexChanged.connect(self._on_logo_shape_changed)
@@ -1090,7 +1100,8 @@ class CodeGenTab(BaseTab):
 
     def _sync_logo_radius_enabled(self) -> None:
         rounded = str(self.logo_shape.currentData() or "") == "rounded"
-        self.logo_radius.setEnabled(rounded)
+        set_active(self.logo_radius_label, rounded)
+        set_active(self.logo_radius, rounded)
 
     def _on_logo_shape_changed(self, *_args: Any) -> None:
         self._sync_logo_radius_enabled()
@@ -1319,8 +1330,9 @@ class CodeGenTab(BaseTab):
 
     def _sync_eye_enabled(self) -> None:
         enabled = self.custom_eye.isChecked()
-        self.eye_frame_color.setEnabled(enabled)
-        self.eye_ball_color.setEnabled(enabled)
+        for widget in (self.eye_frame_label, self.eye_frame_color,
+                       self.eye_ball_label, self.eye_ball_color):
+            set_active(widget, enabled)
         self.dot_editor.sync_enabled()
         self.bg_editor.sync_enabled()
 
@@ -1475,7 +1487,7 @@ class CodeGenTab(BaseTab):
             self.result.set_result("")
             self.result.set_details([])
             self.result.set_hint("")
-            self.save_btn.setEnabled(False)
+            set_active(self.save_btn, False)
             return
         try:
             started = time.time()
@@ -1490,14 +1502,14 @@ class CodeGenTab(BaseTab):
             self.result.set_result(str(exc))
             self.result.set_details([])
             self.result.set_hint("")
-            self.save_btn.setEnabled(False)
+            set_active(self.save_btn, False)
             return
 
         self._last_error = ""
         show_error(self.error_label, "")
         self._last_image = image
         self.preview.set_image(image)
-        self.save_btn.setEnabled(True)
+        set_active(self.save_btn, True)
 
         details: list[tuple[str, str]] = [
             ("码类型", self._kind_label(kind)),

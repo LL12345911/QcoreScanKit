@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (
 from ..decoder import DecodeOptions, decode
 from .common import (
     BaseTab, Card, ImagePreview, PathPicker, ResultPanel, first_image_path,
-    make_button, make_label, make_scroll_body,
+    make_button, make_label, make_scroll_body, set_active,
 )
 
 EFFORT_LABELS = (
@@ -302,7 +302,7 @@ class DecodeTab(BaseTab):
         effort = EFFORT_LABELS[effort_idx][1]
         symbologies = RANGE_LABELS[range_idx][1]
         multi = bool(self.multi_cb.isChecked())
-        self.run_btn.setEnabled(False)
+        set_active(self.run_btn, False)
 
         def worker():
             started = time.perf_counter()
@@ -318,10 +318,10 @@ class DecodeTab(BaseTab):
         started = self.run_task("扫码识别", worker, on_success=self._on_success,
                                 on_error=self._on_error, cancelable=False)
         if not started:
-            self.run_btn.setEnabled(True)
+            set_active(self.run_btn, True)
 
     def _on_success(self, payload: Any) -> None:
-        self.run_btn.setEnabled(True)
+        set_active(self.run_btn, True)
         self._results = list(payload.get("results") or [])
         elapsed_ms = float(payload.get("elapsed_ms") or 0.0)
         effort = str(payload.get("effort") or "balanced")
@@ -377,7 +377,7 @@ class DecodeTab(BaseTab):
         self.log(f"扫码识别成功：{total} 条，耗时 {elapsed_ms:.1f} ms")
 
     def _on_error(self, exc: Exception, _traceback: str = "") -> None:
-        self.run_btn.setEnabled(True)
+        set_active(self.run_btn, True)
         self.result_panel.set_status("error", "识别失败")
         self.result_panel.set_hint(str(exc))
         self.toast(f"识别失败：{exc}", "error")

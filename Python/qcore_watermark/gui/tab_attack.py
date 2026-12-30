@@ -12,15 +12,15 @@ from PIL import Image
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QAbstractItemView, QCheckBox, QComboBox, QFileDialog, QGridLayout, QHBoxLayout,
-    QHeaderView, QLabel, QLineEdit, QMessageBox, QStackedWidget, QTreeWidget,
+    QLabel, QLineEdit, QMessageBox, QStackedWidget, QTreeWidget,
     QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
 from .. import attack, watermark
 from .common import (
     BaseTab, Card, ImagePreview, PathPicker, ResultPanel, copy_to_clipboard,
-    first_image_path, make_button, make_label, make_scroll_body, open_path_external,
-    parse_float, parse_int,
+    first_image_path, make_button, make_columns_resizable, make_label, make_scroll_body,
+    open_path_external, parse_float, parse_int, set_active,
 )
 
 ATTACK_SPECS = {
@@ -213,11 +213,7 @@ class AttackTab(BaseTab):
         self.history_tree.setAlternatingRowColors(True)
         self.history_tree.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.history_tree.setFixedHeight(170)
-        self.history_tree.header().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
-        self.history_tree.header().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
-        self.history_tree.header().setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
-        self.history_tree.header().setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
-        self.history_tree.header().setSectionResizeMode(4, QHeaderView.ResizeMode.Stretch)
+        make_columns_resizable(self.history_tree, [140, 220, 84, 240, 240])
         self.history_tree.itemDoubleClicked.connect(self._on_history_double_click)
         self.history_tree.setToolTip("双击记录：输出文件存在时打开文件，否则复制提取文本")
         hist_card.body.addWidget(self.history_tree)
@@ -447,14 +443,14 @@ class AttackTab(BaseTab):
                     "params": params, "verify": verify_info, "verify_enabled": verify,
                     "jpeg_quality": jpeg_quality, "elapsed": time.perf_counter() - started}
 
-        self.run_btn.setEnabled(False)
+        set_active(self.run_btn, False)
         started = self.run_task("执行攻击模拟", worker, on_success=self._on_done,
                                 on_error=self._on_error, cancelable=False)
         if not started:
-            self.run_btn.setEnabled(True)
+            set_active(self.run_btn, True)
 
     def _on_error(self, exc: Exception, tb: str) -> None:
-        self.run_btn.setEnabled(True)
+        set_active(self.run_btn, True)
         msg = getattr(exc, "message", str(exc))
         self._set_error(f"攻击模拟失败：{msg}")
         self._write_info(f"攻击模拟失败：{msg}", status="error", title="攻击模拟失败")
@@ -462,7 +458,7 @@ class AttackTab(BaseTab):
         self.toast(f"攻击模拟失败：{msg}", "error")
 
     def _on_done(self, info: dict) -> None:
-        self.run_btn.setEnabled(True)
+        set_active(self.run_btn, True)
         self._last_info = info
         self.preview.set_image(info["path"])
         params_text = ", ".join(f"{k}={v}" for k, v in info["params"].items())

@@ -13,14 +13,15 @@ from PySide6.QtWidgets import (
     QMessageBox, QRadioButton, QSizePolicy, QSlider, QSpinBox, QVBoxLayout, QWidget,
 )
 
-from .. import watermark
+from .. import blind, watermark
 from .._image import load_image
 from .common import (
     BaseTab, Card, ImagePreview, PathPicker, ResultPanel, copy_to_clipboard,
     first_image_path, make_button, make_label, make_scroll_body, make_text_edit,
-    open_path_external, parse_float, parse_int, parse_size, q, save_image_smart,
+    open_path_external, parse_float, parse_int, parse_size, q, save_image_smart, set_active,
 )
-from ..watermark import WatermarkOptions
+from ..errors import BlindWatermarkOptions
+from ..watermark import WatermarkLayer, WatermarkOptions
 
 SAMPLE_JSON = ('{"schema":"qcore.watermark","version":1,"traceId":"202612260001",'
                '"uploadTime":"2026-12-26T12:00:00+08:00","folder":"uploads/2026/12",'
@@ -41,6 +42,7 @@ class GenerateTab(BaseTab):
         self._build_ui()
         self._apply_config()
         self._sync_source()
+        self._sync_payload_kind()
         self._update_capacity()
 
     # ------------------------------------------------------------------ 界面
@@ -115,6 +117,20 @@ class GenerateTab(BaseTab):
         # 载荷与算法
         self.payload_card = Card("水印载荷与算法")
         payload_body = self.payload_card.body
+        kind_row = QHBoxLayout()
+        kind_row.setSpacing(10)
+        kind_row.addWidget(make_label("水印载荷类型", "muted"))
+        self.payload_kind = QComboBox()
+        self.payload_kind.addItems([
+            "文本 / 元数据 JSON（固定帧或扩展水印）",
+            "水印图片（自由水印，按灰度 >128 取比特）",
+            "二进制文件（自由水印，按原始字节展开比特）",
+        ])
+        self.payload_kind.setMinimumWidth(320)
+        self.payload_kind.currentIndexChanged.connect(self._on_payload_kind_changed)
+        kind_row.addWidget(self.payload_kind, 1)
+        payload_body.addLayout(kind_row)
+
         payload_head = QHBoxLayout()
         payload_head.addWidget(make_label("水印文本 / 元数据 JSON", "section"))
         payload_head.addStretch(1)
@@ -124,12 +140,46 @@ class GenerateTab(BaseTab):
         self.reset_payload_btn = make_button("重置默认", "ghost", self._reset_payload)
         for btn in (self.load_file_btn, self.sample_btn, self.clear_payload_btn, self.reset_payload_btn):
             payload_head.addWidget(btn)
-        payload_body.addLayout(payload_head)
+        self.payload_head_widget = QWidget()
+        payload_head_layout = QVBoxLayout(self.payload_head_widget)
+        payload_head_layout.setContentsMargins(0, 0, 0, 0)
+        payload_head_layout.addLayout(payload_head)
+        payload_body.addWidget(self.payload_head_widget)
         self.payload_text = make_text_edit("输入水印文本或 JSON 元数据…")
         self.payload_text.setMinimumHeight(96)
         self.payload_text.setMaximumHeight(170)
         self.payload_text.textChanged.connect(self._schedule_capacity)
         payload_body.addWidget(self.payload_text)
+
+        # 自由水印：水印图片
+        self.free_image_page = QWidget()
+        free_image_layout = QVBoxLayout(self.free_image_page)
+        free_image_layout.setContentsMargins(0, 4, 0, 0)
+        free_image_layout.setSpacing(4)
+        free_image_layout.addWidget(make_label("水印图片（灰度 >128 记为 1，透明区域按白底）", "section"))
+        self.free_wm_picker = PathPicker(self, "水印图片", mode="open",
+                                         on_change=lambda *_: self._schedule_capacity(),
+                                         placeholder="选择任意图片作为自由水印载荷")
+        free_image_layout.addWidget(self.free_wm_picker)
+        self.free_image_info_label = make_label("水印比特数 = 水印图片宽 × 高，必须严格小于载体 4×4 分块数", "hint")
+        self.free_image_info_label.setWordWrap(True)
+        free_image_layout.addWidget(self.free_image_info_label)
+        payload_body.addWidget(self.free_image_page)
+
+        # 自由水印：二进制文件
+        self.free_binary_page = QWidget()
+        free_binary_layout = QVBoxLayout(self.free_binary_page)
+        free_binary_layout.setContentsMargins(0, 4, 0, 0)
+        free_binary_layout.setSpacing(4)
+        free_binary_layout.addWidget(make_label("二进制数据文件（任意格式，按字节高位在前展开为 0/1 比特）", "section"))
+        self.free_binary_picker = PathPicker(self, "二进制数据文件", mode="open",
+                                             on_change=lambda *_: self._schedule_capacity(),
+                                             placeholder="选择任意 .bin / .dat / 文档等二进制文件")
+        free_binary_layout.addWidget(self.free_binary_picker)
+        self.free_binary_info_label = make_label("水印比特数 = 文件字节数 × 8，必须严格小于载体 4×4 分块数；提取时 bitCount 会自动填入", "hint")
+        self.free_binary_info_label.setWordWrap(True)
+        free_binary_layout.addWidget(self.free_binary_info_label)
+        payload_body.addWidget(self.free_binary_page)
 
         self.capacity_label = QLabel("")
         self.capacity_label.setWordWrap(True)
@@ -141,6 +191,10 @@ class GenerateTab(BaseTab):
         self.algo_desc_label.setWordWrap(True)
         payload_body.addWidget(self.algo_desc_label)
 
+        self.text_options_widget = QWidget()
+        text_options_layout = QVBoxLayout(self.text_options_widget)
+        text_options_layout.setContentsMargins(0, 0, 0, 0)
+        text_options_layout.setSpacing(8)
         opt_row = QHBoxLayout()
         opt_row.setSpacing(12)
         opt_row.addWidget(make_label("算法", "muted"))
@@ -167,7 +221,39 @@ class GenerateTab(BaseTab):
         self.luma_only = QCheckBox("仅嵌入亮度分量")
         self.luma_only.toggled.connect(lambda _c: self._update_capacity())
         opt_row.addWidget(self.luma_only)
-        payload_body.addLayout(opt_row)
+        text_options_layout.addLayout(opt_row)
+
+        adv_row = QHBoxLayout()
+        adv_row.setSpacing(14)
+        adv_row.addWidget(make_label("高级开关", "muted"))
+        self.adaptive_cb = QCheckBox("adaptiveStrength")
+        self.texture_vis_cb = QCheckBox("textureVisibility")
+        self.frame_ecc_cb = QCheckBox("frameEcc（固定帧≤44字节）")
+        self.saturation_cb = QCheckBox("saturationHeadroom")
+        self.highlight_cb = QCheckBox("highlightHeadroom")
+        self.downscale_cb = QCheckBox("downscaleRobust")
+        self.dual_layer_cb = QCheckBox("叠加双层（标准 DCT + 盲水印，均使用当前载荷）")
+        self.dual_layer_cb.setToolTip("调用 watermark.embed_layers，同图同时嵌入 DCT 层与抗攻击盲水印层；载荷需≤58 字节")
+        for cb in (self.adaptive_cb, self.texture_vis_cb, self.frame_ecc_cb,
+                   self.saturation_cb, self.highlight_cb, self.downscale_cb):
+            cb.toggled.connect(lambda _c: self._update_capacity())
+        for cb in (self.adaptive_cb, self.texture_vis_cb, self.frame_ecc_cb):
+            adv_row.addWidget(cb)
+        adv_row.addStretch(1)
+        text_options_layout.addLayout(adv_row)
+        adv_row2 = QHBoxLayout()
+        adv_row2.setSpacing(14)
+        adv_row2.addWidget(make_label(" ", "muted"))
+        for cb in (self.saturation_cb, self.highlight_cb, self.downscale_cb):
+            adv_row2.addWidget(cb)
+        adv_row2.addStretch(1)
+        text_options_layout.addLayout(adv_row2)
+        dual_row = QHBoxLayout()
+        dual_row.addWidget(self.dual_layer_cb)
+        dual_row.addStretch(1)
+        self.dual_layer_cb.toggled.connect(lambda _c: self._update_capacity())
+        text_options_layout.addLayout(dual_row)
+        payload_body.addWidget(self.text_options_widget)
 
         self.error_label = QLabel("")
         self.error_label.setObjectName("error")
@@ -218,6 +304,16 @@ class GenerateTab(BaseTab):
             self.strength_spin.setValue(int(float(str(section.get("strength", "24")))))
             self.algorithm.setCurrentIndex(int(section.get("algorithm", 0)))
             self.luma_only.setChecked(bool(section.get("luma_only", False)))
+            self.adaptive_cb.setChecked(bool(section.get("adaptive_strength", False)))
+            self.texture_vis_cb.setChecked(bool(section.get("texture_visibility", False)))
+            self.frame_ecc_cb.setChecked(bool(section.get("frame_ecc", False)))
+            self.saturation_cb.setChecked(bool(section.get("saturation_headroom", False)))
+            self.highlight_cb.setChecked(bool(section.get("highlight_headroom", False)))
+            self.downscale_cb.setChecked(bool(section.get("downscale_robust", False)))
+            self.dual_layer_cb.setChecked(bool(section.get("dual_layer", False)))
+            kind = int(section.get("payload_kind", 0))
+            if 0 <= kind < self.payload_kind.count():
+                self.payload_kind.setCurrentIndex(kind)
             preset = str(section.get("size_preset", "600 x 600"))
             idx = self.size_preset.findText(preset)
             self.size_preset.setCurrentIndex(idx if idx >= 0 else 0)
@@ -248,6 +344,14 @@ class GenerateTab(BaseTab):
             "strength": str(self.strength_spin.value()),
             "algorithm": self.algorithm.currentIndex(),
             "luma_only": self.luma_only.isChecked(),
+            "adaptive_strength": self.adaptive_cb.isChecked(),
+            "texture_visibility": self.texture_vis_cb.isChecked(),
+            "frame_ecc": self.frame_ecc_cb.isChecked(),
+            "saturation_headroom": self.saturation_cb.isChecked(),
+            "highlight_headroom": self.highlight_cb.isChecked(),
+            "downscale_robust": self.downscale_cb.isChecked(),
+            "dual_layer": self.dual_layer_cb.isChecked(),
+            "payload_kind": int(self.payload_kind.currentIndex()),
         })
         self.config.set("generate", section)
 
@@ -319,8 +423,8 @@ class GenerateTab(BaseTab):
 
     def _sync_source(self) -> None:
         custom = self.custom_radio.isChecked()
-        self.carrier_picker.setEnabled(custom)
-        self.size_box.setEnabled(not custom)
+        set_active(self.carrier_picker, custom)
+        set_active(self.size_box, not custom)
         if custom:
             path = self.carrier_picker.get()
             if path and Path(path).exists():
@@ -376,6 +480,71 @@ class GenerateTab(BaseTab):
     def _payload(self) -> str:
         return self.payload_text.toPlainText()
 
+    def _payload_kind(self) -> int:
+        """返回水印载荷类型：0 文本/JSON，1 水印图片，2 二进制文件。"""
+        return int(self.payload_kind.currentIndex())
+
+    def _on_payload_kind_changed(self, _index: int) -> None:
+        self._sync_payload_kind()
+        if not self._updating:
+            self._update_capacity()
+
+    def _sync_payload_kind(self) -> None:
+        """按载荷类型显隐文本/水印图片/二进制输入区，并同步提取页参数提示。"""
+        kind = self._payload_kind()
+        text_mode = kind == 0
+        for widget in (self.payload_head_widget, self.payload_text, self.algo_desc_label,
+                       self.text_options_widget):
+            set_active(widget, text_mode)
+        set_active(self.free_image_page, kind == 1)
+        set_active(self.free_binary_page, kind == 2)
+
+    @staticmethod
+    def _free_capacity_bits(width: int, height: int) -> int:
+        """自由水印最多可嵌入的比特数（严格小于 4×4 分块数）。"""
+        return max(blind._block_count_for_size(width, height) - 1, 0)  # noqa: SLF001
+
+    def _free_blind_options(self) -> BlindWatermarkOptions:
+        """将生成页强度与画质开关映射为自由水印选项，默认值保持与盲水印页一致。"""
+        strength = float(self.strength_spin.value())
+        if not (8.0 <= strength <= 64.0):
+            raise ValueError("强度 strength 需在 8..64 之间")
+        return BlindWatermarkOptions(
+            d1=strength * 1.5, d2=strength * (5.0 / 6.0),
+            password_image=1, password_watermark=1, fast_mode=False,
+            luma_only=bool(self.luma_only.isChecked()),
+            adaptive_strength=bool(self.adaptive_cb.isChecked()),
+            visibility_optimized=False,
+            texture_visibility=bool(self.texture_vis_cb.isChecked()),
+            frame_ecc=False,
+            saturation_headroom=bool(self.saturation_cb.isChecked()),
+            highlight_headroom=bool(self.highlight_cb.isChecked()),
+            downscale_robust=bool(self.downscale_cb.isChecked()),
+        )
+
+    def _free_payload_info(self) -> tuple[int, int, tuple[int, int]]:
+        """校验并返回自由水印载荷信息：(kind, 比特数, 水印图片尺寸或 (0,0))。"""
+        kind = self._payload_kind()
+        if kind == 1:
+            path = self.free_wm_picker.get()
+            if not path or not Path(path).exists():
+                raise ValueError("请选择有效的水印图片")
+            with Image.open(path) as wm:
+                wm_w, wm_h = wm.width, wm.height
+            bits = int(wm_w * wm_h)
+            if bits <= 0:
+                raise ValueError("水印图片尺寸无效")
+            return kind, bits, (wm_w, wm_h)
+        if kind == 2:
+            path = self.free_binary_picker.get()
+            if not path or not Path(path).exists():
+                raise ValueError("请选择有效的二进制数据文件")
+            size = Path(path).stat().st_size
+            if size <= 0:
+                raise ValueError("二进制数据文件为空")
+            return kind, int(size * 8), (0, 0)
+        raise ValueError("当前不是自由水印载荷类型")
+
     def _current_size(self) -> tuple[int, int]:
         if self.custom_radio.isChecked():
             path = self.carrier_picker.get()
@@ -398,10 +567,51 @@ class GenerateTab(BaseTab):
         strength = float(self.strength_spin.value())
         if not (8.0 <= strength <= 64.0):
             raise ValueError("强度 strength 需在 8..64 之间")
-        return WatermarkOptions(strength=strength, algorithm=self._resolved_algorithm(payload),
-                                luma_only=bool(self.luma_only.isChecked()))
+        return WatermarkOptions(
+            strength=strength, algorithm=self._resolved_algorithm(payload),
+            luma_only=bool(self.luma_only.isChecked()),
+            adaptive_strength=bool(self.adaptive_cb.isChecked()),
+            texture_visibility=bool(self.texture_vis_cb.isChecked()),
+            frame_ecc=bool(self.frame_ecc_cb.isChecked()),
+            saturation_headroom=bool(self.saturation_cb.isChecked()),
+            highlight_headroom=bool(self.highlight_cb.isChecked()),
+            downscale_robust=bool(self.downscale_cb.isChecked()),
+        )
 
     def _update_capacity(self) -> None:
+        kind = self._payload_kind()
+        if kind != 0:
+            try:
+                _, bits, wm_size = self._free_payload_info()
+                if kind == 1:
+                    self.free_image_info_label.setText(
+                        f"水印图片：{wm_size[0]} × {wm_size[1]}（需要 {bits} 比特）；"
+                        "必须严格小于载体的 4×4 分块数"
+                    )
+                else:
+                    path = self.free_binary_picker.get()
+                    size = Path(path).stat().st_size if path and Path(path).exists() else 0
+                    self.free_binary_info_label.setText(
+                        f"二进制文件：{size} 字节（需要 {bits} 比特）；提取时 bitCount 会自动填入 {bits}"
+                    )
+                if self.custom_radio.isChecked() and not self.carrier_picker.get():
+                    self.capacity_label.setText(f"自由水印载荷需要 {bits} 比特；请选择载体图片查看容量")
+                    return
+                w, h = self._current_size()
+                capacity = self._free_capacity_bits(w, h)
+                mode_name = "水印图片" if kind == 1 else "二进制文件"
+                status = "可嵌入" if bits <= capacity else f"超出容量 {bits - capacity} 比特"
+                self.capacity_label.setText(
+                    f"自由水印（{mode_name}）：需要 {bits} 比特   载体：{w}×{h}   "
+                    f"最多可嵌入：{capacity} 比特（严格小于 4×4 分块数）   {status}"
+                )
+                self.algo_desc_label.setText("")
+            except Exception as exc:  # noqa: BLE001
+                self.capacity_label.setText(f"自由水印容量信息暂不可用：{exc}")
+            finally:
+                self._refresh_validation()
+            return
+
         try:
             payload = self._payload()
             size = len(payload.encode("utf-8"))
@@ -437,30 +647,53 @@ class GenerateTab(BaseTab):
 
     def _refresh_validation(self) -> bool:
         errors: list[str] = []
-        payload = self._payload()
-        if not payload:
-            errors.append("请输入水印文本或元数据")
+        kind = self._payload_kind()
+        if kind == 0:
+            payload = self._payload()
+            if not payload:
+                errors.append("请输入水印文本或元数据")
+            else:
+                size = len(payload.encode("utf-8"))
+                mode = self.algorithm.currentIndex()
+                resolved = self._resolved_algorithm(payload)
+                if self.dual_layer_cb.isChecked() and size > watermark.MAX_PAYLOAD_BYTES:
+                    errors.append(f"叠加双层要求载荷不超过 {watermark.MAX_PAYLOAD_BYTES} 字节（当前 {size} 字节）")
+                if self.frame_ecc_cb.isChecked() and resolved == 1 and watermark.MAX_PAYLOAD_BYTES >= size > 44:
+                    errors.append("开启 frameEcc 帧纠错时，盲水印固定帧载荷最多 44 字节；请缩短载荷或关闭 frameEcc")
+                if mode == 1 and size > watermark.MAX_PAYLOAD_BYTES:
+                    errors.append(f"载荷超过标准 DCT 上限：当前 {size} 字节，上限 {watermark.MAX_PAYLOAD_BYTES} 字节；请缩短内容或改用抗攻击盲水印")
+                if mode == 2 or (mode == 0 and resolved == 1):
+                    try:
+                        if self.custom_radio.isChecked() and not self.carrier_picker.get():
+                            errors.append("请选择载体图片")
+                        else:
+                            w, h = self._current_size()
+                            ext_max = watermark.extended_max_payload_bytes(w, h)
+                            if ext_max > 0 and size > ext_max:
+                                errors.append(f"载荷超过当前图片盲水印容量：当前 {size} 字节，上限 {ext_max} 字节；请缩短内容或换用更大图片")
+                    except Exception:  # noqa: BLE001
+                        pass
         else:
-            size = len(payload.encode("utf-8"))
-            mode = self.algorithm.currentIndex()
-            resolved = self._resolved_algorithm(payload)
-            if mode == 1 and size > watermark.MAX_PAYLOAD_BYTES:
-                errors.append(f"载荷超过标准 DCT 上限：当前 {size} 字节，上限 {watermark.MAX_PAYLOAD_BYTES} 字节；请缩短内容或改用抗攻击盲水印")
-            if mode == 2 or (mode == 0 and resolved == 1):
-                try:
-                    if self.custom_radio.isChecked() and not self.carrier_picker.get():
-                        errors.append("请选择载体图片")
-                    else:
+            try:
+                _, bits, _ = self._free_payload_info()
+                if self.custom_radio.isChecked() and not self.carrier_picker.get():
+                    errors.append("请选择载体图片")
+                else:
+                    if not (self.custom_radio.isChecked() and not Path(self.carrier_picker.get()).exists()):
                         w, h = self._current_size()
-                        ext_max = watermark.extended_max_payload_bytes(w, h)
-                        if ext_max > 0 and size > ext_max:
-                            errors.append(f"载荷超过当前图片盲水印容量：当前 {size} 字节，上限 {ext_max} 字节；请缩短内容或换用更大图片")
-                except Exception:  # noqa: BLE001
-                    pass
+                        capacity = self._free_capacity_bits(w, h)
+                        if bits > capacity:
+                            errors.append(
+                                f"自由水印载荷需要 {bits} 比特，当前载体 {w}×{h} 最多可嵌入 {capacity} 比特"
+                                "（严格小于 4×4 分块数）；请换用更大载体或减小水印数据"
+                            )
+            except Exception as exc:  # noqa: BLE001
+                errors.append(str(exc))
         if self.custom_radio.isChecked():
             carrier = self.carrier_picker.get()
             if not carrier:
-                errors.append("请选择载体图片")
+                if "请选择载体图片" not in errors:
+                    errors.append("请选择载体图片")
             elif not Path(carrier).exists():
                 errors.append("载体图片不存在")
         else:
@@ -469,9 +702,7 @@ class GenerateTab(BaseTab):
         message = errors[0] if errors else ""
         self.error_label.setText(message)
         self.error_label.setVisible(bool(message))
-        self.run_btn.setEnabled(not errors and not self.app.busy)
-        if self.app.busy:
-            self.run_btn.setEnabled(False)
+        set_active(self.run_btn, not errors and not self.app.busy)
         return not errors
 
     # ------------------------------------------------------------------ 载荷操作
@@ -537,8 +768,11 @@ class GenerateTab(BaseTab):
             self.toast(self.error_label.text() or "参数不正确", "error")
             return
         payload = self._payload()
+        kind = self._payload_kind()
+        strength_value = float(self.strength_spin.value())
         try:
-            opts = self._build_options(payload)
+            opts = self._build_options(payload) if kind == 0 else None
+            free_opts = self._free_blind_options() if kind != 0 else None
             output_path = self._ensure_output_path()
             if not output_path:
                 return
@@ -550,6 +784,9 @@ class GenerateTab(BaseTab):
             custom = self.custom_radio.isChecked()
             carrier_path = self.carrier_picker.get() if custom else ""
             width, height = (0, 0) if custom else self._current_size()
+            wm_path = self.free_wm_picker.get() if kind == 1 else ""
+            bin_path = self.free_binary_picker.get() if kind == 2 else ""
+            selected_payload_kind = kind
         except Exception as exc:  # noqa: BLE001
             self.error_label.setText(str(exc))
             self.error_label.setVisible(True)
@@ -559,7 +796,62 @@ class GenerateTab(BaseTab):
 
         def worker():
             started = time.perf_counter()
-            if custom:
+            if selected_payload_kind != 0:
+                carrier = load_image(carrier_path) if custom else blind.create_blank_carrier_image(width, height)
+                if selected_payload_kind == 1:
+                    with Image.open(wm_path) as wm:
+                        wm.load()
+                        wm_size = (wm.width, wm.height)
+                        out = blind.embed_watermark_image(carrier, wm, free_opts)
+                    bit_count = int(wm_size[0] * wm_size[1])
+                    payload_bytes = bit_count
+                    binary_size = 0
+                    binary_name = ""
+                else:
+                    binary_data = Path(bin_path).read_bytes()
+                    out = blind.embed_bytes(carrier, binary_data, free_opts)
+                    wm_size = (0, 0)
+                    binary_size = len(binary_data)
+                    binary_name = Path(bin_path).name
+                    bit_count = int(binary_size * 8)
+                    payload_bytes = binary_size
+                final_w, final_h = out.size
+                saved = save_image_smart(out, output_path)
+                return {
+                    "path": saved,
+                    "size": (final_w, final_h),
+                    "algorithm": 1,
+                    "payload_bytes": payload_bytes,
+                    "strength": strength_value,
+                    "luma_only": free_opts.luma_only,
+                    "dual_layer": False,
+                    "options": {
+                        "adaptive_strength": free_opts.adaptive_strength,
+                        "texture_visibility": free_opts.texture_visibility,
+                        "saturation_headroom": free_opts.saturation_headroom,
+                        "highlight_headroom": free_opts.highlight_headroom,
+                        "downscale_robust": free_opts.downscale_robust,
+                    },
+                    "custom": custom,
+                    "carrier": carrier_path,
+                    "payload_kind": selected_payload_kind,
+                    "bit_count": bit_count,
+                    "wm_size": wm_size,
+                    "binary_size": binary_size,
+                    "binary_name": binary_name,
+                    "elapsed": time.perf_counter() - started,
+                }
+            dual_layer = bool(self.dual_layer_cb.isChecked())
+            if dual_layer:
+                layers = [WatermarkLayer(payload, algorithm=0), WatermarkLayer(payload, algorithm=1)]
+                if custom:
+                    base = load_image(carrier_path)
+                else:
+                    base = watermark.create_carrier_image(
+                        payload, width, height, WatermarkOptions(strength=24.0, algorithm=0))
+                out = watermark.embed_layers(base, layers)
+                final_w, final_h = out.size
+            elif custom:
                 img = load_image(carrier_path)
                 out = watermark.embed_image(img, payload, opts)
                 final_w, final_h = out.size
@@ -574,12 +866,22 @@ class GenerateTab(BaseTab):
                 "payload_bytes": len(payload.encode("utf-8")),
                 "strength": opts.strength,
                 "luma_only": opts.luma_only,
+                "dual_layer": bool(self.dual_layer_cb.isChecked()),
+                "options": {
+                    "adaptive_strength": opts.adaptive_strength,
+                    "texture_visibility": opts.texture_visibility,
+                    "frame_ecc": opts.frame_ecc,
+                    "saturation_headroom": opts.saturation_headroom,
+                    "highlight_headroom": opts.highlight_headroom,
+                    "downscale_robust": opts.downscale_robust,
+                },
                 "custom": custom,
                 "carrier": carrier_path,
+                "payload_kind": 0,
                 "elapsed": time.perf_counter() - started,
             }
 
-        self.run_btn.setEnabled(False)
+        set_active(self.run_btn, False)
         self.result_panel.set_status("busy", "正在生成水印…")
         started = self.run_task("生成水印", worker,
                                 on_success=self._on_generate_success,
@@ -598,18 +900,55 @@ class GenerateTab(BaseTab):
         except Exception:  # noqa: BLE001
             pass
         algo_name = "抗攻击盲水印" if info["algorithm"] == 1 else "标准 DCT"
-        self.result_panel.set_status("success", "水印生成成功")
-        self.result_panel.set_note(f"耗时 {info.get('elapsed', 0):.2f} 秒")
-        self.result_panel.set_result(info["path"])
-        self.result_panel.set_details([
-            ("输出尺寸", f"{info['size'][0]} × {info['size'][1]} 像素"),
-            ("水印载荷", f"{info['payload_bytes']} 字节（UTF-8）"),
-            ("算法", f"{algo_name}（algorithm={info['algorithm']}）"),
-            ("强度 / 亮度", f"strength={info['strength']} · 仅亮度：{'是' if info['luma_only'] else '否'}"),
-            ("载体来源", f"已有图片 {info['carrier']}" if info["custom"] else "默认生成载体"),
-        ])
-        self.result_panel.set_hint("下一步：点击“打开输出文件”查看图片；可到“提取水印”页验证水印是否可恢复。")
-        self.log(f"生成水印成功：{info['path']} ({algo_name}, {info['payload_bytes']} 字节, {info.get('elapsed', 0):.2f}s)")
+        payload_kind = int(info.get("payload_kind", 0))
+        if payload_kind != 0:
+            mode_name = "水印图片" if payload_kind == 1 else "二进制文件"
+            self.result_panel.set_status("success", f"自由水印生成成功（{mode_name}）")
+            self.result_panel.set_note(f"耗时 {info.get('elapsed', 0):.2f} 秒")
+            self.result_panel.set_result(info["path"])
+            details = [
+                ("输出尺寸", f"{info['size'][0]} × {info['size'][1]} 像素"),
+                ("水印类型", f"自由水印·{mode_name}（blind_watermark 兼容）"),
+                ("嵌入比特数", f"{info['bit_count']} 比特"),
+            ]
+            if payload_kind == 1:
+                details.append(("水印图片", f"{info['wm_size'][0]} × {info['wm_size'][1]} 像素"))
+            else:
+                details.append(("二进制文件", f"{info['binary_name']}（{info['binary_size']} 字节）"))
+            details.extend([
+                ("强度 / 亮度", f"strength={info['strength']} · 仅亮度：{'是' if info['luma_only'] else '否'}"),
+                ("高级开关", ", ".join(k for k, v in (info.get("options") or {}).items() if v) or "无"),
+                ("载体来源", f"已有图片 {info['carrier']}" if info["custom"] else "默认空白载体"),
+            ])
+            self.result_panel.set_details(details)
+            self.result_panel.set_hint("下一步：到“提取水印”页的“自由水印提取（图片/二进制）”区域直接提取，参数已自动填入。")
+            # 把本次自由水印的提取参数同步到提取页，避免用户手工换算 bitCount / 水印宽高。
+            try:
+                extract_tab = self.app.tab_instances.get("extract")
+                setter = getattr(extract_tab, "set_free_extract_hint", None)
+                if callable(setter):
+                    setter(payload_kind, wm_size=info.get("wm_size", (0, 0)),
+                           bit_count=int(info.get("bit_count", 0)), source=info["path"],
+                           mode_name=mode_name)
+            except Exception:  # noqa: BLE001
+                pass
+            self.log(f"自由水印生成成功（{mode_name}，{info['bit_count']} 比特）：{info['path']}")
+            self.toast("自由水印生成成功", "success")
+        else:
+            self.result_panel.set_status("success", "水印生成成功")
+            self.result_panel.set_note(f"耗时 {info.get('elapsed', 0):.2f} 秒")
+            self.result_panel.set_result(info["path"])
+            self.result_panel.set_details([
+                ("输出尺寸", f"{info['size'][0]} × {info['size'][1]} 像素"),
+                ("水印载荷", f"{info['payload_bytes']} 字节（UTF-8）"),
+                ("算法", f"{algo_name}（algorithm={info['algorithm']}）"),
+                ("强度 / 亮度", f"strength={info['strength']} · 仅亮度：{'是' if info['luma_only'] else '否'}"),
+                ("叠加双层", "是（DCT + 盲水印）" if info.get("dual_layer") else "否"),
+                ("高级开关", ", ".join(k for k, v in (info.get("options") or {}).items() if v) or "无"),
+                ("载体来源", f"已有图片 {info['carrier']}" if info["custom"] else "默认生成载体"),
+            ])
+            self.result_panel.set_hint("下一步：点击“打开输出文件”查看图片；可到“提取水印”页验证水印是否可恢复。")
+            self.log(f"生成水印成功：{info['path']} ({algo_name}, {info['payload_bytes']} 字节, {info.get('elapsed', 0):.2f}s)")
         self.toast("水印生成成功", "success")
         try:
             self.app.set_current_image(info["path"])
@@ -633,7 +972,32 @@ class GenerateTab(BaseTab):
     # ------------------------------------------------------------------ 代码导出与打开
     def _python_snippet(self) -> str:
         payload = self._payload()
+        kind = self._payload_kind()
         try:
+            if kind != 0:
+                out_path = self.output_picker.get() or "watermarked.png"
+                custom = self.custom_radio.isChecked()
+                carrier_expr = (f"Image.open({q(self.carrier_picker.get())}).convert('RGBA')"
+                                if custom else "blind.create_blank_carrier_image(600, 600)")
+                if kind == 1:
+                    wm_path = self.free_wm_picker.get() or "watermark.png"
+                    return (
+                        "from PIL import Image\n"
+                        "from qcore_watermark import blind, BlindWatermarkOptions\n\n"
+                        f"carrier = {carrier_expr}\n"
+                        f"wm = Image.open({q(wm_path)})\n"
+                        "out = blind.embed_watermark_image(carrier, wm, BlindWatermarkOptions())\n"
+                        f"out.save({q(out_path)})\n"
+                    )
+                bin_path = self.free_binary_picker.get() or "payload.bin"
+                return (
+                    "from PIL import Image\n"
+                    "from qcore_watermark import blind, BlindWatermarkOptions\n\n"
+                    f"carrier = {carrier_expr}\n"
+                    f"payload = open({q(bin_path)}, 'rb').read()\n"
+                    "out = blind.embed_bytes(carrier, payload, BlindWatermarkOptions())\n"
+                    f"out.save({q(out_path)})\n"
+                )
             opts = self._build_options(payload)
             out_path = self.output_picker.get() or "watermarked.png"
             if self.custom_radio.isChecked():
@@ -667,6 +1031,8 @@ class GenerateTab(BaseTab):
 
     def _cli_snippet(self) -> str:
         payload = self._payload()
+        if self._payload_kind() != 0:
+            return "# 自由水印（水印图片 / 二进制文件）请使用 Python API 或桌面界面；CLI generate 仅支持文本载荷"
         try:
             opts = self._build_options(payload)
             out_path = self.output_picker.get() or "watermarked.png"

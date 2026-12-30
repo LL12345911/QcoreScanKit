@@ -29,6 +29,7 @@ from ._image import (
 from ._numeric import DCT8, clamp_pixel_lrint, dct8_forward, dct8_inverse, gcd_u32
 from .errors import (
     ATTACK_ERROR_DOMAIN,
+    ERR_CANCELLED,
     ERR_IMAGE_TOO_SMALL,
     ERR_INVALID_ARGUMENT,
     ERR_INVALID_PAYLOAD,
@@ -129,6 +130,18 @@ def _is_cancelled() -> bool:
     except Exception:  # noqa: BLE001
         pass
     return state.cancelled
+
+
+def _check_cancel(cancel: Optional[CancelCheck]) -> None:
+    """嵌入/载体生成路径的协作式取消检查；命中抛出 ERR_CANCELLED。"""
+    if cancel is None:
+        return
+    try:
+        cancelled = bool(cancel())
+    except Exception:  # noqa: BLE001
+        cancelled = False
+    if cancelled:
+        raise _error(ERR_CANCELLED, "任务已取消")
 
 MAX_PAYLOAD_BYTES = 58
 DEFAULT_CARRIER_SIZE = 600
@@ -869,7 +882,9 @@ def _dct_adaptive_scales(blocks: np.ndarray, strength: float) -> np.ndarray:
 
 
 def _embed_dct(rgba: np.ndarray, frame: bytes, frame_bits: int, strength: float,
-               adaptive_strength: bool = False) -> np.ndarray:
+               adaptive_strength: bool = False,
+               cancel: Optional[CancelCheck] = None) -> np.ndarray:
+    _check_cancel(cancel)
     height, width = rgba.shape[:2]
     _validate_size(width, height, frame_bits)
     cols = width // BLOCK_SIZE
@@ -902,8 +917,10 @@ def _embed_dct(rgba: np.ndarray, frame: bytes, frame_bits: int, strength: float,
     out = rgba.copy()
     region = out[:rows * 8, :cols * 8, :3].astype(np.float64)
     delta = residual[:, :, None]
+    _check_cancel(cancel)
     out[:rows * 8, :cols * 8, :3] = np.clip(clamp_pixel_lrint(region + delta), 0, 255).astype(np.uint8)
     out[:, :, 3] = 255
+    _check_cancel(cancel)
     return out
 
 
@@ -963,19 +980,22 @@ def _decode_dct_pixels(rgba: np.ndarray) -> Tuple[Optional[str], float, int]:
 # 扩展盲水印嵌入/提取
 # ---------------------------------------------------------------------------
 
-def _embed_extended_blind(rgba: np.ndarray, payload_data: bytes, blind_opts: BlindWatermarkOptions) -> np.ndarray:
+def _embed_extended_blind(rgba: np.ndarray, payload_data: bytes, blind_opts: BlindWatermarkOptions,
+                          cancel: Optional[CancelCheck] = None) -> np.ndarray:
+    _check_cancel(cancel)
     height, width = rgba.shape[:2]
     capacity_bits = _extended_capacity_bits(width, height)
     if len(payload_data) <= CORE_MAX_PAYLOAD_BYTES and capacity_bits >= CORE_MIN_BLOCKS:
         core_bits = _build_core_bits(payload_data)
         return blind._embed_raw_bits(rgba, np.frombuffer(core_bits, dtype=np.uint8),
-                                     len(core_bits), blind_opts)
+                                     len(core_bits), blind_opts, cancel=cancel)
     bits, _ = _build_extended_bits(payload_data, capacity_bits)
-    return blind._embed_raw_bits(rgba, bits, int(len(bits)), blind_opts)
+    return blind._embed_raw_bits(rgba, bits, int(len(bits)), blind_opts, cancel=cancel)
 
 
 def _create_extended_carrier(payload_data: bytes, width: int, height: int,
-                             blind_opts: BlindWatermarkOptions) -> Image.Image:
+                             blind_opts: BlindWatermarkOptions,
+                             cancel: Optional[CancelCheck] = None) -> Image.Image:
     resolved_width = DEFAULT_CARRIER_SIZE if width == 0 else width
     resolved_height = DEFAULT_CARRIER_SIZE if height == 0 else height
     if (resolved_width <= 0 or resolved_height <= 0
@@ -991,9 +1011,12 @@ def _create_extended_carrier(payload_data: bytes, width: int, height: int,
         bits = np.frombuffer(core_bits, dtype=np.uint8)
     else:
         bits, _required = _build_extended_bits(payload_data, capacity_bits)
+    _check_cancel(cancel)
     carrier_img = blind.create_carrier_pixels(resolved_width, resolved_height, neutral=True)
+    _check_cancel(cancel)
     carrier = np.asarray(carrier_img, dtype=np.uint8)
-    out = blind._embed_raw_bits(carrier, bits, int(len(bits)), blind_opts)
+    out = blind._embed_raw_bits(carrier, bits, int(len(bits)), blind_opts, cancel=cancel)
+    _check_cancel(cancel)
     return create_image(out)
 
 
@@ -1151,7 +1174,8 @@ def _extract_blind_fallback(rgba: np.ndarray) -> Optional[WatermarkResult]:
 # 多水印叠加（标准 DCT 层 + 抗攻击盲水印层共存于同一张图片）
 # ---------------------------------------------------------------------------
 
-def embed_layers(image, layers: Sequence["WatermarkLayer"]) -> Image.Image:
+def embed_layers(image, layers: Sequence["WatermarkLayer"],
+                 cancel: Optional[CancelCheck] = None) -> Image.Image:
     """在同图叠加多层水印。
 
     标准 DCT 层（8×8 DCT 中频差分）与抗攻击盲水印层（Haar+DCT4+SVD）作用于不同频域，
@@ -1171,8 +1195,10 @@ def embed_layers(image, layers: Sequence["WatermarkLayer"]) -> Image.Image:
         seen.add(layer.algorithm)
     current = image
     for layer in layers:
+        _check_cancel(cancel)
         current = embed_image(current, layer.payload,
-                              WatermarkOptions(algorithm=layer.algorithm, strength=24.0))
+                              WatermarkOptions(algorithm=layer.algorithm, strength=24.0),
+                              cancel=cancel)
     return current
 
 
@@ -1216,7 +1242,9 @@ def _create_dct_carrier_pixels(width: int, height: int) -> Image.Image:
 # 公开 API（对应 QCWatermark.h）
 # ---------------------------------------------------------------------------
 
-def embed_image(image, payload: str, opts: Optional[WatermarkOptions] = None) -> Image.Image:
+def embed_image(image, payload: str, opts: Optional[WatermarkOptions] = None,
+                cancel: Optional[CancelCheck] = None) -> Image.Image:
+    _check_cancel(cancel)
     if image is None:
         raise _error(ERR_NIL_IMAGE, "水印生成失败：输入图像为空。")
     if not isinstance(payload, str) or not payload:
@@ -1225,6 +1253,7 @@ def embed_image(image, payload: str, opts: Optional[WatermarkOptions] = None) ->
     if not payload_data:
         raise _error(ERR_INVALID_PAYLOAD, "水印生成失败：payload 无法按 UTF-8 编码。")
     rgba = load_image(image)
+    _check_cancel(cancel)
     height, width = rgba.shape[:2]
 
     if len(payload_data) > PAYLOAD_BYTES:
@@ -1233,7 +1262,9 @@ def embed_image(image, payload: str, opts: Optional[WatermarkOptions] = None) ->
             raise _error(ERR_INVALID_PAYLOAD,
                          f"水印生成失败：当前文本 UTF-8 长度为 {len(payload_data)} 字节：标准 DCT 最多 58 字节（27..58 字节使用 512-bit 帧），请缩短文本或切换抗攻击盲水印（600×600 扩展模式最多 {extended_max_payload_bytes(0, 0)} 字节）。")
         blind_opts = _make_extended_blind_options(EXTENDED_BLIND_STRENGTH)
-        return create_image(_embed_extended_blind(rgba, payload_data, blind_opts))
+        out = _embed_extended_blind(rgba, payload_data, blind_opts, cancel=cancel)
+        _check_cancel(cancel)
+        return create_image(out)
 
     frame, frame_bits = _build_frame(payload)
     strength, algorithm, luma_only = _resolve_options(opts)
@@ -1247,12 +1278,19 @@ def embed_image(image, payload: str, opts: Optional[WatermarkOptions] = None) ->
         blind_opts.saturation_headroom = bool(resolved.saturation_headroom)
         blind_opts.highlight_headroom = bool(resolved.highlight_headroom)
         blind_opts.downscale_robust = bool(resolved.downscale_robust)
-        return blind.embed_image(image, payload, blind_opts)
-    return create_image(_embed_dct(rgba, frame, frame_bits, strength, bool(resolved.adaptive_strength)))
+        out = blind.embed_image(image, payload, blind_opts, cancel=cancel)
+        _check_cancel(cancel)
+        return out
+    out = _embed_dct(rgba, frame, frame_bits, strength, bool(resolved.adaptive_strength),
+                     cancel=cancel)
+    _check_cancel(cancel)
+    return create_image(out)
 
 
 def create_carrier_image(payload: str, width: int = 0, height: int = 0,
-                         opts: Optional[WatermarkOptions] = None) -> Image.Image:
+                         opts: Optional[WatermarkOptions] = None,
+                         cancel: Optional[CancelCheck] = None) -> Image.Image:
+    _check_cancel(cancel)
     if not isinstance(payload, str) or not payload:
         raise _error(ERR_INVALID_PAYLOAD, "水印生成失败：payload 不能为空。")
     payload_data = payload.encode("utf-8")
@@ -1264,7 +1302,9 @@ def create_carrier_image(payload: str, width: int = 0, height: int = 0,
             raise _error(ERR_INVALID_PAYLOAD,
                          f"水印生成失败：当前文本 UTF-8 长度为 {len(payload_data)} 字节：标准 DCT 最多 58 字节（27..58 字节使用 512-bit 帧），请缩短文本或切换抗攻击盲水印（600×600 扩展模式最多 {extended_max_payload_bytes(0, 0)} 字节）。")
         blind_opts = _make_extended_blind_options(EXTENDED_BLIND_STRENGTH)
-        return _create_extended_carrier(payload_data, width, height, blind_opts)
+        out = _create_extended_carrier(payload_data, width, height, blind_opts, cancel=cancel)
+        _check_cancel(cancel)
+        return out
 
     frame, frame_bits = _build_frame(payload)
     strength, algorithm, luma_only = _resolve_options(opts)
@@ -1278,15 +1318,20 @@ def create_carrier_image(payload: str, width: int = 0, height: int = 0,
         blind_opts.saturation_headroom = bool(resolved.saturation_headroom)
         blind_opts.highlight_headroom = bool(resolved.highlight_headroom)
         blind_opts.downscale_robust = bool(resolved.downscale_robust)
-        return blind.create_carrier_image(payload, width, height, blind_opts)
+        out = blind.create_carrier_image(payload, width, height, blind_opts, cancel=cancel)
+        _check_cancel(cancel)
+        return out
     resolved_width = DEFAULT_CARRIER_SIZE if width == 0 else width
     resolved_height = DEFAULT_CARRIER_SIZE if height == 0 else height
     if resolved_width <= 0 or resolved_height <= 0 or resolved_width > 4096 or resolved_height > 4096:
         raise _error(ERR_INVALID_ARGUMENT, "水印载体生成失败：尺寸需在 1..4096。")
     _validate_size(resolved_width, resolved_height, frame_bits)
+    _check_cancel(cancel)
     carrier = _create_dct_carrier_pixels(resolved_width, resolved_height)
+    _check_cancel(cancel)
     rgba = _embed_dct(np.asarray(carrier, dtype=np.uint8), frame, frame_bits, strength,
-                      bool(resolved.adaptive_strength))
+                      bool(resolved.adaptive_strength), cancel=cancel)
+    _check_cancel(cancel)
     return create_image(rgba)
 
 

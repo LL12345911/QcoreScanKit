@@ -14,21 +14,22 @@ from typing import Any, Optional
 from PIL import Image
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QAbstractItemView, QCheckBox, QComboBox, QFileDialog, QHBoxLayout, QHeaderView,
+    QAbstractItemView, QCheckBox, QComboBox, QFileDialog, QHBoxLayout,
     QLabel, QLineEdit, QProgressBar, QSpinBox, QSplitter, QStackedWidget, QTreeWidget,
     QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
 from .. import watermark
-from ..errors import WatermarkOptions
+from ..errors import ERR_CANCELLED, WatermarkOptions
 from .._image import load_image
 from .chooser import (
     IMAGE_EXTS, ImageAndDirectoryChooser, directory_image_entries, merge_entries,
 )
 from .common import (
     BaseTab, Card, ImagePreview, PathPicker, asset_pixmap, copy_to_clipboard,
-    first_image_path, is_image_path, make_button, make_label, make_scroll_body,
-    make_text_edit, open_path_external, save_image_smart, save_image_to_path,
+    first_image_path, is_image_path, make_button, make_columns_resizable, make_label,
+    make_scroll_body, make_text_edit, open_path_external, save_image_smart, save_image_to_path,
+    set_active,
 )
 
 
@@ -95,9 +96,7 @@ class BatchTab(BaseTab):
         self.file_tree.setRootIsDecorated(False)
         self.file_tree.setAlternatingRowColors(True)
         self.file_tree.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
-        self.file_tree.header().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
-        self.file_tree.header().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
-        self.file_tree.header().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+        make_columns_resizable(self.file_tree, [170, 300, 260])
         self.file_tree.header().setSectionsClickable(True)
         self.file_tree.header().sectionClicked.connect(self._on_header_clicked)
         self.file_tree.itemSelectionChanged.connect(self._refresh_count)
@@ -119,24 +118,70 @@ class BatchTab(BaseTab):
         self.operation.setMinimumWidth(150)
         self.operation.currentIndexChanged.connect(self._on_operation_changed)
         row1.addWidget(self.operation)
+        self.gen_top_widget = QWidget()
+        gen_top_layout = QHBoxLayout(self.gen_top_widget)
+        gen_top_layout.setContentsMargins(0, 0, 0, 0)
+        gen_top_layout.setSpacing(10)
         self.overwrite = QCheckBox("覆盖已存在输出文件")
         self.overwrite.toggled.connect(lambda _c: self._save_config())
-        row1.addWidget(self.overwrite)
-        row1.addSpacing(8)
-        row1.addWidget(make_label("生成算法", "muted"))
+        gen_top_layout.addWidget(self.overwrite)
+        gen_top_layout.addSpacing(8)
+        gen_top_layout.addWidget(make_label("生成算法", "muted"))
         self.algorithm = QComboBox()
         self.algorithm.addItems(["自动（按长度）", "标准 DCT", "抗攻击盲水印"])
         self.algorithm.setMinimumWidth(140)
         self.algorithm.currentIndexChanged.connect(lambda _i: self._save_config())
-        row1.addWidget(self.algorithm)
-        row1.addWidget(make_label("强度", "muted"))
+        gen_top_layout.addWidget(self.algorithm)
+        gen_top_layout.addWidget(make_label("强度", "muted"))
         self.gen_strength = QSpinBox()
         self.gen_strength.setRange(8, 64)
         self.gen_strength.setValue(24)
         self.gen_strength.valueChanged.connect(lambda _v: self._save_config())
-        row1.addWidget(self.gen_strength)
+        gen_top_layout.addWidget(self.gen_strength)
+        row1.addWidget(self.gen_top_widget)
         row1.addStretch(1)
         cfg_card.body.addLayout(row1)
+
+        row_opt = QHBoxLayout()
+        row_opt.setSpacing(14)
+        row_opt.addWidget(make_label("高级开关", "muted"))
+        self.adaptive_cb = QCheckBox("adaptiveStrength")
+        self.texture_vis_cb = QCheckBox("textureVisibility")
+        self.frame_ecc_cb = QCheckBox("frameEcc（固定帧≤44字节）")
+        self.saturation_cb = QCheckBox("saturationHeadroom")
+        self.highlight_cb = QCheckBox("highlightHeadroom")
+        self.downscale_cb = QCheckBox("downscaleRobust")
+        self.geometry_cb = QCheckBox("提取几何搜索兜底")
+        self.geometry_cb.setToolTip("批量提取失败时执行 ±5° 旋转 / 裁剪 / 留白 / 缩放恢复，耗时更长")
+        for cb in (self.adaptive_cb, self.texture_vis_cb, self.frame_ecc_cb,
+                   self.saturation_cb, self.highlight_cb, self.downscale_cb, self.geometry_cb):
+            cb.toggled.connect(lambda _c: self._save_config())
+        self.gen_adv_widget = QWidget()
+        gen_adv_layout = QVBoxLayout(self.gen_adv_widget)
+        gen_adv_layout.setContentsMargins(0, 0, 0, 0)
+        gen_adv_layout.setSpacing(6)
+        gen_adv_row1 = QHBoxLayout()
+        gen_adv_row1.setSpacing(14)
+        for cb in (self.adaptive_cb, self.texture_vis_cb, self.frame_ecc_cb):
+            gen_adv_row1.addWidget(cb)
+        gen_adv_row1.addStretch(1)
+        gen_adv_layout.addLayout(gen_adv_row1)
+        gen_adv_row2 = QHBoxLayout()
+        gen_adv_row2.setSpacing(14)
+        for cb in (self.saturation_cb, self.highlight_cb, self.downscale_cb):
+            gen_adv_row2.addWidget(cb)
+        gen_adv_row2.addStretch(1)
+        gen_adv_layout.addLayout(gen_adv_row2)
+        self.extract_adv_widget = QWidget()
+        extract_adv_layout = QHBoxLayout(self.extract_adv_widget)
+        extract_adv_layout.setContentsMargins(0, 0, 0, 0)
+        extract_adv_layout.setSpacing(0)
+        extract_adv_layout.addWidget(self.geometry_cb)
+        extract_adv_layout.addStretch(1)
+        row_opt.addWidget(self.gen_adv_widget)
+        row_opt.addWidget(self.extract_adv_widget)
+        row_opt.addStretch(1)
+        cfg_card.body.addLayout(row_opt)
 
         row_resume = QHBoxLayout()
         row_resume.setSpacing(10)
@@ -161,15 +206,19 @@ class BatchTab(BaseTab):
                                      on_change=lambda *_: self._save_config())
         cfg_card.body.addWidget(self.output_dir)
 
-        row_tpl = QHBoxLayout()
+        self.template_widget = QWidget()
+        row_tpl = QHBoxLayout(self.template_widget)
+        row_tpl.setContentsMargins(0, 0, 0, 0)
         row_tpl.setSpacing(10)
         row_tpl.addWidget(make_label("载荷模板", "muted"))
         self.payload_entry = QLineEdit("QcoreScanKit-{name}-{index}")
         self.payload_entry.textChanged.connect(self._on_template_changed)
         row_tpl.addWidget(self.payload_entry, 1)
-        cfg_card.body.addLayout(row_tpl)
+        cfg_card.body.addWidget(self.template_widget)
 
-        row3 = QHBoxLayout()
+        self.gen_mode_row = QWidget()
+        row3 = QHBoxLayout(self.gen_mode_row)
+        row3.setContentsMargins(0, 0, 0, 0)
         row3.setSpacing(10)
         row3.addWidget(make_label("生成方式", "muted"))
         self.generate_mode = QComboBox()
@@ -177,23 +226,28 @@ class BatchTab(BaseTab):
         self.generate_mode.setMinimumWidth(290)
         self.generate_mode.currentIndexChanged.connect(self._on_generate_mode_changed)
         row3.addWidget(self.generate_mode)
-        row3.addSpacing(8)
-        row3.addWidget(make_label("载体尺寸 宽", "muted"))
+        self.size_widget = QWidget()
+        size_layout = QHBoxLayout(self.size_widget)
+        size_layout.setContentsMargins(0, 0, 0, 0)
+        size_layout.setSpacing(8)
+        size_layout.addSpacing(8)
+        size_layout.addWidget(make_label("载体尺寸 宽", "muted"))
         self.gen_w = QSpinBox()
         self.gen_w.setRange(16, 20000)
         self.gen_w.setValue(600)
         self.gen_w.setSuffix(" px")
         self.gen_w.valueChanged.connect(lambda _v: self._save_config())
-        row3.addWidget(self.gen_w)
-        row3.addWidget(make_label("高", "muted"))
+        size_layout.addWidget(self.gen_w)
+        size_layout.addWidget(make_label("高", "muted"))
         self.gen_h = QSpinBox()
         self.gen_h.setRange(16, 20000)
         self.gen_h.setValue(600)
         self.gen_h.setSuffix(" px")
         self.gen_h.valueChanged.connect(lambda _v: self._save_config())
-        row3.addWidget(self.gen_h)
+        size_layout.addWidget(self.gen_h)
+        row3.addWidget(self.size_widget)
         row3.addStretch(1)
-        cfg_card.body.addLayout(row3)
+        cfg_card.body.addWidget(self.gen_mode_row)
 
         placeholders = make_label("占位符：{name}=文件名（不含扩展名），{index}=序号（从 1 开始），{ext}=扩展名。\n"
                                   "批量生成输出路径：输出目录 / 所选目录名 / 子目录 / 文件名_watermarked.png（不覆盖源目录）。",
@@ -205,7 +259,7 @@ class BatchTab(BaseTab):
         act_row.setSpacing(8)
         self.run_btn = make_button("开始批量处理", "primary", self._start)
         self.cancel_btn = make_button("取消", "secondary", self._cancel)
-        self.cancel_btn.setEnabled(False)
+        set_active(self.cancel_btn, False)
         self.export_json_btn = make_button("导出 JSON…", "secondary", lambda: self._export("json"))
         self.export_csv_btn = make_button("导出 CSV…", "secondary", lambda: self._export("csv"))
         self.open_dir_btn = make_button("打开输出目录", "secondary", self._open_output_dir)
@@ -240,7 +294,7 @@ class BatchTab(BaseTab):
         self.retry_btn = make_button("重试失败项", "secondary", self._retry_failed)
         res_tools.addWidget(self.retry_btn)
         self.save_all_images_btn = make_button("保存全部图片…", "secondary", self._save_all_images)
-        self.save_all_images_btn.setEnabled(False)
+        set_active(self.save_all_images_btn, False)
         res_tools.addWidget(self.save_all_images_btn)
         res_tools.addStretch(1)
         self.result_count_label = make_label("共 0 项结果（成功 0 / 失败 0 / 跳过 0）", "muted")
@@ -255,8 +309,8 @@ class BatchTab(BaseTab):
         export_bar.addWidget(self.export_path_label, 1)
         self.open_export_btn = make_button("打开文件", "secondary", self._open_export_file)
         self.reveal_export_btn = make_button("打开所在目录", "secondary", self._reveal_export_file)
-        self.open_export_btn.setEnabled(False)
-        self.reveal_export_btn.setEnabled(False)
+        set_active(self.open_export_btn, False)
+        set_active(self.reveal_export_btn, False)
         export_bar.addWidget(self.open_export_btn)
         export_bar.addWidget(self.reveal_export_btn)
         res_card.body.addLayout(export_bar)
@@ -269,10 +323,7 @@ class BatchTab(BaseTab):
         self.result_tree.setRootIsDecorated(False)
         self.result_tree.setAlternatingRowColors(True)
         self.result_tree.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
-        self.result_tree.header().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
-        self.result_tree.header().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
-        self.result_tree.header().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
-        self.result_tree.header().setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
+        make_columns_resizable(self.result_tree, [150, 76, 300, 260])
         self.result_tree.itemSelectionChanged.connect(self._on_result_select)
         self.result_tree.itemDoubleClicked.connect(self._on_result_double_click)
         split.addWidget(self.result_tree)
@@ -287,9 +338,9 @@ class BatchTab(BaseTab):
         self.copy_result_btn = make_button("复制水印/载荷", "secondary", self._copy_selected_result)
         self.save_image_btn = make_button("保存图片…", "secondary", self._save_selected_image)
         self.open_result_btn = make_button("打开文件", "secondary", self._open_selected_file)
-        self.copy_result_btn.setEnabled(False)
-        self.save_image_btn.setEnabled(False)
-        self.open_result_btn.setEnabled(False)
+        set_active(self.copy_result_btn, False)
+        set_active(self.save_image_btn, False)
+        set_active(self.open_result_btn, False)
         detail_bar.addWidget(self.copy_result_btn)
         detail_bar.addWidget(self.save_image_btn)
         detail_bar.addWidget(self.open_result_btn)
@@ -559,15 +610,28 @@ class BatchTab(BaseTab):
     def _sync_operation(self) -> None:
         generating = self.operation.currentIndex() == 1
         embed_source = self.generate_mode.currentIndex() == 0
-        for widget in (self.payload_entry, self.gen_strength, self.algorithm, self.generate_mode):
-            widget.setEnabled(generating)
-        for widget in (self.gen_w, self.gen_h):
-            widget.setEnabled(generating and not embed_source)
-        self.output_dir.setEnabled(generating)
+        set_active(self.gen_top_widget, generating)
+        set_active(self.gen_adv_widget, generating)
+        set_active(self.extract_adv_widget, not generating)
+        set_active(self.template_widget, generating)
+        set_active(self.output_dir, generating)
+        set_active(self.gen_mode_row, generating)
+        set_active(self.size_widget, generating and not embed_source)
 
     def _on_generate_mode_changed(self, _index: int) -> None:
         self._sync_operation()
         self._save_config()
+
+    def _option_flags(self) -> dict[str, bool]:
+        return {
+            "adaptive_strength": bool(self.adaptive_cb.isChecked()),
+            "texture_visibility": bool(self.texture_vis_cb.isChecked()),
+            "frame_ecc": bool(self.frame_ecc_cb.isChecked()),
+            "saturation_headroom": bool(self.saturation_cb.isChecked()),
+            "highlight_headroom": bool(self.highlight_cb.isChecked()),
+            "downscale_robust": bool(self.downscale_cb.isChecked()),
+            "geometry_search": bool(self.geometry_cb.isChecked()),
+        }
 
     # ------------------------------------------------------------------ 执行
     def _validate_generate(self) -> tuple[str, int, int, float, str, bool]:
@@ -615,6 +679,7 @@ class BatchTab(BaseTab):
         rel_paths = {path: self._rel_paths.get(path, Path(path).name) for path in files}
         overwrite = bool(self.overwrite.isChecked())
         algo_mode = self.algorithm.currentIndex()
+        option_flags = self._option_flags()
         self._results.clear()
         self._result_items = {}
         self.result_tree.clear()
@@ -633,7 +698,8 @@ class BatchTab(BaseTab):
             workers = max(1, min(8, int(self.workers_spin.value())))
         except Exception:  # noqa: BLE001
             workers = 1
-        signature = self._resume_signature(generating, algo_mode, gen_cfg)
+        signature_flags = option_flags if any(option_flags.values()) else None
+        signature = self._resume_signature(generating, algo_mode, gen_cfg, signature_flags)
         resume_done = self._load_resume_state(signature) if resume_enabled else {}
         pending: list[tuple[int, str]] = []
         resumed_records: list[dict[str, Any]] = []
@@ -675,6 +741,7 @@ class BatchTab(BaseTab):
                 nonlocal completed
                 if cancel_event.is_set():
                     return
+                cancel_check = cancel_event.is_set
                 rel_path = rel_paths.get(file_path, Path(file_path).name)
                 started = time.perf_counter()
                 record: dict[str, Any] = {
@@ -714,12 +781,25 @@ class BatchTab(BaseTab):
                             record["summary"] = f"输出已存在且未启用覆盖：{out_path.name}"
                             record["output"] = str(out_path)
                         else:
-                            opts = WatermarkOptions(strength=strength, algorithm=algorithm, luma_only=False)
+                            opts = WatermarkOptions(
+                                strength=strength, algorithm=algorithm, luma_only=False,
+                                adaptive_strength=option_flags["adaptive_strength"],
+                                texture_visibility=option_flags["texture_visibility"],
+                                frame_ecc=option_flags["frame_ecc"],
+                                saturation_headroom=option_flags["saturation_headroom"],
+                                highlight_headroom=option_flags["highlight_headroom"],
+                                downscale_robust=option_flags["downscale_robust"],
+                            )
                             if embed_source:
                                 img = load_image(file_path)
-                                out_img = watermark.embed_image(img, payload, opts)
+                                if cancel_check():
+                                    return
+                                out_img = watermark.embed_image(img, payload, opts, cancel=cancel_check)
                             else:
-                                out_img = watermark.create_carrier_image(payload, w, h, opts)
+                                out_img = watermark.create_carrier_image(payload, w, h, opts,
+                                                                         cancel=cancel_check)
+                            if cancel_check():
+                                return
                             out_w, out_h = out_img.size
                             record["width"] = int(out_w)
                             record["height"] = int(out_h)
@@ -731,10 +811,17 @@ class BatchTab(BaseTab):
                     else:
                         with Image.open(file_path) as img:
                             img.load()
+                            if cancel_check():
+                                return
                             width, height = img.size
                             record["width"] = int(width)
                             record["height"] = int(height)
-                            res = watermark.extract(img, error_on_failure=True)
+                            res = watermark.extract(
+                                img, error_on_failure=True,
+                                geometry_search=option_flags["geometry_search"],
+                                cancel=cancel_check)
+                        if cancel_check():
+                            return
                         if res is None:
                             record["status"] = "失败"
                             record["summary"] = "未检测到水印"
@@ -750,9 +837,13 @@ class BatchTab(BaseTab):
                             record["frame_bits"] = int(getattr(res, "frame_bits", 0) or 0)
                             record["block_count"] = int(getattr(res, "block_count", 0) or 0)
                 except Exception as exc:  # noqa: BLE001
+                    if cancel_check() or getattr(exc, "code", None) == ERR_CANCELLED:
+                        return
                     record["status"] = "失败"
                     record["summary"] = getattr(exc, "message", str(exc))
                     record["error"] = str(exc)
+                if cancel_check():
+                    return
                 record["elapsed_ms"] = int((time.perf_counter() - started) * 1000)
                 with lock:
                     completed += 1
@@ -805,8 +896,8 @@ class BatchTab(BaseTab):
             return {"completed": completed, "total": total, "cancelled": cancel_event.is_set(),
                     "results": local_results}
 
-        self.run_btn.setEnabled(False)
-        self.cancel_btn.setEnabled(True)
+        set_active(self.run_btn, False)
+        set_active(self.cancel_btn, True)
         self.run_task("批量处理", worker, on_success=self._on_done,
                       on_error=self._on_error, cancelable=True)
 
@@ -814,7 +905,9 @@ class BatchTab(BaseTab):
     def _resume_state_path(self) -> Path:
         return Path(self.config.path).parent / "batch_resume.json"
 
-    def _resume_signature(self, generating: bool, algo_mode: int, gen_cfg: Any) -> str:
+    def _resume_signature(self, generating: bool, algo_mode: int, gen_cfg: Any,
+                          option_flags: Optional[dict[str, bool]] = None) -> str:
+        flags = dict(option_flags or {})
         if generating and gen_cfg is not None:
             payload_template, w, h, strength, out_dir, embed_source = gen_cfg
             data = {
@@ -824,6 +917,8 @@ class BatchTab(BaseTab):
             }
         else:
             data = {"op": "extract"}
+        if flags:
+            data["options"] = flags
         return hashlib.sha1(json.dumps(data, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
 
     def _load_resume_state(self, signature: str) -> dict[str, dict]:
@@ -864,9 +959,9 @@ class BatchTab(BaseTab):
         self.progress_label.setText(f"处理中 {completed}/{total}：{name}")
 
     def _cancel(self) -> None:
-        self.app.cancel_event.set()
-        self.progress_label.setText("正在取消…完成当前项后停止")
-        self.log("已请求取消批量任务")
+        self.progress_label.setText("正在取消…")
+        set_active(self.cancel_btn, False)
+        self.app.cancel_current()
 
     # ------------------------------------------------------------------ 结果
     def _on_only_failed_toggled(self, checked: bool) -> None:
@@ -923,9 +1018,9 @@ class BatchTab(BaseTab):
 
     def refresh_results_buttons(self) -> None:
         has_results = bool(self._results)
-        self.export_json_btn.setEnabled(has_results)
-        self.export_csv_btn.setEnabled(has_results)
-        self.save_all_images_btn.setEnabled(has_results)
+        set_active(self.export_json_btn, has_results)
+        set_active(self.export_csv_btn, has_results)
+        set_active(self.save_all_images_btn, has_results)
 
     def _refresh_result_view(self) -> None:
         selected = self._selected_result_record()
@@ -969,9 +1064,9 @@ class BatchTab(BaseTab):
     def _clear_selected_detail(self) -> None:
         self._set_detail_text("在左侧选择一条结果，可查看图片预览、完整水印文本或输出文件信息。")
         self.result_preview.clear("暂无图片预览\n选中结果可查看原图或生成结果")
-        self.copy_result_btn.setEnabled(False)
-        self.save_image_btn.setEnabled(False)
-        self.open_result_btn.setEnabled(False)
+        set_active(self.copy_result_btn, False)
+        set_active(self.save_image_btn, False)
+        set_active(self.open_result_btn, False)
 
     def _preview_target(self, record: dict) -> Optional[Path]:
         output = str(record.get("output") or "")
@@ -1092,9 +1187,9 @@ class BatchTab(BaseTab):
         self._set_detail_text("\n".join(lines))
         can_copy = bool(record.get("text") or record.get("summary"))
         path_exists = any(p and Path(str(p)).is_file() for p in (record.get("output"), record.get("file")))
-        self.copy_result_btn.setEnabled(can_copy)
-        self.save_image_btn.setEnabled(path_exists)
-        self.open_result_btn.setEnabled(path_exists)
+        set_active(self.copy_result_btn, can_copy)
+        set_active(self.save_image_btn, path_exists)
+        set_active(self.open_result_btn, path_exists)
 
     def _copy_selected_result(self) -> None:
         record = self._selected_result_record()
@@ -1257,8 +1352,8 @@ class BatchTab(BaseTab):
         self.log(f"打开批量输出目录：{path}")
 
     def _on_done(self, data: dict) -> None:
-        self.run_btn.setEnabled(True)
-        self.cancel_btn.setEnabled(False)
+        set_active(self.run_btn, True)
+        set_active(self.cancel_btn, False)
         self.progress.setValue(100)
         status_text = "已取消" if data.get("cancelled") else "完成"
         self.progress_label.setText(f"{status_text}：已处理 {data.get('completed', 0)}/{data.get('total', 0)} 项")
@@ -1276,8 +1371,8 @@ class BatchTab(BaseTab):
         self.app.emit("task_finished", "batch", data)
 
     def _on_error(self, exc: Exception, tb: str) -> None:
-        self.run_btn.setEnabled(True)
-        self.cancel_btn.setEnabled(False)
+        set_active(self.run_btn, True)
+        set_active(self.cancel_btn, False)
         self.progress_label.setText(f"批量任务失败：{exc}")
         self.log(f"批量任务失败：{exc}\n{tb}")
         self.toast(f"批量任务失败：{exc}", "error")
@@ -1286,8 +1381,8 @@ class BatchTab(BaseTab):
     def _reset_export_state(self) -> None:
         self._last_export_path = None
         self.export_path_label.setText("尚未导出")
-        self.open_export_btn.setEnabled(False)
-        self.reveal_export_btn.setEnabled(False)
+        set_active(self.open_export_btn, False)
+        set_active(self.reveal_export_btn, False)
 
     def _open_export_file(self) -> None:
         if not self._last_export_path:
@@ -1353,8 +1448,8 @@ class BatchTab(BaseTab):
         text = str(target)
         self.export_path_label.setText(text if len(text) <= 68 else "…" + text[-65:])
         self.export_path_label.setToolTip(text)
-        self.open_export_btn.setEnabled(True)
-        self.reveal_export_btn.setEnabled(True)
+        set_active(self.open_export_btn, True)
+        set_active(self.reveal_export_btn, True)
         self.log(f"批量结果已导出：{target}")
         self.toast(f"已导出：{target.name}", "success")
         if reveal:
@@ -1362,5 +1457,8 @@ class BatchTab(BaseTab):
         return str(target)
 
     def focus_primary_path(self) -> bool:
-        self.output_dir.focus_entry()
+        if self.operation.currentIndex() == 1:
+            self.output_dir.focus_entry()
+        else:
+            self.choose_btn.setFocus()
         return True
