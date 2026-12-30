@@ -63,6 +63,20 @@ def build_parser() -> argparse.ArgumentParser:
     cap = sub.add_parser("capacity", help="查询容量")
     cap.add_argument("--size", default="600x600")
 
+    # GIF 动图水印（逐帧盲水印）
+    ggen = sub.add_parser("gif-generate", help="给 GIF 动图逐帧嵌入盲水印并重新编码输出")
+    ggen.add_argument("image", help="输入 GIF 动图路径")
+    ggen.add_argument("payload", help="要嵌入的文本（开启 --ecc 时 ≤44 字节，否则 ≤58 字节）")
+    ggen.add_argument("-o", "--output", required=True)
+    ggen.add_argument("--ecc", action="store_true", help="开启帧级 Reed-Solomon 纠错（v3 帧），建议用于 GIF 重编码")
+    ggen.add_argument("--headroom", action="store_true", help="开启饱和块余量压缩")
+
+    gext = sub.add_parser("gif-extract", help="从 GIF 动图逐帧提取盲水印（帧间投票）")
+    gext.add_argument("image", help="GIF 动图路径")
+    gext.add_argument("--ecc", action="store_true")
+    gext.add_argument("--headroom", action="store_true")
+    gext.add_argument("--json", action="store_true")
+
     # 底层盲水印
     bgen = sub.add_parser("blind-generate", help="生成抗攻击盲水印载体图")
     bgen.add_argument("payload")
@@ -229,6 +243,43 @@ def main(argv: Optional[list[str]] = None) -> int:
             print(f"尺寸 {w}x{h}: 标准DCT最大58字节(27..58用512-bit帧)，盲水印核心重复帧最大120字节，"
                   f"扩展最大 {watermark.extended_max_payload_bytes(w, h)} 字节，"
                   f"推荐最大 {watermark.recommended_payload_capacity(w, h)} 字节")
+            return 0
+        if args.command == "gif-generate":
+            from . import animated
+            opts = BlindWatermarkOptions(visibility_optimized=True, frame_ecc=args.ecc,
+                                         saturation_headroom=args.headroom)
+            with open(args.image, "rb") as f:
+                src = f.read()
+            img = animated.embed_animated(src, args.payload, opts)
+            img.save(args.output, format="GIF", save_all=True)
+            print(f"已生成: {args.output}（{getattr(img, 'n_frames', 1)} 帧）")
+            return 0
+        if args.command == "gif-extract":
+            from . import animated
+            opts = BlindWatermarkOptions(visibility_optimized=True, frame_ecc=args.ecc,
+                                         saturation_headroom=args.headroom)
+            with open(args.image, "rb") as f:
+                src = f.read()
+            result = animated.extract_animated(src, opts)
+            if result is None:
+                if args.json:
+                    print(json.dumps({"success": False}, ensure_ascii=False))
+                else:
+                    print("未检测到水印")
+                return 1
+            if args.json:
+                print(json.dumps({
+                    "success": True,
+                    "text": result.text,
+                    "frame_index": result.frame_index,
+                    "votes": result.votes,
+                    "total_frames": result.total_frames,
+                    "matched_frames": list(result.matched_frames),
+                    "frame_bits": result.frame_bits,
+                }, ensure_ascii=False, indent=2))
+            else:
+                print(f"文本: {result.text}")
+                print(f"匹配帧: {result.votes}/{result.total_frames}（帧位 {result.frame_bits}）")
             return 0
         if args.command == "blind-generate":
             w, h = _parse_int_pair(args.size)
