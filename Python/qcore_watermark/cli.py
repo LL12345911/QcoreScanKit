@@ -77,6 +77,22 @@ def build_parser() -> argparse.ArgumentParser:
     gext.add_argument("--headroom", action="store_true")
     gext.add_argument("--json", action="store_true")
 
+    # 视频水印（逐帧盲水印，依赖本机 ffmpeg/ffprobe）
+    vgen = sub.add_parser("video-generate", help="给视频逐帧嵌入盲水印并重新编码输出（需 ffmpeg）")
+    vgen.add_argument("image", help="输入视频路径（mp4/mov 等）")
+    vgen.add_argument("payload", help="要嵌入的文本")
+    vgen.add_argument("-o", "--output", required=True)
+    vgen.add_argument("--ecc", action="store_true", help="开启帧级 Reed-Solomon 纠错（v3 帧）")
+    vgen.add_argument("--headroom", action="store_true", help="开启饱和块余量压缩")
+    vgen.add_argument("--crf", type=int, default=18)
+
+    vext = sub.add_parser("video-extract", help="从视频逐帧提取盲水印（帧间投票，需 ffmpeg）")
+    vext.add_argument("image", help="视频路径")
+    vext.add_argument("--ecc", action="store_true")
+    vext.add_argument("--headroom", action="store_true")
+    vext.add_argument("--max-frames", type=int, default=0, help="最多采样帧数，0 表示全部帧")
+    vext.add_argument("--json", action="store_true")
+
     # 底层盲水印
     bgen = sub.add_parser("blind-generate", help="生成抗攻击盲水印载体图")
     bgen.add_argument("payload")
@@ -261,6 +277,38 @@ def main(argv: Optional[list[str]] = None) -> int:
             with open(args.image, "rb") as f:
                 src = f.read()
             result = animated.extract_animated(src, opts)
+            if result is None:
+                if args.json:
+                    print(json.dumps({"success": False}, ensure_ascii=False))
+                else:
+                    print("未检测到水印")
+                return 1
+            if args.json:
+                print(json.dumps({
+                    "success": True,
+                    "text": result.text,
+                    "frame_index": result.frame_index,
+                    "votes": result.votes,
+                    "total_frames": result.total_frames,
+                    "matched_frames": list(result.matched_frames),
+                    "frame_bits": result.frame_bits,
+                }, ensure_ascii=False, indent=2))
+            else:
+                print(f"文本: {result.text}")
+                print(f"匹配帧: {result.votes}/{result.total_frames}（帧位 {result.frame_bits}）")
+            return 0
+        if args.command == "video-generate":
+            from . import video
+            opts = BlindWatermarkOptions(visibility_optimized=True, frame_ecc=args.ecc,
+                                         saturation_headroom=args.headroom)
+            info = video.embed_video(args.image, args.output, args.payload, opts, crf=args.crf)
+            print(f"已生成: {args.output}（{info.width}x{info.height}，{info.n_frames} 帧，{float(info.fps):.3g} fps）")
+            return 0
+        if args.command == "video-extract":
+            from . import video
+            opts = BlindWatermarkOptions(visibility_optimized=True, frame_ecc=args.ecc,
+                                         saturation_headroom=args.headroom)
+            result = video.extract_video(args.image, opts, max_frames=args.max_frames)
             if result is None:
                 if args.json:
                     print(json.dumps({"success": False}, ensure_ascii=False))
