@@ -51,6 +51,12 @@ class WatermarkOptions:
     # texture_visibility：盲水印可见性优化扩展到纹理块（detail>=4），使用更保守的 0.15 判决余量；
     # 与 iOS QCWatermarkOptions.textureVisibility 对齐，仅盲水印算法生效。
     texture_visibility: bool = False
+    # 帧级纠错（默认关闭）：选择盲水印算法时映射到 BlindWatermarkOptions.frame_ecc，
+    # 生成带 Reed-Solomon 校验的 512-bit v3 帧；与 iOS QCWatermarkOptions.frameEcc 对齐。
+    frame_ecc: bool = False
+    # 饱和块余量压缩（默认关闭）：仅盲水印算法生效，映射到 BlindWatermarkOptions.saturation_headroom；
+    # 与 iOS QCWatermarkOptions.saturationHeadroom 对齐。
+    saturation_headroom: bool = False
 
 
 @dataclass
@@ -97,6 +103,15 @@ class BlindWatermarkOptions:
     # 纹理块使用 BLIND_VISIBILITY_TEXTURE_DECISION_MARGIN 判决余量；需 visibility_optimized 同时开启。
     # 与 iOS QCBlindWatermarkOptions.textureVisibility 对齐。
     texture_visibility: bool = False
+    # 帧级纠错（默认关闭）：开启后改用 512-bit v3 帧——48 字节数据（4 字节头 + 最多 44 字节载荷）
+    # 后接 16 字节 Reed-Solomon 校验，最多纠正 8 个字节错误；关闭时位流与旧版逐字节一致。
+    # 提取端始终依次尝试 v1/v2/v3 帧，旧图无需开启该选项。与 iOS QCBlindWatermarkOptions.frameEcc 对齐。
+    frame_ecc: bool = False
+    # 饱和块余量压缩（默认关闭）：嵌入前对任一通道值触及 [16, 239] 之外的 8×8 瓦片，将该通道全部像素
+    # 向 128 收缩到 0.95 倍，为嵌入 delta 留出不被 0/255 截断的余量（修复棋盘格/高频条纹/近纯白等
+    # 极端块因饱和导致水印被削掉的问题）。提取端无需开启；画质代价为对比度轻微下降，默认关闭。
+    # 与 iOS QCBlindWatermarkOptions.saturationHeadroom 对齐。
+    saturation_headroom: bool = False
 
 
 @dataclass

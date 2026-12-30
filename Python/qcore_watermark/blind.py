@@ -8,7 +8,7 @@ from typing import Optional, Tuple, Union
 import numpy as np
 from PIL import Image
 
-from . import _carrier
+from . import _carrier, reed_solomon
 from ._image import (
     create_gray_image,
     create_image,
@@ -62,10 +62,19 @@ BLIND_CHANNEL_COUNT = 3
 BLIND_IMAGE_MAX_SIDE = 16384
 BLIND_IMAGE_MAX_PIXELS = 200000000
 
+# 帧级纠错（v3，frame_ecc 开启时使用）：512-bit 帧 = 48 字节数据 + 16 字节 RS 校验（纠正 ≤8 字节错）。
+BLIND_ECC_VERSION = 3
+BLIND_ECC_FRAME_BITS = 512
+BLIND_ECC_FRAME_BYTES = 64
+BLIND_ECC_PARITY_BYTES = 16
+BLIND_ECC_DATA_BYTES = BLIND_ECC_FRAME_BYTES - BLIND_ECC_PARITY_BYTES
+BLIND_ECC_MAX_PAYLOAD_BYTES = BLIND_ECC_DATA_BYTES - 4
+
 MAGIC0 = 0x51
 MAGIC1 = 0x57
 VERSION_LEGACY = 1
 VERSION = 2
+VERSION_ECC = 3
 
 
 def _error(code: int, message: str) -> QCWatermarkError:
@@ -102,9 +111,22 @@ def _frame_to_bits(frame: bytes) -> np.ndarray:
     return np.unpackbits(arr).astype(np.uint8)
 
 
-def _build_frame(payload: bytes) -> Tuple[bytes, int]:
+def _build_frame(payload: bytes, ecc: bool = False) -> Tuple[bytes, int]:
     if not payload:
         raise _error(ERR_INVALID_PAYLOAD, "盲水印生成失败：载荷不能为空。")
+    if ecc:
+        if len(payload) > BLIND_ECC_MAX_PAYLOAD_BYTES:
+            raise _error(ERR_INVALID_PAYLOAD,
+                         f"盲水印生成失败：开启帧纠错时载荷不能超过 {BLIND_ECC_MAX_PAYLOAD_BYTES} 字节（UTF-8 编码后）。")
+        frame = bytearray(BLIND_ECC_FRAME_BYTES)
+        frame[0] = MAGIC0
+        frame[1] = MAGIC1
+        frame[2] = VERSION_ECC
+        frame[3] = len(payload)
+        frame[4:4 + len(payload)] = payload
+        parity = reed_solomon.encode_block(bytes(frame[:BLIND_ECC_DATA_BYTES]), BLIND_ECC_PARITY_BYTES)
+        frame[BLIND_ECC_DATA_BYTES:] = parity
+        return bytes(frame), BLIND_ECC_FRAME_BITS
     if len(payload) > BLIND_PAYLOAD_BYTES:
         raise _error(ERR_INVALID_PAYLOAD, "盲水印生成失败：载荷不能超过 58 字节（UTF-8 编码后）。")
     legacy = len(payload) <= BLIND_LEGACY_PAYLOAD_BYTES
@@ -138,6 +160,23 @@ def _parse_frame(frame: bytes, frame_bytes: int) -> Optional[bytes]:
     if _crc16(frame[:crc_index]) != expected:
         return None
     return bytes(frame[4:4 + length])
+
+
+def _parse_frame_ecc(frame: bytes) -> Optional[bytes]:
+    """解析 v3 帧：72 字节以内的 64 字节帧先做 RS 纠错（≤8 字节错），再校验头与长度。"""
+    if len(frame) < BLIND_ECC_FRAME_BYTES:
+        return None
+    codeword = bytes(frame[:BLIND_ECC_FRAME_BYTES])
+    data = reed_solomon.decode_block(codeword[:BLIND_ECC_DATA_BYTES],
+                                     codeword[BLIND_ECC_DATA_BYTES:], BLIND_ECC_PARITY_BYTES)
+    if data is None:
+        return None
+    if data[0] != MAGIC0 or data[1] != MAGIC1 or data[2] != VERSION_ECC:
+        return None
+    length = data[3]
+    if length == 0 or length > BLIND_ECC_MAX_PAYLOAD_BYTES:
+        return None
+    return bytes(data[4:4 + length])
 
 
 def _size_supported(width: int, height: int) -> bool:
@@ -277,6 +316,25 @@ BLIND_DECODE_GAIN_CANDIDATES = (1.2, 0.8, 1.1, 0.9)
 
 # 仅对低细节平滑块启用可见性优化：高频纹理/照片区域继续使用居中量化，保持几何恢复与重编码鲁棒性。
 BLIND_VISIBILITY_SMOOTH_DETAIL_LIMIT = 4.0
+
+# 饱和块余量压缩（saturation_headroom 开启时）：8×8 通道瓦片的 min<16 或 max>239 视为饱和块，
+# 将该通道全部像素向 128 收缩到 0.95 倍，为嵌入 delta 留出不被 0/255 截断的余量。
+# 与 iOS 端 QCBlindSaturationHeadroomLow/High/Scale 对齐。
+BLIND_SATURATION_HEADROOM_LOW = 16.0
+BLIND_SATURATION_HEADROOM_HIGH = 239.0
+BLIND_SATURATION_HEADROOM_SCALE = 0.95
+
+
+def _apply_saturation_headroom(tiles: np.ndarray) -> None:
+    """tiles: (..., 3, 8, 8) float32，就地修改：饱和通道瓦片向 128 收缩（与 iOS QCBlindApplySaturationHeadroom 一致）。"""
+    vmin = tiles.min(axis=(-2, -1), keepdims=True)
+    vmax = tiles.max(axis=(-2, -1), keepdims=True)
+    mask = (vmin < BLIND_SATURATION_HEADROOM_LOW) | (vmax > BLIND_SATURATION_HEADROOM_HIGH)
+    if not np.any(mask):
+        return
+    compressed = (128.0 + (tiles.astype(np.float64) - 128.0) * BLIND_SATURATION_HEADROOM_SCALE).astype(np.float32)
+    np.copyto(tiles, np.where(mask, compressed, tiles))
+
 
 # 嵌入批处理的大带分组条带数：32 个 8 行条带合并为 256 行大带，
 # 瓦片平铺/回写与 YUV/cA 等逐元素运算按大带批处理，摊薄 numpy 调度开销；
@@ -448,6 +506,9 @@ def _embed_bits_pixels(rgba: np.ndarray, wm_bits: np.ndarray, bit_count: int,
         g_valid = min(group_bands, max(0, block_rows - group_start))
         if g_valid > 0 and valid_cols > 0:
             valid_tiles = channels[:g_valid, :valid_cols]  # (G,V,3,8,8) 视图
+            if opts.saturation_headroom:
+                # 嵌入前先对饱和瓦片做余量压缩，避免 delta 被 0/255 截断（不改提取端逻辑）。
+                _apply_saturation_headroom(valid_tiles)
             # 计算各通道 4×4 cA：C 中先以 float32 求 2×2 和的一半再转 double
             c0 = valid_tiles[:, :, :, 0::2, 0::2].astype(np.float64)
             c1 = valid_tiles[:, :, :, 0::2, 1::2].astype(np.float64)
@@ -527,6 +588,9 @@ def _decode_with_threshold(averages: np.ndarray, frame_bits: int, use_kmeans: bo
     frame_bytes = frame_bits // 8
     frame = np.packbits(bits).tobytes()[:frame_bytes]
     payload = _parse_frame(frame, frame_bytes)
+    if payload is None and frame_bytes == BLIND_ECC_FRAME_BYTES:
+        # v3 帧：v1/v2 严格校验失败后再尝试 Reed-Solomon 纠错（旧帧不受影响）。
+        payload = _parse_frame_ecc(frame)
     if payload is None:
         return None
     ideal = np.where(bits.astype(bool), 0.75, 0.25)
@@ -962,7 +1026,7 @@ def embed_image_data(image, payload_data: bytes,
         raise _error(ERR_NIL_IMAGE, "盲水印生成失败：输入图像为空。")
     rgba = load_image(image)
     resolved = _resolve_options(opts)
-    frame, frame_bits = _build_frame(payload_data)
+    frame, frame_bits = _build_frame(payload_data, bool(resolved.frame_ecc))
     height, width = rgba.shape[:2]
     _validate_image_size(width, height, frame_bits)
     frame_bits_arr = _frame_to_bits(frame)
@@ -992,8 +1056,8 @@ def create_carrier_image(payload: str, width: int = 0, height: int = 0,
     if not payload:
         raise _error(ERR_INVALID_PAYLOAD, "盲水印载体生成失败：载荷不能为空。")
     data = payload.encode("utf-8")
-    frame, frame_bits = _build_frame(data)
     resolved = _resolve_options(opts)
+    _frame, frame_bits = _build_frame(data, bool(resolved.frame_ecc))
     resolved_width = BLIND_DEFAULT_CARRIER_SIZE if width == 0 else width
     resolved_height = BLIND_DEFAULT_CARRIER_SIZE if height == 0 else height
     if resolved_width <= 0 or resolved_height <= 0 or not _size_supported(resolved_width, resolved_height):

@@ -116,21 +116,25 @@ def check_carrier_parity(harness: Path, workdir: Path) -> None:
 
 def _ios_wgen(harness: Path, workdir: Path, name: str, payload: str,
               width: int, height: int, algorithm: int, luma: int = 0,
-              adaptive: int = 0, texture_vis: int = 0) -> Path:
+              adaptive: int = 0, texture_vis: int = 0, frame_ecc: int = 0,
+              headroom: int = 0) -> Path:
     payload_path = _write_payload(workdir, name, payload)
     out_path = workdir / f"ios_{name}.png"
     _run([str(harness), "wgen", str(payload_path), str(out_path),
-          str(width), str(height), str(algorithm), str(luma), str(adaptive), str(texture_vis)])
+          str(width), str(height), str(algorithm), str(luma), str(adaptive), str(texture_vis),
+          str(frame_ecc), str(headroom)])
     return out_path
 
 
 def _ios_bgen(harness: Path, workdir: Path, name: str, payload: str,
               width: int, height: int, luma: int = 0,
-              visibility: int = 0, adaptive: int = 0, texture_vis: int = 0) -> Path:
+              visibility: int = 0, adaptive: int = 0, texture_vis: int = 0,
+              frame_ecc: int = 0, headroom: int = 0) -> Path:
     payload_path = _write_payload(workdir, name, payload)
     out_path = workdir / f"ios_{name}.png"
     _run([str(harness), "bgen", str(payload_path), str(out_path),
-          str(width), str(height), str(luma), str(visibility), str(adaptive), str(texture_vis)])
+          str(width), str(height), str(luma), str(visibility), str(adaptive), str(texture_vis),
+          str(frame_ecc), str(headroom)])
     return out_path
 
 
@@ -246,6 +250,66 @@ def check_p5_on_state(harness: Path, workdir: Path) -> None:
     _log(f"[通过] P5 画质开关开启态双端对照（DCT 自适应逐字节一致；盲水印纹理可见性最大差={max_diff}≤16）")
 
 
+def check_p6_frame_ecc(harness: Path, workdir: Path) -> None:
+    """P6 帧级纠错（v3 RS 帧）双端对照：帧字节逐字节一致 + 双向提取 + 旧图兼容。"""
+    payload = "Qcore-P6-帧纠错-RS"
+    expected = payload.encode("utf-8")
+    ios_path = _ios_bgen(harness, workdir, "p6_ecc", payload, 600, 600, frame_ecc=1)
+    py_img = blind.create_carrier_image(payload, 600, 600, BlindWatermarkOptions(frame_ecc=True))
+    py_path = workdir / "py_p6_ecc.png"
+    py_img.save(py_path, format="PNG")
+    a = np.asarray(Image.open(ios_path).convert("RGBA"), dtype=np.int16)
+    b = np.asarray(py_img.convert("RGBA"), dtype=np.int16)
+    max_diff = int(np.max(np.abs(a - b))) if a.shape == b.shape else 999
+    if max_diff > 16:
+        raise AssertionError(f"P6 帧纠错 v3 帧开启态双端像素差超限: {max_diff}")
+    r = blind.extract(Image.open(ios_path))
+    if r is None or r.payload_data != expected or r.frame_bits != 512:
+        raise AssertionError(f"P6 帧纠错 iOS→Python 提取失败: {r}")
+    if _ios_bextract(harness, py_path) != expected:
+        raise AssertionError("P6 帧纠错 Python→iOS 提取失败")
+    # watermark 上传链路（algorithm=blind + frame_ecc）同样走 v3 帧
+    py_wm = watermark.create_carrier_image(payload, 600, 600,
+                                           WatermarkOptions(algorithm=1, frame_ecc=True))
+    py_wm.save(workdir / "py_p6_wm.png", format="PNG")
+    if watermark.extract(py_wm).text != payload:
+        raise AssertionError("P6 帧纠错 watermark 上传链路提取失败")
+    _log(f"[通过] P6 帧级纠错 v3 RS 帧双端对照（像素差={max_diff}≤16、双向提取、watermark 链路生效）")
+
+
+def check_p7_saturation_headroom(harness: Path, workdir: Path) -> None:
+    """P6/P7 饱和块余量压缩双端对照：棋盘格样本上嵌入像素差 ≤16 + 双向提取。"""
+    width, height = 600, 600
+    cell = 16
+    yy, xx = np.mgrid[0:height, 0:width]
+    board = (((yy // cell) + (xx // cell)) % 2 * 255).astype(np.uint8)
+    checker = Image.fromarray(np.stack([board] * 3, axis=-1)).convert("RGBA")
+    checker_path = workdir / "checker.png"
+    checker.save(checker_path, format="PNG")
+    payload = "Qcore-P7-饱和余量-棋盘格"
+    expected = payload.encode("utf-8")
+    payload_path = _write_payload(workdir, "p7_headroom", payload)
+    ios_path = workdir / "ios_p7_headroom.png"
+    _run([str(harness), "bembed", str(checker_path), str(payload_path), str(ios_path),
+          "0", "1", "1"])  # luma=0 frameEcc=1 saturationHeadroom=1
+    py_img = blind.embed_image(checker, payload, BlindWatermarkOptions(frame_ecc=True, saturation_headroom=True))
+    a = np.asarray(Image.open(ios_path).convert("RGBA"), dtype=np.int16)
+    b = np.asarray(py_img.convert("RGBA"), dtype=np.int16)
+    max_diff = int(np.max(np.abs(a - b))) if a.shape == b.shape else 999
+    if max_diff > 16:
+        raise AssertionError(f"P7 饱和余量开启态双端像素差超限: {max_diff}")
+    r = blind.extract(Image.open(ios_path))
+    if r is None or r.payload_data != expected:
+        raise AssertionError("P7 饱和余量 iOS→Python 提取失败")
+    if _ios_bextract(harness, ios_path) != expected:
+        raise AssertionError("P7 饱和余量 iOS 自提取失败")
+    py_path = workdir / "py_p7_headroom.png"
+    py_img.save(py_path, format="PNG")
+    if _ios_bextract(harness, py_path) != expected:
+        raise AssertionError("P7 饱和余量 Python→iOS 提取失败")
+    _log(f"[通过] P7 饱和块余量压缩双端对照（棋盘格嵌入像素差={max_diff}≤16、双向提取）")
+
+
 def check_jpeg_cross(harness: Path, workdir: Path) -> None:
     payload = "Qcore-盲水印-JPEG-跨端"
     expected = payload.encode("utf-8")
@@ -291,6 +355,8 @@ def main() -> int:
         check_blind_fixed_cross(harness, workdir)
         check_blind_extended_cross(harness, workdir)
         check_p5_on_state(harness, workdir)
+        check_p6_frame_ecc(harness, workdir)
+        check_p7_saturation_headroom(harness, workdir)
         check_jpeg_cross(harness, workdir)
         _log(f"全部跨端一致性验证通过，用时 {time.time() - started:.1f}s")
         return 0

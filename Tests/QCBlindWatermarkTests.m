@@ -871,4 +871,82 @@ static void QCImageReleaseSafe(CGImageRef image) {
     }
 }
 
+
+- (void)testP6FrameEcc {
+    // P6 帧级纠错：默认关闭；开启生成 v3 RS 帧（512-bit），可正常提取；载荷上限 44 字节。
+    NSString *payload = @"Qcore-P6-帧纠错-RS";
+    QCBlindWatermarkOptions off = QCBlindWatermarkOptionsDefault();
+    XCTAssertFalse(off.frameEcc);
+    QCBlindWatermarkOptions on = off;
+    on.frameEcc = YES;
+    NSError *error = nil;
+    CGImageRef carrier = QCBlindWatermarkCreateCarrierImage(payload, 600, 600, &on, &error);
+    XCTAssertNotEqual(carrier, NULL, @"%@", error);
+    if (carrier) {
+        QCBlindWatermarkResult *result = QCBlindWatermarkExtract(carrier, NULL, &error);
+        XCTAssertNotNil(result, @"v3 RS 帧提取失败：%@", error);
+        XCTAssertEqualObjects(result.text, payload);
+        XCTAssertEqual(result.frameBits, (NSUInteger)512);
+        CGImageRelease(carrier);
+    }
+    // 超过 44 字节时开启帧纠错应报错
+    NSString *tooLong = @"012345678901234567890123456789012345678901234";
+    XCTAssertEqual(tooLong.length, (NSUInteger)45);
+    error = nil;
+    CGImageRef failCarrier = QCBlindWatermarkCreateCarrierImage(tooLong, 600, 600, &on, &error);
+    XCTAssertEqual(failCarrier, NULL);
+    XCTAssertNotNil(error);
+    // 关闭时 45 字节载荷仍可生成（v2 帧，兼容旧行为）
+    error = nil;
+    CGImageRef legacyCarrier = QCBlindWatermarkCreateCarrierImage(tooLong, 600, 600, &off, &error);
+    XCTAssertNotEqual(legacyCarrier, NULL, @"%@", error);
+    if (legacyCarrier) {
+        CGImageRelease(legacyCarrier);
+    }
+}
+
+
+- (void)testP6SaturationHeadroom {
+    // 阶段B/C：饱和块余量压缩（棋盘格 16px 对齐块）。默认关闭；开启后棋盘格 JPEG 重编码仍可提取。
+    QCBlindWatermarkOptions off = QCBlindWatermarkOptionsDefault();
+    XCTAssertFalse(off.saturationHeadroom);
+    const size_t width = 600, height = 600;
+    uint8_t *pixels = (uint8_t *)malloc(width * height * 4);
+    XCTAssertNotEqual(pixels, NULL);
+    for (size_t y = 0; y < height; y++) {
+        for (size_t x = 0; x < width; x++) {
+            uint8_t v = (((y / 16) + (x / 16)) % 2) ? 255 : 0;
+            size_t o = (y * width + x) * 4;
+            pixels[o] = v; pixels[o + 1] = v; pixels[o + 2] = v; pixels[o + 3] = 255;
+        }
+    }
+    CGImageRef checker = QCBlindTestImageFromRGBAPixels(pixels, width, height);
+    free(pixels);
+    XCTAssertNotEqual(checker, NULL);
+    NSString *payload = @"Qcore-P7-饱和余量-棋盘格";
+    QCBlindWatermarkOptions on = off;
+    on.frameEcc = YES;
+    on.saturationHeadroom = YES;
+    NSError *error = nil;
+    CGImageRef carrier = QCBlindWatermarkEmbedImage(checker, payload, &on, &error);
+    XCTAssertNotEqual(carrier, NULL, @"%@", error);
+    if (carrier) {
+        QCBlindWatermarkResult *clean = QCBlindWatermarkExtract(carrier, NULL, &error);
+        XCTAssertNotNil(clean, @"饱和余量开启态提取失败：%@", error);
+        XCTAssertEqualObjects(clean.text, payload);
+        NSData *jpegData = QCBlindTestJPEGData(carrier, 0.7);
+        XCTAssertNotNil(jpegData);
+        CGImageRef jpegImage = QCBlindTestImageFromData(jpegData);
+        XCTAssertNotEqual(jpegImage, NULL);
+        if (jpegImage) {
+            QCWatermarkResult *jpegResult = QCWatermarkExtract(jpegImage, &error);
+            XCTAssertNotNil(jpegResult, @"棋盘格 JPEG q70 重编码后提取失败：%@", error);
+            XCTAssertEqualObjects(jpegResult.text, payload);
+            CGImageRelease(jpegImage);
+        }
+        CGImageRelease(carrier);
+    }
+    CGImageRelease(checker);
+}
+
 @end

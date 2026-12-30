@@ -63,9 +63,19 @@ typedef struct {
     /// 强 JPEG/复合攻击下成功率可能下降，仅画质优先场景开启；需 visibilityOptimized 同时开启。
     /// 与 Python BlindWatermarkOptions.texture_visibility 对齐；关闭时位流与旧版逐字节一致。
     BOOL textureVisibility;
+    /// 帧级 Reed-Solomon 纠错（默认 NO）：YES 时使用 512-bit v3 帧——48 字节数据（4 字节帧头 + 最多 44 字节载荷）
+    /// 后接 16 字节 RS 校验（GF(256)，纠正至多 8 个字节错误），载荷上限降为 44 字节；
+    /// 关闭时位流与旧版逐字节一致（v1 256-bit / v2 512-bit 帧）。提取端始终依次尝试 v1/v2/v3，无需开启本选项。
+    /// 与 Python BlindWatermarkOptions.frame_ecc 对齐。
+    BOOL frameEcc;
+    /// 饱和块余量压缩（默认 NO）：嵌入前对任一通道值触及 [16, 239] 之外的 8×8 瓦片，将该通道全部像素
+    /// 向 128 收缩到 0.95 倍，为嵌入变化量留出不被 0/255 截断的余量，修复棋盘格/高频条纹/近纯白等
+    /// 极端块因饱和导致水印被削掉的失败；提取端无需开启。画质代价为饱和区域对比度轻微下降（PSNR 约 32..37dB），
+    /// 默认关闭时位流与旧版逐字节一致。与 Python BlindWatermarkOptions.saturation_headroom 对齐。
+    BOOL saturationHeadroom;
 } QCBlindWatermarkOptions;
 
-/// 默认抗攻击盲水印选项：d1 = 36、d2 = 20、passwordImage = 1、passwordWatermark = 1、fastMode = NO、lumaOnly = NO、adaptiveStrength = NO、visibilityOptimized = NO。
+/// 默认抗攻击盲水印选项：d1 = 36、d2 = 20、passwordImage = 1、passwordWatermark = 1、fastMode = NO、lumaOnly = NO、adaptiveStrength = NO、visibilityOptimized = NO、textureVisibility = NO、frameEcc = NO、saturationHeadroom = NO。
 /// @return 返回初始化后的选项结构体。
 FOUNDATION_EXPORT QCBlindWatermarkOptions QCBlindWatermarkOptionsDefault(void);
 

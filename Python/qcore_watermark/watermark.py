@@ -1125,6 +1125,8 @@ def embed_image(image, payload: str, opts: Optional[WatermarkOptions] = None) ->
         blind_opts.luma_only = luma_only
         blind_opts.adaptive_strength = bool(resolved.adaptive_strength)
         blind_opts.texture_visibility = bool(resolved.texture_visibility)
+        blind_opts.frame_ecc = bool(resolved.frame_ecc)
+        blind_opts.saturation_headroom = bool(resolved.saturation_headroom)
         return blind.embed_image(image, payload, blind_opts)
     return create_image(_embed_dct(rgba, frame, frame_bits, strength, bool(resolved.adaptive_strength)))
 
@@ -1152,6 +1154,8 @@ def create_carrier_image(payload: str, width: int = 0, height: int = 0,
         blind_opts.luma_only = luma_only
         blind_opts.adaptive_strength = bool(resolved.adaptive_strength)
         blind_opts.texture_visibility = bool(resolved.texture_visibility)
+        blind_opts.frame_ecc = bool(resolved.frame_ecc)
+        blind_opts.saturation_headroom = bool(resolved.saturation_headroom)
         return blind.create_carrier_image(payload, width, height, blind_opts)
     resolved_width = DEFAULT_CARRIER_SIZE if width == 0 else width
     resolved_height = DEFAULT_CARRIER_SIZE if height == 0 else height

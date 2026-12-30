@@ -116,8 +116,11 @@ int main(int argc, const char *argv[]) {
             opts.algorithm = (QCWatermarkAlgorithm)algo;
             opts.lumaOnly = luma ? YES : NO;
             // P5 可选开关（缺省关闭）：argv[8]=adaptiveStrength argv[9]=textureVisibility
+            // P6 可选开关（缺省关闭）：argv[10]=frameEcc argv[11]=saturationHeadroom
             if (argc >= 9) opts.adaptiveStrength = atoi(argv[8]) ? YES : NO;
             if (argc >= 10) opts.textureVisibility = atoi(argv[9]) ? YES : NO;
+            if (argc >= 11) opts.frameEcc = atoi(argv[10]) ? YES : NO;
+            if (argc >= 12) opts.saturationHeadroom = atoi(argv[11]) ? YES : NO;
             NSError *err = nil;
             CGImageRef img = QCWatermarkCreateCarrierImage(payload, w, h, &opts, &err);
             if (!img) {
@@ -159,9 +162,12 @@ int main(int argc, const char *argv[]) {
             QCBlindWatermarkOptions opts = QCBlindWatermarkOptionsDefault();
             opts.lumaOnly = luma ? YES : NO;
             // P5 可选开关（缺省关闭）：argv[7]=visibilityOptimized argv[8]=adaptiveStrength argv[9]=textureVisibility
+            // P6 可选开关（缺省关闭）：argv[10]=frameEcc argv[11]=saturationHeadroom
             if (argc >= 8) opts.visibilityOptimized = atoi(argv[7]) ? YES : NO;
             if (argc >= 9) opts.adaptiveStrength = atoi(argv[8]) ? YES : NO;
             if (argc >= 10) opts.textureVisibility = atoi(argv[9]) ? YES : NO;
+            if (argc >= 11) opts.frameEcc = atoi(argv[10]) ? YES : NO;
+            if (argc >= 12) opts.saturationHeadroom = atoi(argv[11]) ? YES : NO;
             NSError *err = nil;
             CGImageRef img = QCBlindWatermarkCreateCarrierImage(payload, w, h, &opts, &err);
             if (!img) {
@@ -183,6 +189,9 @@ int main(int argc, const char *argv[]) {
             if (!src || !payload) return 1;
             QCBlindWatermarkOptions opts = QCBlindWatermarkOptionsDefault();
             opts.lumaOnly = luma ? YES : NO;
+            // P6 可选开关（缺省关闭）：argv[6]=frameEcc argv[7]=saturationHeadroom
+            if (argc >= 7) opts.frameEcc = atoi(argv[6]) ? YES : NO;
+            if (argc >= 8) opts.saturationHeadroom = atoi(argv[7]) ? YES : NO;
             NSError *err = nil;
             CGImageRef img = QCBlindWatermarkEmbedImage(src, payload, &opts, &err);
             CGImageRelease(src);

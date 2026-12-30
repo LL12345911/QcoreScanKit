@@ -17,6 +17,7 @@
 #import "QCBlindWatermark.h"
 #import "QCBlindWatermarkInternal.h"
 #import "QCCarrierRender.h"
+#import "QCWatermarkReedSolomon.h"
 #import <ImageIO/ImageIO.h>
 #import <math.h>
 #import <stdlib.h>
@@ -36,6 +37,11 @@ enum {
     QCBlindFrameBits = 512,
     QCBlindFrameBytes = 64,
     QCBlindPayloadBytes = 58,
+    // v3 帧级纠错：64 字节 = 48 字节数据（4 字节头 + 最多 44 字节载荷）+ 16 字节 RS 校验（纠 ≤8 字节错）。
+    QCBlindEccFrameBytes = 64,
+    QCBlindEccDataBytes = 48,
+    QCBlindEccParityBytes = 16,
+    QCBlindEccMaxPayloadBytes = 44,
     QCBlindHeaderBytes = 4,
     QCBlindChannelCount = 3,
     QCBlindJacobiMaxSweeps = 20,
@@ -48,6 +54,42 @@ static const uint8_t QCBlindMagic0 = 0x51;
 static const uint8_t QCBlindMagic1 = 0x57;
 static const uint8_t QCBlindVersionLegacy = 1;
 static const uint8_t QCBlindVersion = 2;
+static const uint8_t QCBlindVersionEcc = 3;
+
+/// 饱和块余量压缩常量（saturationHeadroom）：通道值 < Low 或 > High 的 8×8 瓦片向 128 收缩到 Scale 倍。
+/// 与 Python blind.BLIND_SATURATION_HEADROOM_* 对齐。
+static const double QCBlindSaturationHeadroomLow = 16.0;
+static const double QCBlindSaturationHeadroomHigh = 239.0;
+static const double QCBlindSaturationHeadroomScale = 0.95;
+
+/// 饱和块余量压缩：就地修改 8×8 瓦片的三个通道。
+/// 对任一通道 min < Low 或 max > High 的瓦片，将该通道全部值按 128 + (v - 128) * Scale 收缩（float 舍入），
+/// 为嵌入留出不被 0/255 截断的余量。与 Python _apply_saturation_headroom 对齐。
+/// @param channels 3 通道 8×8 瓦片值（float，YUV 空间），就地修改。
+static void QCBlindApplySaturationHeadroom(float channels[QCBlindChannelCount][8][8]) {
+    for (int c = 0; c < QCBlindChannelCount; c++) {
+        double mn = (double)channels[c][0][0];
+        double mx = mn;
+        for (int ty = 0; ty < 8; ty++) {
+            for (int tx = 0; tx < 8; tx++) {
+                double v = (double)channels[c][ty][tx];
+                if (v < mn) {
+                    mn = v;
+                }
+                if (v > mx) {
+                    mx = v;
+                }
+            }
+        }
+        if (mn < QCBlindSaturationHeadroomLow || mx > QCBlindSaturationHeadroomHigh) {
+            for (int ty = 0; ty < 8; ty++) {
+                for (int tx = 0; tx < 8; tx++) {
+                    channels[c][ty][tx] = (float)(128.0 + ((double)channels[c][ty][tx] - 128.0) * QCBlindSaturationHeadroomScale);
+                }
+            }
+        }
+    }
+}
 
 /// 4×4 DCT-II 正交基矩阵，初始化后只读。
 static double gQCBlindDCTBasis[4][4];
@@ -175,6 +217,7 @@ static void QCBlindFrameToBits(const uint8_t *frame, int frameBytes, uint8_t *ou
 static BOOL QCBlindBuildFrame(NSData *payload,
                               uint8_t outFrame[QCBlindFrameBytes],
                               int *outFrameBits,
+                              BOOL frameEcc,
                               NSError **error) {
     if (!payload || payload.length == 0) {
         if (error) {
@@ -182,6 +225,28 @@ static BOOL QCBlindBuildFrame(NSData *payload,
                                       @"盲水印生成失败：载荷不能为空。");
         }
         return NO;
+    }
+    if (frameEcc) {
+        if (payload.length > (NSUInteger)QCBlindEccMaxPayloadBytes) {
+            if (error) {
+                *error = QCBlindMakeError(QCBlindWatermarkErrorInvalidPayload,
+                                          [NSString stringWithFormat:@"盲水印生成失败：开启帧纠错时载荷不能超过 %d 字节（UTF-8 编码后）。",
+                                           QCBlindEccMaxPayloadBytes]);
+            }
+            return NO;
+        }
+        memset(outFrame, 0, (size_t)QCBlindEccFrameBytes);
+        outFrame[0] = QCBlindMagic0;
+        outFrame[1] = QCBlindMagic1;
+        outFrame[2] = QCBlindVersionEcc;
+        outFrame[3] = (uint8_t)payload.length;
+        memcpy(outFrame + QCBlindHeaderBytes, payload.bytes, payload.length);
+        QCReedSolomonEncodeBlock(outFrame,
+                                 (size_t)QCBlindEccDataBytes,
+                                 outFrame + QCBlindEccDataBytes,
+                                 (size_t)QCBlindEccParityBytes);
+        *outFrameBits = QCBlindFrameBits;
+        return YES;
     }
     if (payload.length > (NSUInteger)QCBlindPayloadBytes) {
         if (error) {
@@ -207,32 +272,59 @@ static BOOL QCBlindBuildFrame(NSData *payload,
     return YES;
 }
 
-/// 校验帧头、版本、长度与 CRC 并提取 payload。
+/// 解析 v3 帧：先对 48 字节数据做 RS 纠错（至多 8 字节错），再校验帧头、版本与长度。
+/// @param frame 至少 64 字节的候选帧。
+/// @return 校验通过返回 payload 数据；否则返回 nil。
+static NSData *QCBlindParseEccFrame(const uint8_t *frame) {
+    if (!frame) {
+        return nil;
+    }
+    uint8_t data[QCBlindEccDataBytes];
+    memcpy(data, frame, sizeof(data));
+    if (!QCReedSolomonDecodeBlock(data,
+                                  (size_t)QCBlindEccDataBytes,
+                                  frame + QCBlindEccDataBytes,
+                                  (size_t)QCBlindEccParityBytes)) {
+        return nil;
+    }
+    if (data[0] != QCBlindMagic0 || data[1] != QCBlindMagic1 || data[2] != QCBlindVersionEcc) {
+        return nil;
+    }
+    NSUInteger length = data[3];
+    if (length == 0 || length > (NSUInteger)QCBlindEccMaxPayloadBytes) {
+        return nil;
+    }
+    return [NSData dataWithBytes:data + QCBlindHeaderBytes length:length];
+}
+
+/// 校验帧头、版本、长度与 CRC 并提取 payload（v1 256-bit / v2 512-bit）；512-bit 帧严格校验失败后再尝试 v3 RS 纠错帧。
 /// @param frame 帧字节数组。
 /// @param frameBytes 帧字节数（32 或 64）。
 /// @return 校验通过返回 payload 数据；否则返回 nil。
 static NSData *QCBlindParseFrame(const uint8_t *frame, int frameBytes) {
-    if (!frame || (frameBytes != QCBlindLegacyFrameBytes && frameBytes != QCBlindFrameBytes)) {
-        return nil;
+    NSData *strict = nil;
+    if (frame && (frameBytes == QCBlindLegacyFrameBytes || frameBytes == QCBlindFrameBytes)) {
+        uint8_t legacyVersion = (frameBytes == QCBlindLegacyFrameBytes) ? QCBlindVersionLegacy : QCBlindVersion;
+        NSUInteger maxPayload = (frameBytes == QCBlindLegacyFrameBytes)
+            ? (NSUInteger)QCBlindLegacyPayloadBytes
+            : (NSUInteger)QCBlindPayloadBytes;
+        NSUInteger length = frame[3];
+        int crcIndex = frameBytes - 2;
+        uint16_t expected = (uint16_t)(((uint16_t)frame[crcIndex] << 8) | frame[crcIndex + 1]);
+        if (frame[0] == QCBlindMagic0 && frame[1] == QCBlindMagic1 && frame[2] == legacyVersion &&
+            length > 0 && length <= maxPayload && QCBlindCRC16(frame, (size_t)crcIndex) == expected) {
+            strict = [NSData dataWithBytes:frame + QCBlindHeaderBytes length:length];
+        }
     }
-    uint8_t legacyVersion = (frameBytes == QCBlindLegacyFrameBytes) ? QCBlindVersionLegacy : QCBlindVersion;
-    if (frame[0] != QCBlindMagic0 || frame[1] != QCBlindMagic1 || frame[2] != legacyVersion) {
-        return nil;
+    if (strict) {
+        return strict;
     }
-    NSUInteger maxPayload = (frameBytes == QCBlindLegacyFrameBytes)
-        ? (NSUInteger)QCBlindLegacyPayloadBytes
-        : (NSUInteger)QCBlindPayloadBytes;
-    NSUInteger length = frame[3];
-    if (length == 0 || length > maxPayload) {
-        return nil;
+    if (frameBytes == QCBlindEccFrameBytes) {
+        return QCBlindParseEccFrame(frame);
     }
-    int crcIndex = frameBytes - 2;
-    uint16_t expected = (uint16_t)(((uint16_t)frame[crcIndex] << 8) | frame[crcIndex + 1]);
-    if (QCBlindCRC16(frame, (size_t)crcIndex) != expected) {
-        return nil;
-    }
-    return [NSData dataWithBytes:frame + QCBlindHeaderBytes length:length];
+    return nil;
 }
+
 
 #pragma mark - 数学工具
 
@@ -1312,6 +1404,10 @@ static BOOL QCBlindEmbedProcessBand(QCBlindBandReader *reader,
             }
         }
         if (hasBlock) {
+            if (opts->saturationHeadroom) {
+                // 嵌入前对饱和瓦片做余量压缩，避免变化量被 0/255 截断（提取端无需开启）。
+                QCBlindApplySaturationHeadroom(channels);
+            }
             size_t blockIndex = bi * blockCols + bj;
             int bitIndex = affineMapping
                 ? QCBlindBitIndexForBlockCount((int)blockIndex, bitMultiplier, bitOffset, bitCount)
@@ -2387,6 +2483,8 @@ QCBlindWatermarkOptions QCBlindWatermarkOptionsDefault(void) {
     options.lumaOnly = NO;
     options.adaptiveStrength = NO;
     options.textureVisibility = NO;
+    options.frameEcc = NO;
+    options.saturationHeadroom = NO;
     options.visibilityOptimized = NO;
     return options;
 }
@@ -2406,13 +2504,13 @@ CGImageRef QCBlindWatermarkEmbedImageData(CGImageRef image,
         return NULL;
     }
     NSData *payload = [payloadData copy];
-    uint8_t frame[QCBlindFrameBytes];
-    int frameBits = 0;
-    if (!QCBlindBuildFrame(payload, frame, &frameBits, error)) {
-        return NULL;
-    }
     QCBlindWatermarkOptions resolved;
     if (!QCBlindResolveOptions(opts, &resolved, error)) {
+        return NULL;
+    }
+    uint8_t frame[QCBlindFrameBytes];
+    int frameBits = 0;
+    if (!QCBlindBuildFrame(payload, frame, &frameBits, resolved.frameEcc, error)) {
         return NULL;
     }
     size_t width = CGImageGetWidth(image);
@@ -2518,9 +2616,13 @@ CGImageRef QCBlindWatermarkCreateCarrierImage(NSString *payload,
         return NULL;
     }
     NSData *data = [payload dataUsingEncoding:NSUTF8StringEncoding];
+    QCBlindWatermarkOptions resolved;
+    if (!QCBlindResolveOptions(opts, &resolved, error)) {
+        return NULL;
+    }
     uint8_t frame[QCBlindFrameBytes];
     int frameBits = 0;
-    if (!data || !QCBlindBuildFrame(data, frame, &frameBits, error)) {
+    if (!data || !QCBlindBuildFrame(data, frame, &frameBits, resolved.frameEcc, error)) {
         if (error && !*error) {
             *error = QCBlindMakeError(QCBlindWatermarkErrorInvalidPayload,
                                       @"盲水印载体生成失败：载荷无法按 UTF-8 编码。");
@@ -2528,10 +2630,6 @@ CGImageRef QCBlindWatermarkCreateCarrierImage(NSString *payload,
         return NULL;
     }
     (void)frame;
-    QCBlindWatermarkOptions resolved;
-    if (!QCBlindResolveOptions(opts, &resolved, error)) {
-        return NULL;
-    }
     int resolvedWidth = (width == 0) ? QCBlindWatermarkDefaultCarrierSize : width;
     int resolvedHeight = (height == 0) ? QCBlindWatermarkDefaultCarrierSize : height;
     if (resolvedWidth <= 0 || resolvedHeight <= 0 ||

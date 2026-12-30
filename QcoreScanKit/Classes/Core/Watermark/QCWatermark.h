@@ -62,6 +62,14 @@ typedef struct {
     /// P5 画质开关（默认 NO）：盲水印可见性优化扩展到纹理块（0.15 判决余量，纹理区 PSNR 提升但强攻击下可能退化），仅盲水印算法生效；
     /// 映射到 QCBlindWatermarkOptions.textureVisibility。与 Python WatermarkOptions.texture_visibility 对齐。
     BOOL textureVisibility;
+    /// 帧级 Reed-Solomon 纠错（默认 NO）：仅盲水印算法生效，映射到 QCBlindWatermarkOptions.frameEcc
+    /// （512-bit v3 帧，48 字节数据 + 16 字节 RS 校验，可纠 ≤8 字节错，载荷上限 44 字节）。
+    /// 与 Python WatermarkOptions.frame_ecc 对齐；关闭时位流与旧版逐字节一致。
+    BOOL frameEcc;
+    /// 饱和块余量压缩（默认 NO）：仅盲水印算法生效，映射到 QCBlindWatermarkOptions.saturationHeadroom
+    /// （嵌入前压缩饱和 8×8 瓦片，避免棋盘格/高频条纹/近纯白块在重编码后丢帧）。
+    /// 与 Python WatermarkOptions.saturation_headroom 对齐；关闭时位流与旧版逐字节一致。
+    BOOL saturationHeadroom;
 } QCWatermarkOptions;
 
 /// 默认水印嵌入选项：strength = 24、algorithm = QCWatermarkAlgorithmDCTDifferential、lumaOnly = NO。
