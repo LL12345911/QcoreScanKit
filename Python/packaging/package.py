@@ -20,7 +20,8 @@
 - macOS/Windows 默认在本机平台且架构匹配时使用 PyInstaller；Linux glibc 默认使用 conda-forge glibc 2.17 基线运行时，
   以便兼容 Ubuntu/Debian/CentOS/RHEL/Fedora/Arch/openSUSE 等不同 glibc 发行版；`--native` 可显式改用 PyInstaller。
 - 支持 CPU 架构：
-  - macOS / Windows / Linux（glibc）：x64、arm64
+  - macOS：x64、arm64、arm64e.x1（arm64e.x1 启动器需 macOS 27 + Xcode 27）
+  - Windows / Linux（glibc）：x64、arm64
   - Linux（musl / Alpine）：x64、arm64、armv7、ppc64le、riscv64、s390x、loongarch64
 - Linux glibc 运行时来自 conda-forge（micromamba --platform）；Windows arm64 的 Python/NumPy/Pillow 来自 conda-forge，
   PySide6 从 PyPI 安装 win_arm64 轮子；Linux musl 运行时由 Alpine 官方 APK 包静态组装，无需 root / Docker / apt。
@@ -90,7 +91,9 @@ ALPINE_ARCH_MAP = {
 
 # 各目标可打包的 CPU 架构。
 SUPPORTED_ARCHES_BY_TARGET = {
-    "macos": ("x64", "arm64"),
+    # arm64e.x1：macOS 27 / Apple M6+ 的硬件校验指针运算切片（CPU subtype 12）；
+    # 使用原生 arm64e.x1 启动器 + arm64 兼容运行时（上游 Python/Qt 轮子暂无 x1 版本）。
+    "macos": ("x64", "arm64", "arm64e.x1"),
     "windows": ("x64", "arm64"),
     # glibc 发行版：conda-forge PySide6 仅提供 x64 / arm64。
     "linux": ("x64", "arm64"),
@@ -104,6 +107,9 @@ ARCH_ALIASES = {
     "arm64": "arm64",
     "aarch64": "arm64",
     "arm": "arm64",
+    "arm64e.x1": "arm64e.x1",
+    "arm64e-x1": "arm64e.x1",
+    "arm64ex1": "arm64e.x1",
     "armv7": "armv7",
     "armhf": "armv7",
     "armv7l": "armv7",
@@ -118,6 +124,7 @@ ARCH_ALIASES = {
 CONDA_PYSIDE6_PLATFORMS = {
     ("macos", "x64"),
     ("macos", "arm64"),
+    ("macos", "arm64e.x1"),
     ("linux", "x64"),
     ("linux", "arm64"),
     ("windows", "x64"),
@@ -210,7 +217,18 @@ def alpine_arch(arch: str) -> str:
     return ALPINE_ARCH_MAP[arch]
 
 
+def runtime_arch_for(target: str, arch: str) -> str:
+    """返回实际运行时二进制使用的架构。
+
+    macOS arm64e.x1 目前仅启动器为原生 x1 切片，Python/Qt 依赖仍使用 arm64 兼容运行时。
+    """
+    if target == "macos" and arch == "arm64e.x1":
+        return "arm64"
+    return arch
+
+
 def conda_platform(target: str, arch: str) -> str:
+    arch = runtime_arch_for(target, arch)
     mapping = {
         ("windows", "x64"): "win-64",
         ("windows", "arm64"): "win-arm64",
@@ -587,12 +605,85 @@ export PYTHONUTF8=1
 exec "$RES/runtime/bin/python3" "$RES/app/run_gui.py" "$@"
 '''
 
+# macOS arm64e.x1 原生启动器：主进程为 arm64e.x1 Mach-O，只链接系统库，
+# 负责定位 .app 内的 Resources 并 exec arm64 兼容运行时中的 Python。
+MACOS_X1_LAUNCHER_C = r'''#include <limits.h>
+#include <mach-o/dyld.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+int main(int argc, char **argv) {
+    char exe[PATH_MAX];
+    uint32_t size = sizeof(exe);
+    if (_NSGetExecutablePath(exe, &size) != 0) {
+        return 127;
+    }
+    char resolved[PATH_MAX];
+    if (realpath(exe, resolved) == NULL) {
+        snprintf(resolved, sizeof(resolved), "%s", exe);
+    }
+    char *slash = strrchr(resolved, '/');
+    if (slash == NULL) {
+        return 127;
+    }
+    *slash = '\0';
+
+    char python[PATH_MAX];
+    char script[PATH_MAX];
+    snprintf(python, sizeof(python), "%s/../Resources/runtime/bin/python3", resolved);
+    snprintf(script, sizeof(script), "%s/../Resources/app/run_gui.py", resolved);
+
+    char **args = (char **)calloc((size_t)argc + 2, sizeof(char *));
+    if (args == NULL) {
+        return 127;
+    }
+    args[0] = python;
+    args[1] = script;
+    for (int i = 1; i < argc; i++) {
+        args[i + 1] = argv[i];
+    }
+    args[argc + 1] = NULL;
+    setenv("PYTHONUTF8", "1", 1);
+    execv(python, args);
+    perror("QcoreToolkit execv");
+    return 127;
+}
+'''
+
+
+def _build_macos_x1_launcher(path: Path) -> None:
+    """编译 arm64e.x1 原生启动器（需要 macOS 27 SDK / Xcode 27 的 clang）。"""
+    if sys.platform != "darwin":
+        raise SystemExit("macOS arm64e.x1 启动器需要使用 macOS + Xcode 27 工具链构建")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="qcore-x1-launcher-") as tmp:
+        src = Path(tmp) / "launcher.c"
+        src.write_text(MACOS_X1_LAUNCHER_C, encoding="utf-8")
+        xcrun = shutil.which("xcrun")
+        if xcrun:
+            cmd = [xcrun, "--sdk", "macosx", "clang"]
+        else:
+            clang = shutil.which("clang")
+            if not clang:
+                raise SystemExit("未找到 clang，无法构建 macOS arm64e.x1 启动器")
+            cmd = [clang]
+        cmd += [
+            "-arch", "arm64e.x1",
+            "-mmacosx-version-min=27.0",
+            "-O2", "-Wall", "-Wextra",
+            "-o", str(path), str(src),
+        ]
+        run(cmd, cwd=ROOT)
+    path.chmod(0o755)
+
 WINDOWS_BAT = '''@echo off
 rem Qcore 工具集（自带 Python + PySide6 运行时，无需安装环境）
 start "" "%~dp0runtime\\QcoreToolkit.exe" %*
 '''
 
-def macos_info_plist() -> str:
+def macos_info_plist(min_os: str = "10.15") -> str:
     version = read_app_version()
     return f'''<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -606,7 +697,7 @@ def macos_info_plist() -> str:
     <key>CFBundleShortVersionString</key><string>{version}</string>
     <key>CFBundleVersion</key><string>{version}</string>
     <key>NSHighResolutionCapable</key><true/>
-    <key>LSMinimumSystemVersion</key><string>10.15</string>
+    <key>LSMinimumSystemVersion</key><string>{min_os}</string>
     <key>NSRequiresAquaSystemAppearance</key><false/>
 </dict>
 </plist>
@@ -1245,7 +1336,8 @@ def verify_musl_bundle(artifact: Path, arch: str) -> None:
 def build_cross(target: str, arch: str, out_base: Path) -> Path:
     """使用独立 Python/Qt 运行时组装目标平台应用（无需目标系统或 Docker）。"""
     is_musl = target == "linux-musl"
-    plat = f"alpine-{alpine_arch(arch)}" if is_musl else conda_platform(target, arch)
+    runtime_arch = runtime_arch_for(target, arch)
+    plat = f"alpine-{alpine_arch(runtime_arch)}" if is_musl else conda_platform(target, runtime_arch)
     out_dir = out_base
     # macOS 直接产出 QcoreToolkit.app；Windows/Linux 产出 QcoreToolkit 目录
     stale_artifact = out_dir / ("QcoreToolkit.app" if target == "macos" else "QcoreToolkit")
@@ -1253,7 +1345,7 @@ def build_cross(target: str, arch: str, out_base: Path) -> Path:
         log(f"清理旧产物：{stale_artifact}")
         shutil.rmtree(stale_artifact, ignore_errors=True)
     out_dir.mkdir(parents=True, exist_ok=True)
-    staging = CACHE_DIR / "runtime-build" / f"{target}-{arch}"
+    staging = CACHE_DIR / "runtime-build" / f"{target}-{runtime_arch}"
     runtime_dir = staging / "runtime"
     runtime_ready = (
         staging.exists()
@@ -1268,9 +1360,9 @@ def build_cross(target: str, arch: str, out_base: Path) -> Path:
             shutil.rmtree(staging, ignore_errors=True)
         staging.mkdir(parents=True, exist_ok=True)
         if is_musl:
-            install_alpine_runtime(arch, runtime_dir)
+            install_alpine_runtime(runtime_arch, runtime_dir)
         else:
-            install_runtime_env(target, arch, runtime_dir)
+            install_runtime_env(target, runtime_arch, runtime_dir)
             _install_launch_hook(runtime_dir)
         (staging / ".runtime-ready").write_text("ok\n", encoding="utf-8")
 
@@ -1283,10 +1375,14 @@ def build_cross(target: str, arch: str, out_base: Path) -> Path:
         resources.mkdir(parents=True, exist_ok=True)
         _clone_runtime(runtime_dir, resources / "runtime")
         _prepare_app_payload(resources / "app")
-        (contents / "Info.plist").write_text(macos_info_plist(), encoding="utf-8")
+        min_os = "27.0" if arch == "arm64e.x1" else "10.15"
+        (contents / "Info.plist").write_text(macos_info_plist(min_os), encoding="utf-8")
         launcher = macos_dir / "QcoreToolkit"
-        launcher.write_text(MACOS_LAUNCHER, encoding="utf-8")
-        launcher.chmod(0o755)
+        if arch == "arm64e.x1":
+            _build_macos_x1_launcher(launcher)
+        else:
+            launcher.write_text(MACOS_LAUNCHER, encoding="utf-8")
+            launcher.chmod(0o755)
         if sys.platform == "darwin" and shutil.which("codesign"):
             run(["codesign", "--force", "--deep", "--sign", "-", str(app)], check=False)
         artifact = app
@@ -1349,14 +1445,20 @@ def _binary_arch(path: Path) -> str | None:
                     return None
                 machine = struct.unpack_from("<H", pe, 4)[0]
                 return {0x8664: "x64", 0xAA64: "arm64", 0x014C: "x86"}.get(machine)
-            # Mach-O 64-bit（小端）：magic cffaedfe，cputype 位于偏移 4。
+            # Mach-O 64-bit（小端）：magic cffaedfe，cputype/cpusubtype 位于偏移 4/8。
             if head in (b"\xcf\xfa\xed\xfe", b"\xce\xfa\xed\xfe"):
                 fh.seek(4)
-                raw = fh.read(4)
-                if len(raw) < 4:
+                raw = fh.read(8)
+                if len(raw) < 8:
                     return None
-                cpu = struct.unpack("<I", raw)[0]
-                return {0x01000007: "x64", 0x0100000C: "arm64"}.get(cpu)
+                cpu, subtype = struct.unpack("<II", raw)
+                if cpu == 0x01000007:
+                    return "x64"
+                if cpu == 0x0100000C:
+                    # ARM64 CPU subtype：0=arm64，2=arm64e，12=arm64e.x1。
+                    base = subtype & 0x00FFFFFF
+                    return {12: "arm64e.x1", 2: "arm64e"}.get(base, "arm64")
+                return None
     except OSError:
         return None
     return None
@@ -1383,6 +1485,8 @@ def verify_cross_bundle(target: str, artifact: Path, arch: str) -> None:
         plist = artifact / "Contents" / "Info.plist"
         if not (launcher.is_file() and plist.is_file()):
             raise SystemExit("macOS 产物缺少启动器或 Info.plist")
+        if arch == "arm64e.x1":
+            _verify_binary_arch(launcher, "arm64e.x1", "macOS arm64e.x1 启动器")
     else:
         bundle = artifact
         launcher = artifact / ("QcoreToolkit.bat" if target == "windows" else "QcoreToolkit")
@@ -1431,9 +1535,10 @@ def verify_cross_bundle(target: str, artifact: Path, arch: str) -> None:
     if plugin_path is None:
         raise SystemExit(f"跨平台产物缺少 Qt 平台插件 platforms/{platform_name}")
     if target == "macos":
+        runtime_arch = runtime_arch_for(target, arch)
         runtime_python = bundle / "runtime" / "bin" / "python3"
-        _verify_binary_arch(runtime_python, arch, "macOS 运行时 Python")
-        _verify_binary_arch(plugin_path, arch, f"Qt 插件 {platform_name}")
+        _verify_binary_arch(runtime_python, runtime_arch, "macOS 运行时 Python")
+        _verify_binary_arch(plugin_path, runtime_arch, f"Qt 插件 {platform_name}")
     elif target == "windows":
         _verify_binary_arch(bundle / "runtime" / "QcoreToolkit.exe", arch, "Windows 启动器")
         _verify_binary_arch(plugin_path, arch, f"Qt 插件 {platform_name}")
@@ -1530,7 +1635,7 @@ def main(argv: list[str] | None = None) -> int:
                         help="目标平台：auto（当前主机）/ all（全部平台）/ macos / windows / "
                              "linux（glibc 发行版）/ linux-musl（Alpine 等 musl 发行版）/ linux-all（glibc+musl）")
     parser.add_argument("--arch", default="auto",
-                        help="目标 CPU 架构：auto / all / x64 / arm64 / armv7 / ppc64le / riscv64 / s390x / loongarch64，"
+                        help="目标 CPU 架构：auto / all / x64 / arm64 / arm64e.x1 / armv7 / ppc64le / riscv64 / s390x / loongarch64，"
                              "也支持逗号组合；glibc 仅 x64/arm64，musl 支持七种架构")
     parser.add_argument("--cross-only", action="store_true",
                         help="即使目标平台等于当前主机也使用独立运行时组装，而不使用 PyInstaller")
@@ -1547,6 +1652,9 @@ def main(argv: list[str] | None = None) -> int:
         raise SystemExit("--cross-only 与 --native 不能同时使用")
 
     targets = resolve_targets(args.target)
+    requested_arch = (args.arch or "auto").strip().lower()
+    if sys.platform != "darwin" and requested_arch in ("arm64e.x1", "arm64e-x1", "arm64ex1"):
+        raise SystemExit("macOS arm64e.x1 产物需要使用 macOS + Xcode 27 工具链构建")
     plan = [(target, resolve_arches(args.arch, target)) for target in targets]
     log(f"主机平台：{HOST_TARGET}/{host_arch()}；目标：" +
         ", ".join(f"{target}[{','.join(arches)}]" for target, arches in plan))
@@ -1557,10 +1665,13 @@ def main(argv: list[str] | None = None) -> int:
         for arch in arches:
             out_base = DIST_ROOT / target / arch if multi_arch else DIST_ROOT / target
             try:
+                if target == "macos" and arch == "arm64e.x1" and sys.platform != "darwin":
+                    log("跳过 macOS/arm64e.x1：需要 macOS + Xcode 27 工具链")
+                    continue
                 if args.native:
                     if target == "linux-musl":
                         raise SystemExit("--native 不支持 linux-musl；musl 运行时始终由 Alpine APK 组装")
-                    if target != HOST_TARGET or arch != host_arch():
+                    if target != HOST_TARGET or arch != host_arch() or arch not in ("x64", "arm64"):
                         raise SystemExit(
                             f"--native 仅支持当前主机与架构匹配的构建：当前 {HOST_TARGET}/{host_arch()}，目标 {target}/{arch}"
                         )
@@ -1571,6 +1682,7 @@ def main(argv: list[str] | None = None) -> int:
                         target in ("macos", "windows")
                         and target == HOST_TARGET
                         and arch == host_arch()
+                        and arch in ("x64", "arm64")
                         and not args.cross_only
                     )
                 build_mode = "PyInstaller 原生" if use_native else ("Alpine musl 运行时组装" if target == "linux-musl" else "独立运行时组装")

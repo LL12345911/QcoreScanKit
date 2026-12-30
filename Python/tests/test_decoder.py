@@ -310,6 +310,135 @@ class DecoderGuiTests(unittest.TestCase):
         app.resize(1360, 900)
         self.qt_app.processEvents()
 
+    def test_02_screenshot_recognition_helpers(self):
+        from PySide6.QtCore import QRect, QSize
+        from PySide6.QtGui import QColor, QGuiApplication, QImage, QPixmap
+        from qcore_watermark.gui.screenshot import crop_screenshot_pixmap
+
+        pix = QPixmap(400, 300)
+        pix.fill(QColor("#336699"))
+        cropped = crop_screenshot_pixmap(pix, QRect(10, 20, 100, 80), QSize(200, 150))
+        self.assertFalse(cropped.isNull())
+        self.assertEqual((cropped.width(), cropped.height()), (200, 160))
+        self.assertTrue(QRect(10, 20, 100, 80).isValid())
+
+    def test_03_clipboard_screenshot_decode(self):
+        from PySide6.QtGui import QGuiApplication, QImage
+        app = self.app
+        app.show()
+        app._select_tab("decode")
+        tab = app.tab_instances["decode"]
+        self.qt_app.processEvents()
+        qr_path = QR_DIR / "01_clean_v1_numeric.png"
+        image = QImage(str(qr_path))
+        self.assertFalse(image.isNull())
+        QGuiApplication.clipboard().setImage(image)
+        tab._paste_screenshot()
+        self.assertTrue(self.pump(condition=lambda: not app.busy))
+        self.assertIn("0123456789012345", tab.result_text.toPlainText())
+        self.assertTrue(Path(tab._last_payload["image"]).is_file())
+
+        # 剪贴板无图片时不报错、不启动识别
+        QGuiApplication.clipboard().clear()
+        tab._clear_result()
+        tab._paste_screenshot()
+        self.assertEqual(tab.result_text.toPlainText(), "")
+        self.assertFalse(app.busy)
+
+    def test_04_screenshot_captured_triggers_decode(self):
+        app = self.app
+        app.show()
+        app._select_tab("decode")
+        tab = app.tab_instances["decode"]
+        self.qt_app.processEvents()
+        tab._clear_result()
+        tab._on_screenshot_captured(str(QR_DIR / "01_clean_v1_numeric.png"))
+        self.assertTrue(self.pump(condition=lambda: not app.busy))
+        self.assertIn("0123456789012345", tab.result_text.toPlainText())
+        self.assertIn("QR Code", tab.result_text.toPlainText())
+
+    def test_05_clear_image_clears_preview_and_results(self):
+        app = self.app
+        app.show()
+        img = str(QR_DIR / "01_clean_v1_numeric.png")
+        missing = str(self.tmp_path / "not_exists.png")
+        cases = [
+            ("decode", "image_picker"),
+            ("extract", "image_picker"),
+            ("attack", "image_picker"),
+            ("recovery", "image_picker"),
+            ("blind", "fixed_extract_picker"),
+        ]
+        for key, attr in cases:
+            app._select_tab(key)
+            self.qt_app.processEvents()
+            tab = app.tab_instances[key]
+            picker = getattr(tab, attr)
+            picker.set(img)
+            self.qt_app.processEvents()
+            self.assertIsNotNone(tab.preview.current_source(), key)
+            # 模拟点击输入框右侧 × 清空路径
+            picker.edit.clear()
+            self.qt_app.processEvents()
+            self.assertEqual(picker.get(), "", key)
+            self.assertIsNone(tab.preview.image, key)
+            self.assertIsNone(tab.preview.current_source(), key)
+            if key == "decode":
+                self.assertEqual(tab.result_text.toPlainText(), "")
+            if key == "extract":
+                self.assertEqual(tab.result_text.toPlainText(), "")
+                self.assertIsNone(app.current_image_path)
+            if key == "attack":
+                self.assertIsNone(tab.original_image)
+            # 无效路径同样清除旧预览
+            picker.set(img)
+            self.qt_app.processEvents()
+            self.assertIsNotNone(tab.preview.current_source(), key)
+            picker.set(missing)
+            self.qt_app.processEvents()
+            self.assertIsNone(tab.preview.image, key)
+
+    def test_06_permission_toast_opens_system_settings(self):
+        from unittest.mock import patch
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        from qcore_watermark.gui import screenshot as ss
+        from qcore_watermark.gui.common import ToastLabel
+
+        # Toast 动作点击
+        label = ToastLabel()
+        calls = []
+        label.show_message("需要屏幕录制权限", "warning", action_text="打开系统设置",
+                           action=lambda: calls.append("opened"))
+        label.resize(320, 90)
+        self.assertIn("打开系统设置", label.text())
+        QTest.mouseClick(label, Qt.MouseButton.LeftButton, pos=label.rect().center())
+        self.assertEqual(calls, ["opened"])
+        self.assertFalse(label.isVisible())
+
+        # macOS 深链拼接
+        with patch.object(ss.sys, "platform", "darwin"), patch.object(ss.subprocess, "Popen") as popen:
+            self.assertTrue(ss.open_screen_recording_settings())
+            argv = popen.call_args[0][0]
+            self.assertEqual(argv[0], "/usr/bin/open")
+            self.assertIn("Privacy_ScreenCapture", argv[1])
+
+        # 页面权限提示点击后触发跳转
+        app = self.app
+        app.show()
+        app._select_tab("decode")
+        tab = app.tab_instances["decode"]
+        self.qt_app.processEvents()
+        with patch("qcore_watermark.gui.tab_decode.macos_screen_capture_allowed", return_value=False), \
+                patch("qcore_watermark.gui.tab_decode.open_screen_recording_settings",
+                      return_value=True) as opener:
+            tab._capture_screenshot()
+            toast = app._toast_label
+            self.assertTrue(toast.isVisible())
+            self.assertIn("打开系统设置", toast.text())
+            QTest.mouseClick(toast, Qt.MouseButton.LeftButton, pos=toast.rect().center())
+            self.assertEqual(opener.call_count, 1)
+
 
 if __name__ == "__main__":
     unittest.main()

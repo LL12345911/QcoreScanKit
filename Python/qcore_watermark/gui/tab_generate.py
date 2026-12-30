@@ -428,15 +428,25 @@ class GenerateTab(BaseTab):
         custom = self.custom_radio.isChecked()
         set_active(self.carrier_picker, custom)
         set_active(self.size_box, not custom)
+        old_source = self.preview.current_source()
         if custom:
             path = self.carrier_picker.get()
             if path and Path(path).exists():
                 self._on_carrier_changed(path)
             else:
                 self.preview.clear("请选择载体图片")
+                self._clear_current_if_source(old_source)
         else:
             self.preview.clear(f"默认空白载体\n{self.width_spin.value()} × {self.height_spin.value()} 像素")
+            self._clear_current_if_source(old_source)
         self._update_capacity()
+
+    def _clear_current_if_source(self, source: Any) -> None:
+        if source and hasattr(self.app, "clear_current_image"):
+            try:
+                self.app.clear_current_image(str(source))
+            except Exception:  # noqa: BLE001
+                pass
 
     def _on_carrier_changed(self, path: str) -> None:
         if self.custom_radio.isChecked():
@@ -457,9 +467,21 @@ class GenerateTab(BaseTab):
                     except Exception:  # noqa: BLE001
                         pass
             elif path:
+                old = self.preview.current_source()
                 self.preview.clear("图片不存在或路径无效")
+                if old and hasattr(self.app, "clear_current_image"):
+                    try:
+                        self.app.clear_current_image(str(old))
+                    except Exception:  # noqa: BLE001
+                        pass
             else:
+                old = self.preview.current_source()
                 self.preview.clear("请选择载体图片")
+                if old and hasattr(self.app, "clear_current_image"):
+                    try:
+                        self.app.clear_current_image(str(old))
+                    except Exception:  # noqa: BLE001
+                        pass
         self._update_capacity()
 
     def on_drop_paths(self, paths: list[str]) -> bool:

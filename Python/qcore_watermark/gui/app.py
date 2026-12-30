@@ -655,9 +655,10 @@ class WatermarkApp(QMainWindow):
             pass
 
     # ------------------------------------------------------------------ 状态与消息
-    def toast(self, message: str, kind: str = "info") -> None:
+    def toast(self, message: str, kind: str = "info", action_text: str = "",
+              action: Optional[Callable[[], Any]] = None) -> None:
         if self._toast_label is not None:
-            self._toast_label.show_message(message, kind)
+            self._toast_label.show_message(message, kind, action_text=action_text, action=action)
             self._position_toast()
 
     def post_toast(self, message: str, kind: str = "info") -> None:
@@ -822,6 +823,21 @@ class WatermarkApp(QMainWindow):
         self._apply_native_titlebar_theme()
 
     # ------------------------------------------------------------------ 当前图片
+    def clear_current_image(self, if_path: Optional[str] = None) -> None:
+        """清除顶部“当前图片”；传入 if_path 时仅当当前图片与该路径一致才清除。"""
+        if if_path is not None:
+            current = self.current_image_path
+            if not current:
+                return
+            try:
+                same = Path(current).resolve() == Path(if_path).resolve()
+            except OSError:
+                same = current == str(if_path)
+            if not same:
+                return
+        self.current_image_path = None
+        self.current_chip.set_image("")
+
     def set_current_image(self, path: str) -> None:
         if not path:
             return

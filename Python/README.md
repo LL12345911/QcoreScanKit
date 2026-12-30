@@ -362,7 +362,7 @@ python3 -m qcore_watermark decode TestImages/TwoD/20_multi_pdf417_aztec.png --ty
 | --- | --- |
 | 生成水印 | 默认载体 / 已有图片载体；自动 / 标准 DCT / 抗攻击盲水印；强度滑块与输入框联动；新增高级开关（adaptiveStrength / textureVisibility / frameEcc / saturationHeadroom / highlightHeadroom / downscaleRobust）与“叠加双层（标准 DCT + 盲水印）”；实时 UTF-8 载荷字节数、容量与算法说明；参数即时校验（非法时内联提示并禁用主按钮）；从文本文件载入、示例 JSON、清空；输出覆盖确认与默认输出目录；结果卡片（耗时/算法/尺寸/载体）与复制摘要、打开文件/目录、Python/CLI 代码导出 |
 | 码生成 | 二维码样式编辑器：8 套预设（经典/圆点/海洋蓝/日落橙/森林绿/紫罗兰/条码/午夜），码点与码眼形状、纯色/线性渐变与角度、自定义码眼配色、背景色、Logo 选择/形状/占比/圆角/留白/底色、静区边距、导出边长、容错等级/版本/掩码/自动提升容错；同时支持 EAN-13、UPC-A、Code 128、Code 39、ITF、Codabar、Data Matrix、PDF417（列数/纠错级别）、Aztec（Compact/纠错比例）、MaxiCode（模式 2/3/4/5、邮编/国家码/服务类别、六边形尺寸/静区）、水印码载体生成；实时预览（可点击查看大图）、结果摘要复制、保存 PNG、一键复制 Python 调用代码、参数内联校验，窄宽窗口与各码类型切换无布局溢出 |
-| 扫码识别 | 选择或拖入图片识别 QR、一维码、Data Matrix、PDF417、Aztec 与 MaxiCode；识别强度 Fast/Balanced/Deep、码制范围（全部/QR/一维码/二维矩阵/MaxiCode）、多码开关并持久化；图片预览可点击看大图；结果区按“码制 + 版本/纠错/掩码 + 内容”展示并附耗时与码制统计；复制识别文本、复制/保存 JSON、清空；空结果、失败、任务运行中状态均有明确提示，窄宽窗口自动上下堆叠无横向溢出 |
+| 扫码识别 | 选择或拖入图片识别 QR、一维码、Data Matrix、PDF417、Aztec 与 MaxiCode；支持“截图识别”直接框选屏幕区域截取并自动识别，以及“粘贴截图”识别剪贴板中的截图图片；识别强度 Fast/Balanced/Deep、码制范围（全部/QR/一维码/二维矩阵/MaxiCode）、多码开关并持久化；图片预览可点击看大图；结果区按“码制 + 版本/纠错/掩码 + 内容”展示并附耗时与码制统计；复制识别文本、复制/保存 JSON、清空；空结果、失败、任务运行中状态均有明确提示，窄宽窗口自动上下堆叠无横向溢出 |
 | 提取水印 | 自动（DCT → 盲水印/扩展）、仅固定帧盲水印、仅标准 DCT（含四方向旋转回退）、多层提取（标准 DCT + 抗攻击盲水印）；支持几何搜索兜底（±5° 旋转/裁剪/留白/缩放）与置信图/篡改定位；图片路径校验与预览；可展开盲水印高级参数（d1/d2/passwordImage/passwordWatermark/fastMode/lumaOnly/adaptiveStrength/visibilityOptimized/textureVisibility/frameEcc/saturationHeadroom/highlightHeadroom/downscaleRobust）；内联错误与跳转恢复/攻击页；复制文本、复制结果 JSON、保存 JSON、清空 |
 | 盲水印 / 自由水印 | 固定帧盲水印生成/提取（默认空白载体或已有图片；载荷支持 UTF-8 文本或任意二进制文件，最多 58 字节，开启 frameEcc 为 44 字节；提取二进制可保存 .bin）；自由水印支持原始字符串、0/1 比特流、整张灰度水印图片、任意二进制文件（按原始字节展开为比特）的嵌入与提取，自动回填提取 bitCount/宽高，并支持将提取的二进制数据保存到本地；**生成水印主页面**提供“水印载荷类型”下拉框（文本 / 水印图片 / 二进制文件）并实时显示自由水印比特容量；**提取水印主页面**提供“自由水印提取（水印图片 / 二进制文件）”区域，支持填写水印宽高或 bitCount、预览还原的水印图并保存图片/`.bin`；盲水印/自由水印页同步保留完整高级参数（visibilityOptimized / textureVisibility / frameEcc / saturationHeadroom / highlightHeadroom / downscaleRobust） |
 | 接口批量提取 | 支持两种数据来源：① 接口分页：自动遍历接口所有分页并批量提取图片水印（请求地址支持 `{page}`、`{page_size}`、`{offset}` 占位符，自动/占位符/查询参数/不分页四种模式，支持 GET/POST、自定义请求头、POST JSON 请求体、超时重试；分页可在空页、重复页、总页数字段、总记录数字段、`hasMore` 字段、最大页数或最大图片数时停止；地址中的空格/中文/控制字符会自动编码（例如日期时间 `2026-12-31 23:59:59` 编码为 `2026-12-31%2023%3A59%3A59`）；数据列表字段路径与图片 URL 字段支持点号/下标/方括号键，字段值可包含多个 URL（按分隔符拆分，支持 `\n`/`\t`/空格，数组自动展开），相对地址自动补全并全局去重；支持“解析第一页预览”校验字段配置，后台并发下载并自动提取 DCT/盲水印/扩展水印，结果列表支持只看失败/已取消、只看成功、选中查看对应图片预览（本地缩略图缓存）、完整水印文本（加高文本区可显示更多内容）与算法/置信度/尺寸/错误详情、一键复制水印文本/图片 URL/完整结果、双击复制、复制全部水印文本、导出 JSON/CSV；导出后界面持续显示导出文件路径，提供“打开文件”和“打开所在目录”按钮并自动在文件管理器中定位导出文件；下载的原始图片保存在临时缓存中，支持选中后“保存图片…”另存为本地文件，以及“保存全部图片…”批量保存到指定目录（自动按 URL 文件名命名并避免重名覆盖），导出的 JSON/CSV 不包含内部临时路径；② URL 文本：直接粘贴图片 URL（每行一个或任意包含链接的文本，支持【】括注与中文标点，完整保留 URL 内的括号如 V1.0(1)、(UU18)，自动识别 http/https 链接并去重），可一键从剪贴板粘贴、实时显示识别数量，复用并发/超时/请求头/最大图片数设置下载并提取，结果预览、复制与 JSON/CSV 导出与接口模式一致；配置自动持久化 |
@@ -431,17 +431,17 @@ def register(api):
 ```bash
 cd Python
 bash package_all.sh              # 任意平台一次生成 macOS + Windows + Linux glibc + Linux musl 默认架构包
-bash package_all.sh --arch all   # macOS/Windows/Linux glibc 各 x64+arm64，以及 Linux musl 七种架构
-bash package_macos.sh --arch all # macOS → x64/arm64 两套 .app + zip
+bash package_all.sh --arch all   # macOS x64/arm64/arm64e.x1；Windows/Linux glibc x64+arm64；Linux musl 七种架构（arm64e.x1 需 macOS 27 + Xcode 27）
+bash package_macos.sh --arch all # macOS → x64/arm64/arm64e.x1 三套 .app + zip
 bash package_linux.sh --arch all # Linux glibc → x64/arm64：tar.gz + .deb + .rpm + .pkg.tar.zst（默认用 conda 可移植运行时）
 bash package_linux_musl.sh --arch all # Alpine/musl → x64/arm64/armv7/ppc64le/riscv64/s390x/loongarch64：tar.gz + .apk
 package_windows.bat --arch all   # Windows → x64/arm64 两套 zip（跨平台用 package.py --target windows --arch all）
 ```
 
-- **单机多平台多 CPU 架构**：支持 macOS/Windows/Linux glibc 的 x64 与 arm64，以及 Linux musl（Alpine）的 x64/arm64/armv7/ppc64le/riscv64/s390x/loongarch64；macOS/Windows 主机且架构匹配时默认用 PyInstaller 原生构建，Linux glibc 默认通过 micromamba 下载 conda-forge 的 glibc 2.17 基线运行时（`--native` 可显式改用 PyInstaller），Linux musl 通过 Alpine 官方 APK 静态组装（纯 Python 下载解压 + ELF 动态库闭包校验），**无需 Docker / Wine / 目标系统机器**；
+- **单机多平台多 CPU 架构**：支持 macOS 的 x64/arm64/arm64e.x1（arm64e.x1 需 macOS 27 + Xcode 27 主机）、Windows/Linux glibc 的 x64 与 arm64，以及 Linux musl（Alpine）的 x64/arm64/armv7/ppc64le/riscv64/s390x/loongarch64；macOS/Windows 主机且架构匹配时默认用 PyInstaller 原生构建，Linux glibc 默认通过 micromamba 下载 conda-forge 的 glibc 2.17 基线运行时（`--native` 可显式改用 PyInstaller），Linux musl 通过 Alpine 官方 APK 静态组装（纯 Python 下载解压 + ELF 动态库闭包校验），**无需 Docker / Wine / 目标系统机器**；
 - Linux glibc 产物可兼容 Ubuntu / Debian / CentOS / RHEL / Fedora / Arch / openSUSE 等主流 glibc 发行版；Linux musl 产物面向 Alpine 等 musl 系统，两种产物目录、归档名与启动器互相独立；
 - 构建机只需有 Python 3.12 和网络；所有运行、测试与原生 PyInstaller 构建共用统一虚拟环境 `Python/.venv`，跨平台目标运行时缓存在 `.package-cache/`；
-- 支持 `--target all|macos|windows|linux|linux-musl|linux-all`、`--arch auto|all|x64|arm64|armv7|ppc64le|riscv64|s390x|loongarch64|逗号组合`、`--native`、`--cross-only`、`--python`、`--no-archive`、`--no-installers`、`--recreate-venv`、`--skip-venv-update`，详见 [`packaging/README.md`](packaging/README.md)；
+- 支持 `--target all|macos|windows|linux|linux-musl|linux-all`、`--arch auto|all|x64|arm64|arm64e.x1|armv7|ppc64le|riscv64|s390x|loongarch64|逗号组合`、`--native`、`--cross-only`、`--python`、`--no-archive`、`--no-installers`、`--recreate-venv`、`--skip-venv-update`，详见 [`packaging/README.md`](packaging/README.md)；
 - Linux 目标除通用 `tar.gz` 外，还会自动生成对应发行版原生安装包：Debian/Ubuntu `.deb`、Fedora/RHEL/openSUSE `.rpm`、Arch `.pkg.tar.zst`、Alpine `.apk`；使用 `--no-installers` 可只保留 `tar.gz`；
 - 构建产物 `dist/`、`build/`、`.package-cache/` 与统一虚拟环境 `.venv/` 已加入 `.gitignore`。
 

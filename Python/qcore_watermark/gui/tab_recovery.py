@@ -324,10 +324,37 @@ class RecoveryTab(BaseTab):
 
     def _on_image_changed(self, path: str) -> None:
         if not path:
+            self.image_picker.clear_error()
+            old = self.preview.current_source()
+            self.preview.clear("请选择待恢复图片")
+            if old and hasattr(self.app, "clear_current_image"):
+                try:
+                    self.app.clear_current_image(str(old))
+                except Exception:  # noqa: BLE001
+                    pass
+            self._set_error("")
+            self._write_info("请选择输入图片", status="idle", title="等待图片")
             return
         candidate = Path(path).expanduser()
         if not candidate.exists():
             self.image_picker.set_error("图片不存在，请检查路径")
+            old = self.preview.current_source()
+            self.preview.clear("图片不存在或路径无效")
+            if old and hasattr(self.app, "clear_current_image"):
+                try:
+                    self.app.clear_current_image(str(old))
+                except Exception:  # noqa: BLE001
+                    pass
+            return
+        if not candidate.is_file():
+            self.image_picker.set_error("路径不是文件")
+            old = self.preview.current_source()
+            self.preview.clear("路径不是文件")
+            if old and hasattr(self.app, "clear_current_image"):
+                try:
+                    self.app.clear_current_image(str(old))
+                except Exception:  # noqa: BLE001
+                    pass
             return
         try:
             self.preview.set_image(str(candidate))
@@ -336,6 +363,7 @@ class RecoveryTab(BaseTab):
             self._write_info(f"已载入图片：{candidate}", status="idle", title="图片已载入")
         except Exception as exc:  # noqa: BLE001
             self.image_picker.set_error(f"图片读取失败：{exc}")
+            self.preview.clear("图片读取失败")
 
     def on_current_image_changed(self, path: str) -> None:
         if Path(path).exists() and self.image_picker.get() != path:

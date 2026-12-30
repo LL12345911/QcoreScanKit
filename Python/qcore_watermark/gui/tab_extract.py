@@ -549,16 +549,31 @@ class ExtractTab(BaseTab):
             if hasattr(self.config, "push_recent_dir"):
                 self.config.push_recent_dir(Path(path).parent, "image")
 
+    def _clear_preview_keep_chip(self, message: str) -> None:
+        old = self.preview.current_source()
+        self.preview.clear(message)
+        if old and hasattr(self.app, "clear_current_image"):
+            try:
+                self.app.clear_current_image(str(old))
+            except Exception:  # noqa: BLE001
+                pass
+
     def _on_path_changed(self, path: str) -> None:
         if not path:
             self.image_picker.clear_error()
+            self._clear_preview_keep_chip("请选择待检测图片")
+            self._reset_result_state()
             return
         candidate = Path(path).expanduser()
         if not candidate.exists():
             self.image_picker.set_error("图片不存在，请检查路径")
+            self._clear_preview_keep_chip("图片不存在或路径无效")
+            self._reset_result_state()
             return
         if not candidate.is_file():
             self.image_picker.set_error("路径不是文件")
+            self._clear_preview_keep_chip("路径不是文件")
+            self._reset_result_state()
             return
         self.image_picker.clear_error()
         self._load_preview(path, from_user=False)
@@ -799,7 +814,7 @@ class ExtractTab(BaseTab):
         self.toast("已复制结果 JSON", "success")
         self.log("已复制提取结果 JSON 到剪贴板")
 
-    def _clear_result(self) -> None:
+    def _reset_result_state(self) -> None:
         self._last_result = None
         self._last_info = {}
         self._last_free_image = None
@@ -812,6 +827,9 @@ class ExtractTab(BaseTab):
         self.result_panel.set_note("")
         self._apply_default_hint()
         self._sync_free_result_buttons()
+
+    def _clear_result(self) -> None:
+        self._reset_result_state()
         self.toast("已清空提取结果")
 
     def _save_json(self) -> None:

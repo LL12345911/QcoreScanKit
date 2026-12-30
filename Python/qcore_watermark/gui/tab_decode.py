@@ -1,4 +1,4 @@
-"""扫码识别：QR、一维码、Data Matrix、PDF417、Aztec 与 MaxiCode 的图片解码页。"""
+"""扫码识别：QR、一维码、Data Matrix、PDF417、Aztec 与 MaxiCode 的图片解码页，支持屏幕截图框选与剪贴板截图识别。"""
 
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ from typing import Any, Optional
 
 from PIL import Image
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QCursor, QGuiApplication
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QFileDialog, QGridLayout, QHBoxLayout, QLabel, QWidget,
 )
@@ -18,6 +19,12 @@ from ..decoder import DecodeOptions, decode
 from .common import (
     BaseTab, Card, ImagePreview, PathPicker, ResultPanel, first_image_path,
     make_button, make_label, make_scroll_body, set_active,
+)
+from .screenshot import (
+    ScreenshotOverlay,
+    macos_screen_capture_allowed,
+    open_screen_recording_settings,
+    save_screenshot_image,
 )
 
 EFFORT_LABELS = (
@@ -39,6 +46,7 @@ TIP_TEXT = (
     "• 支持 QR、EAN-13/UPC-A、Code 128/Code 39、ITF、Codabar、Data Matrix、PDF417、Aztec 与 MaxiCode。\n"
     "• 普通图片建议使用 Balanced；模糊、褶皱、曲面、反光或远距离小码可切换到 Deep 档。\n"
     "• 多码识别会尽量返回画面内全部结果；关闭后仅返回最可靠的一条。\n"
+    "• 点击“截图识别”可直接框选屏幕区域并自动识别；也可以先截图，再点“粘贴截图”识别剪贴板图片。\n"
     "• 快捷键：Cmd/Ctrl+Enter 开始识别，Cmd/Ctrl+L 聚焦图片路径。"
 )
 
@@ -95,8 +103,14 @@ class DecodeTab(BaseTab):
 
         row1 = QHBoxLayout()
         self.choose_btn = make_button("选择并预览", "secondary", self._choose_image)
+        self.screenshot_btn = make_button("截图识别", "secondary", self._capture_screenshot)
+        self.screenshot_btn.setToolTip("框选屏幕区域，自动截取并识别其中的条码")
+        self.paste_btn = make_button("粘贴截图", "secondary", self._paste_screenshot)
+        self.paste_btn.setToolTip("识别剪贴板中的截图图片（先系统截图再复制，例如 Cmd/Ctrl+C）")
         self.run_btn = make_button("开始识别", "primary", self._run_decode)
         row1.addWidget(self.choose_btn)
+        row1.addWidget(self.screenshot_btn)
+        row1.addWidget(self.paste_btn)
         row1.addWidget(self.run_btn)
         row1.addStretch(1)
         left_card.body.addLayout(row1)
@@ -133,7 +147,7 @@ class DecodeTab(BaseTab):
         self.preview = ImagePreview(right_card, min_height=260)
         self.preview.setMinimumWidth(300)
         right_card.body.addWidget(self.preview)
-        preview_tip = make_label("点击预览图可打开大图查看器，支持键盘左右切换。", "hint")
+        preview_tip = make_label("点击预览图可打开大图查看器，支持键盘左右切换；清空左侧图片路径可清除预览。", "hint")
         preview_tip.setWordWrap(True)
         right_card.body.addWidget(preview_tip)
 
@@ -231,6 +245,94 @@ class DecodeTab(BaseTab):
         except Exception:  # noqa: BLE001
             pass
 
+    def _open_screen_recording_settings(self) -> None:
+        if open_screen_recording_settings():
+            self.log("已打开系统设置：隐私与安全性 → 屏幕录制")
+            self.toast("请在“屏幕录制”列表中允许 Qcore 工具集，授权后重启应用", "info")
+        else:
+            self.toast("无法自动打开系统设置，请手动前往 系统设置 → 隐私与安全性 → 屏幕录制", "warning")
+
+    def _capture_screenshot(self) -> None:
+        """框选屏幕区域截图并在松开鼠标后自动识别。"""
+        if self.app.busy:
+            self.toast("已有后台任务正在运行，请等待完成或取消", "warning")
+            return
+        if not macos_screen_capture_allowed(request=True):
+            self.toast(
+                "需要屏幕录制权限：请在 系统设置 → 隐私与安全性 → 屏幕录制 中允许 Qcore 工具集并重启应用；也可先用系统截图后点“粘贴截图”",
+                "warning",
+                action_text="打开系统设置",
+                action=self._open_screen_recording_settings,
+            )
+            self.log("截图识别未执行：缺少 macOS 屏幕录制权限（点击提示可打开系统设置）")
+            return
+        screen = QGuiApplication.screenAt(QCursor.pos()) or QGuiApplication.primaryScreen()
+        if screen is None:
+            self.toast("未检测到可用屏幕，无法截图", "error")
+            return
+        if getattr(self, "_screenshot_selector", None) is not None:
+            try:
+                self._screenshot_selector.close()
+            except Exception:  # noqa: BLE001
+                pass
+        background = screen.grabWindow(0)
+        if background.isNull():
+            self.toast(
+                "无法获取屏幕截图：请检查 系统设置 → 隐私与安全性 → 屏幕录制 权限",
+                "warning",
+                action_text="打开系统设置",
+                action=self._open_screen_recording_settings,
+            )
+            self.log("截图识别失败：无法获取屏幕画面")
+            return
+        selector = ScreenshotOverlay(background, screen.geometry(), screen, self)
+        self._screenshot_selector = selector
+        selector.captured.connect(self._on_screenshot_captured)
+        selector.failed.connect(self._on_screenshot_failed)
+        selector.destroyed.connect(lambda *_args: setattr(self, "_screenshot_selector", None))
+        selector.open_overlay()
+
+    def _on_screenshot_captured(self, path: str) -> None:
+        self.log(f"截图识别：已截取区域并保存临时图片 {path}")
+        self._set_decode_image(path, source="截图")
+
+    def _on_screenshot_failed(self, message: str) -> None:
+        self.toast(message, "error")
+        self.log(f"截图识别失败：{message}")
+
+    def _paste_screenshot(self) -> None:
+        """读取剪贴板中的截图图片，保存临时 PNG 后自动识别。"""
+        if self.app.busy:
+            self.toast("已有后台任务正在运行，请等待完成或取消", "warning")
+            return
+        clipboard = QGuiApplication.clipboard()
+        if clipboard is None:
+            self.toast("无法访问剪贴板", "error")
+            return
+        image = clipboard.image()
+        if image.isNull():
+            pixmap = clipboard.pixmap()
+            if not pixmap.isNull():
+                image = pixmap.toImage()
+        if image.isNull():
+            self.toast("剪贴板中没有截图图片，请先截图并复制图片", "warning")
+            return
+        try:
+            path = save_screenshot_image(image, "clipboard")
+        except Exception as exc:  # noqa: BLE001
+            self.toast(f"保存剪贴板截图失败：{exc}", "error")
+            self.log(f"粘贴截图识别失败：{exc}")
+            return
+        self.log(f"粘贴截图识别：已从剪贴板载入截图 {path}")
+        self._set_decode_image(str(path), source="剪贴板截图")
+
+    def _set_decode_image(self, path: str, source: str = "图片") -> None:
+        self.image_picker.clear_error()
+        self.image_picker.set(path)
+        self._load_preview(path)
+        self.toast(f"已载入{source}：{Path(path).name}", "success")
+        self._run_decode()
+
     def _choose_image(self) -> None:
         initial = ""
         if hasattr(self.config, "recent_dir"):
@@ -244,16 +346,31 @@ class DecodeTab(BaseTab):
             if hasattr(self.config, "push_recent_dir"):
                 self.config.push_recent_dir(Path(path).parent, "image")
 
+    def _clear_preview_keep_chip(self, message: str) -> None:
+        old = self.preview.current_source()
+        self.preview.clear(message)
+        if old and hasattr(self.app, "clear_current_image"):
+            try:
+                self.app.clear_current_image(str(old))
+            except Exception:  # noqa: BLE001
+                pass
+
     def _on_path_changed(self, path: str) -> None:
         if not path:
             self.image_picker.clear_error()
+            self._clear_preview_keep_chip("请选择待识别图片")
+            self._reset_result_state()
             return
         candidate = Path(path).expanduser()
         if not candidate.exists():
             self.image_picker.set_error("图片不存在，请检查路径")
+            self._clear_preview_keep_chip("图片不存在或路径无效")
+            self._reset_result_state()
             return
         if not candidate.is_file():
             self.image_picker.set_error("路径不是文件")
+            self._clear_preview_keep_chip("路径不是文件")
+            self._reset_result_state()
             return
         self.image_picker.clear_error()
         self._load_preview(path)
@@ -434,7 +551,7 @@ class DecodeTab(BaseTab):
             self.result_panel.set_hint(f"保存失败：{exc}")
             self.toast("保存识别结果失败", "error")
 
-    def _clear_result(self) -> None:
+    def _reset_result_state(self) -> None:
         self._results = []
         self._last_payload = {}
         self.result_text.clear()
@@ -442,4 +559,7 @@ class DecodeTab(BaseTab):
         self.result_panel.set_status("idle", "就绪")
         self.result_panel.set_note("")
         self._apply_default_hint()
+
+    def _clear_result(self) -> None:
+        self._reset_result_state()
         self.toast("已清空识别结果")

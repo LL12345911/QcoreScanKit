@@ -661,8 +661,9 @@ class BaseTab(QWidget):
         self.config = app.config
         self.setObjectName("tabRoot")
 
-    def toast(self, message: str, kind: str = "info") -> None:
-        self.app.toast(message, kind)
+    def toast(self, message: str, kind: str = "info", action_text: str = "",
+              action: Optional[Callable[[], Any]] = None) -> None:
+        self.app.toast(message, kind, action_text=action_text, action=action)
 
     def log(self, message: str) -> None:
         self.app.log(message)
@@ -769,6 +770,8 @@ class PathPicker(QWidget):
         row.setSpacing(6)
         self.edit = QLineEdit()
         self.edit.setPlaceholderText(placeholder or ("选择目录…" if mode == "dir" else "选择或输入路径…"))
+        self.edit.setClearButtonEnabled(True)
+        self.edit.setToolTip("点击输入框右侧 × 可清空路径并清除对应预览")
         self.edit.textChanged.connect(self._on_text_changed)
         self.edit.editingFinished.connect(self._on_focus_out)
         if self._accept_drops:
@@ -778,6 +781,7 @@ class PathPicker(QWidget):
             self.edit.setProperty("dragActive", False)
             self.setAcceptDrops(True)
             self.setToolTip("可直接把文件拖拽到此输入框或“浏览…”按钮上")
+            self.edit.setToolTip("可直接拖拽文件到此处；点击右侧 × 可清空路径并清除对应预览")
         self.button = QPushButton("浏览…")
         self.button.clicked.connect(self._browse)
         row.addWidget(self.edit, 1)
@@ -861,6 +865,11 @@ class PathPicker(QWidget):
 
     def get(self) -> str:
         return self.edit.text().strip()
+
+    def clear(self) -> None:
+        """清空路径与错误提示，并触发 pathChanged("")。"""
+        self.set("")
+        self.clear_error()
 
     def set(self, path: str, notify: bool = True) -> None:
         text = str(path or "")
@@ -1946,6 +1955,10 @@ class ImagePreview(QFrame):
     def viewer_provider(self) -> Optional[Callable[[], tuple[list[Any], int, list[str], Optional[Callable[[int], None]]]]]:
         return self._gallery_provider if self._gallery_images else None
 
+    def current_source(self) -> Any:
+        """返回当前预览对应的源对象（图片路径或 PIL 图像），空预览返回 None。"""
+        return self._source_ref
+
     def _update_interactivity(self) -> None:
         images, _index, _titles, _callback = self.viewer_data()
         if images:
@@ -2137,7 +2150,7 @@ class ResultPanel(QFrame):
 
 
 class ToastLabel(QLabel):
-    """主窗口顶部轻量提示条。"""
+    """主窗口顶部轻量提示条；可附带点击动作（如打开系统设置页）。"""
 
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
@@ -2145,12 +2158,30 @@ class ToastLabel(QLabel):
         self.setWordWrap(True)
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._timer = None
+        self._action: Optional[Callable[[], Any]] = None
+        self._action_text = ""
 
-    def show_message(self, message: str, kind: str = "info", timeout_ms: int = 3200) -> None:
+    def show_message(self, message: str, kind: str = "info", timeout_ms: int = 3200,
+                     action_text: str = "", action: Optional[Callable[[], Any]] = None) -> None:
+        import html as _html
         from PySide6.QtCore import QTimer
         colors = {"success": "#138A55", "error": "#C0392B", "warning": "#B26A00"}
         color = colors.get(kind, "#2E6BE6")
-        self.setText(str(message))
+        self._action = action if callable(action) else None
+        self._action_text = str(action_text or "")
+        if self._action is not None:
+            body = _html.escape(str(message)).replace("\n", "<br>")
+            label = _html.escape(self._action_text or "点击打开")
+            self.setTextFormat(Qt.TextFormat.RichText)
+            self.setText(f"{body}<br><u>{label} →</u>")
+            self.setCursor(Qt.CursorShape.PointingHandCursor)
+            self.setToolTip(self._action_text or "点击打开对应页面")
+            timeout_ms = max(int(timeout_ms), 8000)
+        else:
+            self.setTextFormat(Qt.TextFormat.PlainText)
+            self.setText(str(message))
+            self.unsetCursor()
+            self.setToolTip("")
         self.setStyleSheet(
             f"background: {color}; color: white; border-radius: 8px; padding: 8px 14px; font-weight: 600;"
         )
@@ -2161,8 +2192,27 @@ class ToastLabel(QLabel):
             self._timer.stop()
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
-        self._timer.timeout.connect(lambda: self.setVisible(False))
+        self._timer.timeout.connect(self._expire)
         self._timer.start(timeout_ms)
+
+    def _expire(self) -> None:
+        self._action = None
+        self._action_text = ""
+        self.unsetCursor()
+        self.setToolTip("")
+        self.setVisible(False)
+
+    def mouseReleaseEvent(self, event) -> None:  # noqa: N802
+        if self._action is not None and event.button() == Qt.MouseButton.LeftButton:
+            action = self._action
+            self._expire()
+            try:
+                action()
+            except Exception:  # noqa: BLE001
+                pass
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
 
 
 def make_scroll_body(tab: QWidget, spacing: int = 10) -> QVBoxLayout:

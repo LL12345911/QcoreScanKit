@@ -13,8 +13,8 @@ if str(PACKAGING_DIR) not in sys.path:
 import package as pkg  # noqa: E402
 
 
-def _macho(cpu: int) -> bytes:
-    return b"\xcf\xfa\xed\xfe" + struct.pack("<I", cpu) + b"\x00" * 60
+def _macho(cpu: int, subtype: int = 0) -> bytes:
+    return b"\xcf\xfa\xed\xfe" + struct.pack("<II", cpu, subtype) + b"\x00" * 56
 
 
 def _pe(machine: int) -> bytes:
@@ -42,6 +42,8 @@ class PackagingTests(unittest.TestCase):
             cases = {
                 "mach_x64": (_macho(0x01000007), "x64"),
                 "mach_arm64": (_macho(0x0100000C), "arm64"),
+                "mach_arm64e": (_macho(0x0100000C, 2), "arm64e"),
+                "mach_arm64e_x1": (_macho(0x0100000C, 12), "arm64e.x1"),
                 "pe_x64": (_pe(0x8664), "x64"),
                 "pe_arm64": (_pe(0xAA64), "arm64"),
                 "elf_x64": (_elf(62), "x64"),
@@ -56,7 +58,11 @@ class PackagingTests(unittest.TestCase):
                 self.assertEqual(pkg._binary_arch(path), expected, name)
 
     def test_resolve_arches_all(self):
-        self.assertEqual(pkg.resolve_arches("all", "macos"), ["x64", "arm64"])
+        self.assertEqual(pkg.resolve_arches("all", "macos"), ["x64", "arm64", "arm64e.x1"])
+        self.assertEqual(pkg.resolve_arches("arm64e.x1", "macos"), ["arm64e.x1"])
+        self.assertEqual(pkg.normalize_arch("arm64e.x1"), "arm64e.x1")
+        self.assertEqual(pkg.conda_platform("macos", "arm64e.x1"), "osx-arm64")
+        self.assertEqual(pkg.runtime_arch_for("macos", "arm64e.x1"), "arm64")
         self.assertEqual(pkg.resolve_arches("all", "windows"), ["x64", "arm64"])
         self.assertEqual(pkg.resolve_arches("all", "linux"), ["x64", "arm64"])
         self.assertIn("loongarch64", pkg.resolve_arches("all", "linux-musl"))
@@ -101,6 +107,20 @@ class PackagingTests(unittest.TestCase):
             with self.assertRaises(SystemExit) as ctx:
                 pkg.verify_cross_bundle("macos", app, "arm64")
             self.assertIn("架构不匹配", str(ctx.exception))
+
+    def test_macos_x1_bundle_requires_native_x1_launcher(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            app, _plugins = self._make_macos_bundle(root, "arm64")
+            launcher = app / "Contents" / "MacOS" / "QcoreToolkit"
+            launcher.write_bytes(_macho(0x0100000C, 12))
+            pkg.verify_cross_bundle("macos", app, "arm64e.x1")
+
+            # 启动器不是 arm64e.x1 时应拒绝
+            launcher.write_bytes(_macho(0x0100000C, 0))
+            with self.assertRaises(SystemExit) as ctx:
+                pkg.verify_cross_bundle("macos", app, "arm64e.x1")
+            self.assertIn("arm64e.x1", str(ctx.exception))
 
 
 if __name__ == "__main__":

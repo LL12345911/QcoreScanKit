@@ -3,7 +3,7 @@
 # macOS/Windows 本机且架构匹配时使用 PyInstaller 原生构建；Linux glibc 默认使用可移植 conda 运行时交叉组装；
 # Alpine/musl 通过官方 APK 静态组装（不依赖 Docker）。需要单平台可分别运行 package_linux.sh / package_linux_musl.sh。
 # 用法：bash package_all.sh [--target ...] [--arch auto|all|x64|arm64|...] [--no-archive] [--cross-only]
-# 示例：bash package_all.sh --arch all 将生成 macOS/Windows/Linux glibc 的 x64+arm64 以及 Linux musl 七种架构产物。
+# 示例：bash package_all.sh --arch all 将生成 macOS x64/arm64/arm64e.x1、Windows/Linux glibc x64+arm64 以及 Linux musl 七种架构产物（arm64e.x1 需 macOS 27 + Xcode 27）。
 set -euo pipefail
 cd "$(dirname "$0")"
 PY="${PACKAGE_PYTHON:-}"

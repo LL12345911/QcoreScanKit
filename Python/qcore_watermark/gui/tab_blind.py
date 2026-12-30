@@ -668,19 +668,47 @@ class BlindTab(BaseTab):
         self.info_panel.set_details(details or [])
         self.info_panel.set_hint("")
 
+    def _reset_fixed_extract_result(self) -> None:
+        self._last_fixed_payload = None
+        set_active(self.fixed_save_payload_btn, False)
+
+    def _reset_free_extract_result(self) -> None:
+        self._last_free_image = None
+        self._last_free_bytes = None
+        set_active(self.free_save_img_btn, False)
+        set_active(self.free_save_bytes_btn, False)
+
+    def _on_extract_preview_path(self, picker: PathPicker, path: str, *, fixed: bool) -> None:
+        reset_result = self._reset_fixed_extract_result if fixed else self._reset_free_extract_result
+        if not path:
+            picker.clear_error()
+            self.preview.clear("请选择图片路径")
+            reset_result()
+            return
+        candidate = Path(path).expanduser()
+        if not candidate.exists():
+            picker.set_error("图片不存在，请检查路径")
+            self.preview.clear("图片不存在或路径无效")
+            reset_result()
+            return
+        if not candidate.is_file():
+            picker.set_error("路径不是文件")
+            self.preview.clear("路径不是文件")
+            reset_result()
+            return
+        picker.clear_error()
+        try:
+            self.preview.set_image(str(candidate))
+        except Exception:  # noqa: BLE001
+            picker.set_error("图片无法打开")
+            self.preview.clear("图片无法打开")
+            reset_result()
+
     def _on_fixed_extract_path(self, path: str) -> None:
-        if path and Path(path).exists():
-            try:
-                self.preview.set_image(path)
-            except Exception:  # noqa: BLE001
-                pass
+        self._on_extract_preview_path(self.fixed_extract_picker, path, fixed=True)
 
     def _on_free_extract_path(self, path: str) -> None:
-        if path and Path(path).exists():
-            try:
-                self.preview.set_image(path)
-            except Exception:  # noqa: BLE001
-                pass
+        self._on_extract_preview_path(self.free_extract_picker, path, fixed=False)
 
     # ------------------------------------------------------------------ 固定帧操作
     def _run_fixed_generate(self) -> None:

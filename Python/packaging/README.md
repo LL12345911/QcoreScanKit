@@ -9,7 +9,7 @@
 | 命令 | 产物 |
 | --- | --- |
 | `bash package_all.sh`（macOS / Linux） | 一次生成全部目标平台默认架构产物（macOS / Windows / Linux glibc / Linux musl） |
-| `bash package_all.sh --arch all` | 一次生成 macOS/Windows/Linux glibc 的 x64+arm64，以及 Linux musl 的七种架构产物 |
+| `bash package_all.sh --arch all` | 一次生成 macOS 的 x64/arm64/arm64e.x1、Windows/Linux glibc 的 x64+arm64，以及 Linux musl 的七种架构产物（arm64e.x1 需 macOS 27 + Xcode 27 主机） |
 | `package_all.bat`（Windows） | 一次生成全部目标平台默认架构产物 |
 | `bash package_linux.sh --arch all` | 只生成 Linux glibc（x64/arm64）产物 |
 | `bash package_linux_musl.sh --arch all` | 只生成 Alpine/musl Linux 七种架构产物 |
@@ -20,7 +20,7 @@
 
 | 平台 | 运行时来源 | CPU 架构 | 说明 |
 | --- | --- | --- | --- |
-| macOS | conda-forge PySide6 | x64、arm64 | 主机平台且架构匹配时默认走 PyInstaller `.app`，否则交叉组装 |
+| macOS | conda-forge PySide6 | x64、arm64、arm64e.x1 | 主机平台且架构匹配时默认走 PyInstaller `.app`，否则交叉组装；arm64e.x1 为 macOS 27 / Apple M6+ 原生启动器（`LSMinimumSystemVersion=27.0`），Python/Qt 依赖使用 arm64 兼容运行时，需 macOS 27 + Xcode 27 工具链构建 |
 | Windows | conda-forge + PyPI | x64、arm64 | arm64 使用 conda-forge Python 3.14/NumPy/Pillow + PyPI `win_arm64` PySide6 轮子 |
 | Linux glibc 发行版 | conda-forge（glibc 2.17 基线） | x64、arm64 | 兼容 Ubuntu / Debian / CentOS / RHEL / Fedora / Arch / openSUSE 等主流 glibc 发行版；Linux 主机也默认使用可移植运行时，`--native` 可显式改用 PyInstaller |
 | Linux musl 发行版（Alpine 等） | Alpine 官方 APK（v3.24） | x64、arm64、armv7、ppc64le、riscv64、s390x、loongarch64 | 纯 Python 下载并静态组装 Alpine rootfs，无需 Docker / root / apt；最新稳定分支可通过 `QCORE_ALPINE_BRANCH` 覆盖，镜像可通过 `QCORE_ALPINE_MIRROR` 覆盖 |
@@ -44,11 +44,11 @@
 # 一次生成 macOS + Windows + Linux glibc + Linux musl 默认架构的独立应用
 bash package_all.sh
 
-# 一次生成全部平台与全部 CPU 架构（macOS/Windows/Linux glibc 各 x64+arm64；Linux musl 七架构）
+# 一次生成全部平台与全部 CPU 架构（macOS x64/arm64/arm64e.x1；Windows/Linux glibc 各 x64+arm64；Linux musl 七架构）
 bash package_all.sh --arch all
 
 # 按平台 / CPU 架构单独构建（均支持在当前任意平台运行）
-bash package_macos.sh --arch all       # dist/macos/{x64,arm64}/QcoreToolkit.app + 各自 zip
+bash package_macos.sh --arch all       # dist/macos/{x64,arm64,arm64e.x1}/QcoreToolkit.app + 各自 zip（arm64e.x1 需 Xcode 27）
 bash package_linux.sh --arch all       # Linux glibc x64/arm64 产物
 bash package_linux_musl.sh --arch all  # Alpine/musl x64、arm64、armv7、ppc64le、riscv64、s390x、loongarch64
 bash package_windows.bat --arch arm64  # Windows arm64；跨平台：python3 packaging/package.py --target windows --arch arm64
@@ -70,13 +70,15 @@ python3 packaging/package.py --target linux-glibc --arch x64
 python3 packaging/package.py --target linux-musl --arch x64,arm64,armv7,ppc64le,riscv64,s390x,loongarch64
 python3 packaging/package.py --target linux-all --arch all
 python3 packaging/package.py --target macos --arch arm64 --no-archive
+python3 packaging/package.py --target macos --arch arm64e.x1     # 需 macOS 27 + Xcode 27
+python3 packaging/package.py --target macos --arch arm64e.x1 --no-archive
 python3 packaging/package.py --help
 ```
 
 常用参数：
 
 - `--target auto|all|macos|windows|linux|linux-musl|linux-all`：目标平台，默认 `auto`（当前主机；Linux 主机区分 glibc → `linux`、musl/Alpine → `linux-musl`）；`linux` 也接受别名 `linux-glibc` / `glibc`，`linux-musl` 接受 `musl` / `alpine` / `alpine-linux`；
-- `--arch auto|all|...`：目标 CPU 架构，支持 `x64`、`arm64`、`armv7`、`ppc64le`、`riscv64`、`s390x`、`loongarch64` 及逗号组合（如 `x64,arm64`）；macOS 默认跟随主机，Windows/Linux 默认 `x64`（Linux 主机默认跟随主机架构）；`linux`（glibc）仅支持 `x64`/`arm64`，其余 Linux 架构请使用 `--target linux-musl`；
+- `--arch auto|all|...`：目标 CPU 架构，支持 `x64`、`arm64`、`arm64e.x1`、`armv7`、`ppc64le`、`riscv64`、`s390x`、`loongarch64` 及逗号组合（如 `x64,arm64`）；macOS 默认跟随主机，Windows/Linux 默认 `x64`（Linux 主机默认跟随主机架构）；`linux`（glibc）仅支持 `x64`/`arm64`，其余 Linux 架构请使用 `--target linux-musl`；macOS `arm64e.x1` 需要 macOS 27 + Xcode 27 工具链，非 macOS 主机会跳过；
 - `--cross-only`：即使目标等于当前主机也使用独立运行时组装；
 - `--native`：仅在当前主机且架构匹配时使用 PyInstaller 原生构建；与 `--cross-only` 互斥，不支持 `linux-musl`；Linux glibc 主机如需原生 PyInstaller 请显式加此参数；
 - `--no-archive`：只生成应用目录，不压缩也不生成安装包；
@@ -89,9 +91,10 @@ python3 packaging/package.py --help
 ### macOS（原生 PyInstaller 或交叉组装）
 
 ```text
-dist/macos/QcoreToolkit.app/        # 单架构构建；多架构时为 dist/macos/<arch>/QcoreToolkit.app
+dist/macos/QcoreToolkit.app/        # 单架构构建；多架构时为 dist/macos/<arch>/QcoreToolkit.app（含 arm64e.x1）
 dist/macos/QcoreToolkit-macos-arm64.zip
 dist/macos/QcoreToolkit-macos-x64.zip
+dist/macos/QcoreToolkit-macos-arm64e.x1.zip
 ```
 
 交叉组装的 `.app` 结构：
@@ -170,7 +173,7 @@ dist/linux-musl/qcore-toolkit-1.3.0-r0.s390x.apk
 dist/linux-musl/qcore-toolkit-1.3.0-r0.loongarch64.apk
 ```
 
-> 多 CPU 架构构建时，应用目录位于 `dist/<target>/<arch>/`，压缩包统一位于 `dist/<target>/`。例如 `bash package_linux_musl.sh --arch all` 生成 `dist/linux-musl/{x64,arm64,...}/QcoreToolkit` 与 `dist/linux-musl/QcoreToolkit-linux-musl-*.tar.gz`。
+> 多 CPU 架构构建时，应用目录位于 `dist/<target>/<arch>/`，压缩包统一位于 `dist/<target>/`。例如 `bash package_macos.sh --arch all` 生成 `dist/macos/{x64,arm64,arm64e.x1}/QcoreToolkit.app` 与 `dist/macos/QcoreToolkit-macos-*.zip`；`bash package_linux_musl.sh --arch all` 生成 `dist/linux-musl/{x64,arm64,...}/QcoreToolkit` 与 `dist/linux-musl/QcoreToolkit-linux-musl-*.tar.gz`。
 
 启动后界面与源码运行版一致：默认配置 `~/.qcore_watermark/gui_config.json`，插件目录 `~/.qcore_watermark/plugins/`。
 
@@ -184,7 +187,7 @@ dist/linux-musl/qcore-toolkit-1.3.0-r0.loongarch64.apk
 - **Windows 杀毒误报**：自解压的独立运行时可能被杀毒软件提示，可添加信任；不依赖目标机器 Python。
 - **统一环境**：运行、测试与原生 PyInstaller 构建全部使用 `Python/.venv`；入口脚本会自动优先选择 `.venv/bin/python`（Windows 为 `.venv\Scripts\python.exe`）。
 - **构建缓存**：`.package-cache/`、`build/`、`dist/` 与 `.venv/` 均不提交 Git；Alpine 包与 APKINDEX 缓存位于 `.package-cache/alpine/`。
-- **CI**：`.github/workflows/package-desktop.yml` 已按 `macos-14`、`windows-latest`、`ubuntu-22.04` 构建 macOS/Windows/Linux glibc 的 x64 与 arm64，以及 Linux musl（Alpine）的 x64 与 arm64 共八套产物，并同时上传 Linux 通用归档与 `.deb`/`.rpm`/`.pkg.tar.zst`/`.apk` 原生安装包；本地单机可执行 `bash package_all.sh --arch all` 或 `bash package_linux_musl.sh --arch all` 生成全部架构。
+- **CI**：`.github/workflows/package-desktop.yml` 已按 `macos-14`、`windows-latest`、`ubuntu-22.04` 构建 macOS/Windows/Linux glibc 的 x64 与 arm64，以及 Linux musl（Alpine）的 x64 与 arm64 共八套产物，并同时上传 Linux 通用归档与 `.deb`/`.rpm`/`.pkg.tar.zst`/`.apk` 原生安装包；本地单机可执行 `bash package_all.sh --arch all` 或 `bash package_linux_musl.sh --arch all` 生成全部架构（macOS `arm64e.x1` 在 macOS 27 + Xcode 27 主机生成，CI 当前八套产物不含该项）。
 
 ## 五、Linux 原生安装包
 
