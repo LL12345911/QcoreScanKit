@@ -22,6 +22,10 @@
 #import <stdlib.h>
 #import <string.h>
 
+// 锁定浮点收缩策略：禁止编译器把 a+b*c 合并为 FMA（会改变末位舍入，破坏与 Python 端逐字节一致）。
+// 与黄金样本 SHA-256 门禁配套；任何情况下不得改为 fast/on。
+#pragma clang fp contract(off)
+
 NSErrorDomain const QCBlindWatermarkErrorDomain = @"com.qcore.blindwatermark.error";
 
 enum {
