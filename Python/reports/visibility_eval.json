@@ -1,0 +1,225 @@
+{
+  "payload": "QcoreScanKit-可见性评估-2026",
+  "samples": {
+    "photo_like": {
+      "默认(可见性优化)": {
+        "psnr": 38.21,
+        "ssim": 0.9972,
+        "ssim_p1": 0.9637,
+        "csf_dct": 0.0246,
+        "max_abs_diff": 17
+      },
+      "+adaptive_strength": {
+        "psnr": 35.54,
+        "ssim": 0.997,
+        "ssim_p1": 0.9637,
+        "csf_dct": 0.0329,
+        "max_abs_diff": 23
+      },
+      "+texture_visibility": {
+        "psnr": 39.84,
+        "ssim": 0.9973,
+        "ssim_p1": 0.9637,
+        "csf_dct": 0.0189,
+        "max_abs_diff": 14
+      },
+      "+frame_ecc": {
+        "psnr": 38.08,
+        "ssim": 0.9966,
+        "ssim_p1": 0.9634,
+        "csf_dct": 0.0249,
+        "max_abs_diff": 17
+      },
+      "+saturation_headroom": {
+        "psnr": 36.53,
+        "ssim": 0.9928,
+        "ssim_p1": 0.7797,
+        "csf_dct": 0.0342,
+        "max_abs_diff": 23
+      },
+      "+frame_ecc+headroom": {
+        "psnr": 36.46,
+        "ssim": 0.992,
+        "ssim_p1": 0.7795,
+        "csf_dct": 0.0342,
+        "max_abs_diff": 23
+      }
+    },
+    "smooth": {
+      "默认(可见性优化)": {
+        "psnr": 42.82,
+        "ssim": 0.9928,
+        "ssim_p1": 0.8026,
+        "csf_dct": 0.0096,
+        "max_abs_diff": 10
+      },
+      "+adaptive_strength": {
+        "psnr": 42.82,
+        "ssim": 0.9928,
+        "ssim_p1": 0.8026,
+        "csf_dct": 0.0096,
+        "max_abs_diff": 10
+      },
+      "+texture_visibility": {
+        "psnr": 42.82,
+        "ssim": 0.9928,
+        "ssim_p1": 0.8026,
+        "csf_dct": 0.0096,
+        "max_abs_diff": 10
+      },
+      "+frame_ecc": {
+        "psnr": 41.89,
+        "ssim": 0.9912,
+        "ssim_p1": 0.8089,
+        "csf_dct": 0.0112,
+        "max_abs_diff": 10
+      },
+      "+saturation_headroom": {
+        "psnr": 38.93,
+        "ssim": 0.98,
+        "ssim_p1": 0.4046,
+        "csf_dct": 0.0151,
+        "max_abs_diff": 15
+      },
+      "+frame_ecc+headroom": {
+        "psnr": 38.48,
+        "ssim": 0.9777,
+        "ssim_p1": 0.4046,
+        "csf_dct": 0.0168,
+        "max_abs_diff": 15
+      }
+    },
+    "stripe4": {
+      "默认(可见性优化)": {
+        "psnr": 45.56,
+        "ssim": 1.0,
+        "ssim_p1": 0.9999,
+        "csf_dct": 0.0163,
+        "max_abs_diff": 9
+      },
+      "+adaptive_strength": {
+        "psnr": 45.56,
+        "ssim": 1.0,
+        "ssim_p1": 0.9999,
+        "csf_dct": 0.0163,
+        "max_abs_diff": 9
+      },
+      "+texture_visibility": {
+        "psnr": 46.68,
+        "ssim": 1.0,
+        "ssim_p1": 0.9999,
+        "csf_dct": 0.0126,
+        "max_abs_diff": 9
+      },
+      "+frame_ecc": {
+        "psnr": 45.12,
+        "ssim": 1.0,
+        "ssim_p1": 0.9999,
+        "csf_dct": 0.0171,
+        "max_abs_diff": 9
+      },
+      "+saturation_headroom": {
+        "psnr": 30.95,
+        "ssim": 0.9984,
+        "ssim_p1": 0.9979,
+        "csf_dct": 0.1058,
+        "max_abs_diff": 16
+      },
+      "+frame_ecc+headroom": {
+        "psnr": 31.08,
+        "ssim": 0.9984,
+        "ssim_p1": 0.9979,
+        "csf_dct": 0.1041,
+        "max_abs_diff": 16
+      }
+    },
+    "checker16": {
+      "默认(可见性优化)": {
+        "psnr": 44.41,
+        "ssim": 0.9532,
+        "ssim_p1": 0.5477,
+        "csf_dct": 0.0118,
+        "max_abs_diff": 12
+      },
+      "+adaptive_strength": {
+        "psnr": 44.41,
+        "ssim": 0.9532,
+        "ssim_p1": 0.5477,
+        "csf_dct": 0.0118,
+        "max_abs_diff": 12
+      },
+      "+texture_visibility": {
+        "psnr": 44.41,
+        "ssim": 0.9532,
+        "ssim_p1": 0.5477,
+        "csf_dct": 0.0118,
+        "max_abs_diff": 12
+      },
+      "+frame_ecc": {
+        "psnr": 43.14,
+        "ssim": 0.9332,
+        "ssim_p1": 0.454,
+        "csf_dct": 0.0151,
+        "max_abs_diff": 12
+      },
+      "+saturation_headroom": {
+        "psnr": 31.65,
+        "ssim": 0.5591,
+        "ssim_p1": 0.1105,
+        "csf_dct": 0.0536,
+        "max_abs_diff": 15
+      },
+      "+frame_ecc+headroom": {
+        "psnr": 31.59,
+        "ssim": 0.5564,
+        "ssim_p1": 0.1105,
+        "csf_dct": 0.0547,
+        "max_abs_diff": 15
+      }
+    },
+    "near_white": {
+      "默认(可见性优化)": {
+        "psnr": 42.05,
+        "ssim": 0.9964,
+        "ssim_p1": 0.9817,
+        "csf_dct": 0.0182,
+        "max_abs_diff": 7
+      },
+      "+adaptive_strength": {
+        "psnr": 42.14,
+        "ssim": 0.9964,
+        "ssim_p1": 0.9817,
+        "csf_dct": 0.018,
+        "max_abs_diff": 7
+      },
+      "+texture_visibility": {
+        "psnr": 42.05,
+        "ssim": 0.9964,
+        "ssim_p1": 0.9817,
+        "csf_dct": 0.0182,
+        "max_abs_diff": 7
+      },
+      "+frame_ecc": {
+        "psnr": 42.39,
+        "ssim": 0.9948,
+        "ssim_p1": 0.9809,
+        "csf_dct": 0.0191,
+        "max_abs_diff": 7
+      },
+      "+saturation_headroom": {
+        "psnr": 31.88,
+        "ssim": 0.9949,
+        "ssim_p1": 0.9778,
+        "csf_dct": 0.0587,
+        "max_abs_diff": 13
+      },
+      "+frame_ecc+headroom": {
+        "psnr": 32.05,
+        "ssim": 0.9929,
+        "ssim_p1": 0.9767,
+        "csf_dct": 0.0605,
+        "max_abs_diff": 13
+      }
+    }
+  }
+}
