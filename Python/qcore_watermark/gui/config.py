@@ -65,6 +65,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "layout": {
         "sidebar_width": 244,
         "sidebar_collapsed": False,
+        "nav_collapsed_groups": [],
     },
     "window": {
         "min_width": DEFAULT_MIN_WINDOW_WIDTH,

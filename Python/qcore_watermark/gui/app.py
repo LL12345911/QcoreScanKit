@@ -52,23 +52,16 @@ SIDEBAR_MIN_WIDTH = 200
 SIDEBAR_MAX_WIDTH = 420
 SIDEBAR_MAIN_MIN_WIDTH = 360
 
-TAB_GROUPS = {
-    "generate": "核心工具",
-    "codegen": "核心工具",
-    "decode": "核心工具",
-    "extract": "核心工具",
-    "blind": "核心工具",
-    "text": "核心工具",
-    "subtitle": "核心工具",
-    "batch": "核心工具",
-    "api": "核心工具",
-    "attack": "分析与恢复",
-    "recovery": "分析与恢复",
-    "capacity": "分析与恢复",
-    "plugins": "扩展",
-    "console": "扩展",
-    "about": "扩展",
-}
+# 导航分组顺序及组内页签顺序（独立于 BUILTIN_TABS 的注册顺序与快捷键序号）。
+NAV_GROUP_ITEMS = [
+    ("水印", ("generate", "extract", "blind", "text")),
+    ("码工具", ("codegen", "decode")),
+    ("批量与修复", ("batch", "api", "subtitle")),
+    ("分析与恢复", ("attack", "recovery", "capacity")),
+    ("扩展", ("plugins", "console", "about")),
+]
+TAB_GROUPS = {key: group for group, keys in NAV_GROUP_ITEMS for key in keys}
+PLUGIN_NAV_GROUP = "插件页签"
 
 
 def _app_icon_path() -> Optional[Path]:
@@ -256,6 +249,10 @@ class WatermarkApp(QMainWindow):
         self.plugin_nav_widgets: list[QWidget] = []
         self.current_key: Optional[str] = None
         self._nav_group_widgets: dict[str, QWidget] = {}
+        self._nav_group_headers: dict[str, QPushButton] = {}
+        self._nav_group_bodies: dict[str, QWidget] = {}
+        self._nav_group_body_layouts: dict[str, QVBoxLayout] = {}
+        self._nav_group_arrows: dict[str, QLabel] = {}
         self._drag_drop_enabled = True
         self._refreshing_plugins = False
         layout_cfg = self.config.get("layout", {})
@@ -263,6 +260,12 @@ class WatermarkApp(QMainWindow):
             layout_cfg = {}
         self._sidebar_width = self._clamp_sidebar_width(layout_cfg.get("sidebar_width"))
         self._sidebar_collapsed = bool(layout_cfg.get("sidebar_collapsed", False))
+        collapsed_groups = layout_cfg.get("nav_collapsed_groups", [])
+        if not isinstance(collapsed_groups, (list, tuple, set)):
+            collapsed_groups = []
+        self._nav_collapsed_groups: set[str] = {
+            str(item).strip() for item in collapsed_groups if isinstance(item, str) and item.strip()
+        }
         self._sidebar_save_timer = QTimer(self)
         self._sidebar_save_timer.setSingleShot(True)
         self._sidebar_save_timer.setInterval(250)
@@ -604,11 +607,25 @@ class WatermarkApp(QMainWindow):
             self._sidebar_width = width
             self._sidebar_save_timer.start()
 
+    def _nav_group_collapsed_list(self) -> list[str]:
+        ordered = [group for group, _keys in NAV_GROUP_ITEMS] + [PLUGIN_NAV_GROUP]
+        result = [group for group in ordered if group in self._nav_collapsed_groups]
+        result.extend(sorted(self._nav_collapsed_groups.difference(ordered)))
+        return result
+
+    def _save_nav_groups_state(self) -> None:
+        self.config.update_section(
+            "layout",
+            nav_collapsed_groups=self._nav_group_collapsed_list(),
+        )
+        self.config.save()
+
     def _save_layout_state(self) -> None:
         self.config.update_section(
             "layout",
             sidebar_width=self._sidebar_width,
             sidebar_collapsed=self._sidebar_collapsed,
+            nav_collapsed_groups=self._nav_group_collapsed_list(),
         )
         self.config.save()
 
@@ -744,7 +761,54 @@ class WatermarkApp(QMainWindow):
         self._sidebar_peek_idle = 0
         self._sidebar_width = SIDEBAR_DEFAULT_WIDTH
         self._sidebar_collapsed = False
+        self._nav_collapsed_groups.clear()
+        for title in list(self._nav_group_widgets):
+            self._apply_nav_group_state(title)
         self._apply_sidebar_state(save=save)
+
+    # ------------------------------------------------------------------ 导航分类折叠
+    def _apply_nav_group_state(self, title: str) -> None:
+        collapsed = title in self._nav_collapsed_groups
+        arrow = self._nav_group_arrows.get(title)
+        if arrow is not None:
+            arrow.setText("▸" if collapsed else "▾")
+        body = self._nav_group_bodies.get(title)
+        if body is not None:
+            body.setVisible(not collapsed)
+        header = self._nav_group_headers.get(title)
+        if header is not None:
+            action = "展开" if collapsed else "折叠"
+            header.setToolTip(f"{action} {title}")
+            header.setAccessibleName(f"{action} {title}")
+
+    def _set_nav_group_collapsed(self, title: str, collapsed: bool, save: bool = True) -> None:
+        if title not in self._nav_group_widgets:
+            return
+        collapsed = bool(collapsed)
+        if collapsed:
+            changed = title not in self._nav_collapsed_groups
+            self._nav_collapsed_groups.add(title)
+        else:
+            changed = title in self._nav_collapsed_groups
+            self._nav_collapsed_groups.discard(title)
+        self._apply_nav_group_state(title)
+        if changed and save:
+            self._save_nav_groups_state()
+
+    def set_nav_group_collapsed(self, title: str, collapsed: bool, save: bool = True) -> None:
+        self._set_nav_group_collapsed(title, collapsed, save=save)
+
+    def toggle_nav_group(self, title: str, save: bool = True) -> None:
+        self._set_nav_group_collapsed(title, title not in self._nav_collapsed_groups, save=save)
+
+    def is_nav_group_collapsed(self, title: str) -> bool:
+        return title in self._nav_collapsed_groups
+
+    def _nav_group_for_tab(self, key: str) -> Optional[str]:
+        group = TAB_GROUPS.get(key)
+        if group is None and key.startswith("plugin:"):
+            return PLUGIN_NAV_GROUP
+        return group
 
     def _add_nav_group(self, title: str) -> QWidget:
         holder = QWidget()
@@ -752,10 +816,36 @@ class WatermarkApp(QMainWindow):
         layout = QVBoxLayout(holder)
         layout.setContentsMargins(0, 6, 0, 0)
         layout.setSpacing(2)
-        label = QLabel(title)
-        label.setObjectName("sidebarGroup")
-        layout.addWidget(label)
+        header = QPushButton()
+        header.setObjectName("sidebarGroupButton")
+        header.setCursor(Qt.CursorShape.PointingHandCursor)
+        header.setMinimumHeight(28)
+        header_row = QHBoxLayout(header)
+        header_row.setContentsMargins(8, 4, 8, 2)
+        header_row.setSpacing(4)
+        title_label = QLabel(title)
+        title_label.setObjectName("sidebarGroupText")
+        title_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        arrow = QLabel("▾")
+        arrow.setObjectName("sidebarGroupArrow")
+        arrow.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        header_row.addWidget(title_label)
+        header_row.addStretch(1)
+        header_row.addWidget(arrow)
+        header.clicked.connect(lambda _checked=False, t=title: self.toggle_nav_group(t))
+        layout.addWidget(header)
+        body = QWidget()
+        body.setObjectName("navGroupBody")
+        body_layout = QVBoxLayout(body)
+        body_layout.setContentsMargins(0, 0, 0, 0)
+        body_layout.setSpacing(2)
+        layout.addWidget(body)
         self._nav_group_widgets[title] = holder
+        self._nav_group_headers[title] = header
+        self._nav_group_bodies[title] = body
+        self._nav_group_body_layouts[title] = body_layout
+        self._nav_group_arrows[title] = arrow
+        self._apply_nav_group_state(title)
         # 插入到 stretch 之前
         self.nav_layout.insertWidget(max(0, self.nav_layout.count() - 1), holder)
         return holder
@@ -777,7 +867,10 @@ class WatermarkApp(QMainWindow):
             holder = self._nav_group_widgets.get(group_title)
             if holder is None:
                 holder = self._add_nav_group(group_title)
-            holder.layout().addWidget(button)
+            body_layout = self._nav_group_body_layouts.get(group_title)
+            if body_layout is None:
+                body_layout = holder.layout()
+            body_layout.addWidget(button)
         self.nav_buttons[key] = button
         return button
 
@@ -805,6 +898,7 @@ class WatermarkApp(QMainWindow):
             "recovery": RecoveryTab, "capacity": CapacityTab, "plugins": PluginsTab,
             "console": ConsoleTab, "about": AboutTab,
         }
+        shortcuts: dict[str, str] = {}
         for index, (key, title, desc) in enumerate(BUILTIN_TABS):
             cls = classes[key]
             tab = cls(None, self)
@@ -812,11 +906,20 @@ class WatermarkApp(QMainWindow):
             self.tab_instances[key] = tab
             self.tab_titles[key] = title
             self.tab_descriptions[key] = desc
-            shortcut = f"Ctrl+{index + 1}" if index < 9 else ""
-            tooltip = f"{desc}\n快捷键：{shortcut}" if shortcut else desc
-            self._add_nav_button(key, title, tooltip, group=TAB_GROUPS.get(key, "工具"))
-            if shortcut:
+            if index < 9:
+                shortcut = f"Ctrl+{index + 1}"
+                shortcuts[key] = shortcut
                 QShortcut(QKeySequence(shortcut), self, activated=lambda k=key: self._select_tab(k))
+        for group_title, keys in NAV_GROUP_ITEMS:
+            present = [key for key in keys if key in self.tab_instances]
+            if not present:
+                continue
+            self._add_nav_group(group_title)
+            for key in present:
+                desc = self.tab_descriptions[key]
+                shortcut = shortcuts.get(key, "")
+                tooltip = f"{desc}\n快捷键：{shortcut}" if shortcut else desc
+                self._add_nav_button(key, self.tab_titles[key], tooltip, group=group_title)
 
     def _select_tab(self, key: str) -> None:
         if key not in self.tab_instances:
@@ -830,9 +933,11 @@ class WatermarkApp(QMainWindow):
             button.blockSignals(False)
         self.header_title.setText(self.tab_titles.get(key, ""))
         self.header_desc.setText(self.tab_descriptions.get(key, ""))
-        group = TAB_GROUPS.get(key)
+        group = self._nav_group_for_tab(key)
         if group is None:
-            group = "插件页签" if key.startswith("plugin:") else "工具"
+            group = "工具"
+        if group in self._nav_collapsed_groups:
+            self._set_nav_group_collapsed(group, False)
         self.header_group.setText(group)
         self.config.set("last_tab", key)
         if self.current_image_path and hasattr(widget, "on_current_image_changed"):
@@ -900,11 +1005,14 @@ class WatermarkApp(QMainWindow):
                 self.tab_titles[key] = info.title
                 self.tab_descriptions[key] = info.description
                 self.plugin_tab_widgets.append(container)
-                holder = self._nav_group_widgets.get("插件页签")
+                holder = self._nav_group_widgets.get(PLUGIN_NAV_GROUP)
                 if holder is None:
-                    holder = self._add_nav_group("插件页签")
+                    holder = self._add_nav_group(PLUGIN_NAV_GROUP)
+                body_layout = self._nav_group_body_layouts.get(PLUGIN_NAV_GROUP)
+                if body_layout is None:
+                    body_layout = holder.layout()
                 nav = self._add_nav_button(key, info.title, info.description,
-                                           parent_layout=holder.layout())
+                                           parent_layout=body_layout)
                 self.plugin_nav_widgets.append(nav)
             self._sync_plugin_summary()
             plugins_tab = self.tab_instances.get("plugins")
@@ -1441,6 +1549,7 @@ class WatermarkApp(QMainWindow):
                 "layout",
                 sidebar_width=self._sidebar_width,
                 sidebar_collapsed=self._sidebar_collapsed,
+                nav_collapsed_groups=self._nav_group_collapsed_list(),
             )
         except Exception:  # noqa: BLE001
             pass

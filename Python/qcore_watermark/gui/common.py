@@ -515,7 +515,13 @@ class ThemeManager:
         QLabel#sidebarTitle {{ color: {pal['sidebar_text']}; font-size: 18px; font-weight: 700; }}
         QLabel#sidebarSub {{ color: {pal['sidebar_muted']}; font-size: 11px; }}
         QLabel#sidebarMuted {{ color: {pal['sidebar_muted']}; font-size: 11px; }}
-        QLabel#sidebarGroup {{ color: {pal['sidebar_group']}; font-size: 11px; font-weight: 700; padding: 8px 8px 2px 8px; }}
+        QPushButton#sidebarGroupButton {{ background: transparent; border: 1px solid transparent; border-radius: 8px; padding: 0; min-height: 28px; }}
+        QPushButton#sidebarGroupButton:hover {{ background: {pal['sidebar_hover']}; border-color: {pal['sidebar_border']}; }}
+        QPushButton#sidebarGroupButton:pressed {{ background: {pal['sidebar_active']}; }}
+        QPushButton#sidebarGroupButton:focus {{ border-color: {pal['accent']}; }}
+        QLabel#sidebarGroupText {{ color: {pal['sidebar_group']}; font-size: 11px; font-weight: 700; }}
+        QLabel#sidebarGroupArrow {{ color: {pal['sidebar_group']}; font-size: 11px; font-weight: 700; }}
+        QWidget#navGroupBody {{ background: transparent; border: none; }}
         QPushButton {{ background: {pal['input']}; color: {pal['text']}; border: 1px solid {pal['border']};
                        border-radius: 9px; padding: 7px 14px; min-height: 18px; font-weight: 500; }}
         QPushButton:hover {{ border-color: {pal['accent']}; background: {pal['accent_soft']}; }}
