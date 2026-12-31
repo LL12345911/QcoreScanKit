@@ -737,7 +737,7 @@ class GenerateTab(BaseTab):
         message = errors[0] if errors else ""
         self.error_label.setText(message)
         self.error_label.setVisible(bool(message))
-        set_active(self.run_btn, not errors and not self.app.busy)
+        set_active(self.run_btn, not self.app.busy)
         return not errors
 
     # ------------------------------------------------------------------ 载荷操作
