@@ -1384,7 +1384,7 @@ class WatermarkApp(QMainWindow):
         painter = QPainter(image)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         painter.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
-        icon_size = 18.0
+        icon_size = 20.0
         nav_pixmap = tinted_pixmap(self._native_title_icon_name(),
                                    pal.get("nav_icon_active", "#1D2126"))
         if not nav_pixmap.isNull():
