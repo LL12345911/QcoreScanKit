@@ -289,6 +289,23 @@ int main(int argc, const char *argv[]) {
             QCHarnessPrintBase64(result.payloadData);
             return 0;
         }
+        if ([cmd isEqualToString:@"bextract_adaptive"]) {
+            if (argc < 3) return 2;
+            CGImageRef img = QCHarnessLoadImage([NSString stringWithUTF8String:argv[2]]);
+            if (!img) {
+                fprintf(stderr, "load failed\n");
+                return 1;
+            }
+            NSError *err = nil;
+            QCBlindWatermarkResult *result = QCBlindWatermarkExtractAdaptive(img, NULL, &err);
+            CGImageRelease(img);
+            if (!result) {
+                fprintf(stderr, "bextract_adaptive fail: %s\n", err.localizedDescription.UTF8String);
+                return 1;
+            }
+            QCHarnessPrintBase64(result.payloadData);
+            return 0;
+        }
         fprintf(stderr, "unknown command\n");
         return 2;
     }

@@ -216,6 +216,17 @@ FOUNDATION_EXPORT QCBlindWatermarkResult *_Nullable QCBlindWatermarkExtract(CGIm
                                                                             NSError *_Nullable *_Nullable error)
     NS_SWIFT_NAME(extract(_:options:error:));
 
+/// 实验性提取入口（P14/P2，默认关闭的旧 API 行为不变）：在标准候选链全部失败后，
+/// 追加逐通道（Y/U/V）自适应解码候选，全部候选仍须通过原有帧头与 CRC/RS 校验。
+/// @param image 输入图像，不能为 NULL。
+/// @param opts 提取选项，传 NULL 使用 QCBlindWatermarkOptionsDefault。
+/// @param error 未检测到有效水印或参数非法时写入错误对象；成功时可传 NULL。
+/// @return 提取成功返回结果对象；失败返回 nil。
+FOUNDATION_EXPORT QCBlindWatermarkResult *_Nullable QCBlindWatermarkExtractAdaptive(CGImageRef _Nullable image,
+                                                                                    const QCBlindWatermarkOptions *_Nullable opts,
+                                                                                    NSError *_Nullable *_Nullable error)
+    NS_SWIFT_NAME(extractAdaptive(_:options:error:));
+
 #pragma mark - 自由水印（字符串 / 图片 / 比特，完整对应 blind_watermark WaterMark）
 
 /// 自由水印提取结果（无帧头、无 CRC，长度由调用方指定）。

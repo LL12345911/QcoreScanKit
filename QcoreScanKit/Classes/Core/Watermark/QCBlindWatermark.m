@@ -2658,10 +2658,135 @@ BOOL QCBlindWatermarkWritePNGDataToFile(NSString *payload,
     return ok;
 }
 
+/// P14/P2：在旧候选链全部失败后，对单帧按通道票分布分离度排序尝试单通道与 top 融合（Y/U/V 自适应）。
+/// 与 Python 端 blind._decode_channel_adaptive 对齐：必须通过原有帧头与 CRC/RS 校验。
+static QCBlindWatermarkResult *QCBlindDecodeChannelAdaptiveFrame(double sums[QCBlindChannelCount][QCBlindFrameBits],
+                                                                 const uint32_t counts[QCBlindChannelCount][QCBlindFrameBits],
+                                                                 int frameBits,
+                                                                 const QCBlindWatermarkOptions *opts,
+                                                                 NSUInteger blockCount) {
+    double separation[QCBlindChannelCount] = {0.0, 0.0, 0.0};
+    int order[QCBlindChannelCount] = {0, 1, 2};
+    for (int c = 0; c < QCBlindChannelCount; c++) {
+        double acc = 0.0;
+        for (int b = 0; b < frameBits; b++) {
+            double avg = counts[c][b] > 0 ? sums[c][b] / (double)counts[c][b] : 0.5;
+            if (avg < 0.0) { avg = 0.0; } else if (avg > 1.0) { avg = 1.0; }
+            acc += fabs(avg - 0.5);
+        }
+        separation[c] = acc / (double)frameBits;
+    }
+    for (int i = 0; i < QCBlindChannelCount; i++) {
+        for (int j = i + 1; j < QCBlindChannelCount; j++) {
+            if (separation[order[j]] > separation[order[i]]) {
+                int tmp = order[i];
+                order[i] = order[j];
+                order[j] = tmp;
+            }
+        }
+    }
+    double confidence = 0.0;
+    for (int k = 0; k < QCBlindChannelCount; k++) {
+        int c = order[k];
+        QCBlindWatermarkResult *result = QCBlindDecodeCandidate(sums[c], counts[c], frameBits, opts, blockCount, &confidence);
+        if (result) {
+            return result;
+        }
+    }
+    for (int top = 2; top <= QCBlindChannelCount; top++) {
+        double fusedSums[QCBlindFrameBits];
+        double fusedCounts[QCBlindFrameBits];
+        memset(fusedSums, 0, sizeof(double) * (size_t)frameBits);
+        memset(fusedCounts, 0, sizeof(double) * (size_t)frameBits);
+        for (int k = 0; k < top; k++) {
+            int c = order[k];
+            double weight = separation[c] > 1e-6 ? separation[c] : 1e-6;
+            for (int b = 0; b < frameBits; b++) {
+                fusedSums[b] += sums[c][b] * weight;
+                fusedCounts[b] += (double)counts[c][b] * weight;
+            }
+        }
+        QCBlindWatermarkResult *result = QCBlindDecodeWeightedCandidate(fusedSums, fusedCounts, frameBits, opts, blockCount, &confidence);
+        if (result) {
+            return result;
+        }
+    }
+    return nil;
+}
+
+/// 逐通道自适应候选扫描：串行条带读取，分别累计 Y/U/V 的 256/512 帧投票，仅回退路径调用。
+static QCBlindWatermarkResult *QCBlindDecodeChannelAdaptiveCandidates(CGImageRef image,
+                                                                      const QCBlindWatermarkOptions *opts,
+                                                                      int blockCount) {
+    if (!opts || opts->lumaOnly || blockCount <= 0) {
+        return nil;
+    }
+    size_t width = CGImageGetWidth(image);
+    size_t height = CGImageGetHeight(image);
+    size_t paddedWidth = width + (width & 1);
+    size_t paddedHeight = height + (height & 1);
+    size_t blockCols = (paddedWidth / 2) / QCBlindBlockSize;
+    size_t blockRows = (paddedHeight / 2) / QCBlindBlockSize;
+    double sums256[QCBlindChannelCount][QCBlindFrameBits];
+    uint32_t counts256[QCBlindChannelCount][QCBlindFrameBits];
+    double sums512[QCBlindChannelCount][QCBlindFrameBits];
+    uint32_t counts512[QCBlindChannelCount][QCBlindFrameBits];
+    memset(sums256, 0, sizeof(sums256));
+    memset(counts256, 0, sizeof(counts256));
+    memset(sums512, 0, sizeof(sums512));
+    memset(counts512, 0, sizeof(counts512));
+    BOOL has512 = blockCount >= QCBlindFrameBits;
+    uint32_t mult256 = 1u, offset256 = 0u, mult512 = 1u, offset512 = 0u;
+    QCBlindPrepareBitMapping(opts, QCBlindLegacyFrameBits, &mult256, &offset256);
+    QCBlindPrepareBitMapping(opts, QCBlindFrameBits, &mult512, &offset512);
+    QCBlindBandReader reader;
+    NSError *initError = nil;
+    if (!QCBlindBandReaderInit(&reader, image, &initError)) {
+        return nil;
+    }
+    for (size_t bi = 0; bi < blockRows; bi++) {
+        size_t y0 = bi * QCBlindBandHeight;
+        const uint8_t *bandPixels = QCBlindBandReaderLoadBand(&reader, y0, NULL);
+        if (!bandPixels) {
+            QCBlindBandReaderRelease(&reader);
+            return nil;
+        }
+        for (size_t bj = 0; bj < blockCols; bj++) {
+            size_t x0 = bj * 8;
+            int blockIndex = (int)(bi * blockCols + bj);
+            double strengthScale = QCBlindAdaptiveStrengthScaleFromBand(bandPixels, width, height, x0, y0, opts);
+            for (int channel = 0; channel < QCBlindChannelCount; channel++) {
+                double block[4][4];
+                QCBlindCAFromBandTile(bandPixels, width, height, x0, y0, channel, block);
+                double value = QCBlindExtractBlockValue(block, blockIndex, opts, strengthScale);
+                int idx256 = QCBlindBitIndexForBlock(blockIndex, mult256, offset256, QCBlindLegacyFrameBits);
+                sums256[channel][idx256] += value;
+                counts256[channel][idx256] += 1;
+                if (has512) {
+                    int idx512 = QCBlindBitIndexForBlock(blockIndex, mult512, offset512, QCBlindFrameBits);
+                    sums512[channel][idx512] += value;
+                    counts512[channel][idx512] += 1;
+                }
+            }
+        }
+    }
+    QCBlindBandReaderRelease(&reader);
+    QCBlindWatermarkResult *result = QCBlindDecodeChannelAdaptiveFrame(sums256, counts256,
+                                                                       QCBlindLegacyFrameBits, opts,
+                                                                       (NSUInteger)blockCount);
+    if (!result && has512) {
+        result = QCBlindDecodeChannelAdaptiveFrame(sums512, counts512,
+                                                   QCBlindFrameBits, opts,
+                                                   (NSUInteger)blockCount);
+    }
+    return result;
+}
+
 static QCBlindWatermarkResult *QCBlindWatermarkExtractWithGainsInternal(CGImageRef image,
                                                                         const QCBlindWatermarkOptions *opts,
                                                                         BOOL tryGains,
                                                                         BOOL allowDownscale,
+                                                                        BOOL channelAdaptive,
                                                                         NSError **error) {
     if (error) {
         *error = nil;
@@ -2753,7 +2878,7 @@ static QCBlindWatermarkResult *QCBlindWatermarkExtractWithGainsInternal(CGImageR
                     if (halfImage) {
                         NSError *halfError = nil;
                         result = QCBlindWatermarkExtractWithGainsInternal(halfImage, &resolved,
-                                                                          tryGains, NO, &halfError);
+                                                                          tryGains, NO, channelAdaptive, &halfError);
                         CGImageRelease(halfImage);
                     }
                 } else {
@@ -2763,6 +2888,10 @@ static QCBlindWatermarkResult *QCBlindWatermarkExtractWithGainsInternal(CGImageR
             }
             free(rgba);
         }
+    }
+    if (!result && channelAdaptive) {
+        // P14/P2：旧候选链（含增益/下采样）全部失败后追加逐通道自适应候选（默认关闭）。
+        result = QCBlindDecodeChannelAdaptiveCandidates(image, &resolved, blockCount);
     }
     if (!result) {
         if (error) {
@@ -2778,13 +2907,20 @@ QCBlindWatermarkResult *QCBlindWatermarkExtractWithGains(CGImageRef image,
                                                          const QCBlindWatermarkOptions *opts,
                                                          BOOL tryGains,
                                                          NSError **error) {
-    return QCBlindWatermarkExtractWithGainsInternal(image, opts, tryGains, YES, error);
+    return QCBlindWatermarkExtractWithGainsInternal(image, opts, tryGains, YES, NO, error);
 }
 
 QCBlindWatermarkResult *QCBlindWatermarkExtract(CGImageRef image,
                                                 const QCBlindWatermarkOptions *opts,
                                                 NSError **error) {
     return QCBlindWatermarkExtractWithGains(image, opts, NO, error);
+}
+
+QCBlindWatermarkResult *QCBlindWatermarkExtractAdaptive(CGImageRef image,
+                                                        const QCBlindWatermarkOptions *opts,
+                                                        NSError **error) {
+    // 实验开关：旧候选链能命中时结果与 QCBlindWatermarkExtract 完全一致，仅失败后追加逐通道候选。
+    return QCBlindWatermarkExtractWithGainsInternal(image, opts, NO, YES, YES, error);
 }
 
 #pragma mark - 自由水印（字符串 / 图片 / 比特）
