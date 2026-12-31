@@ -35,6 +35,7 @@ BUILTIN_TABS = [
     ("decode", "扫码识别", "识别图片中的 QR、一维码、Data Matrix、PDF417、Aztec 与 MaxiCode"),
     ("extract", "提取水印", "自动 / 仅盲水印 / 仅 DCT 提取隐藏水印并保存结果"),
     ("blind", "盲水印 / 自由水印", "固定帧盲水印、自由文本/比特流/水印图片"),
+    ("text", "文本水印", "使用不可见零宽字符在纯文本中嵌入与提取盲水印"),
     ("batch", "批量处理", "批量提取或生成水印，支持目录递归、进度取消与导出"),
     ("api", "接口批量提取", "请求接口自动遍历分页，或粘贴 URL 文本批量提取水印"),
     ("attack", "攻击模拟", "模拟裁剪、缩放、旋转、遮挡、噪声等攻击并验证提取"),
@@ -51,6 +52,7 @@ TAB_GROUPS = {
     "decode": "核心工具",
     "extract": "核心工具",
     "blind": "核心工具",
+    "text": "核心工具",
     "batch": "核心工具",
     "api": "核心工具",
     "attack": "分析与恢复",
@@ -531,9 +533,11 @@ class WatermarkApp(QMainWindow):
         from .tab_generate import GenerateTab
         from .tab_plugins import PluginsTab
         from .tab_recovery import RecoveryTab
+        from .tab_text import TextTab
 
         classes = {
             "generate": GenerateTab, "codegen": CodeGenTab, "decode": DecodeTab, "extract": ExtractTab, "blind": BlindTab,
+            "text": TextTab,
             "batch": BatchTab, "api": ApiBatchTab, "attack": AttackTab,
             "recovery": RecoveryTab, "capacity": CapacityTab, "plugins": PluginsTab,
             "console": ConsoleTab, "about": AboutTab,
