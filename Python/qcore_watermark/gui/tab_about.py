@@ -12,11 +12,14 @@ import numpy
 import PySide6
 from PySide6.QtCore import Qt, QTimer, qVersion
 from PySide6.QtWidgets import (
-    QCheckBox, QFileDialog, QGridLayout, QHBoxLayout, QLabel, QMessageBox, QSpinBox, QWidget,
+    QCheckBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QMessageBox, QSpinBox, QVBoxLayout, QWidget,
 )
 
 from .. import __version__
-from ..update_check import RELEASES_URL, UpdateCheckResult, check_for_updates
+from ..changelog import VERSION_HISTORY, format_release_notes
+from ..update_check import (
+    RELEASES_URL, ReleaseInfo, UpdateCheckResult, check_for_updates, fetch_releases, parse_version,
+)
 from .common import (
     BaseTab, Card, PathPicker, make_button, make_label, make_scroll_body, make_text_edit,
     open_path_external,
@@ -541,13 +544,38 @@ class AboutTab(BaseTab):
 
     def __init__(self, parent: Optional[QWidget], app: Any) -> None:
         super().__init__(parent, app)
+        self._online_releases: list[ReleaseInfo] = []
+        self._releases_syncing = False
+        self.changelog_entries: list[dict[str, Any]] = []
         self._build_ui()
+        self._render_changelog()
 
     # ------------------------------------------------------------------ 界面
     def _build_ui(self) -> None:
         body = make_scroll_body(self)
         body.addWidget(make_label("Qcore 工具集", "title"))
         body.addWidget(make_label(f"版本 {__version__}  ·  跨平台 Python / PySide6 图形界面", "subtitle"))
+
+        # 每个版本的更新内容：按版本号从新到旧展示，当前版本增加徽标。
+        changelog_card = Card("更新内容")
+        self.changelog_card = changelog_card
+        sync_row = QHBoxLayout()
+        sync_row.setSpacing(8)
+        self.changelog_status_label = make_label("当前显示内置版本记录，可同步 GitHub Releases 获取全部线上更新内容。", "muted")
+        self.changelog_status_label.setWordWrap(True)
+        sync_row.addWidget(self.changelog_status_label, 1)
+        self.sync_releases_btn = make_button("同步 GitHub Releases", "primary", self._sync_releases)
+        self.open_releases_page_btn = make_button("打开发布页", "secondary", self._open_releases_page)
+        sync_row.addWidget(self.sync_releases_btn)
+        sync_row.addWidget(self.open_releases_page_btn)
+        changelog_card.body.addLayout(sync_row)
+
+        self.changelog_container = QWidget()
+        self.changelog_layout = QVBoxLayout(self.changelog_container)
+        self.changelog_layout.setContentsMargins(0, 0, 0, 0)
+        self.changelog_layout.setSpacing(10)
+        changelog_card.body.addWidget(self.changelog_container)
+        body.addWidget(changelog_card)
 
         about_card = Card("功能说明")
         about_text = make_text_edit("", readonly=True)
@@ -591,6 +619,184 @@ class AboutTab(BaseTab):
         ex_card.body.addWidget(example_text)
         body.addWidget(ex_card)
         body.addStretch(1)
+
+    # ------------------------------------------------------------------ 版本记录
+    @staticmethod
+    def _version_sort_key(version: str) -> tuple[int, ...]:
+        try:
+            return parse_version(version)
+        except ValueError:
+            return (0,)
+
+    def _display_entries(self) -> list[dict[str, Any]]:
+        local_by = {str(entry.get("version", "")).strip(): entry for entry in VERSION_HISTORY}
+        online_by = {item.version: item for item in self._online_releases if item.version}
+        versions = set(local_by) | set(online_by)
+        ordered = sorted(versions, key=self._version_sort_key, reverse=True)
+        entries: list[dict[str, Any]] = []
+        for version in ordered:
+            local = local_by.get(version)
+            online = online_by.get(version)
+            local_items = [str(item).strip() for item in (local or {}).get("items", ()) if str(item).strip()]
+            if online is not None:
+                parsed = format_release_notes(online.body)
+                # Release 正文为空或仅有一行标题时，保留内置的详细更新条目。
+                if parsed and (len(parsed) >= 2 or not local_items or len(parsed) >= len(local_items)):
+                    items = parsed
+                else:
+                    items = local_items
+                local_summary = str((local or {}).get("summary", "")).strip()
+                summary = local_summary or online.name or (items[0].lstrip("•▍ ") if items else "GitHub Release 更新内容")
+                date = online.published_at or str((local or {}).get("date", "")).strip()
+                source = "GitHub Releases"
+                url = online.html_url
+            else:
+                items = local_items
+                summary = str((local or {}).get("summary", "")).strip()
+                date = str((local or {}).get("date", "")).strip()
+                source = "内置记录"
+                url = ""
+            entries.append({
+                "version": version,
+                "date": date,
+                "summary": summary,
+                "items": items,
+                "source": source,
+                "html_url": url,
+            })
+        return entries
+
+    def _render_changelog(self) -> None:
+        while self.changelog_layout.count():
+            item = self.changelog_layout.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.setParent(None)
+                widget.deleteLater()
+        entries = self._display_entries()
+        self.changelog_entries = []
+        for index, entry in enumerate(entries):
+            version = entry["version"]
+            section = QWidget()
+            section_layout = QVBoxLayout(section)
+            section_layout.setContentsMargins(0, 0, 0, 0)
+            section_layout.setSpacing(4)
+
+            head = QHBoxLayout()
+            head.setContentsMargins(0, 0, 0, 0)
+            head.setSpacing(8)
+            version_label = make_label(f"v{version}" if version else "", "section")
+            head.addWidget(version_label)
+            if version == __version__:
+                head.addWidget(make_label("当前版本", "groupBadge"))
+            if entry["date"]:
+                head.addWidget(make_label(entry["date"], "muted"))
+            head.addWidget(make_label(entry["source"], "muted"))
+            head.addStretch(1)
+            section_layout.addLayout(head)
+
+            if entry["summary"]:
+                summary_label = QLabel(entry["summary"])
+                summary_label.setObjectName("subtitle")
+                summary_label.setWordWrap(True)
+                summary_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+                section_layout.addWidget(summary_label)
+            if entry["items"]:
+                lines = []
+                for raw_item in entry["items"]:
+                    text = str(raw_item).strip()
+                    if text.startswith("◦ "):
+                        lines.append("  " + text)
+                    elif text.startswith(("• ", "▍")):
+                        lines.append(text)
+                    elif text:
+                        lines.append(f"• {text}")
+                content_label = QLabel("\n".join(lines))
+                content_label.setWordWrap(True)
+                content_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+                section_layout.addWidget(content_label)
+
+            self.changelog_layout.addWidget(section)
+            if index < len(entries) - 1:
+                separator = QFrame()
+                separator.setFrameShape(QFrame.Shape.NoFrame)
+                separator.setFixedHeight(1)
+                separator.setObjectName("changelogSeparator")
+                self.changelog_layout.addWidget(separator)
+            self.changelog_entries.append({
+                "version": version,
+                "date": entry["date"],
+                "summary": entry["summary"],
+                "items": entry["items"],
+                "source": entry["source"],
+                "html_url": entry["html_url"],
+                "widget": section,
+            })
+
+    def _refresh_status_style(self, label: QLabel) -> None:
+        style = label.style()
+        if style is not None:
+            style.unpolish(label)
+            style.polish(label)
+        label.update()
+
+    def _set_changelog_status(self, text: str, kind: str = "muted") -> None:
+        self.changelog_status_label.setText(text)
+        self.changelog_status_label.setObjectName(kind)
+        self._refresh_status_style(self.changelog_status_label)
+
+    def _sync_releases(self) -> None:
+        if self._releases_syncing:
+            return
+        if self.app.busy:
+            self.toast("已有后台任务正在运行，请等待完成或取消", "warning")
+            return
+        self._releases_syncing = True
+        self._set_changelog_status("正在从 GitHub Releases 同步全部版本更新内容…", "muted")
+        self.sync_releases_btn.setEnabled(False)
+
+        def worker() -> list[ReleaseInfo]:
+            return fetch_releases()
+
+        started = self.run_task("同步 GitHub Releases", worker, on_success=self._on_releases_synced,
+                                on_error=self._on_releases_error, cancelable=False)
+        if not started:
+            self._releases_syncing = False
+            self.sync_releases_btn.setEnabled(True)
+            self._set_changelog_status("无法启动同步任务（可能已有任务在运行）", "error")
+
+    def _on_releases_synced(self, releases: Any) -> None:
+        self._releases_syncing = False
+        self.sync_releases_btn.setEnabled(True)
+        self._online_releases = [item for item in (releases or []) if isinstance(item, ReleaseInfo)]
+        self._render_changelog()
+        online_versions = {item.version for item in self._online_releases}
+        local_only = sum(1 for entry in self.changelog_entries if entry["version"] not in online_versions)
+        if not online_versions:
+            self._set_changelog_status("GitHub Releases 暂无已发布版本，当前显示内置版本记录。", "warning")
+            self.toast("GitHub Releases 暂无已发布版本", "warning")
+            return
+        message = f"已从 GitHub Releases 同步 {len(online_versions)} 个版本更新内容"
+        if local_only:
+            message += f"，其余 {local_only} 个版本显示内置记录"
+        self._set_changelog_status(message + "。", "success")
+        self.toast(message, "success")
+        self.log(f"已同步 GitHub Releases：{len(online_versions)} 个版本")
+
+    def _on_releases_error(self, exc: Exception, tb: str) -> None:
+        self._releases_syncing = False
+        self.sync_releases_btn.setEnabled(True)
+        self._set_changelog_status(f"同步 GitHub Releases 失败：{exc}；当前保留内置版本记录。", "error")
+        self.toast(f"同步 GitHub Releases 失败：{exc}", "warning")
+        self.log(f"同步 GitHub Releases 失败：{exc}")
+
+    def _open_releases_page(self) -> None:
+        import webbrowser
+        try:
+            webbrowser.open(RELEASES_URL)
+        except Exception:  # noqa: BLE001
+            pass
+        self.log(f"打开发布页：{RELEASES_URL}")
 
     def _open(self, path: Path) -> None:
         try:

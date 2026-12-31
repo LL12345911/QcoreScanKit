@@ -495,6 +495,7 @@ class ThemeManager:
         QScrollArea#navScroll, QScrollArea#navScroll > QWidget, QWidget#navContainer, QWidget#navGroup {{ background: transparent; border: none; }}
         QStackedWidget#recoveryHolder, QStackedWidget#recoveryHolder > QWidget {{ background: transparent; border: none; }}
         QFrame#sidebarFooter {{ background: {pal['sidebar_footer']}; border: 1px solid {pal['sidebar_border']}; border-radius: 12px; }}
+        QFrame#changelogSeparator {{ background: {pal['border']}; border: none; min-height: 1px; max-height: 1px; }}
         QLabel {{ background: transparent; }}
         QLabel#title {{ font-size: 23px; font-weight: 700; color: {pal['text']}; }}
         QLabel#subtitle {{ font-size: 12px; color: {pal['muted']}; }}
