@@ -191,6 +191,28 @@ def build_parser() -> argparse.ArgumentParser:
     rec.add_argument("--rotation-aware", action="store_true")
     rec.add_argument("--json", action="store_true")
 
+    # 纯文本盲水印（零宽字符）
+    temb = sub.add_parser("text-embed", help="把水印嵌入纯文本文件（不可见零宽字符）")
+    temb.add_argument("input", help="原始文本文件（UTF-8）")
+    temb.add_argument("payload", help="水印载荷文本")
+    temb.add_argument("-o", "--output", help="输出文本文件路径；缺省输出到标准输出")
+    temb.add_argument("--password", default="", help="可选密码，提取时需一致")
+    temb.add_argument("--position", default="end",
+                      help="end/start/auto 或插入字符位置（整数）")
+    temb.add_argument("--repeat", type=int, default=1, help="冗余副本数（1-9）")
+    temb.add_argument("--keep-existing", action="store_true",
+                      help="嵌入前不清理原有零宽标记")
+
+    tex = sub.add_parser("text-extract", help="从纯文本文件提取零宽盲水印")
+    tex.add_argument("input", help="含水印文本文件（UTF-8）")
+    tex.add_argument("--password", default="", help="可选密码，需与嵌入时一致")
+    tex.add_argument("--json", action="store_true")
+    tex.add_argument("-o", "--output", help="可选：把提取载荷写入文件")
+
+    trm = sub.add_parser("text-remove", help="移除纯文本中的零宽水印标记")
+    trm.add_argument("input", help="输入文本文件（UTF-8）")
+    trm.add_argument("-o", "--output", help="输出文本文件路径；缺省输出到标准输出")
+
     # 条码解码
     dec = sub.add_parser("decode", help="识别图片中的二维码、一维码、二维矩阵码与 MaxiCode")
     dec.add_argument("image")
@@ -554,6 +576,76 @@ def main(argv: Optional[list[str]] = None) -> int:
                     else:
                         result = recovery.extract_crop_auto(src)
                 return _print_result(result, args.json)
+        if args.command == "text-embed":
+            from .text import TextWatermarkOptions, embed_text
+            with open(args.input, "r", encoding="utf-8") as f:
+                source = f.read()
+            position = args.position
+            if position not in ("end", "start", "auto"):
+                try:
+                    position = int(position)
+                except ValueError:
+                    print("错误: position 必须是 end/start/auto 或整数", file=sys.stderr)
+                    return 2
+            try:
+                opts = TextWatermarkOptions(password=args.password, position=position,
+                                            repeat=args.repeat,
+                                            strip_existing=not args.keep_existing)
+                embedded = embed_text(source, args.payload, opts)
+            except (ValueError, TypeError) as exc:
+                print(f"错误: {exc}", file=sys.stderr)
+                return 2
+            if args.output:
+                with open(args.output, "w", encoding="utf-8", newline="") as f:
+                    f.write(embedded)
+                print(f"已生成: {args.output}")
+            else:
+                print(embedded)
+            return 0
+        if args.command == "text-extract":
+            from .text import TextWatermarkOptions, extract_text
+            with open(args.input, "r", encoding="utf-8") as f:
+                content = f.read()
+            result = extract_text(content, TextWatermarkOptions(password=args.password))
+            if result is None:
+                if args.json:
+                    print(json.dumps({"success": False}, ensure_ascii=False))
+                else:
+                    print("未检测到有效文本水印")
+                return 1
+            payload = result.payload
+            try:
+                payload_text = payload.decode("utf-8")
+            except UnicodeDecodeError:
+                payload_text = None
+            if args.output:
+                with open(args.output, "wb") as f:
+                    f.write(payload)
+            if args.json:
+                print(json.dumps({
+                    "success": True,
+                    "payload_text": payload_text,
+                    "payload_hex": payload.hex(),
+                    "frame_version": result.frame_version,
+                    "confidence": result.confidence,
+                }, ensure_ascii=False, indent=2))
+            elif payload_text is not None:
+                print(payload_text)
+            else:
+                print(f"载荷(hex): {payload.hex()}")
+            return 0
+        if args.command == "text-remove":
+            from .text import remove_text_watermark
+            with open(args.input, "r", encoding="utf-8") as f:
+                content = f.read()
+            cleaned = remove_text_watermark(content)
+            if args.output:
+                with open(args.output, "w", encoding="utf-8", newline="") as f:
+                    f.write(cleaned)
+                print(f"已生成: {args.output}")
+            else:
+                print(cleaned)
+            return 0
         parser.print_help()
         return 2
     except ValueError as exc:

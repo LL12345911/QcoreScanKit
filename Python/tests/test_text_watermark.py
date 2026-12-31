@@ -1,8 +1,13 @@
 """P1/P2 纯文本盲水印（零宽字符载体）测试。"""
 
+import io
 import json
+import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
 
+from qcore_watermark.cli import main as cli_main
 from qcore_watermark.text import (
     DEFAULT_MARKER_ONE,
     DEFAULT_MARKER_ZERO,
@@ -122,6 +127,76 @@ class TextWatermarkTests(unittest.TestCase):
         self.assertEqual(len(embedded) - 4, expected_bits)
         self.assertIn(DEFAULT_MARKER_ZERO, embedded)
         self.assertEqual(extract_text(embedded).payload, payload.encode("utf-8"))
+
+
+class TextWatermarkCliTests(unittest.TestCase):
+    def _run(self, argv):
+        out = io.StringIO()
+        err = io.StringIO()
+        try:
+            with redirect_stdout(out), redirect_stderr(err):
+                code = cli_main(argv)
+        except SystemExit as exc:
+            code = int(exc.code)
+        return code, out.getvalue(), err.getvalue()
+
+    def test_cli_embed_extract_remove_roundtrip(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src = root / "input.txt"
+            embedded = root / "embedded.txt"
+            extracted = root / "payload.bin"
+            cleaned = root / "cleaned.txt"
+            original = "CLI 文本水印原文\n第二行"
+            src.write_text(original, encoding="utf-8")
+
+            code, out, err = self._run([
+                "text-embed", str(src), "cli-secret", "-o", str(embedded),
+                "--password", "pw", "--repeat", "2", "--position", "start",
+            ])
+            self.assertEqual(code, 0, err)
+            self.assertIn("已生成", out)
+            encoded = embedded.read_text(encoding="utf-8")
+            self.assertNotEqual(encoded, original)
+
+            code, out, err = self._run(["text-extract", str(embedded), "--password", "pw"])
+            self.assertEqual(code, 0, err)
+            self.assertEqual(out.strip(), "cli-secret")
+
+            code, out, err = self._run([
+                "text-extract", str(embedded), "--password", "pw",
+                "--json", "-o", str(extracted),
+            ])
+            self.assertEqual(code, 0, err)
+            payload = json.loads(out)
+            self.assertTrue(payload["success"])
+            self.assertEqual(payload["payload_text"], "cli-secret")
+            self.assertEqual(extracted.read_bytes(), b"cli-secret")
+
+            code, out, err = self._run(["text-extract", str(embedded), "--password", "bad"])
+            self.assertEqual(code, 1)
+            self.assertIn("未检测到", out)
+
+            code, out, err = self._run(["text-remove", str(embedded), "-o", str(cleaned)])
+            self.assertEqual(code, 0, err)
+            self.assertEqual(cleaned.read_text(encoding="utf-8"), original)
+
+    def test_cli_rejects_invalid_position_and_short_repeat(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src = root / "input.txt"
+            src.write_text("短文本", encoding="utf-8")
+            code, _out, err = self._run([
+                "text-embed", str(src), "x", "-o", str(root / "out.txt"),
+                "--position", "middle",
+            ])
+            self.assertEqual(code, 2)
+            self.assertIn("position", err)
+            code, _out, err = self._run([
+                "text-embed", str(src), "x", "-o", str(root / "out.txt"), "--repeat", "9",
+            ])
+            self.assertEqual(code, 2)
+            self.assertIn("文本过短", err)
 
 
 if __name__ == "__main__":

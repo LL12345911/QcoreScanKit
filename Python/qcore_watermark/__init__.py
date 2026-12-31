@@ -10,7 +10,7 @@
 
 __version__ = "1.3.0"
 
-from . import api_batch, attack, blind, recovery, watermark
+from . import api_batch, attack, blind, recovery, text, watermark
 from .errors import (
     ATTACK_ERROR_DOMAIN,
     BLIND_ERROR_DOMAIN,
@@ -89,6 +89,13 @@ from .recovery import (
     GeometryEstimate,
     GEO_DEFAULT_TIMEOUT_SECONDS,
 )
+from .text import (
+    TextWatermarkOptions,
+    TextWatermarkResult,
+    embed_text,
+    extract_text,
+    remove_text_watermark,
+)
 from .watermark import (
     CORE_ROBUST_MAX_PAYLOAD_BYTES,
     DEFAULT_CARRIER_SIZE,
@@ -112,7 +119,9 @@ from .watermark import (
 )
 
 __all__ = [
-    "api_batch", "attack", "blind", "recovery", "watermark",
+    "api_batch", "attack", "blind", "recovery", "text", "watermark",
+    "TextWatermarkOptions", "TextWatermarkResult",
+    "embed_text", "extract_text", "remove_text_watermark",
     "QCWatermarkError", "WatermarkOptions", "WatermarkResult",
     "BlindWatermarkOptions", "BlindWatermarkResult", "BlindWatermarkRawResult",
     "CropSearchOptions", "CropMatch", "Quad",
