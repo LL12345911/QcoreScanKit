@@ -30,7 +30,7 @@ from pathlib import Path
 from typing import Optional
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageDraw
 
 PYTHON_ROOT = Path(__file__).resolve().parents[1]
 REPO_ROOT = PYTHON_ROOT.parent
@@ -447,6 +447,118 @@ def check_p13_layers_and_geometry(harness: Path, workdir: Path) -> None:
     _log("[通过] P13 iOS 多层叠加入口 + 几何搜索入口验证")
 
 
+def _p14_textured(size: int, seed: int = 3) -> Image.Image:
+    rng = np.random.default_rng(seed)
+    yy, xx = np.mgrid[0:size, 0:size].astype(np.float64)
+    r = 110 + 70 * np.sin(xx / 37.0) * np.cos(yy / 53.0)
+    g = 120 + 60 * np.cos(xx / 29.0 + yy / 41.0)
+    b = 125 + 55 * np.sin((xx + yy) / 31.0)
+    rgb = np.stack([r, g, b], axis=-1) + rng.normal(0, 8, (size, size, 3))
+    img = Image.fromarray(np.clip(rgb, 0, 255).astype(np.uint8), "RGB")
+    draw = ImageDraw.Draw(img)
+    for i in range(24):
+        x = int(rng.integers(0, size - 60))
+        y = int(rng.integers(0, size - 60))
+        w = int(rng.integers(20, 80))
+        h = int(rng.integers(20, 80))
+        color = tuple(int(c) for c in rng.integers(30, 230, 3))
+        if i % 2 == 0:
+            draw.rectangle([x, y, x + w, y + h], fill=color)
+        else:
+            draw.ellipse([x, y, x + w, y + h], fill=color)
+    return img
+
+
+def _p14_p2_textured(size: int = 320, seed: int = 3) -> Image.Image:
+    """与 tests/test_p14_channel_adaptive_decode.py 同源的纹理样本。"""
+    rng = np.random.default_rng(seed)
+    yy, xx = np.mgrid[0:size, 0:size].astype(np.float64)
+    r = 120 + 40 * np.sin(xx / (size / 16.0)) * np.cos(yy / (size / 11.0))
+    g = 122 + 35 * np.cos(xx / (size / 21.0) + yy / (size / 15.0))
+    b = 124 + 32 * np.sin((xx + yy) / (size / 19.0))
+    rgb = np.stack([r, g, b], axis=-1) + rng.normal(0, 5, (size, size, 3))
+    img = Image.fromarray(np.clip(rgb, 0, 255).astype(np.uint8), "RGB")
+    draw = ImageDraw.Draw(img)
+    for i in range(18):
+        x = int(rng.integers(0, size - 30))
+        y = int(rng.integers(0, size - 30))
+        w = int(rng.integers(10, max(11, size // 8)))
+        h = int(rng.integers(10, max(11, size // 8)))
+        color = tuple(int(c) for c in rng.integers(60, 200, 3))
+        if i % 2 == 0:
+            draw.rectangle([x, y, x + w, y + h], fill=color)
+        else:
+            draw.ellipse([x, y, x + w, y + h], fill=color)
+    return img
+
+
+def check_p14_ios_adaptive_and_reference(harness: Path, workdir: Path) -> None:
+    """校验 iOS P2 逐通道自适应提取与 P1 参考图自动配准（默认关闭的新入口）。"""
+    # --- P2：Y/U 破坏、仅 V 保留，旧 bextract 失败而 bextract_adaptive 恢复 ---
+    p2_payload = "P2-ADAPT-2026"
+    p2_dir = workdir / "p14_p2"
+    p2_dir.mkdir(exist_ok=True)
+    p2_carrier = watermark.embed_image(_p14_p2_textured(320), p2_payload,
+                                       WatermarkOptions(algorithm=1))
+    carrier_path = p2_dir / "carrier.png"
+    p2_carrier.convert("RGB").save(carrier_path)
+    clean = _ios_bextract(harness, carrier_path)
+    if clean != p2_payload.encode("utf-8"):
+        raise AssertionError(f"P14 P2 正常载体提取不一致: {clean!r}")
+    clean_adaptive = _run([str(harness), "bextract_adaptive", str(carrier_path)])
+    if base64.b64decode(clean_adaptive) != p2_payload.encode("utf-8"):
+        raise AssertionError("P14 P2 正常载体自适应入口结果不一致")
+    arr = np.asarray(p2_carrier.convert("RGB"), dtype=np.float64)
+    r_, g_, b_ = arr[..., 0], arr[..., 1], arr[..., 2]
+    u = -0.168736 * r_ - 0.331264 * g_ + 0.5 * b_ + 128.0
+    v = 0.5 * r_ - 0.418688 * g_ - 0.081312 * b_ + 128.0
+    rng = np.random.default_rng(1)
+    y_bad = rng.uniform(30.0, 225.0, r_.shape)
+    u_bad = rng.uniform(30.0, 225.0, u.shape)
+    r_out = y_bad + 1.402 * (v - 128.0)
+    g_out = y_bad - 0.344136 * (u_bad - 128.0) - 0.714136 * (v - 128.0)
+    b_out = y_bad + 1.772 * (u_bad - 128.0)
+    corrupt = np.clip(np.stack([r_out, g_out, b_out], axis=-1), 0, 255).astype(np.uint8)
+    corrupt_path = p2_dir / "corrupt.png"
+    Image.fromarray(corrupt, "RGB").save(corrupt_path)
+    old_proc = subprocess.run([str(harness), "bextract", str(corrupt_path)],
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    if old_proc.returncode == 0:
+        raise AssertionError("P14 P2 旧提取链未被破坏通道攻击击穿，测试样本无效")
+    adaptive_out = _run([str(harness), "bextract_adaptive", str(corrupt_path)])
+    if base64.b64decode(adaptive_out) != p2_payload.encode("utf-8"):
+        raise AssertionError("P14 P2 自适应入口未恢复被破坏通道样本")
+
+    # --- P1：透视梯形攻击，brecover 基于参考图自动配准后恢复 ---
+    p1_payload = "P14-REG-" + "K" * 50
+    p1_dir = workdir / "p14_p1"
+    p1_dir.mkdir(exist_ok=True)
+    carrier = watermark.embed_image(_p14_textured(600), p1_payload,
+                                    WatermarkOptions(algorithm=1))
+    ref_path = p1_dir / "ref.png"
+    carrier.convert("RGB").save(ref_path)
+    width = height = 600
+    quad = np.asarray([(40, 20), (575, 0), (560, 590), (20, 575)], dtype=np.float64)
+    dst = np.asarray([[0, 0], [width - 1, 0], [width - 1, height - 1], [0, height - 1]],
+                     dtype=np.float64)
+    a_rows = []
+    b_vals = []
+    for (dx, dy), (sx, sy) in zip(dst, quad):
+        a_rows.append([dx, dy, 1, 0, 0, 0, -sx * dx, -sx * dy])
+        b_vals.append(sx)
+        a_rows.append([0, 0, 0, dx, dy, 1, -sy * dx, -sy * dy])
+        b_vals.append(sy)
+    coeffs = np.linalg.solve(np.asarray(a_rows), np.asarray(b_vals))
+    attacked = carrier.transform((width, height), Image.Transform.PERSPECTIVE,
+                                 list(coeffs), resample=Image.Resampling.BILINEAR)
+    attacked_path = p1_dir / "attacked.png"
+    attacked.convert("RGB").save(attacked_path)
+    recovered = _run([str(harness), "brecover", str(attacked_path), str(ref_path)])
+    if base64.b64decode(recovered) != p1_payload.encode("utf-8"):
+        raise AssertionError("P14 P1 参考图配准恢复结果不一致")
+    _log("[通过] P14 iOS P1 参考图自动配准 + P2 逐通道自适应解码验证")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="QcoreScanKit iOS ↔ Python 水印跨端一致性验证")
     parser.add_argument("--keep-temp", action="store_true", help="保留临时工作目录")
@@ -471,6 +583,7 @@ def main() -> int:
         check_jpeg_cross(harness, workdir)
         check_downscale_robust_cross(harness, workdir)
         check_p13_layers_and_geometry(harness, workdir)
+        check_p14_ios_adaptive_and_reference(harness, workdir)
         _log(f"全部跨端一致性验证通过，用时 {time.time() - started:.1f}s")
         return 0
     except Exception as exc:  # noqa: BLE001
