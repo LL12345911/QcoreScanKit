@@ -14,7 +14,7 @@
 ## 环境要求
 
 - Python 3.12（固定版本，`.python-version` 已声明）
-- 依赖：`numpy>=1.22`、`Pillow>=9.0`、`PySide6-Essentials>=6.5`（PySide6/Qt 6 核心组件，跨平台图形界面内置文件/目录拖拽支持）
+- 依赖：`numpy>=1.22`、`Pillow>=9.0`、`PySide6-Essentials>=6.5`（PySide6/Qt 6 核心组件，跨平台图形界面内置文件/目录拖拽支持）、`opencv-python-headless>=4.8`（字幕移除 opencv 修复后端）
 - **统一虚拟环境**：运行、测试、插件和打包全部共用 `Python/.venv`（Python 3.12，内含运行依赖与 PyInstaller），不再创建 `.venv-pyside` 或 `.package-venv-*`
 
 ```bash
@@ -345,6 +345,18 @@ python3 -m qcore_watermark decode TestImages/TwoD/20_multi_pdf417_aztec.png --ty
 
 `decode` 子命令参数：`--effort fast|balanced|deep`、`--types qr,1d,2d,datamatrix,aztec,pdf417,maxicode`、`--single`（只返回一条，默认多码）、`--max-results N`、`--json`。识别到结果返回 0，无结果返回 1（`--json` 时仍输出 `{"success": false, "results": []}`）；`--types` 含未知码制返回 2 并输出错误，不再静默回退全部码制。
 
+```bash
+# 7) 纯文本零宽盲水印（U+2060 / U+FEFF，支持冗余副本）
+python3 -m qcore_watermark text-embed original.txt "秘密载荷" -o out.txt --password pw --repeat 2
+python3 -m qcore_watermark text-extract out.txt --password pw --json
+python3 -m qcore_watermark text-remove out.txt -o cleaned.txt
+
+# 8) 图片/视频硬字幕区域移除（ROI 掩码修复，默认纯 NumPy 后端）
+python3 -m qcore_watermark subtitle-remove-image in.png -o out.png -r 40,60,140,36 --backend classical
+python3 -m qcore_watermark subtitle-remove-video in.mp4 -o out.mp4 -r 20,20,100,40 --backend opencv --preset fast
+# 视频可选外部检测命令（按帧采样 + 场景切换重检）：--detect-backend external --detect-command ... --sample-step auto
+```
+
 ## 图形界面（跨平台 GUI）
 
 提供基于 **PySide6（Qt 6）** 的桌面图形界面，所有耗时操作在 `QThread` 后台执行，带状态栏进度、取消按钮、明暗主题、统一字体/间距、非阻塞 toast 提示与运行日志。配置自动持久化（主题、窗口尺寸、最近目录、各页默认参数）。支持从 Finder / 资源管理器 / 文件管理器直接拖入图片与目录（多重拖入、含空格路径、`file://` URI）；滚动条槽位固定、图片预览框与结果明细区固定高度、页面参数区固定高度、路径校验提示常驻占位，切换结果/图片/模式时布局保持稳定不抖动；所有图片预览均支持点击（或聚焦后按 Enter / Space）打开大图查看器，查看器内用 ← / →（或 A / D、PageUp / PageDown）快速切换、Home / End 跳到首尾、T 键显示/隐藏底部缩略图、Esc 关闭；底部缩略图胶片条可点击跳转并跟随高亮当前图片，也可通过“隐藏缩略图/显示缩略图”按钮切换并持久化；查看器支持缩放查看：底部“− / ＋ / 适应 / 1:1”按钮、鼠标滚轮缩放、快捷键 + / - 缩放、0 适应窗口、1 按 100% 原尺寸显示，放大后可用滚动条或按住鼠标左键/中键拖拽平移查看细节（抓手光标反馈）；查看器支持点击“保存图片…”或按 S 把当前大图另存到本地（后缀一致时直接保留原始字节）；批量处理与接口批量提取任务运行期间，大图会实时同步新增结果，停留在末尾时自动跟随最新图片，查看较早图片时保持当前图片不跳动；查看器顶部工具栏支持选择“自适应（按屏幕）/ 900×640 / 1100×760 / 1360×900 / 1600×1000 / 自定义”，也可直接修改宽高或拖拽窗口边缘，窗口尺寸与缩略图显隐状态自动保存并在下次打开时恢复；批量处理与接口批量提取页切换大图时自动同步左侧结果选中项，只看成功/只看失败筛选后的可见结果即为切换列表；界面采用内置图标导航（未选中/选中双态图标，选中项使用蓝色渐变背景胶囊高亮）、卡片标题装饰条、空状态插画、顶部当前图片缩略图 chip（点击直达大图）；单选框/复选框/滑块全部使用高分辨率自绘图标与统一样式；所有表格列宽均可拖动表头分隔线自由调整；各页面按当前模式、来源、运行与结果状态联动，只显示当前可用控件，暂不可用的控件自动隐藏而非以灰色禁用态占位；预览图与查看器缩放结果使用 LRU 缓存（按路径+修改时间失效）并驻留缩略图，批量/接口结果画廊复用缓存列表避免重复遍历；提取/生成/攻击/恢复任务完成后自动滚动露出结果面板，后台消息队列单条异常不影响其他页签继续操作。
@@ -365,6 +377,8 @@ python3 -m qcore_watermark decode TestImages/TwoD/20_multi_pdf417_aztec.png --ty
 | 扫码识别 | 选择或拖入图片识别 QR、一维码、Data Matrix、PDF417、Aztec 与 MaxiCode；支持“截图识别”直接框选屏幕区域截取并自动识别，以及“粘贴截图”识别剪贴板中的截图图片；识别强度 Fast/Balanced/Deep、码制范围（全部/QR/一维码/二维矩阵/MaxiCode）、多码开关并持久化；图片预览可点击看大图；结果区按“码制 + 版本/纠错/掩码 + 内容”展示并附耗时与码制统计；复制识别文本、复制/保存 JSON、清空；空结果、失败、任务运行中状态均有明确提示，窄宽窗口自动上下堆叠无横向溢出 |
 | 提取水印 | 自动（DCT → 盲水印/扩展）、仅固定帧盲水印、仅标准 DCT（含四方向旋转回退）、多层提取（标准 DCT + 抗攻击盲水印）；支持几何搜索兜底（±5° 旋转/裁剪/留白/缩放）与置信图/篡改定位；图片路径校验与预览；可展开盲水印高级参数（d1/d2/passwordImage/passwordWatermark/fastMode/lumaOnly/adaptiveStrength/visibilityOptimized/textureVisibility/frameEcc/saturationHeadroom/highlightHeadroom/downscaleRobust）；内联错误与跳转恢复/攻击页；复制文本、复制结果 JSON、保存 JSON、清空 |
 | 盲水印 / 自由水印 | 固定帧盲水印生成/提取（默认空白载体或已有图片；载荷支持 UTF-8 文本或任意二进制文件，最多 58 字节，开启 frameEcc 为 44 字节；提取二进制可保存 .bin）；自由水印支持原始字符串、0/1 比特流、整张灰度水印图片、任意二进制文件（按原始字节展开为比特）的嵌入与提取，自动回填提取 bitCount/宽高，并支持将提取的二进制数据保存到本地；**生成水印主页面**提供“水印载荷类型”下拉框（文本 / 水印图片 / 二进制文件）并实时显示自由水印比特容量；**提取水印主页面**提供“自由水印提取（水印图片 / 二进制文件）”区域，支持填写水印宽高或 bitCount、预览还原的水印图并保存图片/`.bin`；盲水印/自由水印页同步保留完整高级参数（visibilityOptimized / textureVisibility / frameEcc / saturationHeadroom / highlightHeadroom / downscaleRobust） |
+| 文本水印 | 纯文本零宽字符（U+2060 / U+FEFF）盲水印嵌入与提取：支持密码、插入位置（末尾/开头/随机）、冗余副本（1–9 份，局部破坏后仍可恢复）、嵌入前清理旧标记；含水印文本框可直接编辑/粘贴/复制，结果面板展示载荷类型、字节数、帧版本与置信度 |
+| 字幕移除 | 图片/视频硬字幕或局部遮挡文字区域修复：手填多个 `X,Y,W,H` 区域或外部检测后端；修复后端 classical（纯 NumPy）/ opencv（TELEA）/ external（外部命令适配器）；视频采用 ffmpeg 流式管道，保留原分辨率、帧率与音轨，支持 CRF/preset、掩码外扩、采样步长、场景阈值、后台进度与取消 |
 | 接口批量提取 | 支持两种数据来源：① 接口分页：自动遍历接口所有分页并批量提取图片水印（请求地址支持 `{page}`、`{page_size}`、`{offset}` 占位符，自动/占位符/查询参数/不分页四种模式，支持 GET/POST、自定义请求头、POST JSON 请求体、超时重试；分页可在空页、重复页、总页数字段、总记录数字段、`hasMore` 字段、最大页数或最大图片数时停止；地址中的空格/中文/控制字符会自动编码（例如日期时间 `2026-12-31 23:59:59` 编码为 `2026-12-31%2023%3A59%3A59`）；数据列表字段路径与图片 URL 字段支持点号/下标/方括号键，字段值可包含多个 URL（按分隔符拆分，支持 `\n`/`\t`/空格，数组自动展开），相对地址自动补全并全局去重；支持“解析第一页预览”校验字段配置，后台并发下载并自动提取 DCT/盲水印/扩展水印，结果列表支持只看失败/已取消、只看成功、选中查看对应图片预览（本地缩略图缓存）、完整水印文本（加高文本区可显示更多内容）与算法/置信度/尺寸/错误详情、一键复制水印文本/图片 URL/完整结果、双击复制、复制全部水印文本、导出 JSON/CSV；导出后界面持续显示导出文件路径，提供“打开文件”和“打开所在目录”按钮并自动在文件管理器中定位导出文件；下载的原始图片保存在临时缓存中，支持选中后“保存图片…”另存为本地文件，以及“保存全部图片…”批量保存到指定目录（自动按 URL 文件名命名并避免重名覆盖），导出的 JSON/CSV 不包含内部临时路径；② URL 文本：直接粘贴图片 URL（每行一个或任意包含链接的文本，支持【】括注与中文标点，完整保留 URL 内的括号如 V1.0(1)、(UU18)，自动识别 http/https 链接并去重），可一键从剪贴板粘贴、实时显示识别数量，复用并发/超时/请求头/最大图片数设置下载并提取，结果预览、复制与 JSON/CSV 导出与接口模式一致；配置自动持久化 |
 | 攻击模拟 | 覆盖 crop、crop_pixels、resize、bright、shelter、salt_pepper、rotate、rotate_resize（旋转+缩放，带纯色填充角）、cut_height、cut_width、cut_screenshot、pad_to_size、tile_to_size；轻度/中度/重度参数预设；可开启攻击后自动提取验证；内联错误；复制结果 JSON、打开输出文件；攻击历史表格（只看失败/异常、只看成功、导出历史 JSON、清空历史、双击打开输出/复制文本） |
 | 几何恢复 | 无原图裁剪自动恢复（普通 / rotation-aware / 超时秒数）、无原图缩放+旋转联合搜索（超时秒数、允许放大还原；输出还原尺寸/旋转角/90° 整转次数/横带得分、还原图预览与提取结果）、旋转自动恢复、透视自动恢复、原图+模板裁剪匹配（minScale/maxScale/searchCount）、手动旋转/透视恢复；模式说明与内联错误/建议；恢复图保存提示、复制/导出恢复 JSON |
@@ -499,6 +513,8 @@ Python/
 │   ├── watermark.py           # 高层水印 API（DCT + 自动回退）
 │   ├── api_batch.py           # 接口批量提取：分页请求、字段路径解析、URL 文本解析、多 URL 拆分、并发下载与提取
 │   ├── attack.py              # 攻击模拟
+│   ├── text.py                # 纯文本零宽盲水印（帧校验、密码白化、冗余副本）
+│   ├── subtitle_removal.py    # 图片/视频 ROI 字幕移除（流式 ffmpeg、可插拔修复/检测后端）
 │   ├── recovery.py            # 裁剪/透视/旋转自动恢复
 │   ├── qr_tables.py           # QR 版本/纠错分块表与对齐中心表（与 iOS 对齐）
 │   ├── qrcode_gen.py          # QR 编码器（分段/RS/掩码）与花式样式渲染器
