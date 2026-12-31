@@ -90,8 +90,11 @@ class ExtractTab(BaseTab):
         self.geometry_search_cb.setToolTip("在常规提取失败后执行小角度旋转与自动裁剪恢复，耗时更长")
         self.confidence_cb = QCheckBox("置信图 / 篡改定位")
         self.confidence_cb.setToolTip("对固定帧盲水印输出逐块置信度、低置信比例与可疑篡改区域")
+        self.channel_adaptive_cb = QCheckBox("逐通道自适应解码（实验）")
+        self.channel_adaptive_cb.setToolTip("固定帧盲水印常规候选全部失败后，追加 Y/U/V 逐通道与融合候选")
         ext_opt_row.addWidget(self.geometry_search_cb)
         ext_opt_row.addWidget(self.confidence_cb)
+        ext_opt_row.addWidget(self.channel_adaptive_cb)
         ext_opt_row.addStretch(1)
         left_card.body.addLayout(ext_opt_row)
 
@@ -319,6 +322,7 @@ class ExtractTab(BaseTab):
         blind_mode = mode in (0, 1)
         set_active(self.geometry_search_cb, mode == 0)
         set_active(self.confidence_cb, blind_mode)
+        set_active(self.channel_adaptive_cb, blind_mode)
         set_active(self.show_adv, blind_mode)
         set_active(self.adv_desc, blind_mode)
         self.adv_frame.setVisible(bool(blind_mode and self.show_adv.isChecked()))
@@ -659,6 +663,7 @@ class ExtractTab(BaseTab):
 
         geometry = bool(self.geometry_search_cb.isChecked())
         want_confidence = bool(self.confidence_cb.isChecked())
+        channel_adaptive = bool(self.channel_adaptive_cb.isChecked())
 
         def _confidence_payload(img):
             if not want_confidence:
@@ -673,13 +678,14 @@ class ExtractTab(BaseTab):
             img = Image.open(path)
             img.load()
             if mode == 0:
-                result = watermark.extract(img, error_on_failure=True, geometry_search=geometry)
+                result = watermark.extract(img, error_on_failure=True, geometry_search=geometry,
+                                           channel_adaptive=channel_adaptive)
                 if result is None:
                     raise RuntimeError("未检测到有效水印")
                 conf = _confidence_payload(img) if int(result.algorithm) == 1 else None
                 return {"mode": "auto", "result": result, "blind": False, "confidence": conf}
             if mode == 1:
-                res = blind.extract(img, blind_opts)
+                res = blind.extract(img, blind_opts, channel_adaptive=channel_adaptive)
                 if res is None:
                     raise RuntimeError("未检测到固定帧盲水印")
                 return {"mode": "blind", "result": res, "blind": True,
