@@ -213,6 +213,26 @@ def build_parser() -> argparse.ArgumentParser:
     trm.add_argument("input", help="输入文本文件（UTF-8）")
     trm.add_argument("-o", "--output", help="输出文本文件路径；缺省输出到标准输出")
 
+    # 硬字幕 / 局部遮挡移除（ROI 掩码修复）
+    for cmd_name, video_mode in (("subtitle-remove-image", False),
+                                 ("subtitle-remove-video", True)):
+        p = sub.add_parser(cmd_name, help="区域掩码修复移除硬字幕/局部遮挡文字" if video_mode
+                           else "区域掩码修复移除图片中的字幕/局部文字")
+        p.add_argument("input", help="输入视频/图片文件")
+        p.add_argument("-o", "--output", required=True, help="输出文件（不可与输入相同）")
+        p.add_argument("-r", "--region", action="append", default=[],
+                       metavar="X,Y,W,H", help="修复区域，可重复指定")
+        p.add_argument("--dilate", type=int, default=4, help="掩码外扩像素（默认 4）")
+        p.add_argument("--backend", default="classical",
+                       help="修复后端：classical（默认）/ opencv / external")
+        p.add_argument("--radius", type=int, default=3, help="opencv 修复半径")
+        p.add_argument("--inpaint-command", dest="inpaint_command", nargs="+",
+                       default=[], help="external 后端命令，后接 frame.png mask.png output.png")
+        p.add_argument("--timeout", type=float, default=0.0, help="超时秒数，0 表示不限")
+        if video_mode:
+            p.add_argument("--crf", type=int, default=18, help="libx264 CRF（默认 18）")
+            p.add_argument("--preset", default="medium", help="libx264 preset")
+            p.add_argument("--no-audio", action="store_true", help="不保留原音轨")
     # 条码解码
     dec = sub.add_parser("decode", help="识别图片中的二维码、一维码、二维矩阵码与 MaxiCode")
     dec.add_argument("image")
@@ -645,6 +665,61 @@ def main(argv: Optional[list[str]] = None) -> int:
                 print(f"已生成: {args.output}")
             else:
                 print(cleaned)
+            return 0
+        if args.command in ("subtitle-remove-image", "subtitle-remove-video"):
+            from .subtitle_removal import (
+                RegionMask,
+                SubtitleRemovalOptions,
+                remove_subtitle_image,
+                remove_subtitle_video,
+            )
+            regions = []
+            for raw in args.region:
+                try:
+                    parts = [int(v) for v in raw.replace(" ", "").split(",")]
+                except ValueError:
+                    print(f"错误: 区域格式应为 X,Y,W,H：{raw}", file=sys.stderr)
+                    return 2
+                if len(parts) != 4:
+                    print(f"错误: 区域格式应为 X,Y,W,H：{raw}", file=sys.stderr)
+                    return 2
+                try:
+                    regions.append(RegionMask(*parts))
+                except ValueError as exc:
+                    print(f"错误: {exc}", file=sys.stderr)
+                    return 2
+            try:
+                opts = SubtitleRemovalOptions(
+                    enabled=True,
+                    regions=tuple(regions),
+                    mask_dilate=args.dilate,
+                    inpaint_backend=args.backend,
+                    inpaint_command=tuple(args.inpaint_command or ()),
+                    inpaint_radius=args.radius,
+                    timeout_seconds=args.timeout,
+                    ffmpeg=getattr(args, "ffmpeg", "ffmpeg"),
+                    ffprobe=getattr(args, "ffprobe", "ffprobe"),
+                )
+                if args.command == "subtitle-remove-image":
+                    result = remove_subtitle_image(args.input, args.output, opts)
+                else:
+                    opts = SubtitleRemovalOptions(
+                        enabled=True,
+                        regions=tuple(regions),
+                        mask_dilate=args.dilate,
+                        inpaint_backend=args.backend,
+                        inpaint_command=tuple(args.inpaint_command or ()),
+                        inpaint_radius=args.radius,
+                        crf=args.crf,
+                        preset=args.preset,
+                        preserve_audio=not args.no_audio,
+                        timeout_seconds=args.timeout,
+                    )
+                    result = remove_subtitle_video(args.input, args.output, opts)
+            except (ValueError, TypeError, FileNotFoundError, QCWatermarkError) as exc:
+                print(f"错误: {exc}", file=sys.stderr)
+                return 2
+            print(f"已生成: {result.output_path}（处理 {result.frames_processed} 帧）")
             return 0
         parser.print_help()
         return 2

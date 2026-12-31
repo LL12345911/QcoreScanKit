@@ -10,7 +10,7 @@
 
 __version__ = "1.3.0"
 
-from . import api_batch, attack, blind, recovery, text, watermark
+from . import api_batch, attack, blind, recovery, subtitle_removal, text, watermark
 from .errors import (
     ATTACK_ERROR_DOMAIN,
     BLIND_ERROR_DOMAIN,
@@ -89,6 +89,19 @@ from .recovery import (
     GeometryEstimate,
     GEO_DEFAULT_TIMEOUT_SECONDS,
 )
+from .subtitle_removal import (
+    ClassicalInpaintStrategy,
+    ExternalAIInpaintStrategy,
+    InpaintStrategy,
+    OpenCVInpaintStrategy,
+    RegionMask,
+    SubtitleRemovalOptions,
+    SubtitleRemovalResult,
+    build_region_mask,
+    get_inpaint_strategy,
+    remove_subtitle_image,
+    remove_subtitle_video,
+)
 from .text import (
     TextWatermarkOptions,
     TextWatermarkResult,
@@ -119,7 +132,11 @@ from .watermark import (
 )
 
 __all__ = [
-    "api_batch", "attack", "blind", "recovery", "text", "watermark",
+    "api_batch", "attack", "blind", "recovery", "subtitle_removal", "text", "watermark",
+    "RegionMask", "SubtitleRemovalOptions", "SubtitleRemovalResult",
+    "InpaintStrategy", "ClassicalInpaintStrategy", "OpenCVInpaintStrategy",
+    "ExternalAIInpaintStrategy", "build_region_mask", "get_inpaint_strategy",
+    "remove_subtitle_image", "remove_subtitle_video",
     "TextWatermarkOptions", "TextWatermarkResult",
     "embed_text", "extract_text", "remove_text_watermark",
     "QCWatermarkError", "WatermarkOptions", "WatermarkResult",
