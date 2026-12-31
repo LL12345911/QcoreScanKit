@@ -54,7 +54,8 @@ class GuiFeatureTests(unittest.TestCase):
         gen = app.tab_instances["generate"]
         gen.payload_text.setPlainText("")
         gen._update_capacity()
-        self.assertFalse(gen.run_btn.isEnabled())
+        # 校验失败时保留生成按钮可见可用，仅提示错误（运行中才隐藏）。
+        self.assertTrue(gen.run_btn.isEnabled())
         self.assertTrue(gen.error_label.text())
 
         gen.payload_text.setPlainText("Validate-2026")
@@ -917,7 +918,7 @@ class GuiFeatureTests(unittest.TestCase):
         self.assertEqual(app.config.get("generate", {}).get("source_mode"), "blank")
         self.assertTrue(gen.run_btn.isEnabled())
 
-        # 切换到已有图片载体：输入启用、默认尺寸禁用、容量提示选择载体、生成按钮禁用。
+        # 切换到已有图片载体：输入启用、默认尺寸禁用、容量提示选择载体，生成按钮保持可见可用。
         gen.custom_radio.setChecked(True)
         self.qt_app.processEvents()
         self.assertFalse(gen.blank_radio.isChecked())
@@ -925,7 +926,7 @@ class GuiFeatureTests(unittest.TestCase):
         self.assertTrue(gen.carrier_picker.isEnabled())
         self.assertFalse(gen.size_box.isEnabled())
         self.assertIn("请选择载体图片", gen.capacity_label.text())
-        self.assertFalse(gen.run_btn.isEnabled())
+        self.assertTrue(gen.run_btn.isEnabled())
         self.assertEqual(app.config.get("generate", {}).get("source_mode"), "custom")
 
         # 选择已有图片后预览、容量和校验恢复。
