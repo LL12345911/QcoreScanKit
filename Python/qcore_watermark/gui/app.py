@@ -73,6 +73,9 @@ NAV_GROUP_ITEMS = [
     ("扩展", ("plugins", "console", "settings", "about")),
 ]
 TAB_GROUPS = {key: group for group, keys in NAV_GROUP_ITEMS for key in keys}
+
+# 仅在会使用/展示“当前图片”的页面显示标题栏当前图片控件。
+CURRENT_IMAGE_TABS = {"generate", "extract", "blind", "decode", "attack", "recovery"}
 PLUGIN_NAV_GROUP = "插件页签"
 
 
@@ -964,6 +967,7 @@ class WatermarkApp(QMainWindow):
         if group in self._nav_collapsed_groups:
             self._set_nav_group_collapsed(group, False)
         self.header_group.setText(group)
+        self._sync_current_image_visibility()
         self._update_native_titlebar()
         self.config.set("last_tab", key)
         if self.current_image_path and hasattr(widget, "on_current_image_changed"):
@@ -971,6 +975,14 @@ class WatermarkApp(QMainWindow):
                 widget.on_current_image_changed(self.current_image_path)
             except Exception:  # noqa: BLE001
                 pass
+
+    def _tab_uses_current_image(self, key: Optional[str]) -> bool:
+        return key in CURRENT_IMAGE_TABS
+
+    def _sync_current_image_visibility(self) -> None:
+        show_chip = self._tab_uses_current_image(self.current_key)
+        if hasattr(self, "current_chip"):
+            self.current_chip.setVisible(show_chip)
 
     def refresh_plugins_ui(self) -> None:
         if self._refreshing_plugins:
@@ -1746,6 +1758,8 @@ class WatermarkApp(QMainWindow):
                  _NSRect(label_x, 0.0, label_w, 19.0))
             call(None, [_NSRect], views["chip_click"], sel("setFrame:"),
                  _NSRect(0.0, 0.0, chip_w, 22.0))
+            call(None, [ctypes.c_bool], views["chip_box"], sel("setHidden:"),
+                 not self._tab_uses_current_image(self.current_key))
             chip_tip = f"{path}\n点击查看大图" if path else ""
             call(None, [ctypes.c_void_p], views["chip_click"], sel("setToolTip:"), nsstring(chip_tip))
 

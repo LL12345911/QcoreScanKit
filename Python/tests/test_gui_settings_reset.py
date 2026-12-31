@@ -153,6 +153,18 @@ class GuiSettingsResetTests(unittest.TestCase):
                          app.nav_buttons["settings"].icon().cacheKey())
         app.toggle_theme()
 
+    def test_04_current_image_chip_visibility_follows_tab(self):
+        app = self.app
+        for key in ("generate", "extract", "blind", "decode", "attack", "recovery"):
+            app._select_tab(key)
+            self.assertFalse(app.current_chip.isHidden(), key)
+        for key in ("codegen", "text", "subtitle", "batch", "api", "capacity",
+                    "plugins", "console", "settings", "about"):
+            app._select_tab(key)
+            self.assertTrue(app.current_chip.isHidden(), key)
+        app._select_tab("generate")
+        self.assertFalse(app.current_chip.isHidden())
+
 
 if __name__ == "__main__":
     unittest.main()
