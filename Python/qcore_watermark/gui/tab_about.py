@@ -10,10 +10,13 @@ from typing import Any, Optional
 import PIL
 import numpy
 import PySide6
-from PySide6.QtCore import Qt, qVersion
-from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QLabel, QMessageBox, QSpinBox, QWidget
+from PySide6.QtCore import Qt, QTimer, qVersion
+from PySide6.QtWidgets import (
+    QCheckBox, QFileDialog, QHBoxLayout, QLabel, QMessageBox, QSpinBox, QWidget,
+)
 
 from .. import __version__
+from ..update_check import RELEASES_URL, UpdateCheckResult, check_for_updates
 from .common import (
     BaseTab, Card, PathPicker, make_button, make_label, make_scroll_body, make_text_edit,
     open_path_external,
@@ -42,7 +45,7 @@ Python 实现与 iOS QcoreScanKit 算法保持对齐，包含确定性载体渲�
 
 插件开发：
 在 ~/.qcore_watermark/plugins/ 放置 .py 文件并定义 register(api)，即可注册工具/页签/钩子。
-也可通过环境变量 QCORE_WATERMARK_PLUGIN_DIR 或界面“添加插件文件…”扩展。
+也可通过环境变量 QCORE_WATERMARK_PLUGIN_DIR、插件中心“插件环境”（自定义插件目录与环境变量，持久化保存）或界面“添加插件文件…”扩展。
 """
 
 EXAMPLE_SHOW = "示例插件源码（安装后可修改并重新加载）：\n\n" + EXAMPLE_PLUGIN_SOURCE
@@ -54,14 +57,47 @@ class AboutTab(BaseTab):
     def __init__(self, parent: Optional[QWidget], app: Any) -> None:
         super().__init__(parent, app)
         self._loading_settings = False
+        self._latest_release_url = RELEASES_URL
+        self._update_checking = False
         self._build_ui()
         self._update_theme_label()
+        if self.config is not None and bool(self.config.section("update").get("auto_check", False)):
+            QTimer.singleShot(1200, self._check_updates)
 
     # ------------------------------------------------------------------ 界面
     def _build_ui(self) -> None:
         body = make_scroll_body(self)
         body.addWidget(make_label("Qcore 工具集", "title"))
         body.addWidget(make_label(f"版本 {__version__}  ·  跨平台 Python / PySide6 图形界面", "subtitle"))
+
+        # 版本与更新
+        update_card = Card("版本与更新")
+        update_row = QHBoxLayout()
+        update_row.setSpacing(8)
+        update_row.addWidget(make_label(f"当前版本：v{__version__}", "muted"))
+        self.update_status_label = make_label("尚未检查", "muted")
+        update_row.addWidget(self.update_status_label)
+        update_row.addStretch(1)
+        self.check_update_btn = make_button("检查更新", "primary", self._check_updates)
+        self.open_release_btn = make_button("打开发布页", "secondary", self._open_release_page)
+        update_row.addWidget(self.check_update_btn)
+        update_row.addWidget(self.open_release_btn)
+        update_card.body.addLayout(update_row)
+        auto_row = QHBoxLayout()
+        auto_row.setSpacing(8)
+        self.auto_update_cb = QCheckBox("启动时自动检查更新")
+        self.auto_update_cb.setChecked(
+            bool(self.config.section("update").get("auto_check", False)) if self.config is not None else False)
+        self.auto_update_cb.toggled.connect(self._on_auto_update_toggled)
+        auto_row.addWidget(self.auto_update_cb)
+        auto_row.addWidget(make_label("通过 GitHub Releases 检查最新版本（需联网）", "hint"))
+        auto_row.addStretch(1)
+        update_card.body.addLayout(auto_row)
+        self.update_text = make_text_edit(
+            "点击“检查更新”查询 GitHub Releases 最新版本；检查结果与更新说明会显示在这里。", readonly=True)
+        self.update_text.setFixedHeight(96)
+        update_card.body.addWidget(self.update_text)
+        body.addWidget(update_card)
 
         # 设置
         settings = Card("界面与默认设置")
@@ -262,6 +298,95 @@ class AboutTab(BaseTab):
         self.config.set("default_output_dir", value.strip())
         self.config.save()
 
+    def _on_auto_update_toggled(self, checked: bool) -> None:
+        if getattr(self, "_loading_settings", False) or self.config is None:
+            return
+        self.config.update_section("update", auto_check=bool(checked))
+        self.config.save()
+
+    def _check_updates(self) -> None:
+        if self._update_checking:
+            return
+        if self.app.busy:
+            self.toast("已有后台任务正在运行，请等待完成或取消", "warning")
+            return
+        self._update_checking = True
+        self.update_status_label.setText("正在检查…")
+        self.update_status_label.setObjectName("muted")
+        self.update_text.setPlainText("正在连接 GitHub Releases 检查最新版本…")
+        self.check_update_btn.setEnabled(False)
+
+        def worker() -> UpdateCheckResult:
+            return check_for_updates(__version__)
+
+        started = self.run_task("检查更新", worker, on_success=self._on_update_result,
+                                on_error=self._on_update_error, cancelable=False)
+        if not started:
+            self._update_checking = False
+            self.check_update_btn.setEnabled(True)
+            self.update_status_label.setText("检查失败")
+            self.update_text.setPlainText("无法启动检查更新任务（可能已有任务在运行）")
+
+    def _on_update_result(self, result: UpdateCheckResult) -> None:
+        self._update_checking = False
+        self.check_update_btn.setEnabled(True)
+        self._latest_release_url = result.release_url or RELEASES_URL
+        if result.error:
+            self.update_status_label.setText("检查失败")
+            self.update_status_label.setObjectName("error")
+            self.update_text.setPlainText(
+                f"{result.error}\n\n可点击“打开发布页”手动查看：{RELEASES_URL}")
+            self.toast(result.error, "warning")
+            return
+        if result.has_update:
+            self.update_status_label.setText(f"发现新版本 v{result.latest_version}")
+            self.update_status_label.setObjectName("success")
+            lines = [
+                f"当前版本：v{result.current_version}",
+                f"最新版本：v{result.latest_version}（{result.release_name}）",
+                f"下载/发布页：{self._latest_release_url}",
+            ]
+            if result.notes:
+                lines.extend(["", "更新说明：", result.notes])
+            self.update_text.setPlainText("\n".join(lines))
+            self.toast(f"发现新版本 v{result.latest_version}，可点击“打开发布页”查看", "success")
+            self.log(f"发现新版本：v{result.latest_version}（当前 v{result.current_version}）")
+        else:
+            self.update_status_label.setText("已是最新版本")
+            self.update_status_label.setObjectName("success")
+            self.update_text.setPlainText(
+                f"当前已是最新版本：v{result.current_version}（最新发布：v{result.latest_version}）\n"
+                f"发布页：{self._latest_release_url}")
+            self.toast("当前已是最新版本", "success")
+            self.log(f"检查更新完成：当前 v{result.current_version} 已是最新版本")
+        self._refresh_status_style(self.update_status_label)
+
+    def _on_update_error(self, exc: Exception, tb: str) -> None:
+        self._update_checking = False
+        self.check_update_btn.setEnabled(True)
+        self.update_status_label.setText("检查失败")
+        self.update_status_label.setObjectName("error")
+        self.update_text.setPlainText(f"检查更新失败：{exc}\n\n可点击“打开发布页”手动查看：{RELEASES_URL}")
+        self._refresh_status_style(self.update_status_label)
+        self.toast(f"检查更新失败：{exc}", "error")
+        self.log(f"检查更新失败：{exc}\n{tb}")
+
+    def _refresh_status_style(self, label: QLabel) -> None:
+        style = label.style()
+        if style is not None:
+            style.unpolish(label)
+            style.polish(label)
+        label.update()
+
+    def _open_release_page(self) -> None:
+        import webbrowser
+        url = self._latest_release_url or RELEASES_URL
+        try:
+            webbrowser.open(url)
+        except Exception:  # noqa: BLE001
+            pass
+        self.log(f"打开版本发布页：{url}")
+
     def _clear_recent(self) -> None:
         if self.config is None:
             return
@@ -292,6 +417,7 @@ class AboutTab(BaseTab):
         self._loading_settings = True
         try:
             self.default_out_picker.set("")
+            self.auto_update_cb.setChecked(False)
             self.min_width_spin.setValue(DEFAULT_MIN_WINDOW_WIDTH)
             self.min_height_spin.setValue(DEFAULT_MIN_WINDOW_HEIGHT)
             self.app.apply_window_min_size(DEFAULT_MIN_WINDOW_WIDTH, DEFAULT_MIN_WINDOW_HEIGHT, save=False)

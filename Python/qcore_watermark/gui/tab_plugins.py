@@ -38,8 +38,13 @@ API_DOC = """插件开放接口（在插件 .py 文件中定义 register(api)）
 插件目录：
   ~/.qcore_watermark/plugins/*.py
   以及环境变量 QCORE_WATERMARK_PLUGIN_DIR 指定的目录（可用 os.pathsep 分隔多个）
-  也可点击“添加插件文件…”加载任意位置的 .py 文件。
+  也可在“插件环境”中添加自定义插件目录并持久化，或点击“添加插件文件…”加载任意位置的 .py 文件。
   选中插件后点击“卸载选中插件”：插件目录内的文件会被删除；手动添加的外部文件仅从列表移除。
+
+插件环境：
+  在插件中心“插件环境”可自定义环境变量（每行 KEY=VALUE，加载插件前写入 os.environ），
+  插件中可直接读 os.environ，或通过 api.environment / api.get_env("KEY", default) 读取。
+  自定义目录与环境变量保存在 GUI 配置文件（plugins.directories / plugins.environment）。
 
 最小示例：
   from PySide6.QtWidgets import QLabel, QVBoxLayout
@@ -95,6 +100,40 @@ class PluginsTab(BaseTab):
         self.dir_label.setWordWrap(True)
         self.dir_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         body.addWidget(self.dir_label)
+
+        env_card = _SectionCard("插件环境")
+        env_card.body.addWidget(make_label(
+            "自定义插件目录（持久化到 GUI 配置，与默认目录、环境变量 QCORE_WATERMARK_PLUGIN_DIR、启动参数合并加载）", "muted"))
+        self.extra_dir_tree = QTreeWidget()
+        self.extra_dir_tree.setColumnCount(1)
+        self.extra_dir_tree.setHeaderLabels(["自定义插件目录"])
+        self.extra_dir_tree.setRootIsDecorated(False)
+        self.extra_dir_tree.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.extra_dir_tree.setFixedHeight(72)
+        self.extra_dir_tree.itemSelectionChanged.connect(self._update_remove_dir_state)
+        env_card.body.addWidget(self.extra_dir_tree)
+        dir_btns = QHBoxLayout()
+        dir_btns.setSpacing(8)
+        self.add_dir_btn = make_button("添加插件目录…", "secondary", self._add_plugin_dir)
+        self.remove_dir_btn = make_button("移除选中目录", "secondary", self._remove_plugin_dir)
+        set_active(self.remove_dir_btn, False)
+        dir_btns.addWidget(self.add_dir_btn)
+        dir_btns.addWidget(self.remove_dir_btn)
+        dir_btns.addStretch(1)
+        env_card.body.addLayout(dir_btns)
+        env_card.body.addWidget(make_label(
+            "插件环境变量（每行 KEY=VALUE，加载插件前写入进程环境；支持 api.get_env）", "muted"))
+        self.env_edit = make_text_edit("每行一个 KEY=VALUE，例如 API_KEY=xxx", readonly=False)
+        self.env_edit.setFixedHeight(66)
+        env_card.body.addWidget(self.env_edit)
+        env_btns = QHBoxLayout()
+        env_btns.setSpacing(8)
+        self.save_env_btn = make_button("保存插件环境", "primary", self._save_environment)
+        env_btns.addWidget(self.save_env_btn)
+        env_btns.addWidget(make_label("保存后自动重新加载插件", "hint"))
+        env_btns.addStretch(1)
+        env_card.body.addLayout(env_btns)
+        body.addWidget(env_card)
 
         main = QGridLayout()
         main.setHorizontalSpacing(10)
@@ -173,6 +212,14 @@ class PluginsTab(BaseTab):
         manual = [str(p) for p in manager.manual_files]
         text = "  |  ".join([str(d) for d in dirs] + manual)
         self.dir_label.setText("插件目录：" + (text or "（无）"))
+        self.extra_dir_tree.clear()
+        for directory in manager.configured_dirs():
+            item = QTreeWidgetItem([str(directory)])
+            item.setData(0, Qt.ItemDataRole.UserRole, str(directory))
+            self.extra_dir_tree.addTopLevelItem(item)
+        self._update_remove_dir_state()
+        self.env_edit.setPlainText(
+            "\n".join(f"{k}={v}" for k, v in sorted(manager.environment.items())))
         self.plugin_tree.clear()
         self._update_uninstall_state()
         failed = 0
@@ -208,6 +255,84 @@ class PluginsTab(BaseTab):
     def _update_uninstall_state(self) -> None:
         has_selection = bool(self.plugin_tree.selectedItems()) or self.plugin_tree.currentItem() is not None
         set_active(self.uninstall_btn, has_selection)
+
+    def _update_remove_dir_state(self) -> None:
+        has_selection = (bool(self.extra_dir_tree.selectedItems())
+                         or self.extra_dir_tree.currentItem() is not None)
+        set_active(self.remove_dir_btn, has_selection)
+
+    def _add_plugin_dir(self) -> None:
+        directory = QFileDialog.getExistingDirectory(self, "选择自定义插件目录", str(Path.home()))
+        if not directory:
+            return
+        try:
+            path = self.app.plugins.add_configured_dir(Path(directory))
+            self.app.plugins.save_configuration()
+            self._reload()
+            self.log(f"已添加自定义插件目录：{path}")
+            self.toast(f"已添加插件目录：{path}", "success")
+        except Exception as exc:  # noqa: BLE001
+            self.result_text.setPlainText(f"添加插件目录失败：{exc}")
+            self.toast(f"添加插件目录失败：{exc}", "error")
+
+    def _remove_plugin_dir(self) -> None:
+        item = self.extra_dir_tree.currentItem()
+        if item is None:
+            selected = self.extra_dir_tree.selectedItems()
+            item = selected[0] if selected else None
+        if item is None:
+            self.toast("请先在“自定义插件目录”中选中要移除的目录", "warning")
+            return
+        directory = item.data(0, Qt.ItemDataRole.UserRole)
+        if not directory:
+            return
+        try:
+            removed = self.app.plugins.remove_configured_dir(Path(directory))
+            if not removed:
+                return
+            self.app.plugins.save_configuration()
+            self._reload()
+            summary = f"已移除自定义插件目录：{directory}（不删除目录内文件）"
+            self.result_text.setPlainText(summary)
+            self.log(summary)
+            self.toast("已移除自定义插件目录", "success")
+        except Exception as exc:  # noqa: BLE001
+            self.result_text.setPlainText(f"移除插件目录失败：{exc}")
+            self.toast(f"移除插件目录失败：{exc}", "error")
+
+    def _save_environment(self) -> None:
+        env: dict[str, str] = {}
+        errors: list[str] = []
+        for raw in self.env_edit.toPlainText().splitlines():
+            line = raw.strip()
+            if not line or line.startswith("#"):
+                continue
+            if "=" not in line:
+                errors.append(f"环境变量格式应为 KEY=VALUE：{line}")
+                continue
+            key, value = line.split("=", 1)
+            key = key.strip()
+            if not key:
+                errors.append(f"环境变量名不能为空：{line}")
+                continue
+            env[key] = value.strip()
+        if errors:
+            message = "\n".join(errors)
+            self.result_text.setPlainText("插件环境保存失败：\n" + message)
+            self.toast("插件环境格式错误，请检查 KEY=VALUE", "error")
+            self.log("插件环境保存失败：" + "；".join(errors))
+            return
+        try:
+            self.app.plugins.set_environment(env)
+            self.app.plugins.save_configuration()
+            self._reload()
+            summary = f"插件环境已保存：{len(env)} 个环境变量；自定义插件目录 {len(self.app.plugins.configured_dirs())} 个"
+            self.result_text.setPlainText(summary)
+            self.log(summary)
+            self.toast("插件环境已保存并重新加载插件", "success")
+        except ValueError as exc:
+            self.result_text.setPlainText(f"插件环境保存失败：{exc}")
+            self.toast(f"插件环境保存失败：{exc}", "error")
 
     def _uninstall_selected(self) -> None:
         item = self.plugin_tree.currentItem()

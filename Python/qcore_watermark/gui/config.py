@@ -113,6 +113,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "body_template": "{}",
     },
     "extract": {"mode": 0},
+    "plugins": {"directories": [], "environment": {}},
+    "update": {"auto_check": False},
     "blind": {},
     "attack": {"jpeg_quality": "0.9", "auto_extract": True},
     "console": {"history": []},

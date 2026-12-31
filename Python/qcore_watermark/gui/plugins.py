@@ -120,6 +120,19 @@ class PluginAPI:
             raise TypeError("register_hook 的 callback 必须可调用")
         self.manager.hooks.setdefault(event, []).append((self.plugin_name, callback))
 
+    @property
+    def environment(self) -> dict[str, str]:
+        """插件中心配置的自定义环境变量副本。"""
+        return self.manager.environment
+
+    def get_env(self, key: str, default: str = "") -> str:
+        """读取插件环境变量：优先配置值，其次 os.environ，最后默认值。"""
+        text_key = str(key)
+        env = self.manager.environment
+        if text_key in env:
+            return env[text_key]
+        return os.environ.get(text_key, default)
+
 
 class PluginManager:
     """扫描并加载插件，维护注册的工具、页签与钩子。"""
@@ -137,14 +150,54 @@ class PluginManager:
         default_path = (Path(default_dir).expanduser() if default_dir
                         else Path.home() / ".qcore_watermark" / "plugins")
         self.default_dir = default_path
-        dirs: list[Path] = [default_path]
+        self._cli_dirs = [Path(str(item)).expanduser() for item in (extra_dirs or []) if str(item).strip()]
+        self._env_dirs = self._read_env_dirs()
+        self._configured_dirs: list[Path] = []
+        self._environment: dict[str, str] = {}
+        self._managed_env_original: dict[str, Optional[str]] = {}
+        self._load_plugin_config()
+        self._rebuild_directories()
+        self._apply_environment()
+
+    @staticmethod
+    def _read_env_dirs() -> list[Path]:
+        result: list[Path] = []
         env = os.environ.get("QCORE_WATERMARK_PLUGIN_DIR", "")
         for item in env.split(os.pathsep):
             if item.strip():
-                dirs.append(Path(item).expanduser())
-        for item in extra_dirs or []:
-            dirs.append(Path(item).expanduser())
+                result.append(Path(item).expanduser())
+        return result
+
+    def _config_section(self) -> dict[str, Any]:
+        config = getattr(self.app, "config", None)
+        if config is None or not hasattr(config, "section"):
+            return {}
+        try:
+            section = config.section("plugins")
+        except Exception:  # noqa: BLE001
+            return {}
+        return section if isinstance(section, dict) else {}
+
+    def _load_plugin_config(self) -> None:
+        section = self._config_section()
+        directories = section.get("directories")
+        if isinstance(directories, list):
+            for item in directories:
+                if not isinstance(item, str) or not item.strip():
+                    continue
+                path = Path(item).expanduser()
+                if path not in self._configured_dirs:
+                    self._configured_dirs.append(path)
+        environment = section.get("environment")
+        if isinstance(environment, dict):
+            for key, value in environment.items():
+                if isinstance(key, str) and key.strip() and isinstance(value, (str, int, float, bool)):
+                    self._environment[key.strip()] = str(value)
+
+    def _rebuild_directories(self) -> None:
+        dirs: list[Path] = [self.default_dir, *self._env_dirs, *self._configured_dirs, *self._cli_dirs]
         seen: set[str] = set()
+        self.extra_dirs = []
         for d in dirs:
             key = str(d.resolve()) if d.exists() else str(d)
             if key not in seen:
@@ -155,10 +208,103 @@ class PluginManager:
     def directories(self) -> list[Path]:
         return list(self.extra_dirs)
 
+    def configured_dirs(self) -> list[Path]:
+        """用户在插件中心自定义并持久化的额外插件目录。"""
+        return list(self._configured_dirs)
+
+    @property
+    def environment(self) -> dict[str, str]:
+        return dict(self._environment)
+
+    def add_configured_dir(self, path: Path | str) -> Path:
+        target = Path(path).expanduser()
+        try:
+            resolved = target.resolve()
+        except OSError as exc:
+            raise ValueError(f"插件目录无效：{path}") from exc
+        if not resolved.is_dir():
+            raise ValueError(f"插件目录不存在或不是文件夹：{resolved}")
+        if resolved not in [p.resolve() for p in self._configured_dirs if p.exists()]:
+            self._configured_dirs.append(resolved)
+            self._rebuild_directories()
+        return resolved
+
+    def remove_configured_dir(self, path: Path | str) -> bool:
+        try:
+            target = Path(path).expanduser().resolve()
+        except OSError:
+            return False
+        remaining = []
+        removed = False
+        for item in self._configured_dirs:
+            try:
+                same = item.resolve() == target
+            except OSError:
+                same = False
+            if same:
+                removed = True
+            else:
+                remaining.append(item)
+        if removed:
+            self._configured_dirs = remaining
+            self._rebuild_directories()
+        return removed
+
+    def set_environment(self, values: dict[str, Any]) -> None:
+        clean: dict[str, str] = {}
+        for raw_key, raw_value in values.items():
+            key = str(raw_key).strip()
+            if not key or "=" in key or "\x00" in key:
+                raise ValueError(f"环境变量名无效：{raw_key!r}")
+            if "\x00" in str(raw_value):
+                raise ValueError(f"环境变量 {key} 的值不能包含 NUL 字符")
+            clean[key] = str(raw_value)
+        self._environment = clean
+        self._apply_environment()
+
+    def _apply_environment(self) -> None:
+        for key in list(self._managed_env_original):
+            if key not in self._environment:
+                original = self._managed_env_original.pop(key)
+                if original is None:
+                    os.environ.pop(key, None)
+                else:
+                    os.environ[key] = original
+        for key, value in self._environment.items():
+            if key not in self._managed_env_original:
+                self._managed_env_original[key] = os.environ.get(key)
+            os.environ[key] = value
+
+    def restore_environment(self) -> None:
+        """恢复自定义插件环境变量接管前的进程环境（关闭应用/测试清理时使用）。"""
+        for key, original in list(self._managed_env_original.items()):
+            if original is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = original
+        self._managed_env_original.clear()
+
+    def save_configuration(self) -> None:
+        """把自定义插件目录与环境变量持久化到 GUI 配置。"""
+        config = getattr(self.app, "config", None)
+        if config is None or not hasattr(config, "update_section"):
+            return
+        config.update_section(
+            "plugins",
+            directories=[str(p) for p in self._configured_dirs],
+            environment=dict(self._environment),
+        )
+        if hasattr(config, "save"):
+            config.save()
+
     def api_for(self, plugin_name: str) -> PluginAPI:
         return PluginAPI(self, plugin_name)
 
     def load_all(self) -> list[PluginRecord]:
+        # 环境变量或插件目录可能被外部修改，每次加载前同步一次。
+        self._env_dirs = self._read_env_dirs()
+        self._rebuild_directories()
+        self._apply_environment()
         self.tools.clear()
         self.tabs.clear()
         for event in self.hooks:
