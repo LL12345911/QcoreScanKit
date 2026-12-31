@@ -542,23 +542,26 @@ class ApiBatchTab(BaseTab):
             else:
                 self.source_api_radio.setChecked(True)
             url_text = str(section.get("url_text", ""))
-            if url_text:
-                self.url_text.setPlainText(url_text)
+            self.url_text.setPlainText(url_text)
             dw = bool(section.get("download_with_headers", False))
             self.url_dw_cb.setChecked(dw)
             self.download_with_headers_cb.setChecked(dw)
             headers = str(section.get("headers", ""))
-            if headers:
-                self.headers_text.setPlainText(headers)
+            self.headers_text.setPlainText(headers)
             body = str(section.get("body_template", "{}"))
-            if body:
-                self.body_text.setPlainText(body)
-            if headers or section.get("body_template", "{}") not in ("", "{}") \
-                    or section.get("total_pages_path") or section.get("total_count_path") \
-                    or section.get("has_more_path") or dw:
-                self.adv_cb.setChecked(True)
+            self.body_text.setPlainText(body)
+            self.adv_cb.setChecked(bool(
+                headers or body not in ("", "{}")
+                or section.get("total_pages_path") or section.get("total_count_path")
+                or section.get("has_more_path") or dw))
         except Exception as exc:  # noqa: BLE001
             self.log(f"载入接口配置失败：{exc}")
+
+    def on_settings_reset(self) -> None:
+        self._load_config()
+        self._toggle_advanced()
+        self._toggle_source()
+        self._update_url_count()
 
     def _active_workers(self) -> int:
         return int(self.url_workers_spin.value() if self._source_key() == "url_text" else self.workers_spin.value())

@@ -361,6 +361,12 @@ class GenerateTab(BaseTab):
     def on_close(self) -> None:
         self._save_config()
 
+    def on_settings_reset(self) -> None:
+        self._apply_config()
+        self._sync_source()
+        self._sync_payload_kind()
+        self._update_capacity()
+
     def _output_dir(self) -> Path:
         configured = str(self.config.get("default_output_dir", "") or "").strip()
         if configured:

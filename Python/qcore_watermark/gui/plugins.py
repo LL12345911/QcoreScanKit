@@ -297,6 +297,14 @@ class PluginManager:
         if hasattr(config, "save"):
             config.save()
 
+    def reset_configuration(self) -> None:
+        """清空自定义插件目录与环境变量，恢复默认插件环境并重新加载插件。"""
+        self._configured_dirs = []
+        self._environment = {}
+        self._apply_environment()
+        self._rebuild_directories()
+        self.load_all()
+
     def api_for(self, plugin_name: str) -> PluginAPI:
         return PluginAPI(self, plugin_name)
 

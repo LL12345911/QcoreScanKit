@@ -226,7 +226,12 @@ class AttackTab(BaseTab):
         if isinstance(section, dict):
             if section.get("jpeg_quality"):
                 self.jpeg_quality.setText(str(section.get("jpeg_quality")))
+            else:
+                self.jpeg_quality.setText("0.9")
             self.auto_extract.setChecked(bool(section.get("auto_extract", True)))
+
+    def on_settings_reset(self) -> None:
+        self._load_config()
 
     def _save_config(self, verify: bool) -> None:
         self.config.update_section("attack", jpeg_quality=self.jpeg_quality.text().strip(), auto_extract=verify)

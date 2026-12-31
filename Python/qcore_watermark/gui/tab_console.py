@@ -184,6 +184,10 @@ class ConsoleTab(BaseTab):
                     self._history.append(item)
         self._refresh_history_choices()
 
+    def on_settings_reset(self) -> None:
+        self._history = []
+        self._refresh_history_choices()
+
     def _refresh_history_choices(self) -> None:
         self._loading_history = True
         try:

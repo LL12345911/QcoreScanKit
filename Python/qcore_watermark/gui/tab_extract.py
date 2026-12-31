@@ -302,6 +302,10 @@ class ExtractTab(BaseTab):
         except Exception:  # noqa: BLE001
             pass
 
+    def on_settings_reset(self) -> None:
+        self._load_config()
+        self._sync_mode_controls()
+
     def _on_mode_changed(self, _index: int) -> None:
         self._sync_mode_controls()
         if self._building:

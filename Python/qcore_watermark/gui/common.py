@@ -489,6 +489,9 @@ class ThemeManager:
         QFrame#currentImageChip:hover {{ border-color: {pal['accent']}; background: {pal['accent_soft']}; }}
         QFrame#sidebar {{ background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 {pal['sidebar_top']}, stop:1 {pal['sidebar']});
                            border: none; border-right: 1px solid {pal['sidebar_border']}; }}
+        QSplitter#appSplitter {{ background: transparent; border: none; }}
+        QSplitter#appSplitter::handle {{ background: transparent; }}
+        QSplitter#appSplitter::handle:hover {{ background: {pal['sidebar_selected_border']}; }}
         QScrollArea#navScroll, QScrollArea#navScroll > QWidget, QWidget#navContainer, QWidget#navGroup {{ background: transparent; border: none; }}
         QStackedWidget#recoveryHolder, QStackedWidget#recoveryHolder > QWidget {{ background: transparent; border: none; }}
         QFrame#sidebarFooter {{ background: {pal['sidebar_footer']}; border: 1px solid {pal['sidebar_border']}; border-radius: 12px; }}
@@ -512,7 +515,6 @@ class ThemeManager:
         QLabel#sidebarTitle {{ color: {pal['sidebar_text']}; font-size: 18px; font-weight: 700; }}
         QLabel#sidebarSub {{ color: {pal['sidebar_muted']}; font-size: 11px; }}
         QLabel#sidebarMuted {{ color: {pal['sidebar_muted']}; font-size: 11px; }}
-        QLabel#sidebarChevron {{ color: {pal['sidebar_muted']}; font-size: 17px; font-weight: 600; padding-bottom: 2px; }}
         QLabel#sidebarGroup {{ color: {pal['sidebar_group']}; font-size: 11px; font-weight: 700; padding: 8px 8px 2px 8px; }}
         QPushButton {{ background: {pal['input']}; color: {pal['text']}; border: 1px solid {pal['border']};
                        border-radius: 9px; padding: 7px 14px; min-height: 18px; font-weight: 500; }}
@@ -541,6 +543,9 @@ class ThemeManager:
         QPushButton#sidebarLink {{ background: transparent; color: {pal['sidebar_muted']}; border: 1px solid transparent;
                                    text-align: left; padding: 7px 8px; border-radius: 8px; }}
         QPushButton#sidebarLink:hover {{ color: {pal['sidebar_text']}; background: {pal['sidebar_hover']}; }}
+        QPushButton#sidebarToggle {{ background: transparent; border: 1px solid transparent; border-radius: 8px; padding: 0; }}
+        QPushButton#sidebarToggle:hover {{ background: {pal['sidebar_hover']}; border-color: {pal['sidebar_border']}; }}
+        QPushButton#sidebarToggle:pressed {{ background: {pal['sidebar_active']}; }}
         QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox {{ background: {pal['input']}; color: {pal['text']};
             border: 1px solid {pal['border']}; border-radius: 9px; padding: 7px 10px; }}
         QLineEdit, QSpinBox, QDoubleSpinBox {{ selection-background-color: {pal['accent']}; selection-color: {pal['on_accent']}; }}
@@ -682,6 +687,9 @@ class BaseTab(QWidget):
 
     def focus_primary_path(self) -> bool:
         return False
+
+    def on_settings_reset(self) -> None:
+        """所有设置恢复默认值后刷新本页控件（默认无操作）。"""
 
 
 class Card(QFrame):

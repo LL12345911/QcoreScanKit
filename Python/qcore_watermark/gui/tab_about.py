@@ -171,7 +171,7 @@ class AboutTab(BaseTab):
         btns.setSpacing(8)
         self.self_check_btn = make_button("环境自检", "primary", self._run_self_check)
         self.clear_recent_btn = make_button("清除最近目录", "secondary", self._clear_recent)
-        self.reset_settings_btn = make_button("恢复默认设置", "secondary", self._reset_settings)
+        self.reset_settings_btn = make_button("将所有自定义设置恢复为默认值", "secondary", self._reset_settings)
         self.open_config_dir_btn = make_button("打开配置目录", "secondary", self._open_config_dir)
         for b in (self.self_check_btn, self.clear_recent_btn, self.reset_settings_btn, self.open_config_dir_btn):
             btns.addWidget(b)
@@ -398,10 +398,13 @@ class AboutTab(BaseTab):
     def _reset_settings(self) -> None:
         if self.config is None:
             return
-        reply = QMessageBox.question(self, "恢复默认设置",
-                                     "将恢复主题、窗口尺寸、最近目录以及各页签默认参数。\n是否继续？",
-                                     QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                                     QMessageBox.StandardButton.No)
+        reply = QMessageBox.question(
+            self, "恢复所有默认设置",
+            "将把所有自定义设置恢复为默认值：主题、侧边栏宽度与收起状态、窗口尺寸、"
+            "默认输出目录、最近目录、插件自定义目录与环境变量、自动检查更新以及各页签参数。\n是否继续？",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
         if reply != QMessageBox.StandardButton.Yes:
             return
         self.config.reset()
@@ -412,6 +415,27 @@ class AboutTab(BaseTab):
             self.app.theme.apply()
             if hasattr(self.app, "_update_theme_button"):
                 self.app._update_theme_button()
+            for tab in getattr(self.app, "tab_instances", {}).values():
+                handler = getattr(tab, "on_theme_changed", None)
+                if callable(handler):
+                    try:
+                        handler()
+                    except Exception:  # noqa: BLE001
+                        pass
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            reset_layout = getattr(self.app, "reset_sidebar_layout", None)
+            if callable(reset_layout):
+                reset_layout(save=False)
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            plugins = getattr(self.app, "plugins", None)
+            if plugins is not None and hasattr(plugins, "reset_configuration"):
+                plugins.reset_configuration()
+            if hasattr(self.app, "refresh_plugins_ui"):
+                self.app.refresh_plugins_ui()
         except Exception:  # noqa: BLE001
             pass
         self._loading_settings = True
@@ -424,9 +448,17 @@ class AboutTab(BaseTab):
             self._sync_max_window_controls()
         finally:
             self._loading_settings = False
+        # 各页签控件恢复默认，避免关闭时旧控件值写回配置。
+        for tab in list(getattr(self.app, "tab_instances", {}).values()):
+            handler = getattr(tab, "on_settings_reset", None)
+            if callable(handler):
+                try:
+                    handler()
+                except Exception as exc:  # noqa: BLE001
+                    self.log(f"重置页签设置失败：{exc}")
         self._update_theme_label()
-        self.toast("已恢复默认设置（主题与默认目录立即生效，其余页签参数下次启动生效）", "success")
-        self.log("已恢复默认设置")
+        self.toast("所有自定义设置已恢复为默认值", "success")
+        self.log("所有自定义设置已恢复为默认值")
 
     def _open_config_dir(self) -> None:
         if self.config is None:

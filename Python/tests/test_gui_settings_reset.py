@@ -1,0 +1,129 @@
+"""设置页“将所有自定义设置恢复为默认值”与标题栏按钮测试。"""
+
+from __future__ import annotations
+
+import os
+import unittest
+from unittest import mock
+
+from tests._qt_helpers import close_app, make_app, qt_available
+
+
+@unittest.skipUnless(qt_available(), "当前环境未安装 PySide6")
+class GuiSettingsResetTests(unittest.TestCase):
+    def setUp(self):
+        self.qt_app, self.app, self.tmp, self.tmp_path, self.plugin_dir = make_app("qcore_gui_reset_")
+        self.app.show()
+        self.qt_app.processEvents()
+
+    def tearDown(self):
+        close_app(self.qt_app, self.app, self.tmp)
+
+    def test_01_reset_all_custom_settings_to_defaults(self):
+        from PySide6.QtWidgets import QMessageBox
+        from qcore_watermark.gui.app import SIDEBAR_DEFAULT_WIDTH
+        from qcore_watermark.gui.config import DEFAULT_CONFIG, GuiConfig
+
+        app = self.app
+        self.addCleanup(lambda: os.environ.pop("QCORE_RESET_TEST_ENV", None))
+        app.toggle_theme()
+        app.splitter.setSizes([320, max(1, app.splitter.width() - 320)])
+        self.qt_app.processEvents()
+        app._on_splitter_moved(320, 1)
+        app.toggle_sidebar()
+
+        about = app.tab_instances["about"]
+        about.default_out_picker.set(str(self.tmp_path / "custom_out"))
+        about.auto_update_cb.setChecked(True)
+        gen = app.tab_instances["generate"]
+        gen.strength_spin.setValue(40)
+        ext = app.tab_instances["extract"]
+        ext.mode.setCurrentIndex(2)
+        dec = app.tab_instances["decode"]
+        dec.multi_cb.setChecked(False)
+        bat = app.tab_instances["batch"]
+        bat.overwrite.setChecked(True)
+        bat.output_dir.set(str(self.tmp_path / "batch_out"))
+        bat.workers_spin.setValue(6)
+        api = app.tab_instances["api"]
+        api.url_edit.setText("https://example.invalid/api")
+        api.url_text.setPlainText("https://example.invalid/a.jpg")
+        api.headers_text.setPlainText("X-Test: 1")
+        api.body_text.setPlainText('{"a": 1}')
+        api.adv_cb.setChecked(True)
+        atk = app.tab_instances["attack"]
+        atk.jpeg_quality.setText("0.5")
+        atk.auto_extract.setChecked(False)
+        con = app.tab_instances["console"]
+        con._record_history("print('reset-history')")
+        custom_plugin_dir = self.tmp_path / "custom_plugins"
+        custom_plugin_dir.mkdir()
+        app.plugins.add_configured_dir(custom_plugin_dir)
+        app.plugins.set_environment({"QCORE_RESET_TEST_ENV": "custom"})
+        app.plugins.save_configuration()
+        app.config.save()
+
+        with mock.patch("qcore_watermark.gui.tab_about.QMessageBox.question",
+                        return_value=QMessageBox.StandardButton.Yes):
+            about._reset_settings()
+        self.qt_app.processEvents()
+
+        self.assertEqual(app.theme.name, "light")
+        self.assertEqual(app._sidebar_width, SIDEBAR_DEFAULT_WIDTH)
+        self.assertFalse(app._sidebar_collapsed)
+        self.assertTrue(app.sidebar.isVisible())
+        self.assertEqual(app.sidebar.width(), SIDEBAR_DEFAULT_WIDTH)
+        self.assertEqual(app.plugins.configured_dirs(), [])
+        self.assertEqual(app.plugins.environment, {})
+        self.assertNotIn("QCORE_RESET_TEST_ENV", os.environ)
+        self.assertEqual(about.default_out_picker.get(), "")
+        self.assertFalse(about.auto_update_cb.isChecked())
+        self.assertEqual(gen.strength_spin.value(), 24)
+        self.assertEqual(ext.mode.currentIndex(), 0)
+        self.assertTrue(dec.multi_cb.isChecked())
+        self.assertFalse(bat.overwrite.isChecked())
+        self.assertEqual(bat.output_dir.get(), "")
+        self.assertEqual(bat.workers_spin.value(), 2)
+        self.assertEqual(api.url_edit.text(), "")
+        self.assertEqual(api.url_text.toPlainText(), "")
+        self.assertEqual(api.headers_text.toPlainText(), "")
+        self.assertEqual(api.body_text.toPlainText(), "{}")
+        self.assertFalse(api.adv_cb.isChecked())
+        self.assertEqual(atk.jpeg_quality.text(), "0.9")
+        self.assertTrue(atk.auto_extract.isChecked())
+        self.assertEqual(con._history, [])
+
+        saved = GuiConfig(app.config.path)
+        self.assertEqual(saved.get("theme"), DEFAULT_CONFIG["theme"])
+        self.assertEqual(saved.get("layout"), DEFAULT_CONFIG["layout"])
+        self.assertEqual(saved.get("plugins"), DEFAULT_CONFIG["plugins"])
+        self.assertEqual(saved.get("update"), DEFAULT_CONFIG["update"])
+        self.assertEqual(saved.get("default_output_dir"), "")
+        self.assertEqual(saved.get("recent_dirs"), {})
+        self.assertEqual(saved.get("extract"), DEFAULT_CONFIG["extract"])
+        decode_cfg = saved.section("decode")
+        self.assertEqual(decode_cfg.get("effort"), 1)
+        self.assertEqual(decode_cfg.get("range"), 0)
+        self.assertTrue(decode_cfg.get("multi"))
+        # 关闭时页签回写不应再恢复旧的自定义值。
+        for tab in app.tab_instances.values():
+            handler = getattr(tab, "on_close", None)
+            if callable(handler):
+                handler()
+        app.config.save()
+        saved = GuiConfig(app.config.path)
+        self.assertEqual(saved.section("generate").get("strength"), "24")
+        self.assertEqual(saved.section("api").get("url"), "")
+        self.assertFalse(saved.section("batch").get("overwrite"))
+
+    def test_02_native_titlebar_fallback_keeps_header_button(self):
+        app = self.app
+        # 非 macOS cocoa（如离屏/其他平台）保留内容头部按钮作为回退。
+        self.assertIsNone(app._native_titlebar_window())
+        app._install_native_sidebar_button()
+        self.assertTrue(app.sidebar_toggle_btn.isVisible())
+        self.assertFalse(app.sidebar_toggle_btn.icon().isNull())
+
+
+if __name__ == "__main__":
+    unittest.main()

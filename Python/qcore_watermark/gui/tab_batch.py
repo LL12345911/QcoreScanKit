@@ -548,18 +548,19 @@ class BatchTab(BaseTab):
             except Exception:  # noqa: BLE001
                 pass
             out_dir = str(section.get("output_dir", "") or self.config.get("default_output_dir", "") or "")
-            if out_dir:
-                self.output_dir.set(out_dir, notify=False)
+            self.output_dir.set(out_dir, notify=False)
             extract_out_dir = str(
                 section.get("extract_output_dir", "") or out_dir
                 or self.config.get("default_output_dir", "") or "")
-            if extract_out_dir:
-                self.extract_output_dir.set(extract_out_dir, notify=False)
+            self.extract_output_dir.set(extract_out_dir, notify=False)
             self._update_batch_free_info()
         except Exception:  # noqa: BLE001
             pass
         finally:
             self._applying_config = False
+
+    def on_settings_reset(self) -> None:
+        self._apply_config()
 
     def _save_config(self, *_args) -> None:
         if self._applying_config:

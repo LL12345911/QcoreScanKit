@@ -62,6 +62,10 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "theme": "light",
     "last_tab": "generate",
     "geometry": "",
+    "layout": {
+        "sidebar_width": 244,
+        "sidebar_collapsed": False,
+    },
     "window": {
         "min_width": DEFAULT_MIN_WINDOW_WIDTH,
         "min_height": DEFAULT_MIN_WINDOW_HEIGHT,

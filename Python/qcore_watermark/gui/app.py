@@ -11,11 +11,11 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-from PySide6.QtCore import QEvent, QObject, Qt, QThread, QTimer, Signal, QSize
-from PySide6.QtGui import QColor, QIcon, QKeySequence, QShortcut
+from PySide6.QtCore import QEvent, QObject, QPoint, QRect, Qt, QThread, QTimer, Signal, QSize
+from PySide6.QtGui import QColor, QCursor, QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication, QFrame, QHBoxLayout, QLabel, QMainWindow, QPlainTextEdit,
-    QProgressBar, QPushButton, QScrollArea, QStackedWidget, QVBoxLayout, QWidget,
+    QProgressBar, QPushButton, QScrollArea, QSplitter, QStackedWidget, QVBoxLayout, QWidget,
 )
 
 from .common import (
@@ -47,6 +47,11 @@ BUILTIN_TABS = [
     ("about", "设置与关于", "界面设置、环境自检、功能概览与插件开发说明"),
 ]
 
+SIDEBAR_DEFAULT_WIDTH = 244
+SIDEBAR_MIN_WIDTH = 200
+SIDEBAR_MAX_WIDTH = 420
+SIDEBAR_MAIN_MIN_WIDTH = 360
+
 TAB_GROUPS = {
     "generate": "核心工具",
     "codegen": "核心工具",
@@ -73,6 +78,37 @@ def _app_icon_path() -> Optional[Path]:
         if path.is_file():
             return path
     return None
+
+
+def _macos_objc_bridge():
+    """加载 macOS Objective-C 运行时调用桥；非 macOS 或失败时返回 None。"""
+    if sys.platform != "darwin":
+        return None
+    try:
+        import ctypes
+        objc = ctypes.CDLL("/usr/lib/libobjc.A.dylib")
+        objc.objc_getClass.restype = ctypes.c_void_p
+        objc.objc_getClass.argtypes = [ctypes.c_char_p]
+        objc.sel_registerName.restype = ctypes.c_void_p
+        objc.sel_registerName.argtypes = [ctypes.c_char_p]
+        msg = objc.objc_msgSend
+
+        def sel(name: str):
+            return objc.sel_registerName(name.encode())
+
+        def call(restype, argtypes, obj, selector, *args):
+            msg.restype = restype
+            msg.argtypes = [ctypes.c_void_p, ctypes.c_void_p, *argtypes]
+            return msg(obj, selector, *args)
+
+        def nsstring(value: str):
+            return call(ctypes.c_void_p, [ctypes.c_char_p],
+                        objc.objc_getClass(b"NSString"), sel("stringWithUTF8String:"),
+                        str(value).encode("utf-8"))
+
+        return objc, call, sel, nsstring
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def _apply_macos_dock_icon() -> None:
@@ -222,6 +258,21 @@ class WatermarkApp(QMainWindow):
         self._nav_group_widgets: dict[str, QWidget] = {}
         self._drag_drop_enabled = True
         self._refreshing_plugins = False
+        layout_cfg = self.config.get("layout", {})
+        if not isinstance(layout_cfg, dict):
+            layout_cfg = {}
+        self._sidebar_width = self._clamp_sidebar_width(layout_cfg.get("sidebar_width"))
+        self._sidebar_collapsed = bool(layout_cfg.get("sidebar_collapsed", False))
+        self._sidebar_save_timer = QTimer(self)
+        self._sidebar_save_timer.setSingleShot(True)
+        self._sidebar_save_timer.setInterval(250)
+        self._sidebar_save_timer.timeout.connect(self._save_layout_state)
+        self._sidebar_peeking = False
+        self._sidebar_peek_armed = False
+        self._sidebar_peek_idle = 0
+        self._sidebar_peek_timer = QTimer(self)
+        self._sidebar_peek_timer.setInterval(80)
+        self._sidebar_peek_timer.timeout.connect(self._poll_sidebar_peek)
 
         self.log_posted.connect(self.log)
         self.toast_posted.connect(lambda msg, kind: self.toast(msg, kind))
@@ -248,6 +299,8 @@ class WatermarkApp(QMainWindow):
             QShortcut(seq, self, activated=self._on_primary_shortcut)
         for seq in (QKeySequence("Ctrl+L"), QKeySequence("Meta+L")):
             QShortcut(seq, self, activated=self._on_focus_path_shortcut)
+        for seq in (QKeySequence("Ctrl+B"), QKeySequence("Meta+B")):
+            QShortcut(seq, self, activated=self.toggle_sidebar)
 
         self.emit("app_ready")
         self.log("欢迎使用 Qcore 工具集（PySide6）。左侧选择功能页，耗时操作均在后台线程执行。")
@@ -324,10 +377,18 @@ class WatermarkApp(QMainWindow):
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
 
+        # 侧边栏与主区域放入可拖动分隔条，宽度可调节且支持收起。
+        self.splitter = QSplitter(Qt.Orientation.Horizontal)
+        self.splitter.setObjectName("appSplitter")
+        self.splitter.setHandleWidth(6)
+        self.splitter.setChildrenCollapsible(False)
+        root.addWidget(self.splitter)
+
         # 左侧导航
         self.sidebar = QFrame()
         self.sidebar.setObjectName("sidebar")
-        self.sidebar.setFixedWidth(244)
+        self.sidebar.setMinimumWidth(SIDEBAR_MIN_WIDTH)
+        self.sidebar.setMaximumWidth(SIDEBAR_MAX_WIDTH)
         side = QVBoxLayout(self.sidebar)
         side.setContentsMargins(14, 16, 14, 12)
         side.setSpacing(4)
@@ -345,10 +406,7 @@ class WatermarkApp(QMainWindow):
         title_row.setSpacing(4)
         title = QLabel("Qcore 工具集")
         title.setObjectName("sidebarTitle")
-        chevron = QLabel("›")
-        chevron.setObjectName("sidebarChevron")
         title_row.addWidget(title)
-        title_row.addWidget(chevron, 0, Qt.AlignmentFlag.AlignVCenter)
         title_row.addStretch(1)
         sub = QLabel("水印 · 条码 · 批量处理")
         sub.setObjectName("sidebarSub")
@@ -389,20 +447,31 @@ class WatermarkApp(QMainWindow):
         self.plugin_summary_label.setObjectName("sidebarMuted")
         footer_layout.addWidget(self.plugin_summary_label)
         side.addWidget(footer_card)
-        root.addWidget(self.sidebar)
+        self.splitter.addWidget(self.sidebar)
 
         # 右侧主区域
         self.main = QWidget()
         main_layout = QVBoxLayout(self.main)
         main_layout.setContentsMargins(0, 0, 0, 0)
         main_layout.setSpacing(0)
-        root.addWidget(self.main, 1)
+        self.splitter.addWidget(self.main)
+        self.splitter.setStretchFactor(0, 0)
+        self.splitter.setStretchFactor(1, 1)
+        self.splitter.setCollapsible(0, False)
+        self.splitter.setCollapsible(1, False)
+        self.splitter.splitterMoved.connect(self._on_splitter_moved)
 
         header = QFrame()
         header.setObjectName("appHeader")
         header_layout = QHBoxLayout(header)
         header_layout.setContentsMargins(24, 12, 24, 10)
         header_layout.setSpacing(14)
+        self.sidebar_toggle_btn = QPushButton()
+        self.sidebar_toggle_btn.setObjectName("sidebarToggle")
+        self.sidebar_toggle_btn.setFixedSize(34, 34)
+        self.sidebar_toggle_btn.setIconSize(QSize(18, 18))
+        self.sidebar_toggle_btn.clicked.connect(self.toggle_sidebar)
+        header_layout.addWidget(self.sidebar_toggle_btn, 0, Qt.AlignmentFlag.AlignVCenter)
         left = QVBoxLayout()
         left.setSpacing(4)
         title_row = QHBoxLayout()
@@ -485,6 +554,197 @@ class WatermarkApp(QMainWindow):
 
         self._toast_label = ToastLabel(self)
         self._toast_label.hide()
+        self._apply_sidebar_state()
+
+    # ------------------------------------------------------------------ 侧边栏布局
+    @staticmethod
+    def _clamp_sidebar_width(value: Any) -> int:
+        try:
+            width = int(value)
+        except (TypeError, ValueError):
+            width = SIDEBAR_DEFAULT_WIDTH
+        if width <= 0:
+            width = SIDEBAR_DEFAULT_WIDTH
+        return max(SIDEBAR_MIN_WIDTH, min(SIDEBAR_MAX_WIDTH, width))
+
+    def _set_splitter_handle_visible(self, visible: bool) -> None:
+        handle = self.splitter.handle(1)
+        if handle is not None:
+            handle.setVisible(visible)
+
+    def _apply_sidebar_state(self, save: bool = False) -> None:
+        """按当前折叠/悬停预览状态显示或隐藏侧边栏并恢复宽度。"""
+        show_sidebar = (not self._sidebar_collapsed) or self._sidebar_peeking
+        self.splitter.setHandleWidth(0 if self._sidebar_collapsed else 6)
+        if not show_sidebar:
+            self.sidebar.hide()
+            self._set_splitter_handle_visible(False)
+        else:
+            self.sidebar.show()
+            self._set_splitter_handle_visible(not self._sidebar_collapsed)
+            total = self.splitter.width()
+            if total <= 0:
+                total = 1360
+            width = self._clamp_sidebar_width(self._sidebar_width)
+            if total > SIDEBAR_MAIN_MIN_WIDTH + SIDEBAR_MIN_WIDTH:
+                width = min(width, total - SIDEBAR_MAIN_MIN_WIDTH)
+            self.splitter.setSizes([width, max(1, total - width)])
+        self._update_sidebar_toggle()
+        if save:
+            self._save_layout_state()
+
+    def _on_splitter_moved(self, pos: int, index: int) -> None:
+        if self._sidebar_collapsed:
+            return
+        sizes = self.splitter.sizes()
+        if not sizes:
+            return
+        width = self._clamp_sidebar_width(sizes[0])
+        if width != self._sidebar_width:
+            self._sidebar_width = width
+            self._sidebar_save_timer.start()
+
+    def _save_layout_state(self) -> None:
+        self.config.update_section(
+            "layout",
+            sidebar_width=self._sidebar_width,
+            sidebar_collapsed=self._sidebar_collapsed,
+        )
+        self.config.save()
+
+    def set_sidebar_collapsed(self, collapsed: bool, save: bool = True) -> None:
+        collapsed = bool(collapsed)
+        if collapsed == self._sidebar_collapsed:
+            return
+        if collapsed:
+            sizes = self.splitter.sizes()
+            if len(sizes) >= 2 and sizes[0] >= SIDEBAR_MIN_WIDTH:
+                self._sidebar_width = self._clamp_sidebar_width(sizes[0])
+        self._sidebar_collapsed = collapsed
+        self._sidebar_peeking = False
+        self._sidebar_peek_idle = 0
+        self._sidebar_peek_armed = False
+        self._apply_sidebar_state(save=save)
+        if collapsed:
+            self._sidebar_peek_timer.start()
+        else:
+            self._sidebar_peek_timer.stop()
+
+    def toggle_sidebar(self) -> None:
+        self.set_sidebar_collapsed(not self._sidebar_collapsed)
+
+    def _native_sidebar_button_rect(self):
+        """返回 macOS 原生标题栏按钮的 Qt 全局矩形（无则 None）。"""
+        button = getattr(self, "_native_sidebar_button", None)
+        window = getattr(self, "_native_sidebar_window", None)
+        if not button or not window:
+            return None
+        bridge = _macos_objc_bridge()
+        screen = QApplication.primaryScreen()
+        if bridge is None or screen is None:
+            return None
+        import ctypes
+        objc, call, sel, nsstring = bridge
+        try:
+            class _NSRect(ctypes.Structure):
+                _fields_ = [("x", ctypes.c_double), ("y", ctypes.c_double),
+                            ("width", ctypes.c_double), ("height", ctypes.c_double)]
+            bounds = call(_NSRect, [], button, sel("bounds"))
+            win_rect = call(_NSRect, [_NSRect, ctypes.c_void_p], button,
+                            sel("convertRect:toView:"), bounds, None)
+            screen_rect = call(_NSRect, [_NSRect], window, sel("convertRectToScreen:"), win_rect)
+            height = screen.geometry().height()
+            return QRect(
+                int(round(screen_rect.x)),
+                int(round(height - (screen_rect.y + screen_rect.height))),
+                max(1, int(round(screen_rect.width))),
+                max(1, int(round(screen_rect.height))),
+            )
+        except Exception:  # noqa: BLE001
+            return None
+
+    def _sidebar_toggle_global_rect(self):
+        button = getattr(self, "sidebar_toggle_btn", None)
+        if button is not None and button.isVisible():
+            return QRect(button.mapToGlobal(QPoint(0, 0)), button.size())
+        return self._native_sidebar_button_rect()
+
+    def _show_sidebar_peek(self) -> None:
+        if not self._sidebar_collapsed or self._sidebar_peeking:
+            return
+        self._sidebar_peeking = True
+        self._sidebar_peek_idle = 0
+        self._apply_sidebar_state()
+
+    def _hide_sidebar_peek(self) -> None:
+        if not self._sidebar_peeking:
+            return
+        self._sidebar_peeking = False
+        self._sidebar_peek_idle = 0
+        self._apply_sidebar_state()
+
+    def _update_sidebar_peek(self, pos: Optional[QPoint] = None) -> None:
+        """收起状态下检测光标位置：悬停切换按钮时临时显示侧边栏，移出按钮与侧边栏后隐藏。"""
+        if not self._sidebar_collapsed:
+            return
+        if pos is None:
+            pos = QCursor.pos()
+        button_rect = self._sidebar_toggle_global_rect()
+        if button_rect is not None:
+            button_rect = button_rect.adjusted(-2, -2, 2, 2)
+        on_button = bool(button_rect is not None and button_rect.contains(pos))
+        if not self._sidebar_peek_armed:
+            # 点击收起后光标仍在按钮上，先离开按钮再允许悬停预览。
+            if not on_button:
+                self._sidebar_peek_armed = True
+            return
+        if on_button:
+            self._sidebar_peek_idle = 0
+            self._show_sidebar_peek()
+            return
+        if self._sidebar_peeking:
+            sidebar_rect = QRect(self.sidebar.mapToGlobal(QPoint(0, 0)), self.sidebar.size())
+            if sidebar_rect.contains(pos):
+                self._sidebar_peek_idle = 0
+            else:
+                self._sidebar_peek_idle += 1
+                if self._sidebar_peek_idle >= 2:
+                    self._hide_sidebar_peek()
+
+    def _poll_sidebar_peek(self) -> None:
+        if not self._sidebar_collapsed:
+            self._sidebar_peek_timer.stop()
+            return
+        if not self.isVisible():
+            self._hide_sidebar_peek()
+            return
+        if not self.isActiveWindow():
+            self._hide_sidebar_peek()
+            return
+        self._update_sidebar_peek()
+
+    def _update_sidebar_toggle(self) -> None:
+        if hasattr(self, "sidebar_toggle_btn"):
+            self.sidebar_toggle_btn.setIcon(self._themed_icon("icon_sidebar.png", "nav_icon"))
+            if self._sidebar_collapsed:
+                self.sidebar_toggle_btn.setToolTip("展开侧边栏（Ctrl+B）")
+                self.sidebar_toggle_btn.setAccessibleName("展开侧边栏")
+            else:
+                self.sidebar_toggle_btn.setToolTip("收起侧边栏（Ctrl+B）")
+                self.sidebar_toggle_btn.setAccessibleName("收起侧边栏")
+        if getattr(self, "_native_sidebar_button", None):
+            self._update_native_sidebar_button()
+
+    def reset_sidebar_layout(self, save: bool = True) -> None:
+        """恢复侧边栏默认宽度与展开状态。"""
+        self._sidebar_save_timer.stop()
+        self._sidebar_peek_timer.stop()
+        self._sidebar_peeking = False
+        self._sidebar_peek_armed = False
+        self._sidebar_peek_idle = 0
+        self._sidebar_width = SIDEBAR_DEFAULT_WIDTH
+        self._sidebar_collapsed = False
+        self._apply_sidebar_state(save=save)
 
     def _add_nav_group(self, title: str) -> QWidget:
         holder = QWidget()
@@ -681,7 +941,10 @@ class WatermarkApp(QMainWindow):
 
     def showEvent(self, event) -> None:  # noqa: N802
         super().showEvent(event)
+        if self._sidebar_collapsed and not self._sidebar_peek_timer.isActive():
+            self._sidebar_peek_timer.start()
         QTimer.singleShot(0, self._apply_native_titlebar_theme)
+        QTimer.singleShot(0, self._install_native_sidebar_button)
         QTimer.singleShot(0, _apply_macos_dock_icon)
 
     def resizeEvent(self, event) -> None:  # noqa: N802
@@ -813,6 +1076,156 @@ class WatermarkApp(QMainWindow):
         except Exception:  # noqa: BLE001
             pass
 
+    def _native_titlebar_window(self):
+        """返回 (ctypes, objc, call, sel, nsstring, NSWindow)；仅 macOS cocoa 可用。"""
+        if sys.platform != "darwin":
+            return None
+        qt_app = QApplication.instance()
+        if qt_app is None or qt_app.platformName() != "cocoa":
+            return None
+        bridge = _macos_objc_bridge()
+        if bridge is None:
+            return None
+        import ctypes
+        objc, call, sel, nsstring = bridge
+        window = None
+        try:
+            view = int(self.winId())
+            if view:
+                window = call(ctypes.c_void_p, [], view, sel("window"))
+        except Exception:  # noqa: BLE001
+            window = None
+        if not window:
+            try:
+                nsapp = call(ctypes.c_void_p, [], objc.objc_getClass(b"NSApplication"), sel("sharedApplication"))
+                windows = call(ctypes.c_void_p, [], nsapp, sel("windows"))
+                count = int(call(ctypes.c_ulong, [], windows, sel("count")))
+                for index in range(count):
+                    candidate = call(ctypes.c_void_p, [ctypes.c_ulong], windows,
+                                     sel("objectAtIndex:"), index)
+                    title_obj = call(ctypes.c_void_p, [], candidate, sel("title"))
+                    if not title_obj:
+                        continue
+                    utf8 = call(ctypes.c_void_p, [], title_obj, sel("UTF8String"))
+                    if utf8 and ctypes.c_char_p(utf8).value.decode("utf-8", "ignore") == self.windowTitle():
+                        window = candidate
+                        break
+            except Exception:  # noqa: BLE001
+                window = None
+        if not window:
+            return None
+        return ctypes, objc, call, sel, nsstring, window
+
+    def _install_native_sidebar_button(self) -> None:
+        """macOS：在原生标题栏放置侧边栏收起/展开按钮（红绿灯旁）。"""
+        ctx = self._native_titlebar_window()
+        if ctx is None:
+            return
+        if getattr(self, "_native_sidebar_button", None):
+            self._update_native_sidebar_button()
+            return
+        ctypes, objc, call, sel, nsstring, window = ctx
+        try:
+            class _NSSize(ctypes.Structure):
+                _fields_ = [("width", ctypes.c_double), ("height", ctypes.c_double)]
+
+            # 动态创建 Objective-C 目标对象接收按钮点击
+            objc.objc_allocateClassPair.restype = ctypes.c_void_p
+            objc.objc_allocateClassPair.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_size_t]
+            objc.class_addMethod.restype = ctypes.c_bool
+            objc.class_addMethod.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_char_p]
+            objc.objc_registerClassPair.restype = None
+            objc.objc_registerClassPair.argtypes = [ctypes.c_void_p]
+            target_cls = objc.objc_allocateClassPair(
+                objc.objc_getClass(b"NSObject"), f"QcoreSidebarToggleTarget_{id(self):x}".encode(), 0)
+            if not target_cls:
+                return
+
+            def _on_native_click(_self, _cmd, _sender):
+                try:
+                    self.toggle_sidebar()
+                except Exception:  # noqa: BLE001
+                    pass
+
+            callback = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p)(_on_native_click)
+            objc.class_addMethod(target_cls, sel("sidebarToggleClicked:"),
+                                 ctypes.cast(callback, ctypes.c_void_p), b"v@:@")
+            objc.objc_registerClassPair(target_cls)
+            target = call(ctypes.c_void_p, [], target_cls, sel("alloc"))
+            target = call(ctypes.c_void_p, [], target, sel("init"))
+            if not target:
+                return
+            self._native_sidebar_callback = callback
+            self._native_sidebar_target = target
+
+            # 图标：优先使用系统 SF Symbol，失败则使用内置 PNG
+            image_cls = objc.objc_getClass(b"NSImage")
+            image = None
+            if call(ctypes.c_bool, [ctypes.c_void_p], image_cls, sel("respondsToSelector:"),
+                    sel("imageWithSystemSymbolName:accessibilityDescription:")):
+                image = call(ctypes.c_void_p, [ctypes.c_void_p, ctypes.c_void_p], image_cls,
+                             sel("imageWithSystemSymbolName:accessibilityDescription:"),
+                             nsstring("sidebar.left"), None)
+            if not image:
+                image = call(ctypes.c_void_p, [], image_cls, sel("alloc"))
+                image = call(ctypes.c_void_p, [ctypes.c_void_p], image,
+                             sel("initWithContentsOfFile:"), nsstring(str(asset_path("icon_sidebar.png"))))
+            if not image:
+                return
+            call(None, [ctypes.c_bool], image, sel("setTemplate:"), True)
+
+            nsbutton_cls = objc.objc_getClass(b"NSButton")
+            button = call(ctypes.c_void_p, [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p],
+                          nsbutton_cls, sel("buttonWithImage:target:action:"),
+                          image, target, sel("sidebarToggleClicked:"))
+            if not button:
+                return
+            call(None, [ctypes.c_bool], button, sel("setBordered:"), False)
+            call(None, [ctypes.c_long], button, sel("setImagePosition:"), 1)  # NSImageOnly
+            call(None, [_NSSize], button, sel("setFrameSize:"), _NSSize(30.0, 28.0))
+
+            vc_cls = objc.objc_getClass(b"NSTitlebarAccessoryViewController")
+            vc = call(ctypes.c_void_p, [], vc_cls, sel("alloc"))
+            vc = call(ctypes.c_void_p, [], vc, sel("init"))
+            if not vc:
+                return
+            call(None, [ctypes.c_void_p], vc, sel("setView:"), button)
+            call(None, [ctypes.c_long], vc, sel("setLayoutAttribute:"), 5)  # leading
+            call(None, [ctypes.c_void_p], window, sel("addTitlebarAccessoryViewController:"), vc)
+
+            self._native_sidebar_button = button
+            self._native_sidebar_accessory = vc
+            self._native_sidebar_window = window
+            if hasattr(self, "sidebar_toggle_btn"):
+                self.sidebar_toggle_btn.hide()
+            self._update_native_sidebar_button()
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _update_native_sidebar_button(self) -> None:
+        button = getattr(self, "_native_sidebar_button", None)
+        if not button:
+            return
+        bridge = _macos_objc_bridge()
+        if bridge is None:
+            return
+        import ctypes
+        objc, call, sel, nsstring = bridge
+        try:
+            label = "展开侧边栏" if self._sidebar_collapsed else "收起侧边栏"
+            call(None, [ctypes.c_void_p], button, sel("setToolTip:"), nsstring(f"{label}（Ctrl+B）"))
+            call(None, [ctypes.c_void_p], button, sel("setAccessibilityLabel:"), nsstring(label))
+            if call(ctypes.c_bool, [ctypes.c_void_p], button, sel("respondsToSelector:"),
+                    sel("setContentTintColor:")):
+                color = QColor(self.theme.palette.get("sidebar_text", "#1D2126"))
+                nscolor = call(ctypes.c_void_p, [ctypes.c_double] * 4,
+                               objc.objc_getClass(b"NSColor"),
+                               sel("colorWithSRGBRed:green:blue:alpha:"),
+                               color.redF(), color.greenF(), color.blueF(), color.alphaF())
+                call(None, [ctypes.c_void_p], button, sel("setContentTintColor:"), nscolor)
+        except Exception:  # noqa: BLE001
+            pass
+
     def _nav_icon(self, key: str):
         pal = self.theme.palette
         return nav_icon(key, pal.get("nav_icon", ""), pal.get("nav_icon_active", ""))
@@ -825,6 +1238,7 @@ class WatermarkApp(QMainWindow):
             self.theme_btn.setIconSize(QSize(16, 16))
         if hasattr(self, "settings_btn"):
             self.settings_btn.setIcon(self._themed_icon("icon_settings.png", "settings_icon"))
+        self._update_sidebar_toggle()
         for key, button in self.nav_buttons.items():
             button.setIcon(self._nav_icon(key))
         self._apply_native_titlebar_theme()
@@ -1018,6 +1432,16 @@ class WatermarkApp(QMainWindow):
             self.config.set("theme", self.theme.name)
             geo = bytes(self.saveGeometry().toHex()).decode("ascii")
             self.config.set("geometry", geo)
+            self._sidebar_save_timer.stop()
+            if not self._sidebar_collapsed:
+                sizes = self.splitter.sizes()
+                if len(sizes) >= 2 and sizes[0] >= SIDEBAR_MIN_WIDTH:
+                    self._sidebar_width = self._clamp_sidebar_width(sizes[0])
+            self.config.update_section(
+                "layout",
+                sidebar_width=self._sidebar_width,
+                sidebar_collapsed=self._sidebar_collapsed,
+            )
         except Exception:  # noqa: BLE001
             pass
         if self.busy:

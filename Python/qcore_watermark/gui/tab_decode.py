@@ -213,6 +213,9 @@ class DecodeTab(BaseTab):
         except Exception:  # noqa: BLE001
             pass
 
+    def on_settings_reset(self) -> None:
+        self._load_config()
+
     def _save_config(self, *_args) -> None:
         if getattr(self, "_building", False):
             return
