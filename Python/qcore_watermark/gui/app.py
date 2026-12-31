@@ -1531,9 +1531,9 @@ class WatermarkApp(QMainWindow):
             # 右侧：当前图片（紧凑圆角框）、任务状态与设置（无背景框、垂直对齐）
             chip_box = call(ctypes.c_void_p, [], nsview_cls, sel("alloc"))
             chip_box = call(ctypes.c_void_p, [_NSRect], chip_box, sel("initWithFrame:"), _NSRect(0, 3, 158, 22))
-            chip_icon = self._native_make_image_view(ctx, _NSRect(6, 2, 18, 18))
+            chip_icon = self._native_make_image_view(ctx, _NSRect(0, 2, 18, 18))
             chip_label = self._native_make_label(
-                ctx, _NSRect(28, 0, 124, 19), "当前图片：（未选择）", pal.get("muted", "#626A76"))
+                ctx, _NSRect(22, 0, 136, 19), "当前图片：（未选择）", pal.get("muted", "#626A76"))
             chip_click = self._native_make_overlay_button(ctx, _NSRect(0, 0, 158, 22), target, "chipClicked:")
             for subview in (chip_icon, chip_label, chip_click):
                 call(None, [ctypes.c_void_p], chip_box, sel("addSubview:"), subview)
@@ -1715,8 +1715,6 @@ class WatermarkApp(QMainWindow):
             call(None, [ctypes.c_void_p], views["title_view"], sel("setToolTip:"),
                  nsstring(desc or title))
 
-            self._native_set_layer(ctx, views["chip_box"], pal.get("bg", "#FFFFFF"),
-                                   pal.get("border", "#E6E8EC"), 11.0, 1.0)
             call(None, [ctypes.c_void_p], views["chip_label"], sel("setTextColor:"),
                  self._native_ns_color(ctx, pal.get("muted", "#626A76")))
             chip_image = self._native_chip_image(ctx)
@@ -1730,6 +1728,24 @@ class WatermarkApp(QMainWindow):
             else:
                 chip_text = "当前图片：（未选择）"
             call(None, [ctypes.c_void_p], views["chip_label"], sel("setStringValue:"), nsstring(chip_text))
+            # 去除背景框并让当前图片区域按内容自适应宽度，最大宽度保持 158pt。
+            call(None, [], views["chip_label"], sel("sizeToFit"))
+            fitted = call(_NSRect, [], views["chip_label"], sel("frame"))
+            icon_x, icon_size, gap = 0.0, 18.0, 4.0
+            label_x = icon_x + icon_size + gap
+            max_chip_w = 158.0
+            max_label_w = max_chip_w - label_x
+            label_w = max(20.0, min(max_label_w, float(fitted.width)))
+            chip_w = max(40.0, min(max_chip_w, label_x + label_w))
+            chip_x = max_chip_w - chip_w
+            call(None, [_NSRect], views["chip_box"], sel("setFrame:"),
+                 _NSRect(chip_x, 3.0, chip_w, 22.0))
+            call(None, [_NSRect], views["chip_icon"], sel("setFrame:"),
+                 _NSRect(icon_x, 2.0, icon_size, icon_size))
+            call(None, [_NSRect], views["chip_label"], sel("setFrame:"),
+                 _NSRect(label_x, 0.0, label_w, 19.0))
+            call(None, [_NSRect], views["chip_click"], sel("setFrame:"),
+                 _NSRect(0.0, 0.0, chip_w, 22.0))
             chip_tip = f"{path}\n点击查看大图" if path else ""
             call(None, [ctypes.c_void_p], views["chip_click"], sel("setToolTip:"), nsstring(chip_tip))
 
