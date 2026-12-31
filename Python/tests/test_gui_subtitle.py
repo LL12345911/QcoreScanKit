@@ -66,6 +66,25 @@ class GuiSubtitleTests(unittest.TestCase):
             self.assertEqual(tab.result_panel.get_text(), str(dst))
             self.assertTrue(tab.run_btn.isEnabled())
 
+    def test_drag_drop_routes_image_and_video_to_subtitle_tab(self):
+        tab = self._tab()
+        self.assertTrue(tab.input_picker._accept_drops)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            image = root / "sample.png"
+            video = root / "sample.mp4"
+            Image.fromarray(np.zeros((20, 30, 3), dtype=np.uint8), "RGB").save(image)
+            video.write_bytes(b"not-a-real-video")
+            # 应用级拖放：当前为字幕页，图片/视频都应填入输入路径
+            self.assertTrue(self.app._on_drop_paths([str(image)]))
+            self.assertEqual(tab.input_picker.get(), str(image))
+            self.assertTrue(tab.on_drop_paths([str(video)]))
+            self.assertEqual(tab.input_picker.get(), str(video))
+            # 非媒体扩展名拒绝
+            other = root / "notes.txt"
+            other.write_text("x", encoding="utf-8")
+            self.assertFalse(tab.on_drop_paths([str(other)]))
+
     def test_validation_errors_shown(self):
         tab = self._tab()
         tab.input_picker.set("")

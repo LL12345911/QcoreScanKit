@@ -357,9 +357,146 @@ def ensure_build_venv(python_cmd: list[str], target: str, arch: str, recreate: b
     run([str(py), "-m", "pip", "install", "--upgrade", "pip", "wheel", "setuptools"])
     log("安装打包工具（PyInstaller）")
     run([str(py), "-m", "pip", "install", "-r", str(PACKAGING_DIR / "requirements-build.txt")])
-    log("安装项目与运行依赖（PySide6 / NumPy / Pillow）到构建环境")
+    log("安装项目与运行依赖（PySide6 / NumPy / Pillow / OpenCV）到构建环境")
     run([str(py), "-m", "pip", "install", "--no-build-isolation", str(ROOT)])
     return py
+
+
+def _ffmpeg_binary_names(target: str) -> tuple[str, str]:
+    if target == "windows":
+        return "ffmpeg.exe", "ffprobe.exe"
+    return "ffmpeg", "ffprobe"
+
+
+def stage_native_ffmpeg(target: str, arch: str) -> Path:
+    """为本机 PyInstaller 构建准备 ffmpeg/ffprobe：环境变量/内置缓存/系统 PATH。"""
+    ff_name, fp_name = _ffmpeg_binary_names(target)
+    dest = BUILD_DIR / "ffmpeg" / f"{target}-{arch}"
+    env_dir = os.environ.get("QCORE_FFMPEG_DIR", "").strip()
+    found: list[Path] = []
+    for base, exe_name in (("ffmpeg", ff_name), ("ffprobe", fp_name)):
+        candidates: list[Path] = []
+        env_direct = os.environ.get(f"QCORE_{base.upper()}", "").strip()
+        if env_direct:
+            candidates.append(Path(env_direct))
+        if env_dir:
+            candidates.append(Path(env_dir) / exe_name)
+        cached = CACHE_DIR / "ffmpeg" / f"{target}-{arch}" / exe_name
+        candidates.append(cached)
+        source = next((p for p in candidates if p.is_file()), None)
+        if source is None:
+            which_name = "ffprobe" if base == "ffprobe" else "ffmpeg"
+            found_which = shutil.which(which_name)
+            if found_which:
+                source = Path(found_which)
+        if source is None:
+            raise SystemExit(
+                f"打包需要 {exe_name}：请安装 ffmpeg，或设置 QCORE_FFMPEG_DIR 指向包含 ffmpeg/ffprobe 的目录"
+            )
+        found.append(source)
+    if dest.exists():
+        shutil.rmtree(dest, ignore_errors=True)
+    dest.mkdir(parents=True, exist_ok=True)
+    for source in found:
+        target_path = dest / source.name
+        if target_path.exists():
+            continue
+        shutil.copy2(source, target_path)
+        target_path.chmod(target_path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+    if target == "macos" and shutil.which("otool") and shutil.which("install_name_tool"):
+        _relocate_macos_ffmpeg(dest)
+    return dest
+
+
+def _otool_dependencies(binary: Path) -> list[str]:
+    proc = subprocess.run(["otool", "-L", str(binary)], capture_output=True, text=True)
+    if proc.returncode != 0:
+        return []
+    deps: list[str] = []
+    for line in proc.stdout.splitlines()[1:]:
+        dep = line.strip().split(" (compatibility", 1)[0].strip()
+        if dep and not dep.startswith(("/usr/lib/", "/System/Library/")):
+            deps.append(dep)
+    return deps
+
+
+def _relocate_macos_ffmpeg(stage_dir: Path) -> None:
+    """递归复制 ffmpeg/ffprobe 的非系统动态库，并用 install_name_tool 改为 @loader_path 相对引用。"""
+    lib_dir = stage_dir / "lib"
+    lib_dir.mkdir(parents=True, exist_ok=True)
+    binaries = [stage_dir / "ffmpeg", stage_dir / "ffprobe"]
+    queue: list[tuple[Path, bool]] = [(p, False) for p in binaries if p.is_file()]
+    copied: dict[str, str] = {}
+    seen_files: set[str] = set()
+    processed: list[Path] = []
+    while queue:
+        target, is_lib = queue.pop(0)
+        key = str(target.resolve()) if target.exists() else str(target)
+        if key in seen_files:
+            continue
+        seen_files.add(key)
+        target.chmod(target.stat().st_mode | stat.S_IWUSR | stat.S_IXUSR | stat.S_IRUSR)
+        if is_lib:
+            subprocess.run(["install_name_tool", "-id", f"@loader_path/{target.name}", str(target)],
+                           capture_output=True)
+        deps = _otool_dependencies(target)
+        prefix = "@loader_path/" if is_lib else "@loader_path/lib/"
+        for dep in deps:
+            name = Path(dep).name
+            new_ref = f"{prefix}{name}"
+            dep_path = Path(dep)
+            if dep.startswith("@loader_path/") or dep.startswith("@rpath/") or dep.startswith("@executable_path/"):
+                continue
+            if not dep_path.is_file():
+                continue
+            bundled = lib_dir / name
+            if name not in copied:
+                shutil.copy2(dep_path, bundled)
+                bundled.chmod(bundled.stat().st_mode | stat.S_IWUSR | stat.S_IXUSR | stat.S_IRUSR)
+                copied[name] = new_ref
+                queue.append((bundled, True))
+            subprocess.run(["install_name_tool", "-change", dep, new_ref, str(target)],
+                           capture_output=True)
+        processed.append(target)
+    if processed and shutil.which("codesign"):
+        for lib in sorted(lib_dir.glob("*.dylib")):
+            subprocess.run(["codesign", "--force", "--sign", "-", str(lib)],
+                           capture_output=True, check=False)
+        for binary in binaries:
+            if binary.is_file():
+                subprocess.run(["codesign", "--force", "--sign", "-", str(binary)],
+                               capture_output=True, check=False)
+    log(f"macOS ffmpeg 动态库随包整理完成：{len(copied)} 个依赖库")
+
+
+def _verify_native_bundle_tools(artifact: Path, target: str) -> None:
+    ff_name, fp_name = _ffmpeg_binary_names(target)
+    found_tools: set[str] = set()
+    found_cv2 = False
+    for item in artifact.rglob("*"):
+        if item.is_dir():
+            if item.name == "cv2":
+                found_cv2 = True
+            continue
+        if item.parent.name == "ffmpeg" and item.name in (ff_name, fp_name):
+            found_tools.add(item.name)
+            if os.name != "nt":
+                try:
+                    item.chmod(item.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+                except OSError:
+                    pass
+        if item.name == "cv2" or item.name.startswith("cv2.") or item.name.startswith("cv2-"):
+            found_cv2 = True
+    missing = []
+    if ff_name not in found_tools:
+        missing.append(f"ffmpeg/{ff_name}")
+    if fp_name not in found_tools:
+        missing.append(f"ffmpeg/{fp_name}")
+    if not found_cv2:
+        missing.append("cv2（OpenCV）")
+    if missing:
+        raise SystemExit("应用产物校验失败，缺少：" + "、".join(missing))
+    log("产物包含 ffmpeg/ffprobe 与 OpenCV（cv2）")
 
 
 def ensure_icons(py: Path) -> None:
@@ -393,6 +530,9 @@ def build_native(py: Path, target: str, arch: str, out_base: Path) -> Path:
     out_dir.mkdir(parents=True, exist_ok=True)
     work_dir.mkdir(parents=True, exist_ok=True)
 
+    ffmpeg_stage = stage_native_ffmpeg(target, arch)
+    env = pyinstaller_env()
+    env["QCORE_FFMPEG_DIR"] = str(ffmpeg_stage)
     cmd = [
         str(py), "-m", "PyInstaller",
         "--noconfirm", "--clean",
@@ -400,12 +540,13 @@ def build_native(py: Path, target: str, arch: str, out_base: Path) -> Path:
         "--workpath", str(work_dir),
         str(PACKAGING_DIR / "QcoreToolkit.spec"),
     ]
-    run(cmd, cwd=ROOT, env=pyinstaller_env())
+    run(cmd, cwd=ROOT, env=env)
 
     if target == "macos":
         app = out_dir / "QcoreToolkit.app"
         if not app.exists():
             raise SystemExit(f"打包失败：未生成 {app}")
+        _verify_native_bundle_tools(app, target)
         if shutil.which("codesign"):
             log("Ad-hoc 签名应用")
             run(["codesign", "--force", "--deep", "--sign", "-", str(app)], check=False)
@@ -420,12 +561,14 @@ def build_native(py: Path, target: str, arch: str, out_base: Path) -> Path:
         exe = folder / "QcoreToolkit.exe"
         if not exe.exists():
             raise SystemExit(f"打包失败：未生成 {exe}")
+        _verify_native_bundle_tools(folder, target)
         return folder
 
     folder = out_dir / "QcoreToolkit"
     exe = folder / "QcoreToolkit"
     if not exe.exists():
         raise SystemExit(f"打包失败：未生成 {exe}")
+    _verify_native_bundle_tools(folder, target)
     log("验证应用可执行文件版本")
     run([str(exe), "--version"], check=False)
     return folder
@@ -513,11 +656,11 @@ def install_runtime_env(target: str, arch: str, runtime_dir: Path) -> None:
     specs = [f"python={py_version}"]
     if not wheel_pyside:
         specs.append("pyside6")
-    specs.extend(["numpy", "pillow"])
+    specs.extend(["numpy", "pillow", "py-opencv", "ffmpeg"])
     if wheel_pyside:
         specs.append("pip")
     spec_file.write_text("\n".join(specs) + "\n", encoding="utf-8")
-    log(f"创建目标平台运行时（{plat}，Python {py_version} + PySide6 + NumPy + Pillow）")
+    log(f"创建目标平台运行时（{plat}，Python {py_version} + PySide6 + NumPy + Pillow + OpenCV + ffmpeg）")
     run([
         str(mm), "create", "--yes", "--no-rc", "--platform", plat,
         "--prefix", str(runtime_dir), "-c", "conda-forge",
@@ -723,6 +866,24 @@ def _runtime_site_packages(runtime_dir: Path) -> Path | None:
     return None
 
 
+def _runtime_ffmpeg_dir(runtime_dir: Path, target: str) -> Path | None:
+    names = _ffmpeg_binary_names(target)
+    for sub in ("bin", "usr/bin", "Library/bin"):
+        directory = runtime_dir / sub
+        if all((directory / name).is_file() for name in names):
+            return directory
+    return None
+
+
+def _runtime_has_cv2(runtime_dir: Path) -> bool:
+    site = _runtime_site_packages(runtime_dir)
+    if site is None:
+        return False
+    if (site / "cv2").exists():
+        return True
+    return any(site.glob("cv2*.so")) or any(site.glob("cv2*.pyd"))
+
+
 def _install_launch_hook(runtime_dir: Path) -> None:
     site_packages = _runtime_site_packages(runtime_dir)
     if site_packages is None:
@@ -750,6 +911,8 @@ ALPINE_RUNTIME_ROOTS = [
     "python3",
     "py3-numpy",
     "py3-pillow",
+    "py3-opencv",
+    "ffmpeg",
     "py3-pyside6",
     "py3-shiboken6",
     "qt6-qtbase",
@@ -1322,6 +1485,10 @@ def verify_musl_bundle(artifact: Path, arch: str) -> None:
     missing = [str(p) for p in required if not p.exists()]
     if missing:
         raise SystemExit("Alpine musl 产物校验失败，缺少：\n  " + "\n  ".join(missing))
+    if _runtime_ffmpeg_dir(runtime, "linux-musl") is None:
+        raise SystemExit("Alpine musl 产物缺少 ffmpeg/ffprobe（usr/bin）")
+    if not _runtime_has_cv2(runtime):
+        raise SystemExit("Alpine musl 产物缺少 OpenCV（cv2）")
     missing_libs = _find_missing_musl_elf_deps(runtime)
     if missing_libs:
         raise SystemExit(
@@ -1352,6 +1519,8 @@ def build_cross(target: str, arch: str, out_base: Path) -> Path:
         and (staging / ".runtime-ready").exists()
         and runtime_dir.exists()
         and _runtime_site_packages(runtime_dir) is not None
+        and _runtime_ffmpeg_dir(runtime_dir, target) is not None
+        and _runtime_has_cv2(runtime_dir)
     )
     if runtime_ready:
         log(f"复用已下载的目标平台运行时缓存：{runtime_dir}")
@@ -1510,6 +1679,11 @@ def verify_cross_bundle(target: str, artifact: Path, arch: str) -> None:
     missing = [str(p) for p in required if not p.exists()]
     if missing:
         raise SystemExit("跨平台产物校验失败，缺少：\n  " + "\n  ".join(missing))
+    runtime_dir = bundle / "runtime"
+    if _runtime_ffmpeg_dir(runtime_dir, target) is None:
+        raise SystemExit("跨平台产物缺少 ffmpeg/ffprobe（runtime/bin 或 Library/bin）")
+    if not _runtime_has_cv2(runtime_dir):
+        raise SystemExit("跨平台产物缺少 OpenCV（cv2）")
     # Qt 插件可能位于 PySide6 轮子内的 PySide6/plugins、PySide6/Qt/plugins，
     # 或 conda-forge 的 runtime/plugins、lib/qt6/plugins、Windows Library/lib/qt6/plugins。
     plugin_candidates = [

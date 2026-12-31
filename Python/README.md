@@ -378,7 +378,7 @@ python3 -m qcore_watermark subtitle-remove-video in.mp4 -o out.mp4 -r 20,20,100,
 | 提取水印 | 自动（DCT → 盲水印/扩展）、仅固定帧盲水印、仅标准 DCT（含四方向旋转回退）、多层提取（标准 DCT + 抗攻击盲水印）；支持几何搜索兜底（±5° 旋转/裁剪/留白/缩放）与置信图/篡改定位；图片路径校验与预览；可展开盲水印高级参数（d1/d2/passwordImage/passwordWatermark/fastMode/lumaOnly/adaptiveStrength/visibilityOptimized/textureVisibility/frameEcc/saturationHeadroom/highlightHeadroom/downscaleRobust）；内联错误与跳转恢复/攻击页；复制文本、复制结果 JSON、保存 JSON、清空 |
 | 盲水印 / 自由水印 | 固定帧盲水印生成/提取（默认空白载体或已有图片；载荷支持 UTF-8 文本或任意二进制文件，最多 58 字节，开启 frameEcc 为 44 字节；提取二进制可保存 .bin）；自由水印支持原始字符串、0/1 比特流、整张灰度水印图片、任意二进制文件（按原始字节展开为比特）的嵌入与提取，自动回填提取 bitCount/宽高，并支持将提取的二进制数据保存到本地；**生成水印主页面**提供“水印载荷类型”下拉框（文本 / 水印图片 / 二进制文件）并实时显示自由水印比特容量；**提取水印主页面**提供“自由水印提取（水印图片 / 二进制文件）”区域，支持填写水印宽高或 bitCount、预览还原的水印图并保存图片/`.bin`；盲水印/自由水印页同步保留完整高级参数（visibilityOptimized / textureVisibility / frameEcc / saturationHeadroom / highlightHeadroom / downscaleRobust） |
 | 文本水印 | 纯文本零宽字符（U+2060 / U+FEFF）盲水印嵌入与提取：支持密码、插入位置（末尾/开头/随机）、冗余副本（1–9 份，局部破坏后仍可恢复）、嵌入前清理旧标记；含水印文本框可直接编辑/粘贴/复制，结果面板展示载荷类型、字节数、帧版本与置信度 |
-| 字幕移除 | 图片/视频硬字幕或局部遮挡文字区域修复：手填多个 `X,Y,W,H` 区域或外部检测后端；修复后端 classical（纯 NumPy）/ opencv（TELEA）/ external（外部命令适配器）；视频采用 ffmpeg 流式管道，保留原分辨率、帧率与音轨，支持 CRF/preset、掩码外扩、采样步长、场景阈值、后台进度与取消 |
+| 字幕移除 | 支持拖入图片/视频文件到输入框或本页；图片/视频硬字幕或局部遮挡文字区域修复：手填多个 `X,Y,W,H` 区域或外部检测后端；修复后端 classical（纯 NumPy）/ opencv（TELEA）/ external（外部命令适配器）；视频采用 ffmpeg 流式管道，保留原分辨率、帧率与音轨，支持 CRF/preset、掩码外扩、采样步长、场景阈值、后台进度与取消 |
 | 接口批量提取 | 支持两种数据来源：① 接口分页：自动遍历接口所有分页并批量提取图片水印（请求地址支持 `{page}`、`{page_size}`、`{offset}` 占位符，自动/占位符/查询参数/不分页四种模式，支持 GET/POST、自定义请求头、POST JSON 请求体、超时重试；分页可在空页、重复页、总页数字段、总记录数字段、`hasMore` 字段、最大页数或最大图片数时停止；地址中的空格/中文/控制字符会自动编码（例如日期时间 `2026-12-31 23:59:59` 编码为 `2026-12-31%2023%3A59%3A59`）；数据列表字段路径与图片 URL 字段支持点号/下标/方括号键，字段值可包含多个 URL（按分隔符拆分，支持 `\n`/`\t`/空格，数组自动展开），相对地址自动补全并全局去重；支持“解析第一页预览”校验字段配置，后台并发下载并自动提取 DCT/盲水印/扩展水印，结果列表支持只看失败/已取消、只看成功、选中查看对应图片预览（本地缩略图缓存）、完整水印文本（加高文本区可显示更多内容）与算法/置信度/尺寸/错误详情、一键复制水印文本/图片 URL/完整结果、双击复制、复制全部水印文本、导出 JSON/CSV；导出后界面持续显示导出文件路径，提供“打开文件”和“打开所在目录”按钮并自动在文件管理器中定位导出文件；下载的原始图片保存在临时缓存中，支持选中后“保存图片…”另存为本地文件，以及“保存全部图片…”批量保存到指定目录（自动按 URL 文件名命名并避免重名覆盖），导出的 JSON/CSV 不包含内部临时路径；② URL 文本：直接粘贴图片 URL（每行一个或任意包含链接的文本，支持【】括注与中文标点，完整保留 URL 内的括号如 V1.0(1)、(UU18)，自动识别 http/https 链接并去重），可一键从剪贴板粘贴、实时显示识别数量，复用并发/超时/请求头/最大图片数设置下载并提取，结果预览、复制与 JSON/CSV 导出与接口模式一致；配置自动持久化 |
 | 攻击模拟 | 覆盖 crop、crop_pixels、resize、bright、shelter、salt_pepper、rotate、rotate_resize（旋转+缩放，带纯色填充角）、cut_height、cut_width、cut_screenshot、pad_to_size、tile_to_size；轻度/中度/重度参数预设；可开启攻击后自动提取验证；内联错误；复制结果 JSON、打开输出文件；攻击历史表格（只看失败/异常、只看成功、导出历史 JSON、清空历史、双击打开输出/复制文本） |
 | 几何恢复 | 无原图裁剪自动恢复（普通 / rotation-aware / 超时秒数）、无原图缩放+旋转联合搜索（超时秒数、允许放大还原；输出还原尺寸/旋转角/90° 整转次数/横带得分、还原图预览与提取结果）、旋转自动恢复、透视自动恢复、原图+模板裁剪匹配（minScale/maxScale/searchCount）、手动旋转/透视恢复；模式说明与内联错误/建议；恢复图保存提示、复制/导出恢复 JSON |
@@ -440,7 +440,10 @@ def register(api):
 
 ## 打包为独立桌面应用（macOS / Windows / Linux glibc / Linux musl）
 
-可将 PySide6 图形界面打包为自带 Python 解释器、PySide6/Qt、NumPy、Pillow 的独立应用，目标机器**无需安装 Python 或任何环境**，解压即用。
+可将 PySide6 图形界面打包为自带 Python 解释器、PySide6/Qt、NumPy、Pillow、OpenCV（`opencv-python-headless`）、ffmpeg/ffprobe 的独立应用，目标机器**无需安装 Python、ffmpeg 或任何环境**，解压即用。
+
+- 原生构建会自动把系统 `ffmpeg`/`ffprobe` 带入产物（可通过 `QCORE_FFMPEG_DIR` 指定包含两个二进制的目录）；macOS 构建会递归重定位 ffmpeg 非系统动态库为 `@loader_path` 相对引用，避免依赖构建机 Homebrew 路径；
+- 跨平台构建会在运行时中自动安装 `ffmpeg` 与 `py-opencv`（musl 使用 `ffmpeg` + `py3-opencv` APK），产物校验同时检查 `ffmpeg/ffprobe` 与 `cv2` 是否存在；运行时 `_ffmpeg.py` 会优先解析随包二进制，再回退环境变量/系统 PATH。
 
 ```bash
 cd Python

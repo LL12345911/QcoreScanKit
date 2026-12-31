@@ -12,12 +12,47 @@ import re
 import sys
 from pathlib import Path
 
-from PyInstaller.utils.hooks import collect_submodules
+from PyInstaller.utils.hooks import collect_all, collect_submodules
 
 SPEC_DIR = Path(SPECPATH).resolve()
 PROJECT_ROOT = SPEC_DIR.parent
 DIST_ROOT = Path(os.environ.get("QCORE_DIST", str(PROJECT_ROOT / "dist")))
 APP_NAME = "QcoreToolkit"
+
+
+def _collect_cv2():
+    try:
+        datas, binaries, hidden = collect_all("cv2")
+    except Exception as exc:  # noqa: BLE001
+        raise SystemExit(f"打包需要 opencv-python-headless（cv2），但未找到可用安装：{exc}") from exc
+    if not binaries and not datas and not hidden:
+        raise SystemExit("打包需要 opencv-python-headless（cv2），但 collect_all('cv2') 未收集到任何文件")
+    return datas, binaries, hidden
+
+
+def _collect_ffmpeg():
+    stage = os.environ.get("QCORE_FFMPEG_DIR", "").strip()
+    if not stage:
+        raise SystemExit("缺少环境变量 QCORE_FFMPEG_DIR：打包必须带入 ffmpeg/ffprobe")
+    stage_dir = Path(stage)
+    names = ("ffmpeg.exe", "ffprobe.exe") if sys.platform == "win32" else ("ffmpeg", "ffprobe")
+    for name in names:
+        if not (stage_dir / name).is_file():
+            raise SystemExit(f"ffmpeg 打包目录缺少 {name}：{stage_dir}")
+    # 作为 datas 原样复制到 ffmpeg/ 目录树（含 macOS 重定位后的 lib/），避免 PyInstaller
+    # 二次改写 @loader_path 相对依赖；可执行权限由 packaging/package.py 在产物中补回。
+    entries = []
+    for item in stage_dir.rglob("*"):
+        if not item.is_file():
+            continue
+        rel = item.relative_to(stage_dir)
+        dest = Path("ffmpeg") / rel.parent
+        entries.append((str(item), str(dest)))
+    return entries
+
+
+CV2_DATAS, CV2_BINARIES, CV2_HIDDEN = _collect_cv2()
+FFMPEG_DATAS = _collect_ffmpeg()
 
 
 def _read_version() -> str:
@@ -36,7 +71,7 @@ HIDDEN_IMPORTS = collect_submodules("qcore_watermark") + [
     "PySide6.QtCore",
     "PySide6.QtGui",
     "PySide6.QtWidgets",
-]
+] + list(CV2_HIDDEN)
 
 icon_path = ""
 if sys.platform == "darwin":
@@ -54,8 +89,8 @@ gui_datas = [(str(GUI_ASSETS), "qcore_watermark/gui/assets")] if GUI_ASSETS.is_d
 a = Analysis(
     [str(SPEC_DIR / "launch_gui.py")],
     pathex=[str(PROJECT_ROOT)],
-    binaries=[],
-    datas=gui_datas,
+    binaries=list(CV2_BINARIES),
+    datas=list(gui_datas) + list(CV2_DATAS) + list(FFMPEG_DATAS),
     hiddenimports=HIDDEN_IMPORTS,
     hookspath=[],
     hooksconfig={},

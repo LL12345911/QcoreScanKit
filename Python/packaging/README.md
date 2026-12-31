@@ -1,6 +1,8 @@
 # Qcore 工具集打包说明
 
-把 `Python/` 下的 **PySide6** 图形界面打包成**自带运行环境的独立桌面应用**：成品内已包含 Python 解释器、PySide6/Qt、NumPy、Pillow 与项目源码，终端用户**无需安装 Python、pip 或任何依赖**，解压即可使用。Linux 目标额外自动生成 `.deb`、`.rpm`、`.apk`、`.pkg.tar.zst` 原生安装包。
+把 `Python/` 下的 **PySide6** 图形界面打包成**自带运行环境的独立桌面应用**：成品内已包含 Python 解释器、PySide6/Qt、NumPy、Pillow、OpenCV（`opencv-python-headless`）、ffmpeg/ffprobe 与项目源码，终端用户**无需安装 Python、pip、ffmpeg 或任何依赖**，解压即可使用。Linux 目标额外自动生成 `.deb`、`.rpm`、`.apk`、`.pkg.tar.zst` 原生安装包。
+
+- ffmpeg/ffprobe：本机 PyInstaller 构建会自动从系统 PATH 准备二进制（也可用 `QCORE_FFMPEG_DIR` 指定目录；macOS 会自动复制并把非系统动态库改写为 `@loader_path` 相对引用）；跨平台构建自动在运行时中加入 `ffmpeg`/`py-opencv`（Alpine 为 `ffmpeg` + `py3-opencv`），并在打包校验阶段确认 `ffmpeg/ffprobe` 与 `cv2` 均存在。
 
 ## 一、关键能力：一个平台生成多平台、多 CPU、多 Linux 发行版应用包
 

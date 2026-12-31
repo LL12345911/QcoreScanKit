@@ -23,6 +23,7 @@ from typing import Callable, Optional, Sequence
 from PIL import Image
 
 from . import blind
+from ._ffmpeg import resolve_ffmpeg_tool, tool_available
 from .animated import AnimatedExtractResult
 from .errors import BlindWatermarkOptions, ERR_INVALID_ARGUMENT, QCWatermarkError
 
@@ -40,8 +41,10 @@ class VideoInfo:
 
 
 def is_ffmpeg_available(ffmpeg: str = "ffmpeg", ffprobe: str = "ffprobe") -> bool:
-    """检查本机是否同时具备 ffmpeg 与 ffprobe。"""
-    return bool(shutil.which(ffmpeg) and shutil.which(ffprobe))
+    """检查是否同时具备 ffmpeg 与 ffprobe（含随应用打包的二进制）。"""
+    ff = resolve_ffmpeg_tool(ffmpeg, "ffmpeg")
+    fp = resolve_ffmpeg_tool(ffprobe, "ffprobe")
+    return bool(tool_available(ff) and tool_available(fp))
 
 
 def _run(cmd: Sequence[str]) -> subprocess.CompletedProcess:
@@ -54,7 +57,8 @@ def _run(cmd: Sequence[str]) -> subprocess.CompletedProcess:
 
 def probe_video(path, ffprobe: str = "ffprobe") -> VideoInfo:
     """读取视频分辨率、帧率、帧数、时长与是否含音轨。"""
-    if not shutil.which(ffprobe):
+    ffprobe = resolve_ffmpeg_tool(ffprobe, "ffprobe")
+    if not tool_available(ffprobe):
         raise QCWatermarkError(ERR_INVALID_ARGUMENT, "未找到 ffprobe，请先安装 ffmpeg。")
     cmd = [
         ffprobe, "-v", "error", "-select_streams", "v:0",
@@ -121,6 +125,8 @@ def embed_video(input_path, output_path, payload: str, opts: Optional[BlindWater
     """
     if not is_ffmpeg_available(ffmpeg, ffprobe):
         raise QCWatermarkError(ERR_INVALID_ARGUMENT, "未找到 ffmpeg/ffprobe，请先安装 ffmpeg。")
+    ffmpeg = resolve_ffmpeg_tool(ffmpeg, "ffmpeg")
+    ffprobe = resolve_ffmpeg_tool(ffprobe, "ffprobe")
     info = probe_video(input_path, ffprobe)
     resolved = opts if opts is not None else BlindWatermarkOptions(visibility_optimized=True)
     with tempfile.TemporaryDirectory(prefix="qcore_wm_video_") as tmp:
@@ -162,6 +168,7 @@ def extract_video(input_path, opts: Optional[BlindWatermarkOptions] = None,
     """
     if not is_ffmpeg_available(ffmpeg, ffprobe):
         raise QCWatermarkError(ERR_INVALID_ARGUMENT, "未找到 ffmpeg/ffprobe，请先安装 ffmpeg。")
+    ffmpeg = resolve_ffmpeg_tool(ffmpeg, "ffmpeg")
     resolved = opts if opts is not None else BlindWatermarkOptions(visibility_optimized=True)
     with tempfile.TemporaryDirectory(prefix="qcore_wm_video_") as tmp:
         frames_dir = Path(tmp)

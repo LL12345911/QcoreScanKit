@@ -58,7 +58,7 @@ class SubtitleTab(BaseTab):
         in_card.body.addWidget(self.output_picker)
         tip = make_label(
             "说明\n"
-            "• 只对指定区域/检测到的文字区域做修复，掩码外像素保持不变。\n"
+            "• 可直接把视频/图片文件拖入本页或输入框；只对指定区域/检测到的文字区域做修复，掩码外像素保持不变。\n"
             "• 视频采用 ffmpeg 流式管道处理，中间帧不落盘，默认保留原音轨与分辨率帧率。\n"
             "• 默认 classical 后端为纯 NumPy 修复；opencv 后端需本机已安装 opencv-python；"
             "external 后端通过外部命令传入 frame.png、mask.png、output.png。",

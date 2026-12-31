@@ -26,6 +26,7 @@ from typing import Callable, Optional, Protocol, runtime_checkable
 import numpy as np
 from PIL import Image, ImageFilter
 
+from ._ffmpeg import resolve_ffmpeg_tool
 from .errors import ERR_CANCELLED, ERR_IMAGE_WRITE, ERR_INVALID_ARGUMENT, QCWatermarkError
 from .video import is_ffmpeg_available, probe_video
 
@@ -614,13 +615,15 @@ def remove_subtitle_video(input_path, output_path,
     _validate_options(options)
     if not is_ffmpeg_available(options.ffmpeg, options.ffprobe):
         raise QCWatermarkError(ERR_INVALID_ARGUMENT, "未找到 ffmpeg/ffprobe，请先安装 ffmpeg。")
+    ffmpeg = resolve_ffmpeg_tool(options.ffmpeg, "ffmpeg")
+    ffprobe = resolve_ffmpeg_tool(options.ffprobe, "ffprobe")
     source = Path(input_path)
     target = Path(output_path)
     if not source.exists():
         raise FileNotFoundError(str(source))
     if source.resolve() == target.resolve():
         raise QCWatermarkError(ERR_INVALID_ARGUMENT, "输出路径不能与输入路径相同")
-    info = probe_video(source, options.ffprobe)
+    info = probe_video(source, ffprobe)
     if info.width <= 0 or info.height <= 0:
         raise QCWatermarkError(ERR_INVALID_ARGUMENT, "无法读取视频分辨率")
     detector = get_subtitle_detector(options)
@@ -650,12 +653,12 @@ def remove_subtitle_video(input_path, output_path,
         encoder = None
         try:
             decoder = subprocess.Popen(
-                [options.ffmpeg, "-v", "error", "-i", str(source), "-map", "0:v:0",
+                [ffmpeg, "-v", "error", "-i", str(source), "-map", "0:v:0",
                  "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
                 stdout=subprocess.PIPE, stderr=dec_err,
             )
             encoder = subprocess.Popen(
-                [options.ffmpeg, "-y", "-v", "error", "-f", "rawvideo",
+                [ffmpeg, "-y", "-v", "error", "-f", "rawvideo",
                  "-pix_fmt", "rgb24", "-s", f"{info.width}x{info.height}",
                  "-framerate", str(fps), "-i", "-", "-an",
                  "-c:v", "libx264", "-preset", str(options.preset),
@@ -725,7 +728,7 @@ def remove_subtitle_video(input_path, output_path,
             encoder = None
             if options.preserve_audio and info.has_audio:
                 base_mux = [
-                    options.ffmpeg, "-y", "-v", "error", "-i", str(temp_video),
+                    ffmpeg, "-y", "-v", "error", "-i", str(temp_video),
                     "-i", str(source), "-map", "0:v:0", "-map", "1:a:0",
                     "-c:v", "copy", "-shortest",
                 ]
