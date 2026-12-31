@@ -12,7 +12,7 @@ import numpy
 import PySide6
 from PySide6.QtCore import Qt, QTimer, qVersion
 from PySide6.QtWidgets import (
-    QCheckBox, QFileDialog, QHBoxLayout, QLabel, QMessageBox, QSpinBox, QWidget,
+    QCheckBox, QFileDialog, QGridLayout, QHBoxLayout, QLabel, QMessageBox, QSpinBox, QWidget,
 )
 
 from .. import __version__
@@ -185,6 +185,20 @@ class SettingsTab(BaseTab):
         settings.body.addWidget(self.check_text)
         self._loading_settings = False
         body.addWidget(settings)
+
+        # 导航栏条目显示/隐藏
+        nav_card = Card("导航栏条目")
+        nav_hint = make_label("勾选需要在左侧导航栏显示的条目；取消勾选后条目会自动隐藏，整组都隐藏时分类标题一并隐藏。", "hint")
+        nav_hint.setWordWrap(True)
+        nav_card.body.addWidget(nav_hint)
+        self.nav_items_container = QWidget()
+        self.nav_items_grid = QGridLayout(self.nav_items_container)
+        self.nav_items_grid.setContentsMargins(0, 0, 0, 0)
+        self.nav_items_grid.setHorizontalSpacing(18)
+        self.nav_items_grid.setVerticalSpacing(6)
+        self.nav_item_checkboxes: dict[str, QCheckBox] = {}
+        nav_card.body.addWidget(self.nav_items_container)
+        body.addWidget(nav_card)
         body.addStretch(1)
 
     # ------------------------------------------------------------------ 设置
@@ -253,6 +267,48 @@ class SettingsTab(BaseTab):
             return
         self.config.update_section("update", auto_check=bool(checked))
         self.config.save()
+
+    # ------------------------------------------------------------------ 导航栏条目显隐
+    def refresh_nav_visibility_items(self) -> None:
+        """按当前导航条目重建显示/隐藏复选框。"""
+        if not hasattr(self, "nav_items_grid"):
+            return
+        while self.nav_items_grid.count():
+            item = self.nav_items_grid.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.setParent(None)
+                widget.deleteLater()
+        self.nav_item_checkboxes = {}
+        keys = list(getattr(self.app, "nav_buttons", {}).keys())
+        if not keys:
+            keys = list(getattr(self.app, "tab_instances", {}).keys())
+        if not keys:
+            return
+        is_visible = getattr(self.app, "is_nav_item_visible", None)
+        cols = 2 if len(keys) > 8 else 1
+        self._loading_settings = True
+        try:
+            for index, key in enumerate(keys):
+                title = getattr(self.app, "tab_titles", {}).get(key, key)
+                checkbox = QCheckBox(title)
+                desc = getattr(self.app, "tab_descriptions", {}).get(key, "")
+                if desc:
+                    checkbox.setToolTip(desc)
+                checkbox.setChecked(bool(is_visible(key)) if callable(is_visible) else True)
+                checkbox.toggled.connect(
+                    lambda checked, k=key: self._on_nav_item_toggled(k, checked))
+                self.nav_items_grid.addWidget(checkbox, index // cols, index % cols)
+                self.nav_item_checkboxes[key] = checkbox
+        finally:
+            self._loading_settings = False
+
+    def _on_nav_item_toggled(self, key: str, checked: bool) -> None:
+        if getattr(self, "_loading_settings", False) or self.config is None:
+            return
+        setter = getattr(self.app, "set_nav_item_visible", None)
+        if callable(setter):
+            setter(key, bool(checked), save=True)
 
     def _check_updates(self) -> None:
         if self._update_checking:
@@ -350,8 +406,9 @@ class SettingsTab(BaseTab):
             return
         reply = QMessageBox.question(
             self, "恢复所有默认设置",
-            "将把所有自定义设置恢复为默认值：主题、侧边栏宽度与收起状态、导航分类折叠状态、窗口尺寸、"
-            "默认输出目录、最近目录、插件自定义目录与环境变量、自动检查更新以及各页签参数。\n是否继续？",
+            "将把所有自定义设置恢复为默认值：主题、侧边栏宽度与收起状态、导航分类折叠状态、"
+            "导航栏条目显示/隐藏状态、窗口尺寸、默认输出目录、最近目录、插件自定义目录与环境变量、"
+            "自动检查更新以及各页签参数。\n是否继续？",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )

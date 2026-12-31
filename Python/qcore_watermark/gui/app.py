@@ -290,6 +290,12 @@ class WatermarkApp(QMainWindow):
         self._nav_collapsed_groups: set[str] = {
             str(item).strip() for item in collapsed_groups if isinstance(item, str) and item.strip()
         }
+        hidden_items = layout_cfg.get("hidden_nav_items", [])
+        if not isinstance(hidden_items, (list, tuple, set)):
+            hidden_items = []
+        self._hidden_nav_items: set[str] = {
+            str(item).strip() for item in hidden_items if isinstance(item, str) and item.strip()
+        }
         self._sidebar_save_timer = QTimer(self)
         self._sidebar_save_timer.setSingleShot(True)
         self._sidebar_save_timer.setInterval(250)
@@ -317,8 +323,14 @@ class WatermarkApp(QMainWindow):
         self.refresh_plugins_ui()
 
         target = initial_tab or self.config.get("last_tab", "generate")
-        if target not in self.tab_instances:
-            target = "generate" if "generate" in self.tab_instances else next(iter(self.tab_instances))
+        if target not in self.tab_instances or not self.is_nav_item_visible(target):
+            visible_tabs = [key for key in self.tab_instances if self.is_nav_item_visible(key)]
+            if visible_tabs:
+                target = "generate" if "generate" in visible_tabs else visible_tabs[0]
+            elif "settings" in self.tab_instances:
+                target = "settings"
+            else:
+                target = next(iter(self.tab_instances))
         self._select_tab(target)
         self.setAcceptDrops(True)
 
@@ -790,8 +802,11 @@ class WatermarkApp(QMainWindow):
         self._sidebar_width = SIDEBAR_DEFAULT_WIDTH
         self._sidebar_collapsed = False
         self._nav_collapsed_groups.clear()
+        self._hidden_nav_items.clear()
         for title in list(self._nav_group_widgets):
             self._apply_nav_group_state(title)
+        self._apply_nav_visibility()
+        self._refresh_settings_nav_items()
         self._apply_sidebar_state(save=save)
 
     # ------------------------------------------------------------------ 导航分类折叠
@@ -831,6 +846,47 @@ class WatermarkApp(QMainWindow):
 
     def is_nav_group_collapsed(self, title: str) -> bool:
         return title in self._nav_collapsed_groups
+
+    # ------------------------------------------------------------------ 导航条目显隐
+    def is_nav_item_visible(self, key: str) -> bool:
+        return key not in self._hidden_nav_items
+
+    def _apply_nav_visibility(self) -> None:
+        for key, button in self.nav_buttons.items():
+            button.setVisible(key not in self._hidden_nav_items)
+        for title, holder in self._nav_group_widgets.items():
+            visible = any(
+                key not in self._hidden_nav_items and self._nav_group_for_tab(key) == title
+                for key in self.nav_buttons
+            )
+            holder.setVisible(visible)
+            if visible:
+                self._apply_nav_group_state(title)
+
+    def set_nav_item_visible(self, key: str, visible: bool, save: bool = True) -> None:
+        if key not in self.tab_instances and key not in self.nav_buttons:
+            return
+        visible = bool(visible)
+        changed = (key in self._hidden_nav_items) if visible else (key not in self._hidden_nav_items)
+        if visible:
+            self._hidden_nav_items.discard(key)
+        else:
+            self._hidden_nav_items.add(key)
+        if not changed:
+            return
+        self._apply_nav_visibility()
+        if save:
+            self.config.update_section("layout", hidden_nav_items=sorted(self._hidden_nav_items))
+            self.config.save()
+
+    def _refresh_settings_nav_items(self) -> None:
+        settings_tab = self.tab_instances.get("settings")
+        refresh = getattr(settings_tab, "refresh_nav_visibility_items", None)
+        if callable(refresh):
+            try:
+                refresh()
+            except Exception as exc:  # noqa: BLE001
+                self.log(f"刷新导航栏条目设置失败：{exc}")
 
     def _nav_group_for_tab(self, key: str) -> Optional[str]:
         group = TAB_GROUPS.get(key)
@@ -948,6 +1004,8 @@ class WatermarkApp(QMainWindow):
                 shortcut = shortcuts.get(key, "")
                 tooltip = f"{desc}\n快捷键：{shortcut}" if shortcut else desc
                 self._add_nav_button(key, self.tab_titles[key], tooltip, group=group_title)
+        self._apply_nav_visibility()
+        self._refresh_settings_nav_items()
 
     def _select_tab(self, key: str) -> None:
         if key not in self.tab_instances:
@@ -1056,6 +1114,8 @@ class WatermarkApp(QMainWindow):
             plugins_tab = self.tab_instances.get("plugins")
             if plugins_tab is not None and hasattr(plugins_tab, "refresh_view"):
                 plugins_tab.refresh_view()
+            self._apply_nav_visibility()
+            self._refresh_settings_nav_items()
         finally:
             self._refreshing_plugins = False
 

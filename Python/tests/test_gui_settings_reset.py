@@ -165,6 +165,35 @@ class GuiSettingsResetTests(unittest.TestCase):
         app._select_tab("generate")
         self.assertFalse(app.current_chip.isHidden())
 
+    def test_05_nav_item_visibility_settings_and_persistence(self):
+        app = self.app
+        app._select_tab("settings")
+        settings_tab = app.tab_instances["settings"]
+        self.assertIn("batch", settings_tab.nav_item_checkboxes)
+        # 取消勾选后隐藏对应导航按钮并写入配置。
+        checkbox = settings_tab.nav_item_checkboxes["batch"]
+        checkbox.setChecked(False)
+        self.assertTrue(app.nav_buttons["batch"].isHidden())
+        self.assertIn("batch", app.config.section("layout").get("hidden_nav_items", []))
+        from qcore_watermark.gui.config import GuiConfig
+        saved = GuiConfig(app.config.path)
+        self.assertIn("batch", saved.section("layout").get("hidden_nav_items", []))
+        # 整组全部隐藏时，分类容器一并隐藏。
+        group_title = app._nav_group_for_tab("batch")
+        group_keys = [k for k in app.nav_buttons if app._nav_group_for_tab(k) == group_title]
+        for key in group_keys:
+            app.set_nav_item_visible(key, False, save=True)
+        self.assertTrue(app._nav_group_widgets[group_title].isHidden())
+        for key in group_keys:
+            app.set_nav_item_visible(key, True, save=True)
+        self.assertFalse(app._nav_group_widgets[group_title].isHidden())
+        # 重新勾选后恢复显示并从隐藏列表移除。
+        checkbox = settings_tab.nav_item_checkboxes["batch"]
+        checkbox.setChecked(True)
+        self.assertFalse(app.nav_buttons["batch"].isHidden())
+        self.assertNotIn("batch", app.config.section("layout").get("hidden_nav_items", []))
+        app._select_tab("generate")
+
 
 if __name__ == "__main__":
     unittest.main()
