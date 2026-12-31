@@ -86,26 +86,26 @@ class GuiFeatureTests(unittest.TestCase):
         gen.height_spin.setValue(600)
         gen._update_capacity()
 
-    def test_03_about_self_check_and_reset_settings(self):
+    def test_03_settings_self_check_and_reset_settings(self):
         app = self.app
-        app._select_tab("about")
-        about = app.tab_instances["about"]
-        about._run_self_check()
-        text = about.check_text.toPlainText()
+        app._select_tab("settings")
+        settings = app.tab_instances["settings"]
+        settings._run_self_check()
+        text = settings.check_text.toPlainText()
         self.assertIn("[通过] PySide6", text)
         self.assertIn("[通过] 水印核心模块", text)
         self.assertIn("[通过] 盲水印模块", text)
         self.assertNotIn("[失败]", text)
         target = self.tmp_path / "default_out_from_picker"
-        about.default_out_picker.set(str(target))
+        settings.default_out_picker.set(str(target))
         self.assertEqual(app.config.get("default_output_dir") or "", str(target))
         with mock.patch("qcore_watermark.gui.tab_about.QMessageBox.question",
                         return_value=__import__("PySide6.QtWidgets", fromlist=["QMessageBox"]).QMessageBox.StandardButton.Yes):
-            about._reset_settings()
+            settings._reset_settings()
         self.assertEqual(app.config.get("default_output_dir") or "", "")
-        about._toggle_theme()
+        settings._toggle_theme()
         self.assertEqual(app.theme.name, "dark")
-        about._toggle_theme()
+        settings._toggle_theme()
         self.assertEqual(app.theme.name, "light")
 
     def test_04_console_history_persistence(self):
@@ -296,12 +296,12 @@ class GuiFeatureTests(unittest.TestCase):
         self.assertIn("hello-plugin", pt.result_text.toPlainText())
         pt._on_tool_error(RuntimeError("boom"), "trace")
         self.assertIn("boom", pt.result_text.toPlainText())
-        app._select_tab("about")
-        about = app.tab_instances["about"]
-        about._toggle_theme()
+        app._select_tab("settings")
+        settings = app.tab_instances["settings"]
+        settings._toggle_theme()
         self.assertEqual(app.theme.name, "dark")
         self.assertEqual(app.config.get("theme"), "dark")
-        about._toggle_theme()
+        settings._toggle_theme()
         self.assertEqual(app.theme.name, "light")
         self.assertEqual(app.config.get("theme"), "light")
 
@@ -448,7 +448,7 @@ class GuiFeatureTests(unittest.TestCase):
             self.assertFalse(button.icon().isNull(), key)
         self.assertTrue(app.nav_buttons["generate"].isChecked())
         self.assertFalse(app.nav_buttons["batch"].isChecked())
-        self.assertEqual(app.header_group.text(), "核心工具")
+        self.assertEqual(app.header_group.text(), "水印")
         self.assertIn("Ctrl+1", app.nav_buttons["generate"].toolTip())
         app._select_tab("attack")
         self.assertEqual(app.header_group.text(), "分析与恢复")
@@ -649,7 +649,7 @@ class GuiFeatureTests(unittest.TestCase):
                                      f"{label} 出现横向溢出，右侧内容被裁切")
 
         keys = ["generate", "codegen", "decode", "extract", "blind", "text", "subtitle", "batch", "api", "attack",
-                "recovery", "capacity", "plugins", "console", "about"]
+                "recovery", "capacity", "plugins", "console", "settings", "about"]
         for key in keys:
             app._select_tab(key)
             self.qt_app.processEvents()
@@ -831,24 +831,24 @@ class GuiFeatureTests(unittest.TestCase):
         self.assertEqual(resolve_window_max_size(800, 500, 1024, 680, 1920, 1080), (1024, 680))
 
         app = self.app
-        app._select_tab("about")
-        about = app.tab_instances["about"]
-        self.assertEqual(about.min_width_spin.minimum(), MIN_WINDOW_WIDTH_RANGE[0])
-        self.assertEqual(about.min_width_spin.maximum(), MIN_WINDOW_WIDTH_RANGE[1])
-        self.assertEqual(about.min_height_spin.minimum(), MIN_WINDOW_HEIGHT_RANGE[0])
-        self.assertEqual(about.min_height_spin.maximum(), MIN_WINDOW_HEIGHT_RANGE[1])
-        upper_w, upper_h = app.window_max_limits(about.min_width_spin.value(), about.min_height_spin.value())
-        self.assertEqual(about.max_width_spin.minimum(), about.min_width_spin.value())
-        self.assertEqual(about.max_width_spin.maximum(), upper_w)
-        self.assertEqual(about.max_height_spin.minimum(), about.min_height_spin.value())
-        self.assertEqual(about.max_height_spin.maximum(), upper_h)
-        self.assertEqual(about.max_width_spin.value(), app._max_window_width)
-        self.assertEqual(about.max_height_spin.value(), app._max_window_height)
+        app._select_tab("settings")
+        settings = app.tab_instances["settings"]
+        self.assertEqual(settings.min_width_spin.minimum(), MIN_WINDOW_WIDTH_RANGE[0])
+        self.assertEqual(settings.min_width_spin.maximum(), MIN_WINDOW_WIDTH_RANGE[1])
+        self.assertEqual(settings.min_height_spin.minimum(), MIN_WINDOW_HEIGHT_RANGE[0])
+        self.assertEqual(settings.min_height_spin.maximum(), MIN_WINDOW_HEIGHT_RANGE[1])
+        upper_w, upper_h = app.window_max_limits(settings.min_width_spin.value(), settings.min_height_spin.value())
+        self.assertEqual(settings.max_width_spin.minimum(), settings.min_width_spin.value())
+        self.assertEqual(settings.max_width_spin.maximum(), upper_w)
+        self.assertEqual(settings.max_height_spin.minimum(), settings.min_height_spin.value())
+        self.assertEqual(settings.max_height_spin.maximum(), upper_h)
+        self.assertEqual(settings.max_width_spin.value(), app._max_window_width)
+        self.assertEqual(settings.max_height_spin.value(), app._max_window_height)
         self.assertEqual(app.maximumSize(), QSize(app._max_window_width, app._max_window_height))
 
         # 设置页修改最小宽高后立即应用到窗口，并持久化到配置文件。
-        about.min_width_spin.setValue(960)
-        about.min_height_spin.setValue(620)
+        settings.min_width_spin.setValue(960)
+        settings.min_height_spin.setValue(620)
         self.qt_app.processEvents()
         self.assertEqual(app.minimumSize(), QSize(960, 620))
         self.assertEqual(app._min_window_width, 960)
@@ -861,8 +861,8 @@ class GuiFeatureTests(unittest.TestCase):
         # 设置页修改最大宽高后立即限制窗口，并持久化（不超过当前屏幕上限）。
         target_w = min(1600, upper_w)
         target_h = min(1000, upper_h)
-        about.max_width_spin.setValue(target_w)
-        about.max_height_spin.setValue(target_h)
+        settings.max_width_spin.setValue(target_w)
+        settings.max_height_spin.setValue(target_h)
         self.qt_app.processEvents()
         self.assertEqual(app.maximumSize(), QSize(target_w, target_h))
         saved = GuiConfig(app.config.path)
@@ -871,32 +871,32 @@ class GuiFeatureTests(unittest.TestCase):
         })
 
         # 低于下限时由输入框范围夹取。
-        about.min_width_spin.setValue(1)
-        about.min_height_spin.setValue(1)
-        self.assertEqual(about.min_width_spin.value(), MIN_WINDOW_WIDTH_RANGE[0])
-        self.assertEqual(about.min_height_spin.value(), MIN_WINDOW_HEIGHT_RANGE[0])
+        settings.min_width_spin.setValue(1)
+        settings.min_height_spin.setValue(1)
+        self.assertEqual(settings.min_width_spin.value(), MIN_WINDOW_WIDTH_RANGE[0])
+        self.assertEqual(settings.min_height_spin.value(), MIN_WINDOW_HEIGHT_RANGE[0])
         self.assertEqual(app.minimumSize(),
                          QSize(MIN_WINDOW_WIDTH_RANGE[0], MIN_WINDOW_HEIGHT_RANGE[0]))
 
         # 最小高度上调到超过当前最大高度时，最大高度自动跟随抬高，避免上下限冲突。
         raised_h = target_h + 100
-        about.min_height_spin.setValue(raised_h)
+        settings.min_height_spin.setValue(raised_h)
         self.qt_app.processEvents()
         self.assertEqual(app.minimumSize().height(), raised_h)
         self.assertEqual(app.maximumSize().height(), raised_h)
-        self.assertEqual(about.max_height_spin.value(), raised_h)
-        self.assertEqual(about.max_height_spin.minimum(), raised_h)
+        self.assertEqual(settings.max_height_spin.value(), raised_h)
+        self.assertEqual(settings.max_height_spin.minimum(), raised_h)
 
         # 恢复默认设置后最小/最大宽高和输入框同步回到默认值（最大宽高恢复跟随屏幕）。
         yes = __import__("PySide6.QtWidgets", fromlist=["QMessageBox"]).QMessageBox.StandardButton.Yes
         with mock.patch("qcore_watermark.gui.tab_about.QMessageBox.question", return_value=yes):
-            about._reset_settings()
+            settings._reset_settings()
         self.assertEqual(app.minimumSize(), QSize(DEFAULT_MIN_WINDOW_WIDTH, DEFAULT_MIN_WINDOW_HEIGHT))
-        self.assertEqual(about.min_width_spin.value(), DEFAULT_MIN_WINDOW_WIDTH)
-        self.assertEqual(about.min_height_spin.value(), DEFAULT_MIN_WINDOW_HEIGHT)
+        self.assertEqual(settings.min_width_spin.value(), DEFAULT_MIN_WINDOW_WIDTH)
+        self.assertEqual(settings.min_height_spin.value(), DEFAULT_MIN_WINDOW_HEIGHT)
         self.assertEqual(app.maximumSize(), QSize(app._max_window_width, app._max_window_height))
-        self.assertEqual(about.max_width_spin.value(), app._max_window_width)
-        self.assertEqual(about.max_height_spin.value(), app._max_window_height)
+        self.assertEqual(settings.max_width_spin.value(), app._max_window_width)
+        self.assertEqual(settings.max_height_spin.value(), app._max_window_height)
         saved = GuiConfig(app.config.path)
         self.assertEqual(saved.get("window"), {
             "min_width": DEFAULT_MIN_WINDOW_WIDTH, "min_height": DEFAULT_MIN_WINDOW_HEIGHT,
@@ -1081,8 +1081,8 @@ class GuiFeatureTests(unittest.TestCase):
         )
 
         app = self.app
-        app._select_tab("about")
-        about = app.tab_instances["about"]
+        app._select_tab("settings")
+        settings = app.tab_instances["settings"]
         # 模拟 1366×728 的可用屏幕：最小宽高不能超过该屏幕尺寸，最大宽高上限也应跟随。
         with mock.patch.object(app, "_available_screen_max_size", return_value=(1366, 728)):
             min_w_lim, min_h_lim = app.window_min_limits()
@@ -1100,13 +1100,13 @@ class GuiFeatureTests(unittest.TestCase):
         app.apply_window_max_size(0, 0, save=True)
         app.config.update_section("window", max_width=0, max_height=0)
         app.config.save()
-        about._loading_settings = True
+        settings._loading_settings = True
         try:
-            about.min_width_spin.setValue(DEFAULT_MIN_WINDOW_WIDTH)
-            about.min_height_spin.setValue(DEFAULT_MIN_WINDOW_HEIGHT)
-            about._sync_max_window_controls()
+            settings.min_width_spin.setValue(DEFAULT_MIN_WINDOW_WIDTH)
+            settings.min_height_spin.setValue(DEFAULT_MIN_WINDOW_HEIGHT)
+            settings._sync_max_window_controls()
         finally:
-            about._loading_settings = False
+            settings._loading_settings = False
 
 
 if __name__ == "__main__":

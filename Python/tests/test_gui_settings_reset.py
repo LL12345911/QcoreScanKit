@@ -32,9 +32,11 @@ class GuiSettingsResetTests(unittest.TestCase):
         app._on_splitter_moved(320, 1)
         app.toggle_sidebar()
 
-        about = app.tab_instances["about"]
-        about.default_out_picker.set(str(self.tmp_path / "custom_out"))
-        about.auto_update_cb.setChecked(True)
+        settings = app.tab_instances["settings"]
+        settings.default_out_picker.set(str(self.tmp_path / "custom_out"))
+        settings.auto_update_cb.setChecked(True)
+        app.set_nav_group_collapsed("水印", True)
+        app.set_nav_group_collapsed("码工具", True)
         gen = app.tab_instances["generate"]
         gen.strength_spin.setValue(40)
         ext = app.tab_instances["extract"]
@@ -65,7 +67,7 @@ class GuiSettingsResetTests(unittest.TestCase):
 
         with mock.patch("qcore_watermark.gui.tab_about.QMessageBox.question",
                         return_value=QMessageBox.StandardButton.Yes):
-            about._reset_settings()
+            settings._reset_settings()
         self.qt_app.processEvents()
 
         self.assertEqual(app.theme.name, "light")
@@ -76,8 +78,14 @@ class GuiSettingsResetTests(unittest.TestCase):
         self.assertEqual(app.plugins.configured_dirs(), [])
         self.assertEqual(app.plugins.environment, {})
         self.assertNotIn("QCORE_RESET_TEST_ENV", os.environ)
-        self.assertEqual(about.default_out_picker.get(), "")
-        self.assertFalse(about.auto_update_cb.isChecked())
+        self.assertEqual(settings.default_out_picker.get(), "")
+        self.assertFalse(settings.auto_update_cb.isChecked())
+        for group in ("水印", "码工具"):
+            self.assertFalse(app.is_nav_group_collapsed(group))
+            body = app._nav_group_bodies[group]
+            self.assertTrue(body.isVisible())
+            arrow = app._nav_group_arrows[group]
+            self.assertEqual(arrow.text(), "▾")
         self.assertEqual(gen.strength_spin.value(), 24)
         self.assertEqual(ext.mode.currentIndex(), 0)
         self.assertTrue(dec.multi_cb.isChecked())

@@ -44,7 +44,8 @@ BUILTIN_TABS = [
     ("capacity", "容量与 JSON", "按像素尺寸计算容量并规范化/裁剪上传元数据 JSON"),
     ("plugins", "插件中心", "管理插件目录、自定义工具/页签/钩子与示例插件"),
     ("console", "脚本控制台", "内置核心模块命名空间的 Python 脚本执行环境"),
-    ("about", "设置与关于", "界面设置、环境自检、功能概览与插件开发说明"),
+    ("settings", "设置", "界面主题、窗口尺寸、默认输出目录、更新与维护"),
+    ("about", "关于", "版本信息、功能概览、运行环境与插件开发说明"),
 ]
 
 SIDEBAR_DEFAULT_WIDTH = 244
@@ -58,7 +59,7 @@ NAV_GROUP_ITEMS = [
     ("码工具", ("codegen", "decode")),
     ("批量与修复", ("batch", "api", "subtitle")),
     ("分析与恢复", ("attack", "recovery", "capacity")),
-    ("扩展", ("plugins", "console", "about")),
+    ("扩展", ("plugins", "console", "settings", "about")),
 ]
 TAB_GROUPS = {key: group for group, keys in NAV_GROUP_ITEMS for key in keys}
 PLUGIN_NAV_GROUP = "插件页签"
@@ -504,8 +505,8 @@ class WatermarkApp(QMainWindow):
         self.settings_btn = QPushButton("设置")
         self.settings_btn.setIcon(self._themed_icon("icon_settings.png", "settings_icon"))
         self.settings_btn.setIconSize(QSize(16, 16))
-        self.settings_btn.setToolTip("打开设置与关于")
-        self.settings_btn.clicked.connect(lambda: self._select_tab("about"))
+        self.settings_btn.setToolTip("打开设置")
+        self.settings_btn.clicked.connect(lambda: self._select_tab("settings"))
         right.addWidget(self.settings_btn)
         header_layout.addLayout(right)
         main_layout.addWidget(header)
@@ -875,7 +876,7 @@ class WatermarkApp(QMainWindow):
         return button
 
     def _build_builtin_tabs(self) -> None:
-        from .tab_about import AboutTab
+        from .tab_about import AboutTab, SettingsTab
         from .tab_api import ApiBatchTab
         from .tab_attack import AttackTab
         from .tab_batch import BatchTab
@@ -896,7 +897,7 @@ class WatermarkApp(QMainWindow):
             "text": TextTab, "subtitle": SubtitleTab,
             "batch": BatchTab, "api": ApiBatchTab, "attack": AttackTab,
             "recovery": RecoveryTab, "capacity": CapacityTab, "plugins": PluginsTab,
-            "console": ConsoleTab, "about": AboutTab,
+            "console": ConsoleTab, "settings": SettingsTab, "about": AboutTab,
         }
         shortcuts: dict[str, str] = {}
         for index, (key, title, desc) in enumerate(BUILTIN_TABS):

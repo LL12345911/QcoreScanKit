@@ -1,4 +1,4 @@
-"""设置与关于页：版本与更新 UI 测试。"""
+"""设置页：版本与更新 UI 测试。"""
 
 import json
 import unittest
@@ -30,9 +30,9 @@ class GuiUpdateTests(unittest.TestCase):
         return bool(condition())
 
     def _tab(self):
-        self.app._select_tab("about")
+        self.app._select_tab("settings")
         self.qt_app.processEvents()
-        return self.app.tab_instances["about"]
+        return self.app.tab_instances["settings"]
 
     def test_check_update_found_current_error_and_release_page(self):
         tab = self._tab()

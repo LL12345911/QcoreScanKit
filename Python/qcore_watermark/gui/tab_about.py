@@ -1,4 +1,4 @@
-"""设置与关于页签（PySide6）：功能概览、环境信息、目录路径与开放接口说明。"""
+"""设置与关于页签（PySide6）：界面设置、版本更新、环境自检与功能说明。"""
 
 from __future__ import annotations
 
@@ -51,8 +51,8 @@ Python 实现与 iOS QcoreScanKit 算法保持对齐，包含确定性载体渲�
 EXAMPLE_SHOW = "示例插件源码（安装后可修改并重新加载）：\n\n" + EXAMPLE_PLUGIN_SOURCE
 
 
-class AboutTab(BaseTab):
-    title = "设置与关于"
+class SettingsTab(BaseTab):
+    title = "设置"
 
     def __init__(self, parent: Optional[QWidget], app: Any) -> None:
         super().__init__(parent, app)
@@ -67,8 +67,8 @@ class AboutTab(BaseTab):
     # ------------------------------------------------------------------ 界面
     def _build_ui(self) -> None:
         body = make_scroll_body(self)
-        body.addWidget(make_label("Qcore 工具集", "title"))
-        body.addWidget(make_label(f"版本 {__version__}  ·  跨平台 Python / PySide6 图形界面", "subtitle"))
+        body.addWidget(make_label("设置", "title"))
+        body.addWidget(make_label("界面主题、窗口尺寸、默认输出目录、更新与维护", "subtitle"))
 
         # 版本与更新
         update_card = Card("版本与更新")
@@ -185,59 +185,9 @@ class AboutTab(BaseTab):
         settings.body.addWidget(self.check_text)
         self._loading_settings = False
         body.addWidget(settings)
-
-        # 运行环境
-        env_card = Card("运行环境")
-        lines = [
-            f"Python：{sys.version.split()[0]}  ({sys.executable})",
-            f"平台：{platform.platform()}",
-            f"PySide6：{PySide6.__version__}    Qt：{qVersion()}",
-            f"NumPy：{numpy.__version__}    Pillow：{PIL.__version__}",
-            f"插件目录：{self.app.plugins.default_dir}",
-            f"配置文件：{config_path}",
-            "环境变量：QCORE_WATERMARK_PLUGIN_DIR / QCORE_WATERMARK_GUI_CONFIG",
-        ]
-        env_label = QLabel("\n".join(lines))
-        env_label.setObjectName("muted")
-        env_label.setWordWrap(True)
-        env_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        env_card.body.addWidget(env_label)
-        env_btns = QHBoxLayout()
-        env_btns.setSpacing(8)
-        self.open_plugin_dir_btn = make_button("打开插件目录", "secondary", lambda: self._open(self.app.plugins.default_dir))
-        self.open_python_dir_btn = make_button("打开项目 Python 目录", "secondary",
-                                               lambda: self._open(Path(__file__).resolve().parents[2]))
-        self.toggle_theme_btn2 = make_button("切换明暗主题", "secondary", self._toggle_theme)
-        for b in (self.open_plugin_dir_btn, self.open_python_dir_btn, self.toggle_theme_btn2):
-            env_btns.addWidget(b)
-        env_btns.addStretch(1)
-        env_card.body.addLayout(env_btns)
-        body.addWidget(env_card)
-
-        about_card = Card("功能说明")
-        about_text = make_text_edit("", readonly=True)
-        about_text.setPlainText(ABOUT_TEXT)
-        about_text.setMinimumHeight(260)
-        about_card.body.addWidget(about_text)
-        body.addWidget(about_card)
-
-        ex_card = Card("示例插件源码")
-        example_text = make_text_edit("", readonly=True)
-        example_text.setLineWrapMode(example_text.LineWrapMode.NoWrap)
-        example_text.setPlainText(EXAMPLE_SHOW)
-        example_text.setMinimumHeight(230)
-        ex_card.body.addWidget(example_text)
-        body.addWidget(ex_card)
         body.addStretch(1)
 
     # ------------------------------------------------------------------ 设置
-    def _open(self, path: Path) -> None:
-        try:
-            path.mkdir(parents=True, exist_ok=True)
-        except OSError:
-            pass
-        open_path_external(path)
-
     def on_theme_changed(self) -> None:
         self._update_theme_label()
 
@@ -400,7 +350,7 @@ class AboutTab(BaseTab):
             return
         reply = QMessageBox.question(
             self, "恢复所有默认设置",
-            "将把所有自定义设置恢复为默认值：主题、侧边栏宽度与收起状态、窗口尺寸、"
+            "将把所有自定义设置恢复为默认值：主题、侧边栏宽度与收起状态、导航分类折叠状态、窗口尺寸、"
             "默认输出目录、最近目录、插件自定义目录与环境变量、自动检查更新以及各页签参数。\n是否继续？",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
@@ -408,7 +358,7 @@ class AboutTab(BaseTab):
         if reply != QMessageBox.StandardButton.Yes:
             return
         self.config.reset()
-        self.config.set("last_tab", "about")
+        self.config.set("last_tab", "settings")
         self.config.save()
         try:
             self.app.theme.name = "dark" if self.config.get("theme", "light") == "dark" else "light"
@@ -527,3 +477,67 @@ class AboutTab(BaseTab):
         self.toast("环境自检完成" + ("：存在失败项" if failed else "：全部通过"),
                    "warning" if failed else "success")
         self.log("环境自检结果：\n" + "\n".join(results))
+
+
+class AboutTab(BaseTab):
+    title = "关于"
+
+    def __init__(self, parent: Optional[QWidget], app: Any) -> None:
+        super().__init__(parent, app)
+        self._build_ui()
+
+    # ------------------------------------------------------------------ 界面
+    def _build_ui(self) -> None:
+        body = make_scroll_body(self)
+        body.addWidget(make_label("Qcore 工具集", "title"))
+        body.addWidget(make_label(f"版本 {__version__}  ·  跨平台 Python / PySide6 图形界面", "subtitle"))
+
+        about_card = Card("功能说明")
+        about_text = make_text_edit("", readonly=True)
+        about_text.setPlainText(ABOUT_TEXT)
+        about_text.setMinimumHeight(260)
+        about_card.body.addWidget(about_text)
+        body.addWidget(about_card)
+
+        env_card = Card("运行环境")
+        config_path = self.config.path if self.config is not None else Path.home() / ".qcore_watermark" / "gui_config.json"
+        lines = [
+            f"Python：{sys.version.split()[0]}  ({sys.executable})",
+            f"平台：{platform.platform()}",
+            f"PySide6：{PySide6.__version__}    Qt：{qVersion()}",
+            f"NumPy：{numpy.__version__}    Pillow：{PIL.__version__}",
+            f"插件目录：{self.app.plugins.default_dir}",
+            f"配置文件：{config_path}",
+            "环境变量：QCORE_WATERMARK_PLUGIN_DIR / QCORE_WATERMARK_GUI_CONFIG",
+        ]
+        env_label = QLabel("\n".join(lines))
+        env_label.setObjectName("muted")
+        env_label.setWordWrap(True)
+        env_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        env_card.body.addWidget(env_label)
+        env_btns = QHBoxLayout()
+        env_btns.setSpacing(8)
+        self.open_plugin_dir_btn = make_button("打开插件目录", "secondary", lambda: self._open(self.app.plugins.default_dir))
+        self.open_python_dir_btn = make_button("打开项目 Python 目录", "secondary",
+                                               lambda: self._open(Path(__file__).resolve().parents[2]))
+        for button in (self.open_plugin_dir_btn, self.open_python_dir_btn):
+            env_btns.addWidget(button)
+        env_btns.addStretch(1)
+        env_card.body.addLayout(env_btns)
+        body.addWidget(env_card)
+
+        ex_card = Card("示例插件源码")
+        example_text = make_text_edit("", readonly=True)
+        example_text.setLineWrapMode(example_text.LineWrapMode.NoWrap)
+        example_text.setPlainText(EXAMPLE_SHOW)
+        example_text.setMinimumHeight(230)
+        ex_card.body.addWidget(example_text)
+        body.addWidget(ex_card)
+        body.addStretch(1)
+
+    def _open(self, path: Path) -> None:
+        try:
+            path.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            pass
+        open_path_external(path)
