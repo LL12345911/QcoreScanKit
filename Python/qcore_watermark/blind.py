@@ -725,7 +725,8 @@ def _decode_candidate(sums: np.ndarray, counts: np.ndarray, frame_bits: int,
 def _accumulate_frame_votes(rgba: np.ndarray, opts: BlindWatermarkOptions,
                             frame_bits: int, also_luma: bool = False,
                             weighted: bool = False, index_row_offset: int = 0,
-                            raw_values: bool = False, collect_sigma: bool = False):
+                            raw_values: bool = False, collect_sigma: bool = False,
+                            per_channel: bool = False):
     """累计一帧的比特投票。
 
     :param rgba: RGBA8 像素。
@@ -759,6 +760,8 @@ def _accumulate_frame_votes(rgba: np.ndarray, opts: BlindWatermarkOptions,
     sigma_parts = [] if collect_sigma else None
     multiplier, offset = prepare_bit_mapping(opts.password_image, frame_bits)
     channel_count = 1 if opts.luma_only else BLIND_CHANNEL_COUNT
+    channel_sums = np.zeros((channel_count, frame_bits), dtype=np.float64) if per_channel else None
+    channel_counts = np.zeros((channel_count, frame_bits), dtype=np.float64) if per_channel else None
     column_tiles = math.ceil(width / 8)
     for bi in range(block_rows):
         y0 = bi * 8
@@ -825,6 +828,9 @@ def _accumulate_frame_votes(rgba: np.ndarray, opts: BlindWatermarkOptions,
                 if weighted:
                     np.add.at(w_sums, idx, values[c] * weights[c])
                     np.add.at(w_counts, idx, weights[c])
+                if per_channel:
+                    np.add.at(channel_sums[c], idx, values[c])
+                    np.add.at(channel_counts[c], idx, 1)
             if also_luma:
                 # Y 通道即 cA 的第 0 通道，与 luma_only 模式的累计值完全相同。
                 np.add.at(luma_sums, idx, values[0])
@@ -853,6 +859,8 @@ def _accumulate_frame_votes(rgba: np.ndarray, opts: BlindWatermarkOptions,
         channel_arr = np.tile(np.arange(channel_count, dtype=np.int64), len(index_arr) // max(channel_count, 1))
         result += ({"sigma0": sigma0, "sigma1": sigma1, "d1": d1_arr, "d2": d2_arr,
                     "weight": weight_arr, "index": index_arr, "channel": channel_arr},)
+    if per_channel:
+        result += ({"channel_sums": channel_sums, "channel_counts": channel_counts},)
     return result
 
 
@@ -913,32 +921,86 @@ def _decode_gain_candidates(rgba: np.ndarray, opts: BlindWatermarkOptions, block
     return None
 
 
+def _channel_separation(averages: np.ndarray) -> float:
+    """逐通道票分布分离度：0.5 偏差均值（越大判别力越强）。"""
+    if averages.size == 0:
+        return 0.0
+    vals = np.clip(averages, 0.0, 1.0)
+    return float(np.mean(np.abs(vals - 0.5)))
+
+
+def _decode_channel_adaptive(channel_votes: Optional[dict], frame_bits: int,
+                             opts: BlindWatermarkOptions, blocks: int
+                             ) -> Optional[BlindWatermarkResult]:
+    """逐通道（Y/U/V）自适应候选：按票分布分离度排序尝试单通道与 top 融合。"""
+    if not channel_votes:
+        return None
+    sums = channel_votes.get("channel_sums")
+    counts = channel_votes.get("channel_counts")
+    if sums is None or counts is None or sums.shape[0] <= 1:
+        return None
+    ranked: list[tuple[float, int]] = []
+    for c in range(sums.shape[0]):
+        raw = np.where(counts[c] > 0, sums[c] / np.maximum(counts[c], 1.0), 0.5)
+        ranked.append((_channel_separation(raw), c))
+    ranked.sort(key=lambda item: item[0], reverse=True)
+    # 1) 单通道按分离度降序尝试
+    for _sep, c in ranked:
+        result = _decode_candidate(sums[c], counts[c], frame_bits, opts, blocks)
+        if result is not None:
+            return result
+    # 2) 高置信通道融合
+    for top in (2, 3):
+        if len(ranked) < top:
+            continue
+        fused_sums = np.zeros(frame_bits, dtype=np.float64)
+        fused_counts = np.zeros(frame_bits, dtype=np.float64)
+        for sep, c in ranked[:top]:
+            weight = max(float(sep), 1e-6)
+            fused_sums += sums[c] * weight
+            fused_counts += counts[c] * weight
+        result = _decode_candidate(fused_sums, fused_counts, frame_bits, opts, blocks)
+        if result is not None:
+            return result
+    return None
+
+
 def _decode_pixel_frame(rgba: np.ndarray, opts: BlindWatermarkOptions,
-                        also_luma: bool = False, try_gains: bool = False) -> Optional[BlindWatermarkResult]:
+                        also_luma: bool = False, try_gains: bool = False,
+                        channel_adaptive: bool = False) -> Optional[BlindWatermarkResult]:
     """解码一帧；``also_luma`` 为 True 时同时尝试仅亮度通道（返回值不变，仅避免重复扫描）。
 
     ``try_gains`` 为 True 时，标准候选链全部失败后追加亮度增益补偿候选（提取端附加回退，
     不改嵌入位流；成功路径与旧行为完全一致）。
+    ``channel_adaptive`` 为 True 时，在旧候选链全部失败后追加逐通道（Y/U/V）自适应候选，
+    默认关闭；开启时旧链能成功的结果与顺序完全不变。
     """
     width, height = rgba.shape[1], rgba.shape[0]
     block_count = _block_count_for_size(width, height)
     if block_count < BLIND_LEGACY_FRAME_BITS:
         raise _error(ERR_IMAGE_TOO_SMALL, "盲水印处理失败：图片至少需要 128×128 像素（256-bit 帧需 256 个分块，512-bit 帧需 512 个分块）。")
     want_luma = also_luma and not opts.luma_only
+    want_adaptive = bool(channel_adaptive) and not opts.luma_only
 
-    def _scan(bits: int):
+    def _scan(bits: int, per_channel: bool = False):
         # 同一次扫描同时产出：等权、加权（纹理/裁剪/置信度）、仅亮度三套投票。
-        acc = _accumulate_frame_votes(rgba, opts, bits, also_luma=want_luma, weighted=True)
-        # 返回顺序固定为 (sums, counts, n, [luma_sums, luma_counts], w_sums, w_counts)。
+        acc = _accumulate_frame_votes(rgba, opts, bits, also_luma=want_luma, weighted=True,
+                                      per_channel=per_channel)
+        # 返回顺序固定为 (sums, counts, n, [luma_sums, luma_counts], w_sums, w_counts, [channel_votes])。
         sums, counts, n = acc[0], acc[1], acc[2]
+        idx = 3
         if want_luma:
-            luma_sums, luma_counts, w_sums, w_counts = acc[3], acc[4], acc[5], acc[6]
+            luma_sums, luma_counts = acc[idx], acc[idx + 1]
+            idx += 2
         else:
             luma_sums = luma_counts = None
-            w_sums, w_counts = acc[3], acc[4]
-        return sums, counts, n, luma_sums, luma_counts, w_sums, w_counts
+        w_sums, w_counts = acc[idx], acc[idx + 1]
+        idx += 2
+        channel_votes = acc[idx] if per_channel else None
+        return sums, counts, n, luma_sums, luma_counts, w_sums, w_counts, channel_votes
 
-    sums256, counts256, blocks, luma_sums256, luma_counts256, w_sums256, w_counts256 = _scan(BLIND_LEGACY_FRAME_BITS)
+    (sums256, counts256, blocks, luma_sums256, luma_counts256, w_sums256, w_counts256,
+     channel_votes256) = _scan(BLIND_LEGACY_FRAME_BITS, per_channel=want_adaptive)
     total_blocks = blocks * (1 if opts.luma_only else BLIND_CHANNEL_COUNT)
     result = _decode_candidate(sums256, counts256, BLIND_LEGACY_FRAME_BITS, opts, total_blocks)
     if result is None:
@@ -946,8 +1008,10 @@ def _decode_pixel_frame(rgba: np.ndarray, opts: BlindWatermarkOptions,
         result = _decode_candidate(w_sums256, w_counts256, BLIND_LEGACY_FRAME_BITS, opts, blocks)
     if result is None and want_luma:
         result = _decode_candidate(luma_sums256, luma_counts256, BLIND_LEGACY_FRAME_BITS, opts, blocks)
+    channel_votes512 = None
     if result is None and blocks >= BLIND_FRAME_BITS:
-        sums512, counts512, _, luma_sums512, luma_counts512, w_sums512, w_counts512 = _scan(BLIND_FRAME_BITS)
+        (sums512, counts512, _, luma_sums512, luma_counts512, w_sums512, w_counts512,
+         channel_votes512) = _scan(BLIND_FRAME_BITS, per_channel=want_adaptive)
         result = _decode_candidate(sums512, counts512, BLIND_FRAME_BITS, opts, total_blocks)
         if result is None:
             result = _decode_candidate(w_sums512, w_counts512, BLIND_FRAME_BITS, opts, blocks)
@@ -955,6 +1019,10 @@ def _decode_pixel_frame(rgba: np.ndarray, opts: BlindWatermarkOptions,
             result = _decode_candidate(luma_sums512, luma_counts512, BLIND_FRAME_BITS, opts, blocks)
     if result is None and try_gains:
         result = _decode_gain_candidates(rgba, opts, blocks, want_luma)
+    if result is None and want_adaptive:
+        result = _decode_channel_adaptive(channel_votes256, BLIND_LEGACY_FRAME_BITS, opts, blocks)
+        if result is None and channel_votes512 is not None:
+            result = _decode_channel_adaptive(channel_votes512, BLIND_FRAME_BITS, opts, blocks)
     return result
 
 
@@ -1363,14 +1431,16 @@ def write_png_data_to_file(payload: str, file_path: str, width: int = 0, height:
         raise _error(ERR_IMAGE_WRITE, str(exc) or "盲水印文件写入失败。")
 
 
-def extract(image, opts: Optional[BlindWatermarkOptions] = None) -> Optional[BlindWatermarkResult]:
+def extract(image, opts: Optional[BlindWatermarkOptions] = None,
+            *, channel_adaptive: bool = False) -> Optional[BlindWatermarkResult]:
+    """提取固定帧盲水印；``channel_adaptive=True`` 时在旧候选链失败后追加逐通道自适应候选。"""
     if image is None:
         raise _error(ERR_NIL_IMAGE, "盲水印提取失败：输入图像为空。")
     resolved = _resolve_options(opts)
     rgba = load_image(image)
     height, width = rgba.shape[:2]
     _validate_image_size(width, height, BLIND_LEGACY_FRAME_BITS)
-    return _decode_pixel_frame(rgba, resolved)
+    return _decode_pixel_frame(rgba, resolved, channel_adaptive=channel_adaptive)
 
 
 BLIND_CONFIDENCE_DEFAULT_LOW_THRESHOLD = 0.5

@@ -1069,11 +1069,13 @@ def _blind_result_to_watermark(result: blind.BlindWatermarkResult) -> WatermarkR
                            frame_bits=result.frame_bits, extended=False)
 
 
-def _extract_fixed_blind(rgba: np.ndarray, try_gains: bool = False) -> Optional[blind.BlindWatermarkResult]:
+def _extract_fixed_blind(rgba: np.ndarray, try_gains: bool = False,
+                         channel_adaptive: bool = False) -> Optional[blind.BlindWatermarkResult]:
     # 单次扫描同时得到全通道与仅亮度两套投票，替代原先的两次全图扫描。
     legacy_opts = blind.default_options()
     try:
-        result = blind._decode_pixel_frame(rgba, legacy_opts, also_luma=True, try_gains=try_gains)
+        result = blind._decode_pixel_frame(rgba, legacy_opts, also_luma=True, try_gains=try_gains,
+                                           channel_adaptive=channel_adaptive)
     except QCWatermarkError:
         return None
     return result if result is not None and result.valid else None
@@ -1094,7 +1096,7 @@ def _resize_rgba_with_filter(rgba: np.ndarray, width: int, height: int, resample
     return np.asarray(resized.convert("RGBA"), dtype=np.uint8).copy()
 
 
-def _extract_blind_scale_search(rgba: np.ndarray) -> Optional[WatermarkResult]:
+def _extract_blind_scale_search(rgba: np.ndarray, channel_adaptive: bool = False) -> Optional[WatermarkResult]:
     """整体缩放攻击恢复：按候选逆比例重采样回近似原尺寸后走固定帧提取。"""
     height, width = rgba.shape[:2]
     resampling = getattr(Image, "Resampling", Image)
@@ -1109,7 +1111,7 @@ def _extract_blind_scale_search(rgba: np.ndarray) -> Optional[WatermarkResult]:
         if nw * nh > 64000000 or nw > 16384 or nh > 16384:
             continue
         scaled = resize_rgba_bilinear(rgba, nw, nh)
-        blind_result = _extract_fixed_blind(scaled, try_gains=True)
+        blind_result = _extract_fixed_blind(scaled, try_gains=True, channel_adaptive=channel_adaptive)
         if blind_result is not None:
             return _blind_result_to_watermark(blind_result)
         if factor in BLIND_SCALE_ALT_FILTER_FACTORS:
@@ -1117,13 +1119,14 @@ def _extract_blind_scale_search(rgba: np.ndarray) -> Optional[WatermarkResult]:
                 if _is_cancelled():
                     return None
                 alt = _resize_rgba_with_filter(rgba, nw, nh, resample)
-                blind_result = _extract_fixed_blind(alt, try_gains=True)
+                blind_result = _extract_fixed_blind(alt, try_gains=True,
+                                                    channel_adaptive=channel_adaptive)
                 if blind_result is not None:
                     return _blind_result_to_watermark(blind_result)
     return None
 
 
-def _extract_blind_fallback(rgba: np.ndarray) -> Optional[WatermarkResult]:
+def _extract_blind_fallback(rgba: np.ndarray, channel_adaptive: bool = False) -> Optional[WatermarkResult]:
     height, width = rgba.shape[:2]
     pixel_count = float(width) * float(height)
     small = pixel_count <= 4200000.0
@@ -1131,7 +1134,7 @@ def _extract_blind_fallback(rgba: np.ndarray) -> Optional[WatermarkResult]:
     _report_progress("盲水印固定帧", 0.20)
     if _is_cancelled():
         return None
-    blind_result = _extract_fixed_blind(rgba, try_gains=True)
+    blind_result = _extract_fixed_blind(rgba, try_gains=True, channel_adaptive=channel_adaptive)
     if blind_result is not None:
         return _blind_result_to_watermark(blind_result)
     if small:
@@ -1140,7 +1143,8 @@ def _extract_blind_fallback(rgba: np.ndarray) -> Optional[WatermarkResult]:
             if _is_cancelled():
                 return None
             rotated = rotate_quarter_rgba(rgba, turns)
-            blind_result = _extract_fixed_blind(rotated, try_gains=True)
+            blind_result = _extract_fixed_blind(rotated, try_gains=True,
+                                                channel_adaptive=channel_adaptive)
             if blind_result is not None:
                 return _blind_result_to_watermark(blind_result)
         _report_progress("扩展帧", 0.70)
@@ -1149,7 +1153,7 @@ def _extract_blind_fallback(rgba: np.ndarray) -> Optional[WatermarkResult]:
         extended_result = _extract_extended(rgba)
         if extended_result is not None:
             return extended_result
-        return _extract_blind_scale_search(rgba)
+        return _extract_blind_scale_search(rgba, channel_adaptive=channel_adaptive)
     _report_progress("扩展帧", 0.70)
     if _is_cancelled():
         return None
@@ -1162,10 +1166,11 @@ def _extract_blind_fallback(rgba: np.ndarray) -> Optional[WatermarkResult]:
             if _is_cancelled():
                 return None
             rotated = rotate_quarter_rgba(rgba, turns)
-            blind_result = _extract_fixed_blind(rotated, try_gains=True)
+            blind_result = _extract_fixed_blind(rotated, try_gains=True,
+                                                channel_adaptive=channel_adaptive)
             if blind_result is not None:
                 return _blind_result_to_watermark(blind_result)
-    return _extract_blind_scale_search(rgba)
+    return _extract_blind_scale_search(rgba, channel_adaptive=channel_adaptive)
 
 
 
@@ -1359,7 +1364,8 @@ def extract(image, error_on_failure: bool = False,
             deadline: Optional[float] = None,
             geometry_search: bool = False,
             geometry_timeout: float = 3.0,
-            use_cache: bool = True) -> Optional[WatermarkResult]:
+            use_cache: bool = True,
+            channel_adaptive: bool = False) -> Optional[WatermarkResult]:
     """从图片提取隐藏水印（标准 DCT 优先，再回退盲水印/扩展自由水印）。
 
     :param image: PIL Image 或 RGBA ndarray。
@@ -1383,7 +1389,8 @@ def extract(image, error_on_failure: bool = False,
     if use_cache and progress is None and cancel is None and deadline is None:
         contiguous = np.ascontiguousarray(rgba)
         digest = hashlib.sha1(memoryview(contiguous).cast("B")).digest()
-        cache_key = (digest, int(height), int(width), bool(geometry_search))
+        cache_key = (digest, int(height), int(width), bool(geometry_search),
+                     bool(channel_adaptive))
         cached = _cache_lookup(cache_key)
         if cached is not _EXTRACT_CACHE_MISS:
             result = cached
@@ -1393,9 +1400,9 @@ def extract(image, error_on_failure: bool = False,
     previous = getattr(_progress_ctx, "state", None)
     _progress_ctx.state = _ProgressState(progress, cancel, deadline)
     try:
-        result = _extract_with_context(rgba, False)
+        result = _extract_with_context(rgba, False, channel_adaptive)
         if result is None and geometry_search and not _is_cancelled():
-            result = _extract_with_geometry_search(rgba, geometry_timeout)
+            result = _extract_with_geometry_search(rgba, geometry_timeout, channel_adaptive)
         if result is None and error_on_failure:
             raise _error(ERR_NOT_DETECTED, "水印提取失败：未检测到有效水印，或图片已被大幅裁剪、透视变形。")
         if cache_key is not None:
@@ -1405,7 +1412,7 @@ def extract(image, error_on_failure: bool = False,
         _progress_ctx.state = previous
 
 
-def _extract_quick_core(rgba: np.ndarray) -> Optional[WatermarkResult]:
+def _extract_quick_core(rgba: np.ndarray, channel_adaptive: bool = False) -> Optional[WatermarkResult]:
     """几何候选图上的轻量提取：标准 DCT + 盲水印固定帧 + 扩展帧（不含旋转/缩放搜索）。"""
     text, confidence, blocks = _decode_dct_pixels(rgba)
     if text:
@@ -1415,7 +1422,7 @@ def _extract_quick_core(rgba: np.ndarray) -> Optional[WatermarkResult]:
                                algorithm=ALGO_DCT, frame_bits=frame_bits, extended=False)
     if _is_cancelled():
         return None
-    fixed = _extract_fixed_blind(rgba, try_gains=True)
+    fixed = _extract_fixed_blind(rgba, try_gains=True, channel_adaptive=channel_adaptive)
     if fixed is not None:
         return _blind_result_to_watermark(fixed)
     if _is_cancelled():
@@ -1428,7 +1435,8 @@ GEOMETRY_ROTATION_STEP = 0.5
 
 
 def _extract_with_geometry_search(rgba: np.ndarray,
-                                  timeout_seconds: Optional[float]) -> Optional[WatermarkResult]:
+                                  timeout_seconds: Optional[float],
+                                  channel_adaptive: bool = False) -> Optional[WatermarkResult]:
     """小角度旋转 + 无原图裁剪/留白/缩放自动恢复兜底（提取端增强，不改嵌入位流）。"""
     from . import recovery  # 延迟导入，避免 watermark/recovery 循环依赖
     height, width = rgba.shape[:2]
@@ -1450,7 +1458,7 @@ def _extract_with_geometry_search(rgba: np.ndarray,
         _report_progress(f"几何恢复 旋转 {angle:+.1f}°", 0.95)
         rotated = recovery.recover_rotation(base_image, angle, (width, height))
         candidate = load_image(rotated)
-        result = _extract_quick_core(candidate)
+        result = _extract_quick_core(candidate, channel_adaptive=channel_adaptive)
         if result is not None:
             return result
     # 2) 无原图裁剪/留白/旋转感知自动恢复
@@ -1469,7 +1477,8 @@ def _extract_with_geometry_search(rgba: np.ndarray,
         return None
 
 
-def _extract_with_context(rgba: np.ndarray, error_on_failure: bool) -> Optional[WatermarkResult]:
+def _extract_with_context(rgba: np.ndarray, error_on_failure: bool,
+                          channel_adaptive: bool = False) -> Optional[WatermarkResult]:
     height, width = rgba.shape[:2]
     pixel_count = float(width) * float(height)
     _report_progress("标准 DCT", 0.02)
@@ -1483,7 +1492,7 @@ def _extract_with_context(rgba: np.ndarray, error_on_failure: bool) -> Optional[
                                    algorithm=ALGO_DCT, frame_bits=frame_bits, extended=False)
         if _is_cancelled():
             return None
-        result = _extract_blind_fallback(rgba)
+        result = _extract_blind_fallback(rgba, channel_adaptive=channel_adaptive)
         if result is not None:
             return result
         if error_on_failure:
@@ -1535,7 +1544,7 @@ def _extract_with_context(rgba: np.ndarray, error_on_failure: bool) -> Optional[
     if not found_text:
         if _is_cancelled():
             return None
-        result = _extract_blind_fallback(rgba)
+        result = _extract_blind_fallback(rgba, channel_adaptive=channel_adaptive)
         if result is not None:
             return result
         if error_on_failure:

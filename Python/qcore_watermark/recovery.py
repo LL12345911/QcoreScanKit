@@ -583,6 +583,13 @@ def recover_perspective(image, corners: Quad | Sequence[Tuple[float, float]],
     return create_image(_sample_bilinear_gray(rgba, sx, sy))
 
 
+def recover_perspective_with_reference(image, reference, options=None, extractor=None):
+    """参考图驱动的自动配准 + 透视恢复（P1，默认关闭；需 options.enabled=True）。"""
+    from . import registration
+    return registration.recover_perspective_with_reference(
+        image, reference, options=options, extractor=extractor)
+
+
 # ---------------------------------------------------------------------------
 # 旋转恢复
 # ---------------------------------------------------------------------------
