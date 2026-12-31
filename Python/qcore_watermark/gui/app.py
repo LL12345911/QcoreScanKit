@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import ctypes
 import sys
 import threading
 import time
@@ -11,8 +12,12 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-from PySide6.QtCore import QEvent, QObject, QPoint, QRect, Qt, QThread, QTimer, Signal, QSize
-from PySide6.QtGui import QColor, QCursor, QIcon, QKeySequence, QShortcut
+from PySide6.QtCore import (
+    QBuffer, QByteArray, QEvent, QIODevice, QObject, QPoint, QRect, QRectF, Qt, QThread, QTimer, Signal, QSize,
+)
+from PySide6.QtGui import (
+    QColor, QCursor, QFont, QFontMetrics, QIcon, QImage, QKeySequence, QPainter, QShortcut,
+)
 from PySide6.QtWidgets import (
     QApplication, QFrame, QHBoxLayout, QLabel, QMainWindow, QPlainTextEdit,
     QProgressBar, QPushButton, QScrollArea, QSplitter, QStackedWidget, QVBoxLayout, QWidget,
@@ -21,7 +26,7 @@ from PySide6.QtWidgets import (
 from .common import (
     BaseTab, CurrentImageChip, ThemeManager, ToastLabel, asset_icon, asset_path, asset_pixmap,
     copy_to_clipboard, first_image_path, is_image_path, nav_icon, open_path_external,
-    set_active, tinted_icon,
+    set_active, tinted_icon, tinted_pixmap,
 )
 from .config import (
     DEFAULT_MIN_WINDOW_HEIGHT, DEFAULT_MIN_WINDOW_WIDTH, GuiConfig, MIN_WINDOW_HEIGHT_RANGE,
@@ -52,6 +57,12 @@ SIDEBAR_DEFAULT_WIDTH = 244
 SIDEBAR_MIN_WIDTH = 200
 SIDEBAR_MAX_WIDTH = 420
 SIDEBAR_MAIN_MIN_WIDTH = 360
+
+# 原生标题栏控件尺寸与留白（点）。
+NATIVE_TITLEBAR_MARGIN = 16.0
+NATIVE_TITLEBAR_RIGHT_CONTENT_WIDTH = 286.0
+NATIVE_TITLEBAR_RIGHT_WIDTH = 302.0
+NATIVE_TITLEBAR_BUTTON_WIDTH = 30.0
 
 # 导航分组顺序及组内页签顺序（独立于 BUILTIN_TABS 的注册顺序与快捷键序号）。
 NAV_GROUP_ITEMS = [
@@ -147,6 +158,15 @@ def _apply_macos_dock_icon() -> None:
         call(None, [ctypes.c_void_p], nsapp, sel("setApplicationIconImage:"), image)
     except Exception:  # noqa: BLE001
         pass
+
+
+class _NSSize(ctypes.Structure):
+    _fields_ = [("width", ctypes.c_double), ("height", ctypes.c_double)]
+
+
+class _NSRect(ctypes.Structure):
+    _fields_ = [("x", ctypes.c_double), ("y", ctypes.c_double),
+                ("width", ctypes.c_double), ("height", ctypes.c_double)]
 
 
 def apply_application_icon(app: QApplication) -> None:
@@ -466,6 +486,7 @@ class WatermarkApp(QMainWindow):
         self.splitter.splitterMoved.connect(self._on_splitter_moved)
 
         header = QFrame()
+        self.header = header
         header.setObjectName("appHeader")
         header_layout = QHBoxLayout(header)
         header_layout.setContentsMargins(24, 12, 24, 10)
@@ -503,7 +524,7 @@ class WatermarkApp(QMainWindow):
         self.task_badge.setProperty("state", "success")
         right.addWidget(self.task_badge)
         self.settings_btn = QPushButton("设置")
-        self.settings_btn.setIcon(self._themed_icon("icon_settings.png", "settings_icon"))
+        self.settings_btn.setIcon(self._nav_icon("settings"))
         self.settings_btn.setIconSize(QSize(16, 16))
         self.settings_btn.setToolTip("打开设置")
         self.settings_btn.clicked.connect(lambda: self._select_tab("settings"))
@@ -594,6 +615,7 @@ class WatermarkApp(QMainWindow):
                 width = min(width, total - SIDEBAR_MAIN_MIN_WIDTH)
             self.splitter.setSizes([width, max(1, total - width)])
         self._update_sidebar_toggle()
+        self._update_native_titlebar_layout()
         if save:
             self._save_layout_state()
 
@@ -606,6 +628,7 @@ class WatermarkApp(QMainWindow):
         width = self._clamp_sidebar_width(sizes[0])
         if width != self._sidebar_width:
             self._sidebar_width = width
+            self._update_native_titlebar_layout()
             self._sidebar_save_timer.start()
 
     def _nav_group_collapsed_list(self) -> list[str]:
@@ -743,7 +766,8 @@ class WatermarkApp(QMainWindow):
 
     def _update_sidebar_toggle(self) -> None:
         if hasattr(self, "sidebar_toggle_btn"):
-            self.sidebar_toggle_btn.setIcon(self._themed_icon("icon_sidebar.png", "nav_icon"))
+            icon_name = "icon_sidebar.png" if self._sidebar_collapsed else "icon_sidebar_expanded.png"
+            self.sidebar_toggle_btn.setIcon(self._themed_icon(icon_name, "nav_icon"))
             if self._sidebar_collapsed:
                 self.sidebar_toggle_btn.setToolTip("展开侧边栏（Ctrl+B）")
                 self.sidebar_toggle_btn.setAccessibleName("展开侧边栏")
@@ -940,6 +964,7 @@ class WatermarkApp(QMainWindow):
         if group in self._nav_collapsed_groups:
             self._set_nav_group_collapsed(group, False)
         self.header_group.setText(group)
+        self._update_native_titlebar()
         self.config.set("last_tab", key)
         if self.current_image_path and hasattr(widget, "on_current_image_changed"):
             try:
@@ -1059,6 +1084,7 @@ class WatermarkApp(QMainWindow):
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
         self._position_toast()
+        self._update_native_titlebar_layout()
 
     def log(self, message: str) -> None:
         line = f"[{datetime.now().strftime('%H:%M:%S')}] {message}"
@@ -1225,20 +1251,206 @@ class WatermarkApp(QMainWindow):
             return None
         return ctypes, objc, call, sel, nsstring, window
 
+    def _native_ns_color(self, ctx, hex_color: str):
+        """把十六进制颜色转为 NSColor。"""
+        ctypes, objc, call, sel, nsstring, _window = ctx
+        color = QColor(str(hex_color or "").strip())
+        if not color.isValid():
+            color = QColor("#000000")
+        return call(ctypes.c_void_p, [ctypes.c_double] * 4,
+                    objc.objc_getClass(b"NSColor"),
+                    sel("colorWithSRGBRed:green:blue:alpha:"),
+                    color.redF(), color.greenF(), color.blueF(), color.alphaF())
+
+    def _native_set_layer(self, ctx, view, bg_color: str, border_color: str = "",
+                          radius: float = 0.0, border_width: float = 0.0) -> None:
+        """设置原生视图圆角背景与边框。"""
+        ctypes, objc, call, sel, _nsstring, _window = ctx
+        call(None, [ctypes.c_bool], view, sel("setWantsLayer:"), True)
+        layer = call(ctypes.c_void_p, [], view, sel("layer"))
+        if not layer:
+            return
+        bg_nscolor = self._native_ns_color(ctx, bg_color)
+        bg_cgcolor = call(ctypes.c_void_p, [], bg_nscolor, sel("CGColor"))
+        call(None, [ctypes.c_void_p], layer, sel("setBackgroundColor:"), bg_cgcolor)
+        call(None, [ctypes.c_double], layer, sel("setCornerRadius:"), float(radius))
+        call(None, [ctypes.c_bool], layer, sel("setMasksToBounds:"), True)
+        call(None, [ctypes.c_double], layer, sel("setBorderWidth:"), float(border_width))
+        if border_width > 0 and border_color:
+            border_nscolor = self._native_ns_color(ctx, border_color)
+            border_cgcolor = call(ctypes.c_void_p, [], border_nscolor, sel("CGColor"))
+            call(None, [ctypes.c_void_p], layer, sel("setBorderColor:"), border_cgcolor)
+
+    def _native_make_label(self, ctx, frame: _NSRect, text: str, color_hex: str,
+                           font_size: float = 12.0, weight: float = 0.0, alignment: int = 0):
+        ctypes, objc, call, sel, nsstring, _window = ctx
+        field_cls = objc.objc_getClass(b"NSTextField")
+        field = call(ctypes.c_void_p, [], field_cls, sel("alloc"))
+        field = call(ctypes.c_void_p, [_NSRect], field, sel("initWithFrame:"), frame)
+        call(None, [ctypes.c_bool], field, sel("setBordered:"), False)
+        call(None, [ctypes.c_bool], field, sel("setDrawsBackground:"), False)
+        call(None, [ctypes.c_bool], field, sel("setEditable:"), False)
+        call(None, [ctypes.c_bool], field, sel("setSelectable:"), False)
+        call(None, [ctypes.c_void_p], field, sel("setStringValue:"), nsstring(text))
+        call(None, [ctypes.c_void_p], field, sel("setTextColor:"), self._native_ns_color(ctx, color_hex))
+        font_cls = objc.objc_getClass(b"NSFont")
+        font = None
+        if weight and call(ctypes.c_bool, [ctypes.c_void_p], font_cls, sel("respondsToSelector:"),
+                           sel("systemFontOfSize:weight:")):
+            font = call(ctypes.c_void_p, [ctypes.c_double, ctypes.c_double], font_cls,
+                        sel("systemFontOfSize:weight:"), float(font_size), float(weight))
+        if not font:
+            font = call(ctypes.c_void_p, [ctypes.c_double], font_cls,
+                        sel("systemFontOfSize:"), float(font_size))
+        if font:
+            call(None, [ctypes.c_void_p], field, sel("setFont:"), font)
+        call(None, [ctypes.c_long], field, sel("setAlignment:"), int(alignment))
+        try:
+            if call(ctypes.c_bool, [ctypes.c_void_p], field, sel("respondsToSelector:"),
+                    sel("setLineBreakMode:")):
+                call(None, [ctypes.c_long], field, sel("setLineBreakMode:"), 4)
+                call(None, [ctypes.c_bool], field, sel("setUsesSingleLineMode:"), True)
+        except Exception:  # noqa: BLE001
+            pass
+        return field
+
+    def _native_make_image_view(self, ctx, frame: _NSRect, image=None):
+        ctypes, objc, call, sel, _nsstring, _window = ctx
+        cls = objc.objc_getClass(b"NSImageView")
+        view = call(ctypes.c_void_p, [], cls, sel("alloc"))
+        view = call(ctypes.c_void_p, [_NSRect], view, sel("initWithFrame:"), frame)
+        if image:
+            call(None, [ctypes.c_void_p], view, sel("setImage:"), image)
+            call(None, [ctypes.c_long], view, sel("setImageScaling:"), 0)
+        return view
+
+    def _native_make_overlay_button(self, ctx, frame: _NSRect, target, action: str):
+        ctypes, objc, call, sel, nsstring, _window = ctx
+        cls = objc.objc_getClass(b"NSButton")
+        button = call(ctypes.c_void_p, [], cls, sel("alloc"))
+        button = call(ctypes.c_void_p, [_NSRect], button, sel("initWithFrame:"), frame)
+        call(None, [ctypes.c_bool], button, sel("setBordered:"), False)
+        call(None, [ctypes.c_void_p], button, sel("setTitle:"), nsstring(""))
+        call(None, [ctypes.c_void_p], button, sel("setTarget:"), target)
+        call(None, [ctypes.c_void_p], button, sel("setAction:"), sel(action))
+        return button
+
+    def _native_image_from_png(self, ctx, data: bytes,
+                               size: Optional[tuple[float, float]] = None):
+        ctypes, objc, call, sel, _nsstring, _window = ctx
+        if not data:
+            return None
+        nsdata_cls = objc.objc_getClass(b"NSData")
+        buf = ctypes.create_string_buffer(data, len(data))
+        nsdata = call(ctypes.c_void_p, [ctypes.c_void_p, ctypes.c_ulong], nsdata_cls,
+                      sel("dataWithBytes:length:"), buf, len(data))
+        if not nsdata:
+            return None
+        image_cls = objc.objc_getClass(b"NSImage")
+        image = call(ctypes.c_void_p, [], image_cls, sel("alloc"))
+        image = call(ctypes.c_void_p, [ctypes.c_void_p], image, sel("initWithData:"), nsdata)
+        if image and size:
+            call(None, [_NSSize], image, sel("setSize:"), _NSSize(float(size[0]), float(size[1])))
+        return image
+
+    def _native_title_icon_name(self) -> str:
+        key = self.current_key or ""
+        name = f"nav_{key}_active.png"
+        if not asset_path(name).is_file():
+            fallback = {"codegen": "generate", "decode": "extract"}.get(key, "plugins")
+            name = f"nav_{fallback}_active.png"
+        return name
+
+    def _native_title_png(self, width: int = 280) -> bytes:
+        """把“当前导航图标 + 页面标题”绘制为高分辨率 PNG。"""
+        pal = self.theme.palette
+        width, height = max(90, int(width)), 24
+        dpr = 2.0
+        image = QImage(int(width * dpr), int(height * dpr), QImage.Format.Format_ARGB32_Premultiplied)
+        image.setDevicePixelRatio(dpr)
+        image.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(image)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
+        icon_size = 18.0
+        nav_pixmap = tinted_pixmap(self._native_title_icon_name(),
+                                   pal.get("nav_icon_active", "#1D2126"))
+        if not nav_pixmap.isNull():
+            painter.drawPixmap(QRectF(0, (height - icon_size) / 2.0, icon_size, icon_size),
+                               nav_pixmap, QRectF(nav_pixmap.rect()))
+        title_font = QFont()
+        title_font.setPixelSize(15)
+        title_font.setWeight(QFont.Weight.Bold)
+        title_metrics = QFontMetrics(title_font)
+        title = self.header_title.text().strip()
+        x = icon_size + 8.0
+        available = max(10.0, width - x)
+        painter.setFont(title_font)
+        painter.setPen(QColor(pal.get("text", "#1D2126")))
+        elided = title_metrics.elidedText(title, Qt.TextElideMode.ElideRight, int(available))
+        painter.drawText(QRectF(x, 0, available, height),
+                         Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, elided)
+        painter.end()
+        data = QByteArray()
+        buffer = QBuffer(data)
+        buffer.open(QIODevice.OpenModeFlag.WriteOnly)
+        image.save(buffer, "PNG")
+        buffer.close()
+        return bytes(data)
+
+    def _native_icon_image(self, ctx, name: str, color_hex: str, size: float):
+        pixmap = tinted_pixmap(name, color_hex)
+        if pixmap.isNull():
+            return None
+        data = QByteArray()
+        buffer = QBuffer(data)
+        buffer.open(QIODevice.OpenModeFlag.WriteOnly)
+        pixmap.save(buffer, "PNG")
+        buffer.close()
+        return self._native_image_from_png(ctx, bytes(data), (float(size), float(size)))
+
+    def _native_chip_image(self, ctx):
+        ctypes, objc, call, sel, nsstring, _window = ctx
+        image_cls = objc.objc_getClass(b"NSImage")
+        path = self.current_image_path
+        image = None
+        if path and Path(path).is_file():
+            candidate = call(ctypes.c_void_p, [], image_cls, sel("alloc"))
+            image = call(ctypes.c_void_p, [ctypes.c_void_p], candidate,
+                         sel("initWithContentsOfFile:"), nsstring(str(path)))
+        if not image:
+            placeholder = asset_path("chip_placeholder.png")
+            candidate = call(ctypes.c_void_p, [], image_cls, sel("alloc"))
+            image = call(ctypes.c_void_p, [ctypes.c_void_p], candidate,
+                         sel("initWithContentsOfFile:"), nsstring(str(placeholder)))
+        if image:
+            call(None, [_NSSize], image, sel("setSize:"), _NSSize(18.0, 18.0))
+        return image
+
+    def _open_current_image_from_titlebar(self) -> None:
+        path = self.current_image_path
+        if not path:
+            return
+        try:
+            if not Path(path).is_file():
+                return
+            from .common import ImageViewerDialog
+            ImageViewerDialog([path], 0, titles=[Path(path).name or path],
+                              parent=self, config=self.config).exec()
+        except Exception:  # noqa: BLE001
+            pass
+
     def _install_native_sidebar_button(self) -> None:
-        """macOS：在原生标题栏放置侧边栏收起/展开按钮（红绿灯旁）。"""
+        """macOS：在标题栏放置侧边栏/标题（左）与图片/状态/设置（右），隐藏内容头部。"""
         ctx = self._native_titlebar_window()
         if ctx is None:
             return
-        if getattr(self, "_native_sidebar_button", None):
+        if getattr(self, "_native_titlebar_views", None):
             self._update_native_sidebar_button()
+            self._update_native_titlebar_layout()
             return
         ctypes, objc, call, sel, nsstring, window = ctx
         try:
-            class _NSSize(ctypes.Structure):
-                _fields_ = [("width", ctypes.c_double), ("height", ctypes.c_double)]
-
-            # 动态创建 Objective-C 目标对象接收按钮点击
             objc.objc_allocateClassPair.restype = ctypes.c_void_p
             objc.objc_allocateClassPair.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_size_t]
             objc.class_addMethod.restype = ctypes.c_bool
@@ -1246,68 +1458,157 @@ class WatermarkApp(QMainWindow):
             objc.objc_registerClassPair.restype = None
             objc.objc_registerClassPair.argtypes = [ctypes.c_void_p]
             target_cls = objc.objc_allocateClassPair(
-                objc.objc_getClass(b"NSObject"), f"QcoreSidebarToggleTarget_{id(self):x}".encode(), 0)
+                objc.objc_getClass(b"NSObject"), f"QcoreTitlebarTarget_{id(self):x}".encode(), 0)
             if not target_cls:
                 return
+            callbacks = []
 
-            def _on_native_click(_self, _cmd, _sender):
+            def _register(selector_name: str, handler) -> None:
+                callback = ctypes.CFUNCTYPE(
+                    None, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p)(handler)
+                objc.class_addMethod(target_cls, sel(selector_name),
+                                     ctypes.cast(callback, ctypes.c_void_p), b"v@:@")
+                callbacks.append(callback)
+
+            def _sidebar_click(_self, _cmd, _sender):
                 try:
                     self.toggle_sidebar()
                 except Exception:  # noqa: BLE001
                     pass
 
-            callback = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p)(_on_native_click)
-            objc.class_addMethod(target_cls, sel("sidebarToggleClicked:"),
-                                 ctypes.cast(callback, ctypes.c_void_p), b"v@:@")
+            def _settings_click(_self, _cmd, _sender):
+                try:
+                    self._select_tab("settings")
+                except Exception:  # noqa: BLE001
+                    pass
+
+            def _chip_click(_self, _cmd, _sender):
+                try:
+                    self._open_current_image_from_titlebar()
+                except Exception:  # noqa: BLE001
+                    pass
+
+            _register("sidebarToggleClicked:", _sidebar_click)
+            _register("settingsClicked:", _settings_click)
+            _register("chipClicked:", _chip_click)
             objc.objc_registerClassPair(target_cls)
             target = call(ctypes.c_void_p, [], target_cls, sel("alloc"))
             target = call(ctypes.c_void_p, [], target, sel("init"))
             if not target:
                 return
-            self._native_sidebar_callback = callback
-            self._native_sidebar_target = target
+            self._native_titlebar_callbacks = callbacks
+            self._native_titlebar_target = target
+            pal = self.theme.palette
 
-            # 图标：优先使用系统 SF Symbol，失败则使用内置 PNG
+            # 左侧：侧边栏切换按钮 + 当前导航图标/分类徽标/标题
             image_cls = objc.objc_getClass(b"NSImage")
-            image = None
-            if call(ctypes.c_bool, [ctypes.c_void_p], image_cls, sel("respondsToSelector:"),
-                    sel("imageWithSystemSymbolName:accessibilityDescription:")):
-                image = call(ctypes.c_void_p, [ctypes.c_void_p, ctypes.c_void_p], image_cls,
-                             sel("imageWithSystemSymbolName:accessibilityDescription:"),
-                             nsstring("sidebar.left"), None)
-            if not image:
-                image = call(ctypes.c_void_p, [], image_cls, sel("alloc"))
-                image = call(ctypes.c_void_p, [ctypes.c_void_p], image,
-                             sel("initWithContentsOfFile:"), nsstring(str(asset_path("icon_sidebar.png"))))
-            if not image:
+            sidebar_icon_name = "icon_sidebar.png" if self._sidebar_collapsed else "icon_sidebar_expanded.png"
+            candidate = call(ctypes.c_void_p, [], image_cls, sel("alloc"))
+            sidebar_image = call(ctypes.c_void_p, [ctypes.c_void_p], candidate,
+                                 sel("initWithContentsOfFile:"),
+                                 nsstring(str(asset_path(sidebar_icon_name))))
+            if not sidebar_image:
                 return
-            call(None, [ctypes.c_bool], image, sel("setTemplate:"), True)
-
+            call(None, [ctypes.c_bool], sidebar_image, sel("setTemplate:"), True)
+            call(None, [_NSSize], sidebar_image, sel("setSize:"), _NSSize(18.0, 18.0))
             nsbutton_cls = objc.objc_getClass(b"NSButton")
-            button = call(ctypes.c_void_p, [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p],
-                          nsbutton_cls, sel("buttonWithImage:target:action:"),
-                          image, target, sel("sidebarToggleClicked:"))
-            if not button:
+            sidebar_btn = call(ctypes.c_void_p, [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p],
+                               nsbutton_cls, sel("buttonWithImage:target:action:"),
+                               sidebar_image, target, sel("sidebarToggleClicked:"))
+            if not sidebar_btn:
                 return
-            call(None, [ctypes.c_bool], button, sel("setBordered:"), False)
-            call(None, [ctypes.c_long], button, sel("setImagePosition:"), 1)  # NSImageOnly
-            call(None, [_NSSize], button, sel("setFrameSize:"), _NSSize(30.0, 28.0))
+            call(None, [ctypes.c_bool], sidebar_btn, sel("setBordered:"), False)
+            call(None, [ctypes.c_long], sidebar_btn, sel("setImagePosition:"), 1)  # NSImageOnly
+            call(None, [_NSRect], sidebar_btn, sel("setFrame:"), _NSRect(0, 0, 30, 28))
+
+            nsview_cls = objc.objc_getClass(b"NSView")
+            left_box = call(ctypes.c_void_p, [], nsview_cls, sel("alloc"))
+            left_box = call(ctypes.c_void_p, [_NSRect], left_box, sel("initWithFrame:"), _NSRect(0, 0, 258, 28))
+            call(None, [ctypes.c_void_p], left_box, sel("addSubview:"), sidebar_btn)
+            title_view = self._native_make_image_view(ctx, _NSRect(34, 2, 220, 24))
+            call(None, [ctypes.c_void_p], left_box, sel("addSubview:"), title_view)
+
+            # 右侧：当前图片（紧凑圆角框）、任务状态与设置（无背景框、垂直对齐）
+            chip_box = call(ctypes.c_void_p, [], nsview_cls, sel("alloc"))
+            chip_box = call(ctypes.c_void_p, [_NSRect], chip_box, sel("initWithFrame:"), _NSRect(0, 3, 158, 22))
+            chip_icon = self._native_make_image_view(ctx, _NSRect(6, 2, 18, 18))
+            chip_label = self._native_make_label(
+                ctx, _NSRect(28, 0, 124, 19), "当前图片：（未选择）", pal.get("muted", "#626A76"))
+            chip_click = self._native_make_overlay_button(ctx, _NSRect(0, 0, 158, 22), target, "chipClicked:")
+            for subview in (chip_icon, chip_label, chip_click):
+                call(None, [ctypes.c_void_p], chip_box, sel("addSubview:"), subview)
+
+            status_box = call(ctypes.c_void_p, [], nsview_cls, sel("alloc"))
+            status_box = call(ctypes.c_void_p, [_NSRect], status_box, sel("initWithFrame:"), _NSRect(168, 3, 52, 22))
+            status_label = self._native_make_label(
+                ctx, _NSRect(0, 0, 52, 19), "● 就绪", pal.get("success", "#1D8F5A"),
+                font_size=12.0, weight=0.23, alignment=1)
+            call(None, [ctypes.c_void_p], status_box, sel("addSubview:"), status_label)
+
+            settings_box = call(ctypes.c_void_p, [], nsview_cls, sel("alloc"))
+            settings_box = call(ctypes.c_void_p, [_NSRect], settings_box,
+                                sel("initWithFrame:"), _NSRect(230, 3, 56, 22))
+            settings_icon = self._native_make_image_view(ctx, _NSRect(1, 3.5, 15, 15))
+            settings_label = self._native_make_label(
+                ctx, _NSRect(20, 0, 34, 19), "设置", pal.get("text", "#1D2126"),
+                font_size=12.0, weight=0.23)
+            settings_click = self._native_make_overlay_button(ctx, _NSRect(0, 0, 56, 22),
+                                                              target, "settingsClicked:")
+            for subview in (settings_icon, settings_label, settings_click):
+                call(None, [ctypes.c_void_p], settings_box, sel("addSubview:"), subview)
+
+            right_box = call(ctypes.c_void_p, [], nsview_cls, sel("alloc"))
+            right_box = call(ctypes.c_void_p, [_NSRect], right_box,
+                             sel("initWithFrame:"), _NSRect(0, 0, NATIVE_TITLEBAR_RIGHT_WIDTH, 28))
+            for subview in (chip_box, status_box, settings_box):
+                call(None, [ctypes.c_void_p], right_box, sel("addSubview:"), subview)
 
             vc_cls = objc.objc_getClass(b"NSTitlebarAccessoryViewController")
-            vc = call(ctypes.c_void_p, [], vc_cls, sel("alloc"))
-            vc = call(ctypes.c_void_p, [], vc, sel("init"))
-            if not vc:
-                return
-            call(None, [ctypes.c_void_p], vc, sel("setView:"), button)
-            call(None, [ctypes.c_long], vc, sel("setLayoutAttribute:"), 5)  # leading
-            call(None, [ctypes.c_void_p], window, sel("addTitlebarAccessoryViewController:"), vc)
+            left_vc = call(ctypes.c_void_p, [], vc_cls, sel("alloc"))
+            left_vc = call(ctypes.c_void_p, [], left_vc, sel("init"))
+            call(None, [ctypes.c_void_p], left_vc, sel("setView:"), left_box)
+            call(None, [ctypes.c_long], left_vc, sel("setLayoutAttribute:"), 5)  # leading
+            call(None, [ctypes.c_void_p], window, sel("addTitlebarAccessoryViewController:"), left_vc)
 
-            self._native_sidebar_button = button
-            self._native_sidebar_accessory = vc
+            right_vc = call(ctypes.c_void_p, [], vc_cls, sel("alloc"))
+            right_vc = call(ctypes.c_void_p, [], right_vc, sel("init"))
+            call(None, [ctypes.c_void_p], right_vc, sel("setView:"), right_box)
+            call(None, [ctypes.c_long], right_vc, sel("setLayoutAttribute:"), 6)  # trailing
+            call(None, [ctypes.c_void_p], window, sel("addTitlebarAccessoryViewController:"), right_vc)
+
+            try:
+                call(None, [ctypes.c_long], window, sel("setTitleVisibility:"), 1)  # 隐藏居中标题
+            except Exception:  # noqa: BLE001
+                pass
+
+            self._native_titlebar_views = {
+                "left_box": left_box,
+                "sidebar_btn": sidebar_btn,
+                "title_view": title_view,
+                "title_width": 220,
+                "right_box": right_box,
+                "chip_box": chip_box,
+                "chip_icon": chip_icon,
+                "chip_label": chip_label,
+                "chip_click": chip_click,
+                "status_box": status_box,
+                "status_label": status_label,
+                "settings_box": settings_box,
+                "settings_icon": settings_icon,
+                "settings_label": settings_label,
+                "settings_click": settings_click,
+            }
+            self._native_sidebar_button = sidebar_btn
+            self._native_sidebar_accessory = left_vc
+            self._native_titlebar_right_accessory = right_vc
             self._native_sidebar_window = window
             if hasattr(self, "sidebar_toggle_btn"):
                 self.sidebar_toggle_btn.hide()
+            if hasattr(self, "header"):
+                self.header.hide()
             self._update_native_sidebar_button()
+            self._update_native_titlebar_layout()
+            QTimer.singleShot(0, self._update_native_titlebar_layout)
         except Exception:  # noqa: BLE001
             pass
 
@@ -1318,12 +1619,20 @@ class WatermarkApp(QMainWindow):
         bridge = _macos_objc_bridge()
         if bridge is None:
             return
-        import ctypes
         objc, call, sel, nsstring = bridge
         try:
             label = "展开侧边栏" if self._sidebar_collapsed else "收起侧边栏"
             call(None, [ctypes.c_void_p], button, sel("setToolTip:"), nsstring(f"{label}（Ctrl+B）"))
             call(None, [ctypes.c_void_p], button, sel("setAccessibilityLabel:"), nsstring(label))
+            icon_name = "icon_sidebar.png" if self._sidebar_collapsed else "icon_sidebar_expanded.png"
+            image_cls = objc.objc_getClass(b"NSImage")
+            candidate = call(ctypes.c_void_p, [], image_cls, sel("alloc"))
+            image = call(ctypes.c_void_p, [ctypes.c_void_p], candidate,
+                         sel("initWithContentsOfFile:"), nsstring(str(asset_path(icon_name))))
+            if image:
+                call(None, [ctypes.c_bool], image, sel("setTemplate:"), True)
+                call(None, [_NSSize], image, sel("setSize:"), _NSSize(18.0, 18.0))
+                call(None, [ctypes.c_void_p], button, sel("setImage:"), image)
             if call(ctypes.c_bool, [ctypes.c_void_p], button, sel("respondsToSelector:"),
                     sel("setContentTintColor:")):
                 color = QColor(self.theme.palette.get("sidebar_text", "#1D2126"))
@@ -1332,6 +1641,116 @@ class WatermarkApp(QMainWindow):
                                sel("colorWithSRGBRed:green:blue:alpha:"),
                                color.redF(), color.greenF(), color.blueF(), color.alphaF())
                 call(None, [ctypes.c_void_p], button, sel("setContentTintColor:"), nscolor)
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _update_native_titlebar_layout(self) -> None:
+        """按侧边栏当前宽度摆放原生标题栏左侧按钮与标题。"""
+        views = getattr(self, "_native_titlebar_views", None)
+        if not views:
+            return
+        ctx = self._native_titlebar_window()
+        if ctx is None:
+            return
+        ctypes, objc, call, sel, nsstring, window = ctx
+        try:
+            left_box = views["left_box"]
+            sidebar_btn = views["sidebar_btn"]
+            title_view = views["title_view"]
+            bounds = call(_NSRect, [], left_box, sel("bounds"))
+            win_rect = call(_NSRect, [_NSRect, ctypes.c_void_p], left_box,
+                            sel("convertRect:toView:"), bounds, None)
+            origin_x = float(win_rect.x)
+            if not (0.0 < origin_x < 200.0):
+                origin_x = float(getattr(self, "_native_titlebar_origin_x", 84.0))
+            else:
+                self._native_titlebar_origin_x = origin_x
+            expanded = not self._sidebar_collapsed
+            if expanded:
+                sizes = self.splitter.sizes()
+                sidebar_right = float(sizes[0]) if sizes and sizes[0] > 0 else float(self._sidebar_width)
+                sidebar_right = max(float(SIDEBAR_MIN_WIDTH), min(float(SIDEBAR_MAX_WIDTH), sidebar_right))
+                local_btn_x = max(0.0, sidebar_right - NATIVE_TITLEBAR_MARGIN
+                                  - NATIVE_TITLEBAR_BUTTON_WIDTH - origin_x)
+                local_title_x = max(
+                    local_btn_x + NATIVE_TITLEBAR_BUTTON_WIDTH + NATIVE_TITLEBAR_MARGIN,
+                    sidebar_right + NATIVE_TITLEBAR_MARGIN - origin_x,
+                )
+            else:
+                local_btn_x = 0.0
+                local_title_x = NATIVE_TITLEBAR_BUTTON_WIDTH + 6.0
+            title_abs_x = origin_x + local_title_x
+            available = (float(self.width()) - title_abs_x - NATIVE_TITLEBAR_RIGHT_WIDTH
+                         - NATIVE_TITLEBAR_MARGIN)
+            title_w = max(80.0, min(220.0, available))
+            call(None, [_NSRect], sidebar_btn, sel("setFrame:"),
+                 _NSRect(local_btn_x, 0.0, NATIVE_TITLEBAR_BUTTON_WIDTH, 28.0))
+            call(None, [_NSRect], title_view, sel("setFrame:"),
+                 _NSRect(local_title_x, 2.0, title_w, 24.0))
+            call(None, [_NSRect], left_box, sel("setFrame:"),
+                 _NSRect(0.0, 0.0, local_title_x + title_w + 4.0, 28.0))
+            views["title_width"] = int(round(title_w))
+            self._update_native_titlebar()
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _update_native_titlebar(self) -> None:
+        """同步原生标题栏中的图标/标题、当前图片、任务状态与设置按钮配色。"""
+        views = getattr(self, "_native_titlebar_views", None)
+        if not views:
+            return
+        ctx = self._native_titlebar_window()
+        if ctx is None:
+            return
+        ctypes, objc, call, sel, nsstring, window = ctx
+        try:
+            pal = self.theme.palette
+            title_w = int(views.get("title_width", 220))
+            title_image = self._native_image_from_png(
+                ctx, self._native_title_png(title_w), (float(title_w), 24.0))
+            if title_image:
+                call(None, [ctypes.c_void_p], views["title_view"], sel("setImage:"), title_image)
+            desc = self.header_desc.text().strip()
+            title = self.header_title.text().strip()
+            call(None, [ctypes.c_void_p], views["title_view"], sel("setToolTip:"),
+                 nsstring(desc or title))
+
+            self._native_set_layer(ctx, views["chip_box"], pal.get("bg", "#FFFFFF"),
+                                   pal.get("border", "#E6E8EC"), 11.0, 1.0)
+            call(None, [ctypes.c_void_p], views["chip_label"], sel("setTextColor:"),
+                 self._native_ns_color(ctx, pal.get("muted", "#626A76")))
+            chip_image = self._native_chip_image(ctx)
+            if chip_image:
+                call(None, [ctypes.c_void_p], views["chip_icon"], sel("setImage:"), chip_image)
+            path = self.current_image_path
+            if path:
+                name = Path(path).name or path
+                short = name if len(name) <= 15 else name[:7] + "…" + name[-7:]
+                chip_text = f"当前图片：{short}"
+            else:
+                chip_text = "当前图片：（未选择）"
+            call(None, [ctypes.c_void_p], views["chip_label"], sel("setStringValue:"), nsstring(chip_text))
+            chip_tip = f"{path}\n点击查看大图" if path else ""
+            call(None, [ctypes.c_void_p], views["chip_click"], sel("setToolTip:"), nsstring(chip_tip))
+
+            state = str(self.task_badge.property("state") or "success")
+            fg_key = {
+                "success": "success",
+                "warning": "warning",
+                "error": "error",
+            }.get(state, "accent")
+            call(None, [ctypes.c_void_p], views["status_label"], sel("setTextColor:"),
+                 self._native_ns_color(ctx, pal.get(fg_key, pal.get("accent", "#2F6FED"))))
+            call(None, [ctypes.c_void_p], views["status_label"], sel("setStringValue:"),
+                 nsstring(self.task_badge.text() or "● 就绪"))
+
+            gear = self._native_icon_image(ctx, "nav_settings.png", pal.get("nav_icon", "#626A76"), 15.0)
+            if gear:
+                call(None, [ctypes.c_void_p], views["settings_icon"], sel("setImage:"), gear)
+            call(None, [ctypes.c_void_p], views["settings_label"], sel("setTextColor:"),
+                 self._native_ns_color(ctx, pal.get("text", "#1D2126")))
+            call(None, [ctypes.c_void_p], views["settings_click"], sel("setToolTip:"),
+                 nsstring("打开设置"))
         except Exception:  # noqa: BLE001
             pass
 
@@ -1346,11 +1765,12 @@ class WatermarkApp(QMainWindow):
             self.theme_btn.setIcon(self._themed_icon("theme_sun.png" if dark else "theme_moon.png", "theme_icon"))
             self.theme_btn.setIconSize(QSize(16, 16))
         if hasattr(self, "settings_btn"):
-            self.settings_btn.setIcon(self._themed_icon("icon_settings.png", "settings_icon"))
+            self.settings_btn.setIcon(self._nav_icon("settings"))
         self._update_sidebar_toggle()
         for key, button in self.nav_buttons.items():
             button.setIcon(self._nav_icon(key))
         self._apply_native_titlebar_theme()
+        self._update_native_titlebar()
 
     # ------------------------------------------------------------------ 当前图片
     def clear_current_image(self, if_path: Optional[str] = None) -> None:
@@ -1367,12 +1787,14 @@ class WatermarkApp(QMainWindow):
                 return
         self.current_image_path = None
         self.current_chip.set_image("")
+        self._update_native_titlebar()
 
     def set_current_image(self, path: str) -> None:
         if not path:
             return
         self.current_image_path = str(Path(path).resolve()) if Path(path).exists() else str(path)
         self.current_chip.set_image(self.current_image_path)
+        self._update_native_titlebar()
         self.emit("image_loaded", self.current_image_path)
         for key, tab in self.tab_instances.items():
             if key == self.current_key:
@@ -1417,6 +1839,7 @@ class WatermarkApp(QMainWindow):
         self.task_badge.setText(text)
         self.task_badge.setProperty("state", state)
         self._restyle(self.task_badge)
+        self._update_native_titlebar()
 
     @staticmethod
     def _restyle(widget: QWidget) -> None:

@@ -130,7 +130,28 @@ class GuiSettingsResetTests(unittest.TestCase):
         self.assertIsNone(app._native_titlebar_window())
         app._install_native_sidebar_button()
         self.assertTrue(app.sidebar_toggle_btn.isVisible())
+        self.assertTrue(app.header.isVisible())
         self.assertFalse(app.sidebar_toggle_btn.icon().isNull())
+        # 展开态使用实心侧栏图标；收起后切回现有（隐藏态）图标。
+        expanded_key = app.sidebar_toggle_btn.icon().cacheKey()
+        app.set_sidebar_collapsed(True)
+        collapsed_key = app.sidebar_toggle_btn.icon().cacheKey()
+        self.assertNotEqual(collapsed_key, expanded_key)
+        app.set_sidebar_collapsed(False)
+        self.assertEqual(app.sidebar_toggle_btn.icon().cacheKey(), expanded_key)
+
+    def test_03_header_settings_icon_matches_nav_icon(self):
+        app = self.app
+        self.assertTrue(app.header.isVisible())
+        self.assertFalse(app.settings_btn.icon().isNull())
+        self.assertEqual(app.settings_btn.icon().cacheKey(),
+                         app.nav_buttons["settings"].icon().cacheKey())
+        theme_before = app.settings_btn.icon().cacheKey()
+        app.toggle_theme()
+        self.assertNotEqual(app.settings_btn.icon().cacheKey(), theme_before)
+        self.assertEqual(app.settings_btn.icon().cacheKey(),
+                         app.nav_buttons["settings"].icon().cacheKey())
+        app.toggle_theme()
 
 
 if __name__ == "__main__":
