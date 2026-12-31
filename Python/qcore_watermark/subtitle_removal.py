@@ -13,6 +13,7 @@ P2：修复后端策略化：
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -36,8 +37,11 @@ __all__ = [
     "ClassicalInpaintStrategy",
     "OpenCVInpaintStrategy",
     "ExternalAIInpaintStrategy",
+    "SubtitleDetector",
+    "ExternalSubtitleDetector",
     "build_region_mask",
     "get_inpaint_strategy",
+    "get_subtitle_detector",
     "remove_subtitle_image",
     "remove_subtitle_video",
 ]
@@ -72,6 +76,10 @@ class SubtitleRemovalOptions:
     inpaint_backend: str = "classical"
     inpaint_command: tuple[str, ...] = ()
     inpaint_radius: int = 3
+    detect_backend: str = "none"
+    detect_command: tuple[str, ...] = ()
+    sample_step: int | str = "auto"
+    scene_cut_threshold: float = 0.35
     crf: int = 18
     preset: str = "medium"
     preserve_audio: bool = True
@@ -85,6 +93,18 @@ class SubtitleRemovalResult:
     output_path: str
     frames_processed: int
     regions_used: tuple[RegionMask, ...]
+    detection_calls: int = 0
+
+
+@runtime_checkable
+class SubtitleDetector(Protocol):
+    """字幕/文字区域检测器协议（P3：可选外部适配器 + 时间采样复用）。"""
+
+    name: str
+
+    def detect(self, frame_rgb: np.ndarray,
+               regions: tuple[RegionMask, ...]) -> list[RegionMask]:
+        ...
 
 
 @runtime_checkable
@@ -275,6 +295,97 @@ class ExternalAIInpaintStrategy:
         return out
 
 
+class ExternalSubtitleDetector:
+    """外部字幕检测命令适配器（默认不内置 OCR）。
+
+    契约：命令以 ``[*command, frame.png, output.json]`` 调用；output.json
+    可为 ``{"regions": [...]}`` 或直接为区域列表，每项为 ``{"x","y","width","height"}``
+    或 ``[x, y, width, height]``。检测结果越界部分会被裁剪到图像范围。
+    """
+
+    name = "external"
+
+    def __init__(self, command: tuple[str, ...], timeout: float = 120.0) -> None:
+        if not command:
+            raise ValueError("external 检测后端需要配置 detect_command")
+        self.command = tuple(str(c) for c in command)
+        self.timeout = float(timeout) if timeout and timeout > 0 else 120.0
+
+    def detect(self, frame_rgb: np.ndarray,
+               regions: tuple[RegionMask, ...]) -> list[RegionMask]:
+        frame = np.asarray(frame_rgb)
+        if frame.ndim != 3 or frame.shape[2] != 3:
+            raise ValueError("frame 需为 HxWx3 RGB 图像")
+        h, w = frame.shape[:2]
+        with tempfile.TemporaryDirectory(prefix="qcore_subtitle_det_") as tmp:
+            root = Path(tmp)
+            frame_path = root / "frame.png"
+            result_path = root / "regions.json"
+            Image.fromarray(frame.astype(np.uint8), "RGB").save(frame_path)
+            try:
+                proc = subprocess.run(
+                    [*self.command, str(frame_path), str(result_path)],
+                    stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
+                    timeout=self.timeout,
+                )
+            except FileNotFoundError as exc:
+                raise QCWatermarkError(
+                    ERR_INVALID_ARGUMENT, f"外部检测命令不存在：{self.command[0]}") from exc
+            except subprocess.TimeoutExpired as exc:
+                raise QCWatermarkError(ERR_INVALID_ARGUMENT, "外部检测命令超时") from exc
+            if proc.returncode != 0:
+                tail = (proc.stderr or "").strip().splitlines()[-2:]
+                raise QCWatermarkError(
+                    ERR_INVALID_ARGUMENT,
+                    f"外部检测命令失败（{proc.returncode}）：{' / '.join(tail)}",
+                )
+            if not result_path.exists():
+                raise QCWatermarkError(ERR_INVALID_ARGUMENT, "外部检测命令未生成结果 JSON")
+            try:
+                data = json.loads(result_path.read_text(encoding="utf-8"))
+            except Exception as exc:  # noqa: BLE001
+                raise QCWatermarkError(ERR_INVALID_ARGUMENT, f"外部检测结果 JSON 无法解析：{exc}") from exc
+        items = data.get("regions") if isinstance(data, dict) else data
+        if items is None:
+            items = []
+        if not isinstance(items, list):
+            raise QCWatermarkError(ERR_INVALID_ARGUMENT, "外部检测结果 regions 必须是列表")
+        detections: list[RegionMask] = []
+        for item in items:
+            if isinstance(item, dict):
+                try:
+                    x, y = int(item["x"]), int(item["y"])
+                    bw, bh = int(item["width"]), int(item["height"])
+                except (KeyError, TypeError, ValueError) as exc:
+                    raise QCWatermarkError(ERR_INVALID_ARGUMENT, "检测区域字典缺少有效 x/y/width/height") from exc
+            elif isinstance(item, (list, tuple)) and len(item) == 4:
+                try:
+                    x, y, bw, bh = (int(v) for v in item)
+                except (TypeError, ValueError) as exc:
+                    raise QCWatermarkError(ERR_INVALID_ARGUMENT, "检测区域坐标必须是整数") from exc
+            else:
+                raise QCWatermarkError(ERR_INVALID_ARGUMENT, "无法识别的检测区域格式")
+            x0 = max(0, min(x, w))
+            y0 = max(0, min(y, h))
+            x1 = max(0, min(x + bw, w))
+            y1 = max(0, min(y + bh, h))
+            if x1 > x0 and y1 > y0:
+                detections.append(RegionMask(x0, y0, x1 - x0, y1 - y0))
+        return detections
+
+
+def get_subtitle_detector(options: SubtitleRemovalOptions) -> Optional[SubtitleDetector]:
+    name = str(options.detect_backend or "none").strip().lower()
+    if name in ("none", ""):
+        return None
+    if name in ("external", "command", "ai", "ocr"):
+        try:
+            return ExternalSubtitleDetector(options.detect_command, timeout=options.timeout_seconds)
+        except ValueError as exc:
+            raise QCWatermarkError(ERR_INVALID_ARGUMENT, str(exc)) from exc
+    raise QCWatermarkError(ERR_INVALID_ARGUMENT, f"未知检测后端：{options.detect_backend}")
+
+
 def get_inpaint_strategy(options: SubtitleRemovalOptions) -> InpaintStrategy:
     name = str(options.inpaint_backend or "classical").strip().lower()
     if name in ("classical", "numpy", "default"):
@@ -297,17 +408,81 @@ def _validate_options(options: SubtitleRemovalOptions) -> None:
             ERR_INVALID_ARGUMENT,
             "字幕移除未启用：请设置 SubtitleRemovalOptions(enabled=True)。",
         )
-    if not options.regions:
+    detect_name = str(options.detect_backend or "none").strip().lower()
+    if detect_name not in ("none", "", "external", "command", "ai", "ocr"):
+        raise QCWatermarkError(ERR_INVALID_ARGUMENT, f"未知检测后端：{options.detect_backend}")
+    using_detector = detect_name not in ("none", "")
+    if not options.regions and not using_detector:
         raise QCWatermarkError(
             ERR_INVALID_ARGUMENT,
             "请至少提供一个 RegionMask 修复区域。",
         )
+    if using_detector and not options.detect_command:
+        raise QCWatermarkError(ERR_INVALID_ARGUMENT, "检测后端需要配置 detect_command")
+    if options.sample_step != "auto":
+        if (not isinstance(options.sample_step, int) or isinstance(options.sample_step, bool)
+                or options.sample_step < 1):
+            raise QCWatermarkError(ERR_INVALID_ARGUMENT, "sample_step 必须是 auto 或 >=1 的整数")
+    if not (0.0 <= float(options.scene_cut_threshold) <= 1.0):
+        raise QCWatermarkError(ERR_INVALID_ARGUMENT, "scene_cut_threshold 必须在 0..1 之间")
     if not isinstance(options.mask_dilate, int) or options.mask_dilate < 0:
         raise QCWatermarkError(ERR_INVALID_ARGUMENT, "mask_dilate 必须是非负整数")
     if not (0 <= int(options.crf) <= 51):
         raise QCWatermarkError(ERR_INVALID_ARGUMENT, "crf 必须在 0..51 之间")
     if options.timeout_seconds < 0:
         raise QCWatermarkError(ERR_INVALID_ARGUMENT, "timeout_seconds 不能为负")
+
+
+def resolve_sample_step(sample_step: int | str, fps) -> int:
+    """把 auto/整数采样步长解析为整数步长；auto 按 fps 取 2/3/4（每秒至少约 8 次采样）。"""
+    if sample_step != "auto":
+        return max(1, int(sample_step))
+    try:
+        value = float(fps)
+    except (TypeError, ValueError):
+        value = 25.0
+    if value >= 60.0:
+        return 4
+    if value >= 30.0:
+        return 3
+    return 2
+
+
+def _frame_signature(frame: np.ndarray) -> np.ndarray:
+    h, w = frame.shape[:2]
+    step_y = max(1, h // 32)
+    step_x = max(1, w // 32)
+    small = frame[::step_y, ::step_x].astype(np.float32)
+    return small.mean(axis=2)
+
+
+def _scene_difference(prev: Optional[np.ndarray], cur: np.ndarray) -> float:
+    if prev is None or prev.shape != cur.shape:
+        return 1.0
+    return float(np.mean(np.abs(prev - cur)) / 255.0)
+
+
+def _unify_regions(previous: tuple[RegionMask, ...], current: list[RegionMask],
+                   tolerance: int = 8) -> list[RegionMask]:
+    """相邻检测帧区域数一致且各边变化 <= tolerance 时沿用上一帧框，抑制掩码抖动。"""
+    if not previous or len(previous) != len(current):
+        return list(current)
+    result: list[RegionMask] = []
+    for prev, cur in zip(previous, current):
+        if (abs(prev.x - cur.x) <= tolerance and abs(prev.y - cur.y) <= tolerance
+                and abs(prev.width - cur.width) <= tolerance
+                and abs(prev.height - cur.height) <= tolerance):
+            result.append(prev)
+        else:
+            result.append(cur)
+    return result
+
+
+def _mask_from_regions(width: int, height: int, regions: tuple[RegionMask, ...],
+                       dilate: int) -> np.ndarray:
+    if not regions:
+        return np.zeros((height, width), dtype=bool)
+    return build_region_mask(width, height, tuple(regions), dilate)
 
 
 def build_region_mask(width: int, height: int, regions: tuple[RegionMask, ...],
@@ -337,6 +512,8 @@ def build_region_mask(width: int, height: int, regions: tuple[RegionMask, ...],
 
 def _apply_mask(frame: np.ndarray, mask: np.ndarray, strategy: InpaintStrategy) -> np.ndarray:
     original = frame.astype(np.uint8, copy=True)
+    if not mask.any():
+        return original
     filled = strategy.inpaint(original, mask)
     filled_arr = np.asarray(filled)
     if filled_arr.shape != original.shape:
@@ -350,6 +527,8 @@ def remove_subtitle_image(input_path, output_path,
                           options: SubtitleRemovalOptions) -> SubtitleRemovalResult:
     """移除图片指定区域内的字幕/文字，掩码外像素保持完全不变。"""
     _validate_options(options)
+    if not options.regions:
+        raise QCWatermarkError(ERR_INVALID_ARGUMENT, "图片字幕移除需要提供至少一个 RegionMask")
     source = Path(input_path)
     target = Path(output_path)
     if source.resolve() == target.resolve():
@@ -444,9 +623,17 @@ def remove_subtitle_video(input_path, output_path,
     info = probe_video(source, options.ffprobe)
     if info.width <= 0 or info.height <= 0:
         raise QCWatermarkError(ERR_INVALID_ARGUMENT, "无法读取视频分辨率")
-    mask = build_region_mask(info.width, info.height, options.regions, options.mask_dilate)
+    detector = get_subtitle_detector(options)
+    static_mask = (build_region_mask(info.width, info.height, options.regions, options.mask_dilate)
+                   if detector is None else None)
     strategy = get_inpaint_strategy(options)
     fps = info.fps if info.fps and info.fps > 0 else "25/1"
+    sample_step = resolve_sample_step(options.sample_step, fps) if detector is not None else 1
+    detection_calls = 0
+    last_signature: Optional[np.ndarray] = None
+    prev_regions: tuple[RegionMask, ...] = ()
+    final_regions: tuple[RegionMask, ...] = tuple(options.regions)
+    dynamic_mask = np.zeros((info.height, info.width), dtype=bool)
     frame_bytes = info.width * info.height * 3
     target.parent.mkdir(parents=True, exist_ok=True)
     suffix = target.suffix or ".mp4"
@@ -487,7 +674,28 @@ def remove_subtitle_video(input_path, output_path,
                 if raw is None:
                     break
                 frame = np.frombuffer(raw, dtype=np.uint8).reshape(info.height, info.width, 3)
-                processed = _apply_mask(frame, mask, strategy)
+                if detector is None:
+                    frame_mask = static_mask
+                else:
+                    frame_index = frame_count
+                    signature = _frame_signature(frame)
+                    scene_cut = (last_signature is not None
+                                 and _scene_difference(last_signature, signature)
+                                 > float(options.scene_cut_threshold))
+                    if frame_index == 0 or frame_index % sample_step == 0 or scene_cut:
+                        raw_regions = detector.detect(frame, tuple(options.regions))
+                        detection_calls += 1
+                        if frame_index == 0 or scene_cut:
+                            current_regions = tuple(raw_regions)
+                        else:
+                            current_regions = tuple(_unify_regions(prev_regions, raw_regions))
+                        prev_regions = current_regions
+                        final_regions = current_regions
+                        dynamic_mask = _mask_from_regions(
+                            info.width, info.height, current_regions, options.mask_dilate)
+                    last_signature = signature
+                    frame_mask = dynamic_mask
+                processed = _apply_mask(frame, frame_mask, strategy)
                 try:
                     encoder.stdin.write(processed.tobytes())
                 except BrokenPipeError as exc:
@@ -560,4 +768,5 @@ def remove_subtitle_video(input_path, output_path,
                 except Exception:  # noqa: BLE001
                     pass
     return SubtitleRemovalResult(output_path=str(target), frames_processed=frame_count,
-                                 regions_used=tuple(options.regions))
+                                 regions_used=tuple(final_regions),
+                                 detection_calls=detection_calls)

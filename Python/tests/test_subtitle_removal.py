@@ -289,6 +289,65 @@ class SubtitleRemovalVideoTests(unittest.TestCase):
         with self.assertRaises(QCWatermarkError):
             remove_subtitle_video(self.src, self.src, self._options())
 
+    def test_video_external_detector_sampling_and_scene_cut(self):
+        from qcore_watermark.subtitle_removal import ExternalSubtitleDetector
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            count_file = root / "calls.txt"
+            script = root / "detector.py"
+            script.write_text(
+                "import json, sys\n"
+                "from pathlib import Path\n"
+                "frame, out = sys.argv[1:3]\n"
+                f"Path({str(count_file)!r}).open('a').write('x')\n"
+                "Path(out).write_text(json.dumps({'regions': [\n"
+                "    {'x': 20, 'y': 20, 'width': 100, 'height': 40}\n"
+                "]}), encoding='utf-8')\n",
+                encoding="utf-8",
+            )
+            command = (sys.executable, str(script))
+            out = root / "det_out.mp4"
+            opts = self._options(
+                regions=(),
+                detect_backend="external",
+                detect_command=command,
+                sample_step=2,
+                scene_cut_threshold=1.0,
+            )
+            result = remove_subtitle_video(self.src, out, opts)
+            self.assertTrue(out.exists())
+            frames = result.frames_processed
+            expected_calls = len(range(0, frames, 2))
+            self.assertEqual(result.detection_calls, expected_calls)
+            self.assertEqual(len(count_file.read_text(encoding="utf-8")), expected_calls)
+            self.assertEqual(result.regions_used, (RegionMask(20, 20, 100, 40),))
+            self.assertTrue(video.probe_video(out).has_audio)
+
+            # 场景阈值 0.0 会让每帧都触发检测（场景切换强制重检）
+            out2 = root / "det_all.mp4"
+            count_file.unlink()
+            opts2 = self._options(
+                regions=(),
+                detect_backend="external",
+                detect_command=command,
+                sample_step=4,
+                scene_cut_threshold=-0.0 if False else 0.0,
+            )
+            result2 = remove_subtitle_video(self.src, out2, opts2)
+            self.assertGreater(result2.detection_calls, expected_calls)
+            self.assertEqual(result2.detection_calls, result2.frames_processed)
+
+            # 检测命令失败 / 缺少命令 / 未知后端
+            with self.assertRaises(QCWatermarkError):
+                ExternalSubtitleDetector((sys.executable, "-c", "import sys; sys.exit(2)")).detect(
+                    np.zeros((20, 20, 3), dtype=np.uint8), ())
+            with self.assertRaises(QCWatermarkError):
+                remove_subtitle_video(self.src, root / "x.mp4", self._options(
+                    regions=(), detect_backend="external"))
+            with self.assertRaises(QCWatermarkError):
+                remove_subtitle_video(self.src, root / "y.mp4", self._options(
+                    regions=(RegionMask(1, 1, 4, 4),), detect_backend="unknown"))
+
     def test_cli_video(self):
         out = self.root / "cli_out.mp4"
         buf = io.StringIO()

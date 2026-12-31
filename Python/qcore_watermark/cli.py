@@ -228,6 +228,14 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument("--radius", type=int, default=3, help="opencv 修复半径")
         p.add_argument("--inpaint-command", dest="inpaint_command", nargs="+",
                        default=[], help="external 后端命令，后接 frame.png mask.png output.png")
+        p.add_argument("--detect-backend", default="none",
+                       help="视频检测后端：none（默认，手填区域）/ external")
+        p.add_argument("--detect-command", dest="detect_command", nargs="+",
+                       default=[], help="external 检测命令，后接 frame.png regions.json")
+        p.add_argument("--sample-step", default="auto",
+                       help="检测采样步长：auto 或 >=1 的整数")
+        p.add_argument("--scene-threshold", type=float, default=0.35,
+                       help="场景切换阈值（0..1，默认 0.35）")
         p.add_argument("--timeout", type=float, default=0.0, help="超时秒数，0 表示不限")
         if video_mode:
             p.add_argument("--crf", type=int, default=18, help="libx264 CRF（默认 18）")
@@ -689,6 +697,14 @@ def main(argv: Optional[list[str]] = None) -> int:
                     print(f"错误: {exc}", file=sys.stderr)
                     return 2
             try:
+                sample_step: object = "auto"
+                raw_step = str(args.sample_step).strip()
+                if raw_step != "auto":
+                    try:
+                        sample_step = int(raw_step)
+                    except ValueError:
+                        print("错误: --sample-step 必须是 auto 或正整数", file=sys.stderr)
+                        return 2
                 opts = SubtitleRemovalOptions(
                     enabled=True,
                     regions=tuple(regions),
@@ -696,6 +712,10 @@ def main(argv: Optional[list[str]] = None) -> int:
                     inpaint_backend=args.backend,
                     inpaint_command=tuple(args.inpaint_command or ()),
                     inpaint_radius=args.radius,
+                    detect_backend=args.detect_backend,
+                    detect_command=tuple(args.detect_command or ()),
+                    sample_step=sample_step,
+                    scene_cut_threshold=args.scene_threshold,
                     timeout_seconds=args.timeout,
                     ffmpeg=getattr(args, "ffmpeg", "ffmpeg"),
                     ffprobe=getattr(args, "ffprobe", "ffprobe"),
@@ -710,6 +730,10 @@ def main(argv: Optional[list[str]] = None) -> int:
                         inpaint_backend=args.backend,
                         inpaint_command=tuple(args.inpaint_command or ()),
                         inpaint_radius=args.radius,
+                        detect_backend=args.detect_backend,
+                        detect_command=tuple(args.detect_command or ()),
+                        sample_step=sample_step,
+                        scene_cut_threshold=args.scene_threshold,
                         crf=args.crf,
                         preset=args.preset,
                         preserve_audio=not args.no_audio,
