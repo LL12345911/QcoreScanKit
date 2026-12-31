@@ -4461,3 +4461,1119 @@ QCWatermarkResult *QCBlindWatermarkExtractGeometryAuto(CGImageRef image, NSTimeI
     }
     return result;
 }
+
+#pragma mark - P1 参考图驱动自动配准（clean-room 实现）
+
+typedef struct {
+    double x;
+    double y;
+} QCBlindRegPoint;
+
+typedef struct {
+    int x;
+    int y;
+    double energy;
+} QCBlindRegTile;
+
+typedef struct {
+    int width;
+    int height;
+    double *integral;
+    double *integralSq;
+} QCBlindRegIntegral;
+
+static double QCBlindRegNow(void) {
+    return CFAbsoluteTimeGetCurrent();
+}
+
+static BOOL QCBlindRegMatInv3(const double a[9], double inv[9]) {
+    double det = a[0] * (a[4] * a[8] - a[5] * a[7])
+               - a[1] * (a[3] * a[8] - a[5] * a[6])
+               + a[2] * (a[3] * a[7] - a[4] * a[6]);
+    if (!isfinite(det) || fabs(det) < 1e-12) {
+        return NO;
+    }
+    double id = 1.0 / det;
+    inv[0] = (a[4] * a[8] - a[5] * a[7]) * id;
+    inv[1] = (a[2] * a[7] - a[1] * a[8]) * id;
+    inv[2] = (a[1] * a[5] - a[2] * a[4]) * id;
+    inv[3] = (a[5] * a[6] - a[3] * a[8]) * id;
+    inv[4] = (a[0] * a[8] - a[2] * a[6]) * id;
+    inv[5] = (a[2] * a[3] - a[0] * a[5]) * id;
+    inv[6] = (a[3] * a[7] - a[4] * a[6]) * id;
+    inv[7] = (a[1] * a[6] - a[0] * a[7]) * id;
+    inv[8] = (a[0] * a[4] - a[1] * a[3]) * id;
+    return YES;
+}
+
+static void QCBlindRegMatMul3(const double a[9], const double b[9], double c[9]) {
+    double out[9];
+    for (int r = 0; r < 3; r++) {
+        for (int col = 0; col < 3; col++) {
+            out[r * 3 + col] = a[r * 3 + 0] * b[0 * 3 + col]
+                             + a[r * 3 + 1] * b[1 * 3 + col]
+                             + a[r * 3 + 2] * b[2 * 3 + col];
+        }
+    }
+    memcpy(c, out, sizeof(out));
+}
+
+static BOOL QCBlindRegIsReasonableH(const double h[9]) {
+    for (int i = 0; i < 9; i++) {
+        if (!isfinite(h[i])) {
+            return NO;
+        }
+    }
+    double det = h[0] * h[4] - h[1] * h[3];
+    double trace = h[0] * h[0] + h[1] * h[1] + h[3] * h[3] + h[4] * h[4];
+    double disc = trace * trace - 4.0 * det * det;
+    if (disc < 0.0) {
+        disc = 0.0;
+    }
+    double root = sqrt(disc);
+    double l1 = 0.5 * (trace + root);
+    double l2 = 0.5 * (trace - root);
+    double s1 = sqrt(l1 > 0.0 ? l1 : 0.0);
+    double s2 = sqrt(l2 > 0.0 ? l2 : 0.0);
+    if (s2 < 1e-4 || s1 > 1e4) {
+        return NO;
+    }
+    return YES;
+}
+
+static double *QCBlindRegResizeBilinearFloat(const float *src, int sw, int sh, int dw, int dh) {
+    if (!src || sw <= 0 || sh <= 0 || dw <= 0 || dh <= 0) {
+        return NULL;
+    }
+    double *dst = (double *)malloc(sizeof(double) * (size_t)dw * (size_t)dh);
+    if (!dst) {
+        return NULL;
+    }
+    for (int y = 0; y < dh; y++) {
+        double sy = ((double)y + 0.5) * (double)sh / (double)dh - 0.5;
+        if (sy < 0.0) { sy = 0.0; }
+        if (sy > (double)(sh - 1)) { sy = (double)(sh - 1); }
+        int y0 = (int)floor(sy);
+        int y1 = MIN(y0 + 1, sh - 1);
+        double wy = sy - (double)y0;
+        const float *row0 = src + (size_t)y0 * sw;
+        const float *row1 = src + (size_t)y1 * sw;
+        double *outRow = dst + (size_t)y * dw;
+        for (int x = 0; x < dw; x++) {
+            double sx = ((double)x + 0.5) * (double)sw / (double)dw - 0.5;
+            if (sx < 0.0) { sx = 0.0; }
+            if (sx > (double)(sw - 1)) { sx = (double)(sw - 1); }
+            int x0 = (int)floor(sx);
+            int x1 = MIN(x0 + 1, sw - 1);
+            double wx = sx - (double)x0;
+            double top = row0[x0] * (1.0 - wx) + row0[x1] * wx;
+            double bottom = row1[x0] * (1.0 - wx) + row1[x1] * wx;
+            outRow[x] = top * (1.0 - wy) + bottom * wy;
+        }
+    }
+    return dst;
+}
+
+static double QCBlindRegSampleBilinear(const double *img, int w, int h, double sx, double sy) {
+    if (sx < 0.0) { sx = 0.0; }
+    if (sy < 0.0) { sy = 0.0; }
+    if (sx > (double)(w - 1)) { sx = (double)(w - 1); }
+    if (sy > (double)(h - 1)) { sy = (double)(h - 1); }
+    int x0 = (int)floor(sx);
+    int y0 = (int)floor(sy);
+    int x1 = MIN(x0 + 1, w - 1);
+    int y1 = MIN(y0 + 1, h - 1);
+    double wx = sx - (double)x0;
+    double wy = sy - (double)y0;
+    double p00 = img[(size_t)y0 * w + x0];
+    double p01 = img[(size_t)y0 * w + x1];
+    double p10 = img[(size_t)y1 * w + x0];
+    double p11 = img[(size_t)y1 * w + x1];
+    double top = p00 * (1.0 - wx) + p01 * wx;
+    double bottom = p10 * (1.0 - wx) + p11 * wx;
+    return top * (1.0 - wy) + bottom * wy;
+}
+
+static double *QCBlindRegRotateGray(const double *src, int w, int h, double angleDeg, double mInv[9]) {
+    if (fabs(angleDeg) < 1e-9) {
+        double identity[9] = {1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0};
+        memcpy(mInv, identity, sizeof(identity));
+        size_t count = (size_t)w * (size_t)h;
+        double *copy = (double *)malloc(sizeof(double) * count);
+        if (copy) {
+            memcpy(copy, src, sizeof(double) * count);
+        }
+        return copy;
+    }
+    double radians = angleDeg * M_PI / 180.0;
+    double c = cos(radians);
+    double s = sin(radians);
+    double cx = (double)w * 0.5;
+    double cy = (double)h * 0.5;
+    double mFwd[9] = {
+        c, -s, cx - c * cx + s * cy,
+        s,  c, cy - s * cx - c * cy,
+        0.0, 0.0, 1.0
+    };
+    if (!QCBlindRegMatInv3(mFwd, mInv)) {
+        return NULL;
+    }
+    double *dst = (double *)malloc(sizeof(double) * (size_t)w * (size_t)h);
+    if (!dst) {
+        return NULL;
+    }
+    for (int y = 0; y < h; y++) {
+        double dy = (double)y + 0.5;
+        for (int x = 0; x < w; x++) {
+            double dx = (double)x + 0.5;
+            double den = mInv[6] * dx + mInv[7] * dy + mInv[8];
+            if (fabs(den) < 1e-12) {
+                dst[(size_t)y * w + x] = 0.0;
+                continue;
+            }
+            double sxc = (mInv[0] * dx + mInv[1] * dy + mInv[2]) / den - 0.5;
+            double syc = (mInv[3] * dx + mInv[4] * dy + mInv[5]) / den - 0.5;
+            dst[(size_t)y * w + x] = QCBlindRegSampleBilinear(src, w, h, sxc, syc);
+        }
+    }
+    return dst;
+}
+
+static BOOL QCBlindRegBuildIntegral(const double *img, int w, int h, QCBlindRegIntegral *out) {
+    size_t stride = (size_t)w + 1;
+    size_t total = stride * ((size_t)h + 1);
+    double *integral = (double *)calloc(total, sizeof(double));
+    double *integralSq = (double *)calloc(total, sizeof(double));
+    if (!integral || !integralSq) {
+        free(integral);
+        free(integralSq);
+        return NO;
+    }
+    for (int y = 0; y < h; y++) {
+        double rowSum = 0.0;
+        double rowSumSq = 0.0;
+        const double *srcRow = img + (size_t)y * w;
+        double *prevRow = integral + (size_t)y * stride;
+        double *curRow = integral + (size_t)(y + 1) * stride;
+        double *prevRowSq = integralSq + (size_t)y * stride;
+        double *curRowSq = integralSq + (size_t)(y + 1) * stride;
+        for (int x = 0; x < w; x++) {
+            double v = srcRow[x];
+            rowSum += v;
+            rowSumSq += v * v;
+            curRow[x + 1] = prevRow[x + 1] + rowSum;
+            curRowSq[x + 1] = prevRowSq[x + 1] + rowSumSq;
+        }
+    }
+    out->width = w;
+    out->height = h;
+    out->integral = integral;
+    out->integralSq = integralSq;
+    return YES;
+}
+
+static void QCBlindRegFreeIntegral(QCBlindRegIntegral *it) {
+    if (!it) {
+        return;
+    }
+    free(it->integral);
+    free(it->integralSq);
+    it->integral = NULL;
+    it->integralSq = NULL;
+}
+
+/// 分块 NCC 响应图（等价 TM_CCOEFF_NORMED），返回 (ih-th+1) × (iw-tw+1)，调用方 free。
+static double *QCBlindRegNccMap(const double *img, const QCBlindRegIntegral *it,
+                                const double *tpl, int tw, int th) {
+    int iw = it->width;
+    int ih = it->height;
+    int ow = iw - tw + 1;
+    int oh = ih - th + 1;
+    if (ow <= 0 || oh <= 0) {
+        return NULL;
+    }
+    double n = (double)tw * (double)th;
+    double tmean = 0.0;
+    for (int i = 0; i < tw * th; i++) {
+        tmean += tpl[i];
+    }
+    tmean /= n;
+    double *tz = (double *)malloc(sizeof(double) * (size_t)tw * (size_t)th);
+    double *corr = (double *)calloc((size_t)ow * (size_t)oh, sizeof(double));
+    if (!tz || !corr) {
+        free(tz);
+        free(corr);
+        return NULL;
+    }
+    double tnorm2 = 0.0;
+    for (int i = 0; i < tw * th; i++) {
+        double v = tpl[i] - tmean;
+        tz[i] = v;
+        tnorm2 += v * v;
+    }
+    double tnorm = sqrt(tnorm2);
+    if (tnorm < 1e-9) {
+        free(tz);
+        return corr;
+    }
+    for (int ty = 0; ty < th; ty++) {
+        for (int tx = 0; tx < tw; tx++) {
+            double t = tz[(size_t)ty * tw + tx];
+            if (fabs(t) < 1e-12) {
+                continue;
+            }
+            for (int y = 0; y < oh; y++) {
+                const double *srcRow = img + (size_t)(y + ty) * iw + tx;
+                double *dstRow = corr + (size_t)y * ow;
+                for (int x = 0; x < ow; x++) {
+                    dstRow[x] += t * srcRow[x];
+                }
+            }
+        }
+    }
+    free(tz);
+    int stride = it->width + 1;
+    for (int y = 0; y < oh; y++) {
+        const double *iTop = it->integral + (size_t)y * stride;
+        const double *iBot = it->integral + (size_t)(y + th) * stride;
+        const double *sTop = it->integralSq + (size_t)y * stride;
+        const double *sBot = it->integralSq + (size_t)(y + th) * stride;
+        double *row = corr + (size_t)y * ow;
+        for (int x = 0; x < ow; x++) {
+            double sum = iBot[x + tw] - iBot[x] - iTop[x + tw] + iTop[x];
+            double sumSq = sBot[x + tw] - sBot[x] - sTop[x + tw] + sTop[x];
+            double var = sumSq - sum * sum / n;
+            if (var < 0.0) {
+                var = 0.0;
+            }
+            double denom = sqrt(var) * tnorm;
+            row[x] = denom > 1e-9 ? row[x] / denom : 0.0;
+        }
+    }
+    return corr;
+}
+
+static void QCBlindRegSubpixelPeak(const double *map, int ow, int mx, int my,
+                                   double *dx, double *dy) {
+    *dx = 0.0;
+    *dy = 0.0;
+    if (mx > 0 && mx < ow - 1) {
+        double l = map[(size_t)my * ow + (mx - 1)];
+        double c = map[(size_t)my * ow + mx];
+        double r = map[(size_t)my * ow + (mx + 1)];
+        double denom = l - 2.0 * c + r;
+        if (fabs(denom) > 1e-12) {
+            double v = 0.5 * (l - r) / denom;
+            if (v < -0.5) { v = -0.5; }
+            if (v > 0.5) { v = 0.5; }
+            *dx = v;
+        }
+    }
+    if (my > 0) {
+        double u = map[(size_t)(my - 1) * ow + mx];
+        double c = map[(size_t)my * ow + mx];
+        double d = map[(size_t)(my + 1) * ow + mx];
+        double denom = u - 2.0 * c + d;
+        if (fabs(denom) > 1e-12) {
+            double v = 0.5 * (u - d) / denom;
+            if (v < -0.5) { v = -0.5; }
+            if (v > 0.5) { v = 0.5; }
+            *dy = v;
+        }
+    }
+}
+
+static int QCBlindRegCompareTile(const void *a, const void *b) {
+    const QCBlindRegTile *ta = (const QCBlindRegTile *)a;
+    const QCBlindRegTile *tb = (const QCBlindRegTile *)b;
+    if (ta->energy < tb->energy) { return 1; }
+    if (ta->energy > tb->energy) { return -1; }
+    return 0;
+}
+
+static int QCBlindRegSelectTiles(const double *gray, int w, int h,
+                                 int tileSize, int strideSize, double minStd,
+                                 int maxTiles, QCBlindRegTile *out) {
+    int tile = MAX(24, MIN(tileSize, MIN(w, h)));
+    int stride = MAX(8, MIN(strideSize, tile));
+    int limit = MAX(1, MIN(maxTiles, 64));
+    int maxCount = ((w - tile) / stride + 1) * ((h - tile) / stride + 1);
+    if (maxCount <= 0) {
+        return 0;
+    }
+    QCBlindRegTile *candidates = (QCBlindRegTile *)malloc(sizeof(QCBlindRegTile) * (size_t)maxCount);
+    if (!candidates) {
+        return 0;
+    }
+    int count = 0;
+    for (int y = 0; y + tile <= h; y += stride) {
+        for (int x = 0; x + tile <= w; x += stride) {
+            double sum = 0.0, sumSq = 0.0;
+            for (int r = 0; r < tile; r++) {
+                const double *row = gray + (size_t)(y + r) * w + x;
+                for (int c = 0; c < tile; c++) {
+                    double v = row[c];
+                    sum += v;
+                    sumSq += v * v;
+                }
+            }
+            double n = (double)tile * (double)tile;
+            double mean = sum / n;
+            double var = sumSq / n - mean * mean;
+            if (var < 0.0) { var = 0.0; }
+            if (sqrt(var) < minStd) {
+                continue;
+            }
+            double energy = 0.0;
+            for (int r = 0; r < tile; r++) {
+                int y0 = MAX(y + r - 1, 0);
+                int y1 = MIN(y + r + 1, h - 1);
+                for (int c = 0; c < tile; c++) {
+                    int x0 = MAX(x + c - 1, 0);
+                    int x1 = MIN(x + c + 1, w - 1);
+                    double gx = gray[(size_t)(y + r) * w + x1] - gray[(size_t)(y + r) * w + x0];
+                    double gy = gray[(size_t)y1 * w + (x + c)] - gray[(size_t)y0 * w + (x + c)];
+                    energy += gx * gx + gy * gy;
+                }
+            }
+            candidates[count].x = x;
+            candidates[count].y = y;
+            candidates[count].energy = energy / n;
+            count++;
+        }
+    }
+    int selected = 0;
+    if (count > 0) {
+        qsort(candidates, (size_t)count, sizeof(QCBlindRegTile), QCBlindRegCompareTile);
+        double minDist = MAX((double)tile * 0.75, (double)stride);
+        for (int i = 0; i < count && selected < limit; i++) {
+            BOOL ok = YES;
+            for (int j = 0; j < selected; j++) {
+                double dx = (double)(candidates[i].x - out[j].x);
+                double dy = (double)(candidates[i].y - out[j].y);
+                if (hypot(dx, dy) < minDist) {
+                    ok = NO;
+                    break;
+                }
+            }
+            if (ok) {
+                out[selected++] = candidates[i];
+            }
+        }
+    }
+    free(candidates);
+    return selected;
+}
+
+static BOOL QCBlindRegSolve8(double a[8][8], double b[8], double x[8]) {
+    double aug[8][9];
+    for (int r = 0; r < 8; r++) {
+        for (int c = 0; c < 8; c++) {
+            aug[r][c] = a[r][c];
+        }
+        aug[r][8] = b[r];
+    }
+    for (int col = 0; col < 8; col++) {
+        int pivot = col;
+        double best = fabs(aug[col][col]);
+        for (int r = col + 1; r < 8; r++) {
+            double v = fabs(aug[r][col]);
+            if (v > best) {
+                best = v;
+                pivot = r;
+            }
+        }
+        if (best < 1e-12) {
+            return NO;
+        }
+        if (pivot != col) {
+            for (int c = col; c <= 8; c++) {
+                double tmp = aug[col][c];
+                aug[col][c] = aug[pivot][c];
+                aug[pivot][c] = tmp;
+            }
+        }
+        for (int r = col + 1; r < 8; r++) {
+            double factor = aug[r][col] / aug[col][col];
+            if (fabs(factor) < 1e-18) {
+                continue;
+            }
+            for (int c = col; c <= 8; c++) {
+                aug[r][c] -= factor * aug[col][c];
+            }
+        }
+    }
+    for (int i = 7; i >= 0; i--) {
+        double sum = aug[i][8];
+        for (int j = i + 1; j < 8; j++) {
+            sum -= aug[i][j] * x[j];
+        }
+        x[i] = sum / aug[i][i];
+    }
+    return YES;
+}
+
+static BOOL QCBlindRegNormalizePoints(const QCBlindRegPoint *pts, int n,
+                                      QCBlindRegPoint *out, double t[9]) {
+    if (n < 4) {
+        return NO;
+    }
+    double mx = 0.0, my = 0.0;
+    for (int i = 0; i < n; i++) {
+        mx += pts[i].x;
+        my += pts[i].y;
+    }
+    mx /= (double)n;
+    my /= (double)n;
+    double dist = 0.0;
+    for (int i = 0; i < n; i++) {
+        dist += hypot(pts[i].x - mx, pts[i].y - my);
+    }
+    dist /= (double)n;
+    double scale = sqrt(2.0) / MAX(dist, 1e-9);
+    for (int i = 0; i < n; i++) {
+        out[i].x = (pts[i].x - mx) * scale;
+        out[i].y = (pts[i].y - my) * scale;
+    }
+    t[0] = scale; t[1] = 0.0; t[2] = -scale * mx;
+    t[3] = 0.0; t[4] = scale; t[5] = -scale * my;
+    t[6] = 0.0; t[7] = 0.0; t[8] = 1.0;
+    return YES;
+}
+
+/// 最小二乘 DLT 拟合 p_in = H * p_ref（Hartley 归一化 + 8×8 正规方程）。
+static BOOL QCBlindRegFitHomography(const QCBlindRegPoint *refPts, const QCBlindRegPoint *inPts,
+                                    int n, double outH[9]) {
+    if (n < 4) {
+        return NO;
+    }
+    QCBlindRegPoint rn[64];
+    QCBlindRegPoint inn[64];
+    double tRef[9], tIn[9];
+    if (n > 64 || !QCBlindRegNormalizePoints(refPts, n, rn, tRef)
+        || !QCBlindRegNormalizePoints(inPts, n, inn, tIn)) {
+        return NO;
+    }
+    double ata[8][8];
+    double atb[8];
+    memset(ata, 0, sizeof(ata));
+    memset(atb, 0, sizeof(atb));
+    for (int i = 0; i < n; i++) {
+        double x = rn[i].x, y = rn[i].y;
+        double u = inn[i].x, v = inn[i].y;
+        double row1[8] = {x, y, 1.0, 0.0, 0.0, 0.0, -u * x, -u * y};
+        double row2[8] = {0.0, 0.0, 0.0, x, y, 1.0, -v * x, -v * y};
+        for (int r = 0; r < 8; r++) {
+            double r1 = row1[r];
+            double r2 = row2[r];
+            for (int c = r; c < 8; c++) {
+                ata[r][c] += r1 * row1[c] + r2 * row2[c];
+            }
+            atb[r] += r1 * u + r2 * v;
+        }
+    }
+    for (int r = 0; r < 8; r++) {
+        for (int c = 0; c < r; c++) {
+            ata[r][c] = ata[c][r];
+        }
+    }
+    double sol[8];
+    if (!QCBlindRegSolve8(ata, atb, sol)) {
+        return NO;
+    }
+    double hn[9] = {sol[0], sol[1], sol[2], sol[3], sol[4], sol[5], sol[6], sol[7], 1.0};
+    double tInInv[9];
+    if (!QCBlindRegMatInv3(tIn, tInInv)) {
+        return NO;
+    }
+    double tmp[9], h[9];
+    QCBlindRegMatMul3(tInInv, hn, tmp);
+    QCBlindRegMatMul3(tmp, tRef, h);
+    if (!isfinite(h[8]) || fabs(h[8]) < 1e-12) {
+        return NO;
+    }
+    double invW = 1.0 / h[8];
+    for (int i = 0; i < 9; i++) {
+        h[i] *= invW;
+    }
+    if (!QCBlindRegIsReasonableH(h)) {
+        return NO;
+    }
+    memcpy(outH, h, sizeof(h));
+    return YES;
+}
+
+static uint64_t QCBlindRegNextRandom(uint64_t *state) {
+    uint64_t x = *state;
+    x ^= x >> 12;
+    x ^= x << 25;
+    x ^= x >> 27;
+    *state = x;
+    return x * 0x2545F4914F6CDD1DULL;
+}
+
+static void QCBlindRegProject(const double h[9], const QCBlindRegPoint *pt, double *ox, double *oy) {
+    double den = h[6] * pt->x + h[7] * pt->y + h[8];
+    if (fabs(den) < 1e-12) {
+        den = 1e-12;
+    }
+    *ox = (h[0] * pt->x + h[1] * pt->y + h[2]) / den;
+    *oy = (h[3] * pt->x + h[4] * pt->y + h[5]) / den;
+}
+
+/// RANSAC 单应矩阵拟合；返回内点数量、平均 NCC 分数与模型。
+static BOOL QCBlindRegRansac(const QCBlindRegPoint *refPts, const QCBlindRegPoint *inPts,
+                             const double *scores, int n, double threshold, int iterations,
+                             unsigned int seed, double outH[9], int *outInliers,
+                             double *outMeanScore) {
+    if (n < 4 || n > 64) {
+        return NO;
+    }
+    int bestMask[64];
+    memset(bestMask, 0, sizeof(bestMask));
+    int bestInliers = 0;
+    double bestErr = DBL_MAX;
+    double bestH[9] = {0};
+    uint64_t rng = seed ? ((uint64_t)seed * 0x9E3779B97F4A7C15ULL) : 0x9E3779B97F4A7C15ULL;
+    if (rng == 0) {
+        rng = 0x123456789ABCDEFULL;
+    }
+    int loops = MAX(1, iterations);
+    for (int iter = 0; iter < loops; iter++) {
+        int perm[64];
+        for (int i = 0; i < n; i++) {
+            perm[i] = i;
+        }
+        for (int k = 0; k < 4; k++) {
+            int j = k + (int)(QCBlindRegNextRandom(&rng) % (uint64_t)(n - k));
+            int tmp = perm[k];
+            perm[k] = perm[j];
+            perm[j] = tmp;
+        }
+        QCBlindRegPoint sRef[4], sIn[4];
+        for (int k = 0; k < 4; k++) {
+            sRef[k] = refPts[perm[k]];
+            sIn[k] = inPts[perm[k]];
+        }
+        double h[9];
+        if (!QCBlindRegFitHomography(sRef, sIn, 4, h)) {
+            continue;
+        }
+        int mask[64];
+        int inliers = 0;
+        double errSum = 0.0;
+        for (int i = 0; i < n; i++) {
+            double px, py;
+            QCBlindRegProject(h, &refPts[i], &px, &py);
+            double err = hypot(px - inPts[i].x, py - inPts[i].y);
+            if (err <= threshold) {
+                mask[i] = 1;
+                inliers++;
+                errSum += err;
+            } else {
+                mask[i] = 0;
+            }
+        }
+        if (inliers == 0) {
+            continue;
+        }
+        double meanErr = errSum / (double)inliers;
+        if (inliers > bestInliers || (inliers == bestInliers && meanErr < bestErr)) {
+            bestInliers = inliers;
+            bestErr = meanErr;
+            memcpy(bestMask, mask, sizeof(mask));
+            memcpy(bestH, h, sizeof(h));
+        }
+    }
+    if (bestInliers < 4) {
+        return NO;
+    }
+    QCBlindRegPoint subRef[64], subIn[64];
+    int m = 0;
+    for (int i = 0; i < n; i++) {
+        if (bestMask[i]) {
+            subRef[m] = refPts[i];
+            subIn[m] = inPts[i];
+            m++;
+        }
+    }
+    double refinedH[9];
+    if (m >= 4 && QCBlindRegFitHomography(subRef, subIn, m, refinedH)) {
+        memcpy(bestH, refinedH, sizeof(bestH));
+    }
+    int inliers = 0;
+    double scoreSum = 0.0;
+    for (int i = 0; i < n; i++) {
+        double px, py;
+        QCBlindRegProject(bestH, &refPts[i], &px, &py);
+        double err = hypot(px - inPts[i].x, py - inPts[i].y);
+        if (err <= threshold) {
+            inliers++;
+            scoreSum += scores[i];
+        }
+    }
+    if (inliers < 4) {
+        return NO;
+    }
+    memcpy(outH, bestH, sizeof(bestH));
+    *outInliers = inliers;
+    *outMeanScore = inliers > 0 ? scoreSum / (double)inliers : 0.0;
+    return YES;
+}
+
+static double *QCBlindRegWarpGrayFromFloat(const float *src, int sw, int sh,
+                                           const double h[9], int dw, int dh) {
+    double *dst = (double *)calloc((size_t)dw * (size_t)dh, sizeof(double));
+    if (!dst) {
+        return NULL;
+    }
+    for (int y = 0; y < dh; y++) {
+        double dy = (double)y + 0.5;
+        for (int x = 0; x < dw; x++) {
+            double dx = (double)x + 0.5;
+            double den = h[6] * dx + h[7] * dy + h[8];
+            if (fabs(den) < 1e-12) {
+                continue;
+            }
+            double sxc = (h[0] * dx + h[1] * dy + h[2]) / den - 0.5;
+            double syc = (h[3] * dx + h[4] * dy + h[5]) / den - 0.5;
+            if (sxc < -0.5 || syc < -0.5 || sxc > (double)sw - 0.5 || syc > (double)sh - 0.5) {
+                continue;
+            }
+            if (sxc < 0.0) { sxc = 0.0; }
+            if (syc < 0.0) { syc = 0.0; }
+            if (sxc > (double)(sw - 1)) { sxc = (double)(sw - 1); }
+            if (syc > (double)(sh - 1)) { syc = (double)(sh - 1); }
+            int x0 = (int)floor(sxc);
+            int y0 = (int)floor(syc);
+            int x1 = MIN(x0 + 1, sw - 1);
+            int y1 = MIN(y0 + 1, sh - 1);
+            double wx = sxc - (double)x0;
+            double wy = syc - (double)y0;
+            double p00 = src[(size_t)y0 * sw + x0];
+            double p01 = src[(size_t)y0 * sw + x1];
+            double p10 = src[(size_t)y1 * sw + x0];
+            double p11 = src[(size_t)y1 * sw + x1];
+            double top = p00 * (1.0 - wx) + p01 * wx;
+            double bottom = p10 * (1.0 - wx) + p11 * wx;
+            dst[(size_t)y * dw + x] = top * (1.0 - wy) + bottom * wy;
+        }
+    }
+    return dst;
+}
+
+/// 全分辨率残差匹配精修（对应 Python registration._refine_homography）。
+static void QCBlindRegRefineHomography(const float *refGray, int rw, int rh,
+                                       const float *inGray, int iw, int ih,
+                                       double h[9],
+                                       const QCBlindWatermarkRegistrationOptions *opts,
+                                       double deadline) {
+    if (!opts->refine || opts->refineIterations <= 0) {
+        return;
+    }
+    double *refDouble = (double *)malloc(sizeof(double) * (size_t)rw * (size_t)rh);
+    if (!refDouble) {
+        return;
+    }
+    for (size_t i = 0; i < (size_t)rw * (size_t)rh; i++) {
+        refDouble[i] = (double)refGray[i];
+    }
+    int tileSize = MAX(24, MIN(opts->refineTile, MIN(rw, rh)));
+    int strideSize = MAX(8, MIN(opts->refineStride, tileSize));
+    int margin = MAX(2, opts->refineMargin);
+    int maxTiles = MAX(4, MIN(opts->refineMaxTiles, 64));
+    QCBlindRegTile tiles[64];
+    int tileCount = QCBlindRegSelectTiles(refDouble, rw, rh, tileSize, strideSize,
+                                          opts->tileMinStd, maxTiles, tiles);
+    if (tileCount < 4) {
+        free(refDouble);
+        return;
+    }
+    int iterations = MAX(1, opts->refineIterations);
+    for (int iter = 0; iter < iterations; iter++) {
+        if (opts->timeBudget > 0.0 && QCBlindRegNow() > deadline) {
+            break;
+        }
+        double *warped = QCBlindRegWarpGrayFromFloat(inGray, iw, ih, h, rw, rh);
+        if (!warped) {
+            break;
+        }
+        QCBlindRegPoint refPts[64], inPts[64];
+        double scores[64];
+        int pairCount = 0;
+        for (int t = 0; t < tileCount; t++) {
+            int tx = tiles[t].x;
+            int ty = tiles[t].y;
+            int x0 = tx - margin;
+            int y0 = ty - margin;
+            int x1 = tx + tileSize + margin;
+            int y1 = ty + tileSize + margin;
+            if (x0 < 0 || y0 < 0 || x1 > rw || y1 > rh) {
+                continue;
+            }
+            int searchW = x1 - x0;
+            int searchH = y1 - y0;
+            double *search = (double *)malloc(sizeof(double) * (size_t)searchW * (size_t)searchH);
+            double *tpl = (double *)malloc(sizeof(double) * (size_t)tileSize * (size_t)tileSize);
+            if (!search || !tpl) {
+                free(search);
+                free(tpl);
+                continue;
+            }
+            for (int r = 0; r < searchH; r++) {
+                memcpy(search + (size_t)r * searchW,
+                       warped + (size_t)(y0 + r) * rw + x0,
+                       sizeof(double) * (size_t)searchW);
+            }
+            for (int r = 0; r < tileSize; r++) {
+                memcpy(tpl + (size_t)r * tileSize,
+                       refDouble + (size_t)(ty + r) * rw + tx,
+                       sizeof(double) * (size_t)tileSize);
+            }
+            QCBlindRegIntegral searchIntegral;
+            if (!QCBlindRegBuildIntegral(search, searchW, searchH, &searchIntegral)) {
+                free(search);
+                free(tpl);
+                continue;
+            }
+            double *map = QCBlindRegNccMap(search, &searchIntegral, tpl, tileSize, tileSize);
+            QCBlindRegFreeIntegral(&searchIntegral);
+            if (!map) {
+                free(search);
+                free(tpl);
+                continue;
+            }
+            int ow = searchW - tileSize + 1;
+            int oh = searchH - tileSize + 1;
+            int bestIdx = 0;
+            double peak = -2.0;
+            for (int i = 0; i < ow * oh; i++) {
+                if (map[i] > peak) {
+                    peak = map[i];
+                    bestIdx = i;
+                }
+            }
+            if (peak >= opts->refineNccThreshold) {
+                int my = bestIdx / ow;
+                int mx = bestIdx % ow;
+                double dx = 0.0, dy = 0.0;
+                QCBlindRegSubpixelPeak(map, ow, mx, my, &dx, &dy);
+                double shiftX = (double)mx + dx - (double)margin;
+                double shiftY = (double)my + dy - (double)margin;
+                double rx = (double)tx + (double)tileSize * 0.5;
+                double ry = (double)ty + (double)tileSize * 0.5;
+                double wx = rx + shiftX;
+                double wy = ry + shiftY;
+                double den = h[6] * wx + h[7] * wy + h[8];
+                if (fabs(den) >= 1e-12) {
+                    refPts[pairCount].x = rx;
+                    refPts[pairCount].y = ry;
+                    inPts[pairCount].x = (h[0] * wx + h[1] * wy + h[2]) / den;
+                    inPts[pairCount].y = (h[3] * wx + h[4] * wy + h[5]) / den;
+                    scores[pairCount] = peak;
+                    pairCount++;
+                }
+            }
+            free(map);
+            free(search);
+            free(tpl);
+        }
+        free(warped);
+        if (pairCount < 4) {
+            break;
+        }
+        double refined[9];
+        int inliers = 0;
+        double meanScore = 0.0;
+        if (QCBlindRegRansac(refPts, inPts, scores, pairCount, opts->ransacThreshold,
+                             opts->ransacIterations, opts->seed, refined, &inliers, &meanScore)) {
+            memcpy(h, refined, sizeof(refined));
+        } else {
+            break;
+        }
+    }
+    free(refDouble);
+}
+
+QCBlindWatermarkRegistrationOptions QCBlindWatermarkRegistrationOptionsDefault(void) {
+    QCBlindWatermarkRegistrationOptions opts;
+    memset(&opts, 0, sizeof(opts));
+    opts.enabled = NO;
+    opts.maxSide = 192;
+    opts.tile = 48;
+    opts.stride = 24;
+    opts.maxTiles = 12;
+    opts.tileMinStd = 6.0;
+    opts.tileNccThreshold = 0.40;
+    opts.ransacThreshold = 2.5;
+    opts.ransacIterations = 300;
+    opts.minInliers = 6;
+    opts.timeBudget = 6.0;
+    opts.refine = YES;
+    opts.refineTile = 64;
+    opts.refineStride = 48;
+    opts.refineMargin = 12;
+    opts.refineMaxTiles = 24;
+    opts.refineNccThreshold = 0.5;
+    opts.refineIterations = 2;
+    return opts;
+}
+
+CGImageRef QCBlindWatermarkRegisterToReference(CGImageRef image,
+                                               CGImageRef reference,
+                                               const QCBlindWatermarkRegistrationOptions *opts,
+                                               NSError **error) {
+    if (error) {
+        *error = nil;
+    }
+    if (!image || !reference) {
+        if (error) {
+            *error = QCBlindRecoveryMakeError(QCBlindWatermarkRecoveryErrorNilImage,
+                                              @"参考图配准失败：输入图像或参考图不能为空。");
+        }
+        return NULL;
+    }
+    QCBlindWatermarkRegistrationOptions o = opts ? *opts : QCBlindWatermarkRegistrationOptionsDefault();
+    if (!o.enabled) {
+        return NULL;
+    }
+    if (o.maxSide < 32 || o.tile < 24 || o.stride < 8 || o.maxTiles < 4
+        || o.minInliers < 4 || o.ransacThreshold <= 0.0) {
+        if (error) {
+            *error = QCBlindRecoveryMakeError(QCBlindWatermarkRecoveryErrorInvalidArgument,
+                                              @"参考图配准失败：配准参数非法。");
+        }
+        return NULL;
+    }
+    size_t refW = 0, refH = 0, inW = 0, inH = 0;
+    float *refGray = QCBlindRecoveryLoadGray(reference, &refW, &refH, error);
+    if (!refGray) {
+        return NULL;
+    }
+    float *inGray = QCBlindRecoveryLoadGray(image, &inW, &inH, error);
+    if (!inGray) {
+        free(refGray);
+        return NULL;
+    }
+    if (refW < 16 || refH < 16 || inW < 16 || inH < 16) {
+        free(refGray);
+        free(inGray);
+        if (error) {
+            *error = QCBlindRecoveryMakeError(QCBlindWatermarkRecoveryErrorImageTooSmall,
+                                              @"参考图配准失败：输入图与参考图尺寸需不小于 16×16。");
+        }
+        return NULL;
+    }
+    double deadline = o.timeBudget > 0.0 ? QCBlindRegNow() + o.timeBudget : DBL_MAX;
+    int maxSide = o.maxSide;
+    double refScale = MIN(1.0, (double)maxSide / (double)MAX(refW, refH));
+    double inScale = MIN(1.0, (double)maxSide / (double)MAX(inW, inH));
+    int refWW = MAX(16, (int)llround((double)refW * refScale));
+    int refWH = MAX(16, (int)llround((double)refH * refScale));
+    int inWW = MAX(16, (int)llround((double)inW * inScale));
+    int inWH = MAX(16, (int)llround((double)inH * inScale));
+    double sxRef = (double)refWW / (double)refW;
+    double syRef = (double)refWH / (double)refH;
+    double sxInInv = (double)inW / (double)inWW;
+    double syInInv = (double)inH / (double)inWH;
+    double *refWork = QCBlindRegResizeBilinearFloat(refGray, (int)refW, (int)refH, refWW, refWH);
+    double *inWork = QCBlindRegResizeBilinearFloat(inGray, (int)inW, (int)inH, inWW, inWH);
+    if (!refWork || !inWork) {
+        free(refWork);
+        free(inWork);
+        free(refGray);
+        free(inGray);
+        if (error) {
+            *error = QCBlindRecoveryMakeError(QCBlindWatermarkRecoveryErrorImageRead,
+                                              @"参考图配准失败：内存分配失败。");
+        }
+        return NULL;
+    }
+    QCBlindRegTile tiles[64];
+    int tileCount = QCBlindRegSelectTiles(refWork, refWW, refWH, o.tile, o.stride,
+                                          o.tileMinStd, MIN(o.maxTiles, 64), tiles);
+    if (tileCount < 4) {
+        free(refWork);
+        free(inWork);
+        free(refGray);
+        free(inGray);
+        return NULL;
+    }
+    int tileW = MAX(24, MIN(o.tile, MIN(refWW, refWH)));
+    int tileH = tileW;
+    double scaleRef[9] = {sxRef, 0.0, 0.0, 0.0, syRef, 0.0, 0.0, 0.0, 1.0};
+    double scaleInInv[9] = {sxInInv, 0.0, 0.0, 0.0, syInInv, 0.0, 0.0, 0.0, 1.0};
+    static const double kAngles[] = {
+        0.0, 5.0, -5.0, 10.0, -10.0, 15.0, -15.0, 20.0, -20.0, 30.0, -30.0,
+        45.0, -45.0, 90.0, -90.0, 180.0
+    };
+    int angleCount = (int)(sizeof(kAngles) / sizeof(kAngles[0]));
+    BOOL haveBest = NO;
+    int bestInliers = -1;
+    double bestMeanScore = -1.0;
+    double bestH[9] = {0};
+    for (int ai = 0; ai < angleCount; ai++) {
+        if (o.timeBudget > 0.0 && QCBlindRegNow() > deadline) {
+            break;
+        }
+        double mInv[9];
+        double *rotated = QCBlindRegRotateGray(inWork, inWW, inWH, kAngles[ai], mInv);
+        if (!rotated) {
+            break;
+        }
+        QCBlindRegIntegral integral;
+        if (!QCBlindRegBuildIntegral(rotated, inWW, inWH, &integral)) {
+            free(rotated);
+            break;
+        }
+        QCBlindRegPoint refPts[64], inPts[64];
+        double scores[64];
+        int pairCount = 0;
+        for (int t = 0; t < tileCount; t++) {
+            int tx = tiles[t].x;
+            int ty = tiles[t].y;
+            if (tx + tileW > refWW || ty + tileH > refWH) {
+                continue;
+            }
+            double *tpl = (double *)malloc(sizeof(double) * (size_t)tileW * (size_t)tileH);
+            if (!tpl) {
+                continue;
+            }
+            for (int r = 0; r < tileH; r++) {
+                memcpy(tpl + (size_t)r * tileW,
+                       refWork + (size_t)(ty + r) * refWW + tx,
+                       sizeof(double) * (size_t)tileW);
+            }
+            double *map = QCBlindRegNccMap(rotated, &integral, tpl, tileW, tileH);
+            free(tpl);
+            if (!map) {
+                continue;
+            }
+            int ow = inWW - tileW + 1;
+            int oh = inWH - tileH + 1;
+            int bestIdx = 0;
+            double peak = -2.0;
+            for (int i = 0; i < ow * oh; i++) {
+                if (map[i] > peak) {
+                    peak = map[i];
+                    bestIdx = i;
+                }
+            }
+            if (peak >= o.tileNccThreshold) {
+                int my = bestIdx / ow;
+                int mx = bestIdx % ow;
+                double dx = 0.0, dy = 0.0;
+                QCBlindRegSubpixelPeak(map, ow, mx, my, &dx, &dy);
+                double rx = (double)tx + (double)tileW * 0.5;
+                double ry = (double)ty + (double)tileH * 0.5;
+                double jx = (double)mx + dx + (double)tileW * 0.5;
+                double jy = (double)my + dy + (double)tileH * 0.5;
+                double den = mInv[6] * jx + mInv[7] * jy + mInv[8];
+                if (fabs(den) >= 1e-12) {
+                    refPts[pairCount].x = rx;
+                    refPts[pairCount].y = ry;
+                    inPts[pairCount].x = (mInv[0] * jx + mInv[1] * jy + mInv[2]) / den;
+                    inPts[pairCount].y = (mInv[3] * jx + mInv[4] * jy + mInv[5]) / den;
+                    scores[pairCount] = peak;
+                    pairCount++;
+                }
+            }
+            free(map);
+        }
+        QCBlindRegFreeIntegral(&integral);
+        free(rotated);
+        if (pairCount < 4) {
+            continue;
+        }
+        double hWork[9];
+        int inliers = 0;
+        double meanScore = 0.0;
+        if (!QCBlindRegRansac(refPts, inPts, scores, pairCount, o.ransacThreshold,
+                              o.ransacIterations, o.seed, hWork, &inliers, &meanScore)) {
+            continue;
+        }
+        if (inliers < MAX(4, o.minInliers)) {
+            continue;
+        }
+        double tmp[9], hOrig[9];
+        QCBlindRegMatMul3(scaleInInv, hWork, tmp);
+        QCBlindRegMatMul3(tmp, scaleRef, hOrig);
+        if (!QCBlindRegIsReasonableH(hOrig)) {
+            continue;
+        }
+        if (!haveBest || inliers > bestInliers
+            || (inliers == bestInliers && meanScore > bestMeanScore)) {
+            haveBest = YES;
+            bestInliers = inliers;
+            bestMeanScore = meanScore;
+            memcpy(bestH, hOrig, sizeof(hOrig));
+        }
+        double ratio = (double)inliers / (double)pairCount;
+        if (ratio >= 0.4 && inliers >= MAX(4, o.minInliers)) {
+            break;
+        }
+    }
+    free(refWork);
+    free(inWork);
+    if (!haveBest) {
+        free(refGray);
+        free(inGray);
+        return NULL;
+    }
+    QCBlindRegRefineHomography(refGray, (int)refW, (int)refH, inGray, (int)inW, (int)inH,
+                               bestH, &o, deadline);
+    size_t rgbaW = inW, rgbaH = inH;
+    NSError *readError = nil;
+    uint8_t *rgba = QCBlindRecoveryCopyRGBA(image, &rgbaW, &rgbaH, &readError);
+    if (!rgba) {
+        free(refGray);
+        free(inGray);
+        if (error) {
+            *error = readError;
+        }
+        return NULL;
+    }
+    uint8_t *dst = (uint8_t *)calloc(refW * refH * 4, 1);
+    CGImageRef restored = NULL;
+    if (dst) {
+        QCBlindRecoverySampleHomography(rgba, rgbaW, rgbaH, bestH, dst, refW, refH);
+        for (size_t i = 0; i < refW * refH; i++) {
+            dst[i * 4 + 3] = 255;
+        }
+        restored = QCBlindRecoveryCreateImageFromPixels(dst, refW, refH);
+        free(dst);
+    }
+    free(rgba);
+    free(refGray);
+    free(inGray);
+    if (!restored && error) {
+        *error = QCBlindRecoveryMakeError(QCBlindWatermarkRecoveryErrorImageWrite,
+                                          @"参考图配准失败：无法创建输出图像。");
+    }
+    return restored;
+}
+
+QCBlindWatermarkResult *QCBlindWatermarkRecoverWithReference(CGImageRef image,
+                                                             CGImageRef reference,
+                                                             const QCBlindWatermarkRegistrationOptions *opts,
+                                                             NSError **error) {
+    if (error) {
+        *error = nil;
+    }
+    QCBlindWatermarkRegistrationOptions o = opts ? *opts : QCBlindWatermarkRegistrationOptionsDefault();
+    if (!o.enabled) {
+        return nil;
+    }
+    CGImageRef restored = QCBlindWatermarkRegisterToReference(image, reference, &o, error);
+    if (!restored) {
+        return nil;
+    }
+    NSError *extractError = nil;
+    QCBlindWatermarkResult *result = QCBlindWatermarkExtract(restored, NULL, &extractError);
+    CGImageRelease(restored);
+    if (!result && error) {
+        *error = extractError ?: QCBlindRecoveryMakeError(QCBlindWatermarkRecoveryErrorNotMatched,
+                                                          @"参考图配准恢复后未检测到有效水印。");
+    }
+    return result;
+}

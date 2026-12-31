@@ -18,6 +18,7 @@
 #import <ImageIO/ImageIO.h>
 #import "QCWatermark.h"
 #import "QCBlindWatermark.h"
+#import "QCBlindWatermarkRecovery.h"
 #import "QCCarrierRender.h"
 
 static CGImageRef QCHarnessLoadImage(NSString *path) {
@@ -301,6 +302,29 @@ int main(int argc, const char *argv[]) {
             CGImageRelease(img);
             if (!result) {
                 fprintf(stderr, "bextract_adaptive fail: %s\n", err.localizedDescription.UTF8String);
+                return 1;
+            }
+            QCHarnessPrintBase64(result.payloadData);
+            return 0;
+        }
+        if ([cmd isEqualToString:@"brecover"]) {
+            if (argc < 4) return 2;
+            CGImageRef attacked = QCHarnessLoadImage([NSString stringWithUTF8String:argv[2]]);
+            CGImageRef reference = QCHarnessLoadImage([NSString stringWithUTF8String:argv[3]]);
+            if (!attacked || !reference) {
+                if (attacked) CGImageRelease(attacked);
+                if (reference) CGImageRelease(reference);
+                fprintf(stderr, "load failed\n");
+                return 1;
+            }
+            QCBlindWatermarkRegistrationOptions regOpts = QCBlindWatermarkRegistrationOptionsDefault();
+            regOpts.enabled = YES;
+            NSError *err = nil;
+            QCBlindWatermarkResult *result = QCBlindWatermarkRecoverWithReference(attacked, reference, &regOpts, &err);
+            CGImageRelease(attacked);
+            CGImageRelease(reference);
+            if (!result) {
+                fprintf(stderr, "brecover fail: %s\n", err.localizedDescription.UTF8String);
                 return 1;
             }
             QCHarnessPrintBase64(result.payloadData);

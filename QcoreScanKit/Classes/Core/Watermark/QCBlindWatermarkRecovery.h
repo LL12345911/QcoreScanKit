@@ -12,6 +12,7 @@
 #import <Foundation/Foundation.h>
 #import <CoreGraphics/CoreGraphics.h>
 #import "QCWatermark.h"
+#import "QCBlindWatermark.h"
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -296,5 +297,62 @@ FOUNDATION_EXPORT QCWatermarkResult *_Nullable QCBlindWatermarkExtractGeometryAu
     NSTimeInterval timeoutSeconds,
     NSError *_Nullable *_Nullable error)
     NS_SWIFT_NAME(extractGeometryAuto(image:timeoutSeconds:error:));
+
+/// 参考图驱动的自动配准选项（P1，enabled 默认 NO，显式开启才执行）。
+typedef struct {
+    BOOL enabled;                 ///< 开关，默认 NO。
+    int maxSide;                  ///< 粗配准工作图最长边，默认 192（移动端降低粗配准分辨率，再由全分辨率残差精修保证精度）。
+    int tile;                     ///< 粗配准工作瓦片边长，默认 48。
+    int stride;                   ///< 粗配准瓦片步长，默认 24。
+    int maxTiles;                 ///< 粗配准最大瓦片数，默认 12。
+    double tileMinStd;            ///< 瓦片纹理标准差阈值，默认 6.0。
+    double tileNccThreshold;      ///< 瓦片 NCC 阈值，默认 0.40。
+    double ransacThreshold;       ///< RANSAC 内外点重投影阈值（工作像素），默认 2.5。
+    int ransacIterations;         ///< RANSAC 最大迭代次数，默认 300。
+    int minInliers;               ///< 最少内点数，默认 6。
+    double timeBudget;            ///< 粗配准时间预算（秒），默认 6.0；<= 0 表示不限制。
+    unsigned int seed;            ///< RANSAC 随机种子，默认 0（固定可复现）。
+    BOOL refine;                  ///< 是否做全分辨率残差匹配精修，默认 YES。
+    int refineTile;               ///< 精修瓦片边长，默认 64。
+    int refineStride;             ///< 精修瓦片步长，默认 48。
+    int refineMargin;             ///< 精修局部搜索边距，默认 12。
+    int refineMaxTiles;           ///< 精修最大瓦片数，默认 24。
+    double refineNccThreshold;    ///< 精修 NCC 阈值，默认 0.5。
+    int refineIterations;         ///< 精修迭代次数，默认 2。
+} QCBlindWatermarkRegistrationOptions;
+
+/// 默认的参考图配准选项（enabled = NO）。
+FOUNDATION_EXPORT QCBlindWatermarkRegistrationOptions QCBlindWatermarkRegistrationOptionsDefault(void);
+
+/// 参考图驱动自动配准 + 透视恢复（P1，clean-room 实现）。
+/// 对参考图与输入图分别做多角度分块 NCC 匹配 + RANSAC 单应矩阵估计，并用全分辨率残差匹配精修，
+/// 最终把输入图逆透视重采样回参考图尺寸。输入图与参考图需存在可匹配的纹理区域；
+/// 平坦/纯色参考图可能无法匹配。opts.enabled 默认 NO，关闭时返回 NULL 且 error = nil。
+/// @param image 待恢复的输入图片（透视/斜拍/旋转等形变），不能为 NULL。
+/// @param reference 参考原图（通常为嵌入水印后的原图），不能为 NULL。
+/// @param opts 配准选项；传 NULL 使用默认选项（enabled = NO）。
+/// @param error 参数非法、图像读取失败或内存不足时写入错误对象；未命中配准返回 NULL 且 error = nil。
+/// @return 恢复后的参考尺寸图像（调用方 CGImageRelease）；未开启/未命中返回 NULL。
+FOUNDATION_EXPORT CGImageRef _Nullable QCBlindWatermarkRegisterToReference(
+    CGImageRef _Nullable image,
+    CGImageRef _Nullable reference,
+    const QCBlindWatermarkRegistrationOptions *_Nullable opts,
+    NSError *_Nullable *_Nullable error)
+    CF_RETURNS_RETAINED NS_SWIFT_NAME(registerToReference(image:reference:options:error:));
+
+/// 参考图自动配准 + 透视恢复 + 水印提取（P1，默认关闭）。
+/// opts.enabled 为 NO（或传 NULL）时直接返回 nil，且 error = nil；
+/// 开启后先自动配准回参考尺寸，再用 QCBlindWatermarkExtract 提取固定帧水印。
+/// @param image 待恢复的输入图片，不能为 NULL。
+/// @param reference 参考原图，不能为 NULL。
+/// @param opts 配准选项；传 NULL 或 enabled=NO 时直接返回 nil。
+/// @param error 恢复后的图像未检测到水印或参数非法时写入错误对象；成功时可传 NULL。
+/// @return 命中返回水印结果；未启用/未命中返回 nil。
+FOUNDATION_EXPORT QCBlindWatermarkResult *_Nullable QCBlindWatermarkRecoverWithReference(
+    CGImageRef _Nullable image,
+    CGImageRef _Nullable reference,
+    const QCBlindWatermarkRegistrationOptions *_Nullable opts,
+    NSError *_Nullable *_Nullable error)
+    NS_SWIFT_NAME(recoverWithReference(image:reference:options:error:));
 
 NS_ASSUME_NONNULL_END
