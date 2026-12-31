@@ -74,7 +74,7 @@ def read_app_version() -> str:
             return match.group(1)
     except OSError:
         pass
-    return "1.3.0"
+    return "1.4.0"
 
 
 DEB_ARCH = {"x64": "amd64", "arm64": "arm64"}

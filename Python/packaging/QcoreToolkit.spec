@@ -63,7 +63,7 @@ def _read_version() -> str:
             return match.group(1)
     except OSError:
         pass
-    return "1.3.0"
+    return "1.4.0"
 
 
 VERSION = _read_version()

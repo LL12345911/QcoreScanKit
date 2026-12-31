@@ -136,12 +136,12 @@ dist/linux/QcoreToolkit/          # 单架构构建；多架构时为 dist/linux
 └── app/
 dist/linux/QcoreToolkit-linux-x64.tar.gz
 dist/linux/QcoreToolkit-linux-arm64.tar.gz
-dist/linux/qcore-toolkit_1.3.0_amd64.deb       # Debian/Ubuntu
-dist/linux/qcore-toolkit_1.3.0_arm64.deb
-dist/linux/qcore-toolkit-1.3.0-1.x86_64.rpm     # Fedora/RHEL/openSUSE
-dist/linux/qcore-toolkit-1.3.0-1.aarch64.rpm
-dist/linux/qcore-toolkit-1.3.0-1-x86_64.pkg.tar.zst  # Arch Linux
-dist/linux/qcore-toolkit-1.3.0-1-aarch64.pkg.tar.zst
+dist/linux/qcore-toolkit_1.4.0_amd64.deb       # Debian/Ubuntu
+dist/linux/qcore-toolkit_1.4.0_arm64.deb
+dist/linux/qcore-toolkit-1.4.0-1.x86_64.rpm     # Fedora/RHEL/openSUSE
+dist/linux/qcore-toolkit-1.4.0-1.aarch64.rpm
+dist/linux/qcore-toolkit-1.4.0-1-x86_64.pkg.tar.zst  # Arch Linux
+dist/linux/qcore-toolkit-1.4.0-1-aarch64.pkg.tar.zst
 ```
 
 ### Linux musl 发行版（Alpine 等）
@@ -166,13 +166,13 @@ dist/linux-musl/QcoreToolkit-linux-musl-ppc64le.tar.gz
 dist/linux-musl/QcoreToolkit-linux-musl-riscv64.tar.gz
 dist/linux-musl/QcoreToolkit-linux-musl-s390x.tar.gz
 dist/linux-musl/QcoreToolkit-linux-musl-loongarch64.tar.gz
-dist/linux-musl/qcore-toolkit-1.3.0-r0.x86_64.apk     # Alpine Linux
-dist/linux-musl/qcore-toolkit-1.3.0-r0.aarch64.apk
-dist/linux-musl/qcore-toolkit-1.3.0-r0.armv7.apk
-dist/linux-musl/qcore-toolkit-1.3.0-r0.ppc64le.apk
-dist/linux-musl/qcore-toolkit-1.3.0-r0.riscv64.apk
-dist/linux-musl/qcore-toolkit-1.3.0-r0.s390x.apk
-dist/linux-musl/qcore-toolkit-1.3.0-r0.loongarch64.apk
+dist/linux-musl/qcore-toolkit-1.4.0-r0.x86_64.apk     # Alpine Linux
+dist/linux-musl/qcore-toolkit-1.4.0-r0.aarch64.apk
+dist/linux-musl/qcore-toolkit-1.4.0-r0.armv7.apk
+dist/linux-musl/qcore-toolkit-1.4.0-r0.ppc64le.apk
+dist/linux-musl/qcore-toolkit-1.4.0-r0.riscv64.apk
+dist/linux-musl/qcore-toolkit-1.4.0-r0.s390x.apk
+dist/linux-musl/qcore-toolkit-1.4.0-r0.loongarch64.apk
 ```
 
 > 多 CPU 架构构建时，应用目录位于 `dist/<target>/<arch>/`，压缩包统一位于 `dist/<target>/`。例如 `bash package_macos.sh --arch all` 生成 `dist/macos/{x64,arm64,arm64e.x1}/QcoreToolkit.app` 与 `dist/macos/QcoreToolkit-macos-*.zip`；`bash package_linux_musl.sh --arch all` 生成 `dist/linux-musl/{x64,arm64,...}/QcoreToolkit` 与 `dist/linux-musl/QcoreToolkit-linux-musl-*.tar.gz`。
@@ -197,10 +197,10 @@ dist/linux-musl/qcore-toolkit-1.3.0-r0.loongarch64.apk
 
 | 目标发行版 | 产物示例（x64） | 安装命令 |
 | --- | --- | --- |
-| Debian / Ubuntu | `dist/linux/qcore-toolkit_1.3.0_amd64.deb` | `sudo apt install ./qcore-toolkit_1.3.0_amd64.deb` |
-| Fedora / RHEL / openSUSE | `dist/linux/qcore-toolkit-1.3.0-1.x86_64.rpm` | `sudo dnf install ./qcore-toolkit-1.3.0-1.x86_64.rpm` 或 `sudo zypper install ./qcore-toolkit-1.3.0-1.x86_64.rpm` |
-| Alpine Linux | `dist/linux-musl/qcore-toolkit-1.3.0-r0.x86_64.apk` | `sudo apk add --allow-untrusted ./qcore-toolkit-1.3.0-r0.x86_64.apk` |
-| Arch Linux / Arch Linux ARM | `dist/linux/qcore-toolkit-1.3.0-1-x86_64.pkg.tar.zst` | `sudo pacman -U ./qcore-toolkit-1.3.0-1-x86_64.pkg.tar.zst` |
+| Debian / Ubuntu | `dist/linux/qcore-toolkit_1.4.0_amd64.deb` | `sudo apt install ./qcore-toolkit_1.4.0_amd64.deb` |
+| Fedora / RHEL / openSUSE | `dist/linux/qcore-toolkit-1.4.0-1.x86_64.rpm` | `sudo dnf install ./qcore-toolkit-1.4.0-1.x86_64.rpm` 或 `sudo zypper install ./qcore-toolkit-1.4.0-1.x86_64.rpm` |
+| Alpine Linux | `dist/linux-musl/qcore-toolkit-1.4.0-r0.x86_64.apk` | `sudo apk add --allow-untrusted ./qcore-toolkit-1.4.0-r0.x86_64.apk` |
+| Arch Linux / Arch Linux ARM | `dist/linux/qcore-toolkit-1.4.0-1-x86_64.pkg.tar.zst` | `sudo pacman -U ./qcore-toolkit-1.4.0-1-x86_64.pkg.tar.zst` |
 
 说明：
 

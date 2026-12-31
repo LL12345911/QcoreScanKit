@@ -75,7 +75,7 @@ def read_app_version() -> str:
             return match.group(1)
     except OSError:
         pass
-    return "1.3.0"
+    return "1.4.0"
 
 ALPINE_BRANCH = os.environ.get("QCORE_ALPINE_BRANCH", "v3.24")
 ALPINE_MIRROR = os.environ.get("QCORE_ALPINE_MIRROR", "https://dl-cdn.alpinelinux.org/alpine")

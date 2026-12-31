@@ -182,7 +182,7 @@ class LinuxInstallerTests(unittest.TestCase):
             self.assertEqual(tf.getnames(), [".PKGINFO"])
             pkginfo = tf.extractfile(".PKGINFO").read().decode()
         self.assertIn(f"datahash = {datahash}", pkginfo)
-        self.assertIn("pkgver = 1.3.0-r0", pkginfo)
+        self.assertIn("pkgver = 1.4.0-r0", pkginfo)
         self.assertIn("arch = x86_64", pkginfo)
         with tarfile.open(fileobj=io.BytesIO(seg2), mode="r:") as tf:
             names = tf.getnames()

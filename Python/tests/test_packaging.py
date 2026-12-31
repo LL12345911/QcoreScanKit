@@ -75,11 +75,13 @@ class PackagingTests(unittest.TestCase):
         runtime = app / "Contents" / "Resources" / "runtime"
         (runtime / "bin").mkdir(parents=True)
         (runtime / "bin" / "python3").write_bytes(_macho(0x01000007 if arch == "x64" else 0x0100000C))
+        (runtime / "bin" / "ffmpeg").write_bytes(_macho(0x01000007 if arch == "x64" else 0x0100000C))
+        (runtime / "bin" / "ffprobe").write_bytes(_macho(0x01000007 if arch == "x64" else 0x0100000C))
         plugins = runtime / "lib" / "qt6" / "plugins" / "platforms"
         plugins.mkdir(parents=True)
         (plugins / "libqcocoa.dylib").write_bytes(_macho(0x01000007 if arch == "x64" else 0x0100000C))
         site = runtime / "lib" / "python3.12" / "site-packages"
-        for name in ("PySide6", "numpy", "PIL"):
+        for name in ("PySide6", "numpy", "PIL", "cv2"):
             (site / name).mkdir(parents=True)
         (site / "qcore_launch.py").write_text("", encoding="utf-8")
         (site / "qcore_launch.pth").write_text("", encoding="utf-8")
@@ -107,6 +109,26 @@ class PackagingTests(unittest.TestCase):
             with self.assertRaises(SystemExit) as ctx:
                 pkg.verify_cross_bundle("macos", app, "arm64")
             self.assertIn("架构不匹配", str(ctx.exception))
+
+    def test_cross_bundle_requires_ffmpeg_and_opencv(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            app, _plugins = self._make_macos_bundle(root, "x64")
+            runtime = app / "Contents" / "Resources" / "runtime"
+            site = runtime / "lib" / "python3.12" / "site-packages"
+            ffmpeg = runtime / "bin" / "ffmpeg"
+            ffmpeg.unlink()
+            with self.assertRaises(SystemExit) as ctx:
+                pkg.verify_cross_bundle("macos", app, "x64")
+            self.assertIn("ffmpeg/ffprobe", str(ctx.exception))
+            ffmpeg.write_bytes(_macho(0x01000007))
+            cv2_dir = site / "cv2"
+            for item in sorted(cv2_dir.rglob("*"), reverse=True):
+                item.unlink()
+            cv2_dir.rmdir()
+            with self.assertRaises(SystemExit) as ctx:
+                pkg.verify_cross_bundle("macos", app, "x64")
+            self.assertIn("OpenCV", str(ctx.exception))
 
     def test_macos_x1_bundle_requires_native_x1_launcher(self):
         with tempfile.TemporaryDirectory() as tmp:

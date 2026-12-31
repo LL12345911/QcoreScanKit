@@ -8,7 +8,7 @@
     print(result.text)
 """
 
-__version__ = "1.3.0"
+__version__ = "1.4.0"
 
 from . import api_batch, attack, blind, recovery, subtitle_removal, text, watermark
 from .errors import (
