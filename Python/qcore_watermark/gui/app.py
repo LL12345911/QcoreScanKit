@@ -506,8 +506,8 @@ class WatermarkApp(QMainWindow):
         button.setObjectName("sidebarButton")
         button.setCheckable(True)
         button.setIcon(self._nav_icon(key))
-        button.setIconSize(QSize(18, 18))
-        button.setMinimumHeight(38)
+        button.setIconSize(QSize(20, 20))
+        button.setMinimumHeight(40)
         button.setToolTip(tooltip)
         button.clicked.connect(lambda _checked=False, k=key: self._select_tab(k))
         if parent_layout is not None:
